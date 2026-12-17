@@ -346,7 +346,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "1.6",
+	Version            = "1.7",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -426,7 +426,10 @@ local S = {
 		tweenTarget   = "[Quest] Current Objective",
 	},
 	farm = {
-		enabled    = false,
+		enabled            = false,
+		instaKill          = false,
+		instaKillThreshold = 85,  -- 5..100% HP threshold (capped <=92% on Bosses to guarantee drop credit)
+		instaKillRange     = 120, -- 15..250m scan radius
 		activities = {
 			["Phone & Career Jobs"] = true,
 			["World & Mist Bosses"] = true,
@@ -666,6 +669,7 @@ function ClientCtx.Unload(opts)
 	S.qte.autoVeilChant = false
 	S.qte.autoMomentum = false
 	S.farm.enabled = false
+	S.farm.instaKill = false
 	S.farm.autoStats = false
 	S.quest.enabled = false
 	S.esp.enabled = false
@@ -7764,6 +7768,15 @@ local Automation = {
 }
 ClientCtx.Automation = Automation
 
+local InstaKill = {
+	status      = "Off",
+	ownedNearby = 0,
+	totalNearby = 0,
+	kills       = 0,
+	attempts    = 0,
+}
+ClientCtx.InstaKill = InstaKill
+
 do (function()
 	local GameAdapter = ClientCtx.GameAdapter
 	local ParryEngine = ClientCtx.ParryEngine
@@ -7819,6 +7832,26 @@ do (function()
 	local targetBlacklist   = setmetatable({}, { __mode = "k" }) -- [Instance] = expireClock
 	local promptAttempts    = setmetatable({}, { __mode = "k" }) -- [ProximityPrompt] = count
 	local promptBlacklist   = setmetatable({}, { __mode = "k" }) -- [ProximityPrompt] = expireClock
+	local ikPending         = setmetatable({}, { __mode = "k" }) -- [Model] = { hum, beforeHp, tries, nextTryAt, restoreAt, backoffUntil }
+	local lastSimPulseAt    = 0
+
+	local function resetInstaKillState()
+		for model, rec in pairs(ikPending) do
+			if type(rec) == "table" and rec.hum and rec.hum.Parent
+				and model and model.Parent and model:GetAttribute("Died") ~= true
+				and rec.hum.Health <= 0 and (tonumber(rec.beforeHp) or 0) > 0
+			then
+				pcall(function() rec.hum.Health = rec.beforeHp end)
+			end
+			ikPending[model] = nil
+		end
+		InstaKill.ownedNearby = 0
+		InstaKill.totalNearby = 0
+		if not S.farm.instaKill then
+			InstaKill.status = "Off"
+		end
+	end
+	InstaKill.reset = resetInstaKillState
 
 	local engagedTarget     = nil
 	local engagedBestHp     = math.huge
@@ -7874,6 +7907,7 @@ do (function()
 	local function haltAllAutomation(statusMsg)
 		stopChargingCe()
 		leaveShrineIfOwned()
+		resetInstaKillState()
 		Movement.setFarmDriving(false)
 		lowHpRetreating = false
 		engagedTarget = nil
@@ -8462,7 +8496,12 @@ do (function()
 	local function getEntityHealth(model)
 		local hum = model:FindFirstChildOfClass("Humanoid")
 		if hum then
-			return hum.Health, math.max(hum.MaxHealth, 1), hum
+			local cur = hum.Health
+			local rec = ikPending[model]
+			if cur <= 0 and rec and (rec.tries or 0) > 0 and model:GetAttribute("Died") ~= true and (tonumber(rec.beforeHp) or 0) > 0 then
+				cur = rec.beforeHp
+			end
+			return cur, math.max(hum.MaxHealth, 1), hum
 		end
 		local cur = tonumber(model:GetAttribute("Health"))
 		local mx  = tonumber(model:GetAttribute("MaxHealth")) or 100
@@ -8563,6 +8602,178 @@ do (function()
 			return (model:GetAttribute("Curse") or model:GetAttribute("CursePersona")) and "Curse Spirit" or "Sorcerer"
 		end
 		return raw
+	end
+
+	-- ========================================================================
+	-- NETWORK-OWNERSHIP INSTA KILL ENGINE (ANTI-POISONING & RECOVERY-AWARE)
+	-- ========================================================================
+	local hasIsNetOwner    = (type(isnetworkowner) == "function")
+	local hasSetSimRadius  = (type(setsimulationradius) == "function")
+	local hasSetHiddenProp = (type(sethiddenproperty) == "function")
+
+	local function isEntityNetworkOwned(hrp)
+		if not hrp or not hrp.Parent or hrp.Anchored then
+			return false
+		end
+		if hasIsNetOwner then
+			local ok, owned = pcall(isnetworkowner, hrp)
+			return ok and owned == true
+		end
+		local okAge, recAge = pcall(function() return hrp.ReceiveAge end)
+		return okAge and recAge == 0 and not hrp.Anchored
+	end
+	InstaKill.isEntityNetworkOwned = isEntityNetworkOwned
+
+	local function claimSimulationRadius(now)
+		if (now - lastSimPulseAt) < 0.15 then return end
+		lastSimPulseAt = now
+		if hasSetHiddenProp then
+			pcall(sethiddenproperty, LocalPlayer, "MaximumSimulationRadius", 1000)
+			pcall(sethiddenproperty, LocalPlayer, "SimulationRadius", 1000)
+		end
+		if hasSetSimRadius then
+			pcall(setsimulationradius, 1000, 1000)
+		end
+	end
+
+	local function stepInstaKill(myChar, myHrp, now)
+		-- 1. Poll pending kill confirmations & restore local HP if server rejected after 0.95s
+		for model, rec in pairs(ikPending) do
+			local attrHp = model and model.Parent and tonumber(model:GetAttribute("Health")) or nil
+			if not model or not model.Parent or model:GetAttribute("Died") == true or (attrHp ~= nil and attrHp <= 0) then
+				if (rec.tries or 0) > 0 then
+					InstaKill.kills = InstaKill.kills + 1
+					postKillLootUntil = math.max(postKillLootUntil, now + AC_LIMITS.automation.postKillLootHoldSec)
+				end
+				ikPending[model] = nil
+			elseif (rec.tries or 0) > 0 and now >= (rec.restoreAt or 0) then
+				if rec.hum and rec.hum.Parent and rec.hum.Health <= 0 and (tonumber(rec.beforeHp) or 0) > 0 then
+					pcall(function() rec.hum.Health = rec.beforeHp end)
+				end
+				rec.tries = 0
+				rec.backoffUntil = now + 0.35
+			end
+		end
+
+		if not S.farm.instaKill then
+			if next(ikPending) ~= nil then
+				resetInstaKillState()
+			else
+				InstaKill.status = "Off"
+				InstaKill.ownedNearby = 0
+				InstaKill.totalNearby = 0
+			end
+			return
+		end
+
+		if not myChar or not myHrp then
+			InstaKill.status = "Waiting for character..."
+			return
+		end
+
+		claimSimulationRadius(now)
+
+		local myPos = myHrp.Position
+		local maxRange = math.clamp(tonumber(S.farm.instaKillRange) or 120, 15, 250)
+		local rawThreshold = math.clamp(tonumber(S.farm.instaKillThreshold) or 85, 5, 100)
+
+		local seen = {}
+		local pool = {}
+		local world = Workspace:FindFirstChild("World")
+		for _, folder in ipairs({ world and world:FindFirstChild("Entities"), world and world:FindFirstChild("Missions") }) do
+			if folder then
+				for _, m in ipairs(folder:GetChildren()) do
+					if m:IsA("Model") and not seen[m] then
+						seen[m] = true
+						pool[#pool + 1] = m
+					end
+				end
+			end
+		end
+		for _, b in ipairs(CollectionService:GetTagged("Boss")) do
+			local bm = b:IsA("Model") and b or (b.Parent and b.Parent:IsA("Model") and b.Parent or nil)
+			if bm and not seen[bm] then
+				seen[bm] = true
+				pool[#pool + 1] = bm
+			end
+		end
+
+		local totalNear, ownedNear = 0, 0
+		local activeActionLabel = nil
+		local waitingLabel = nil
+		local closestWaitDist = math.huge
+
+		for _, m in ipairs(pool) do
+			local okT, hrp, curHp, maxHp, isBoss = isHostilePvETarget(m, myChar, false, now)
+			local hum = okT and m:FindFirstChildOfClass("Humanoid") or nil
+			if okT and hrp and hum then
+				local dist = (hrp.Position - myPos).Magnitude
+				if dist <= maxRange then
+					totalNear = totalNear + 1
+					local owned = isEntityNetworkOwned(hrp)
+					if owned then
+						ownedNear = ownedNear + 1
+					end
+
+					local effThreshold = isBoss and math.min(rawThreshold, 92) or rawThreshold
+					local hpPct = (curHp / math.max(maxHp, 1)) * 100
+					local damaged = (curHp < maxHp - 0.5)
+					local thresholdMet = (not isBoss and rawThreshold >= 100) or (damaged and hpPct <= effThreshold)
+					local labelName = getPrettyEnemyName(m)
+
+					-- Auto-finish downed Curse Users / Sorcerers when within Execute reach
+					if isDownedExecuteTarget(m, curHp) and dist <= 7.5 and (now - lastExecuteAt) >= 0.65 then
+						if not Automation.shouldYieldToDefense(now) then
+							lastExecuteAt = now
+							GameAdapter.tapAction("Execute")
+							activeActionLabel = ("Finishing %s..."):format(labelName)
+						end
+					end
+
+					if thresholdMet and owned then
+						local rec = ikPending[m]
+						if not rec then
+							rec = { hum = hum, beforeHp = curHp, tries = 0, nextTryAt = 0, restoreAt = 0, backoffUntil = 0 }
+							ikPending[m] = rec
+						else
+							rec.hum = hum
+						end
+
+						if now >= (rec.backoffUntil or 0) then
+							if rec.tries < 8 and now >= (rec.nextTryAt or 0) then
+								if rec.tries == 0 and hum.Health > 0 then
+									rec.beforeHp = hum.Health
+									rec.restoreAt = now + 0.95
+								end
+								rec.tries = rec.tries + 1
+								rec.nextTryAt = now + 0.08
+								InstaKill.attempts = InstaKill.attempts + 1
+								pcall(function()
+									hum:ChangeState(Enum.HumanoidStateType.Dead)
+									hum.Health = 0
+								end)
+							end
+							activeActionLabel = ("Killing %s (%d%% HP)"):format(labelName, math.clamp(math.floor(hpPct + 0.5), 0, 100))
+						end
+					elseif dist < closestWaitDist then
+						closestWaitDist = dist
+						if not thresholdMet then
+							waitingLabel = ("Waiting %s <= %d%% (now %d%%)"):format(
+								labelName, math.floor(effThreshold + 0.5), math.clamp(math.floor(hpPct + 0.5), 0, 100)
+							)
+						else
+							waitingLabel = ("Hit %s closer to claim kill"):format(labelName)
+						end
+					end
+				end
+			end
+		end
+
+		InstaKill.totalNearby = totalNear
+		InstaKill.ownedNearby = ownedNear
+		InstaKill.status = activeActionLabel
+			or waitingLabel
+			or (("Ready · %d kills"):format(InstaKill.kills))
 	end
 
 	local function engageEnemy(myChar, myHrp, targetModel, targetHrp, curHp, maxHp, dt, now)
@@ -9150,16 +9361,25 @@ do (function()
 
 		if ClientCtx.StaffPaused then -- EC-093
 			haltAllAutomation("Paused (Moderator in server)")
+			InstaKill.status = "Paused (Moderator in server)"
 			return
 		end
 		if ClientCtx.PlaceRole == "menu" then -- EC-007
 			haltAllAutomation("Waiting to enter game...")
+			InstaKill.status = "Waiting to enter game..."
 			return
 		end
 		if ClientCtx.PlaceRole == "ranked" then -- EC-008
 			haltAllAutomation("Disabled in Ranked PvP")
+			InstaKill.status = "Disabled in Ranked PvP"
 			return
 		end
+
+		-- Standalone + Auto Farm Insta Kill runs every Heartbeat in PvE gameplay
+		if S.farm.instaKill or next(ikPending) ~= nil then
+			stepInstaKill(myChar, myHrp, now)
+		end
+
 		if not S.farm.enabled and not S.farm.autoStats then
 			if Movement.farmDriving or chargingCeNow or shrineKneelOwned then
 				haltAllAutomation("Idle")
@@ -9416,6 +9636,7 @@ do (function()
 		local Guards       = ClientCtx.Guards
 		local Movement     = ClientCtx.Movement
 		local Automation   = ClientCtx.Automation
+		local InstaKill    = ClientCtx.InstaKill
 		local notify       = ClientCtx.notify
 
 		-- Always enforce built-in smart combat rules (no clutter toggles needed)
@@ -9664,7 +9885,7 @@ do (function()
 		-- ====================================================================
 		-- 5 CLEAN TOP-LEVEL TABS (COMBAT · AUTOMATION · MOVEMENT · VISUALS · SETTINGS)
 		-- ====================================================================
-		local tabCombat   = Window:AddTab({ Name = "Combat",     Icon = "swords",     Description = "Auto parry, unblockable rolls & clash helpers" })
+		local tabCombat   = Window:AddTab({ Name = "Combat",     Icon = "swords",     Description = "Auto parry, insta kill & clash helpers" })
 		local tabAuto     = Window:AddTab({ Name = "Automation", Icon = "bot",        Description = "Hands-free boss, job, raid & stat progression" })
 		local tabMovement = Window:AddTab({ Name = "Movement",   Icon = "navigation", Description = "Safe flight, noclip, speed boost & fast travel" })
 		local tabVisuals  = Window:AddTab({ Name = "Visuals",    Icon = "eye",        Description = "Quest arrow, player/enemy ESP & map brightness" })
@@ -9679,6 +9900,12 @@ do (function()
 				Name        = "Auto Parry",
 				IconName    = "shield",
 				Description = "Automatic parry, unblockable roll, feint & ranged defense",
+			})
+			local gbInsta = tabCombat:AddGroupbox({
+				Side        = "Right",
+				Name        = "Insta Kill",
+				IconName    = "skull",
+				Description = "Instantly finishes nearby damaged enemies (PvE)",
 			})
 			local gbQte = tabCombat:AddGroupbox({
 				Side        = "Right",
@@ -9756,6 +9983,44 @@ do (function()
 				Tooltip = "Shows a compact draggable defense bar on screen.",
 				Callback = function(v) S.parry.threatHud = v end,
 			})
+
+			local tgInsta = gbInsta:AddToggle("InstaKillEnabled", {
+				Text    = "Insta Kill",
+				Default = S.farm.instaKill,
+				Tooltip = "Instantly kills nearby enemies once their HP drops under your threshold (works manually and with Auto Farm).",
+				Callback = function(v)
+					S.farm.instaKill = v
+					if not v and InstaKill and type(InstaKill.reset) == "function" then
+						InstaKill.reset()
+					end
+				end,
+			})
+			ClientCtx.Toggles.InstaKillEnabled = tgInsta
+			tgInsta:AddKeyPicker("InstaKillKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Insta Kill" })
+
+			gbInsta:AddSlider("InstaKillThreshold", {
+				Text     = "HP Threshold",
+				Default  = S.farm.instaKillThreshold,
+				Min      = 5,
+				Max      = 100,
+				Rounding = 0,
+				Suffix   = "%",
+				Tooltip  = "Enemy HP percentage where Insta Kill finishes them off (bosses always require at least one hit for drop credit).",
+				Callback = function(v) S.farm.instaKillThreshold = v end,
+			})
+
+			gbInsta:AddSlider("InstaKillRange", {
+				Text     = "Kill Range",
+				Default  = S.farm.instaKillRange,
+				Min      = 15,
+				Max      = 250,
+				Rounding = 0,
+				Suffix   = "m",
+				Tooltip  = "Maximum distance around your character to finish damaged enemies.",
+				Callback = function(v) S.farm.instaKillRange = v end,
+			})
+
+			ui.lblInstaKillStatus = gbInsta:AddLabel("Status: Off", true)
 
 			gbQte:AddToggle("QteAutoClash", {
 				Text    = "Auto Clash",
@@ -9856,7 +10121,11 @@ do (function()
 					if not v then
 						Movement.setFarmDriving(false)
 						GameAdapter.setHoldAction("Charge", false)
-						if Automation then Automation.status = "Idle" end
+						if InstaKill then
+						setLbl(ui.lblInstaKillStatus, "Status: " .. tostring(InstaKill.status or "Off"))
+					end
+
+					if Automation then Automation.status = "Idle" end
 					end
 				end,
 			})
@@ -10453,6 +10722,10 @@ do (function()
 						#(logTbl.logs or {})
 					))
 
+					if InstaKill then
+						setLbl(ui.lblInstaKillStatus, "Status: " .. tostring(InstaKill.status or "Off"))
+					end
+
 					if Automation then
 						setLbl(ui.lblFarmStatus, "Status: " .. tostring(Automation.status or "Idle"))
 						local ast = Automation.stats
@@ -10504,6 +10777,7 @@ do (function()
 					activeTags[#activeTags + 1] = "Paused"
 				else
 					if S.parry.enabled then activeTags[#activeTags + 1] = "Parry" end
+					if S.farm.instaKill then activeTags[#activeTags + 1] = "InstaKill" end
 					if S.farm.enabled then activeTags[#activeTags + 1] = "Farm" end
 					if S.qte.autoClash or S.qte.autoVeilChant or S.qte.autoMomentum then
 						activeTags[#activeTags + 1] = "Clash"

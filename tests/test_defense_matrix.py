@@ -416,9 +416,9 @@ def verify_bundles() -> None:
         if term in ui_code:
             fail(f"Technical/robotic term leaked in buyer UI (11_ui_builder.lua): {term}")
 
-    # Verify v1.6 UX, Re-Exec Leak Fix, Speed-Capped Movement, Automation & Visual contracts
-    if not re.search(r'Version\s*=\s*"1\.6"', main_txt):
-        fail("Bundle missing Version = 1.6")
+    # Verify v1.7 UX, Re-Exec Leak Fix, Speed-Capped Movement, Insta Kill, Automation & Visual contracts
+    if not re.search(r'Version\s*=\s*"1\.7"', main_txt):
+        fail("Bundle missing Version = 1.7")
     core_code = strip_comments((SRC / "01_core_state.lua").read_text(encoding="utf-8"))
     viz_code = strip_comments((SRC / "05_hitbox_trajectory.lua").read_text(encoding="utf-8"))
     ov_code = strip_comments((SRC / "08_overlay_guards.lua").read_text(encoding="utf-8"))
@@ -463,11 +463,13 @@ def verify_bundles() -> None:
     if "ParryShowHitboxes" not in ui_code or "Copy Combat Log" not in ui_code or "MoveTravelTarget" not in ui_code:
         fail("11_ui_builder.lua missing ParryShowHitboxes, Combat Log export, or Fast Travel controls")
     if "FarmEnabled" not in ui_code or "FarmAutoStats" not in ui_code or "Unlock All Shrines" not in ui_code or "GuardPermaProtect" not in ui_code:
-        fail("11_ui_builder.lua missing v1.6 Auto Farm, Auto Spend Stat Points, Unlock All Shrines, or Perma-Slot Protection")
+        fail("11_ui_builder.lua missing Auto Farm, Auto Spend Stat Points, Unlock All Shrines, or Perma-Slot Protection")
+    if "InstaKillEnabled" not in ui_code or "InstaKillThreshold" not in ui_code or "InstaKillRange" not in ui_code:
+        fail("11_ui_builder.lua missing Insta Kill toggle, HP Threshold, or Kill Range controls")
 
     ok(
         f"Bundles verified: unified main.lua ({len(main_txt):,} B) == main_free.lua — "
-        "v1.6, 0 hooks, re-exec leak fixed, 2-toggle humanized Automation, Perma-Slot Guard & Rich ESP intact"
+        "v1.7, 0 hooks, re-exec leak fixed, Insta Kill, 2-toggle humanized Automation, Perma-Slot Guard & Rich ESP intact"
     )
 
 

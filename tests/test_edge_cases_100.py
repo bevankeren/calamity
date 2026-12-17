@@ -572,9 +572,15 @@ def _():
     assert 'GameAdapter.tapAction("Execute")' in c09
 
 
-@case("EC-042", "Zero-HP / Died models skip Execute immediately without stalling")
+@case("EC-042", "Zero-HP / Died models skip Execute; Insta Kill enforces isnetworkowner, <=92% Boss cap & 0.95s anti-ghost HP restore")
 def _():
-    assert 'if not curHp or curHp <= 0 or model:GetAttribute("Died") == true then' in CODE["09_automation_engine.lua"]
+    c09 = CODE["09_automation_engine.lua"]
+    assert 'if not curHp or curHp <= 0 or model:GetAttribute("Died") == true then' in c09
+    assert "local ok, owned = pcall(isnetworkowner, hrp)" in c09
+    assert "local effThreshold = isBoss and math.min(rawThreshold, 92) or rawThreshold" in c09
+    assert "rec.restoreAt = now + 0.95" in c09
+    assert "pcall(function() rec.hum.Health = rec.beforeHp end)" in c09
+    assert "hum:ChangeState(Enum.HumanoidStateType.Dead)" in c09
 
 
 @case("EC-043", "LootBag collector checks For == nil or For == myMissionRunId()")

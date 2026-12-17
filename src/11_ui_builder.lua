@@ -18,6 +18,7 @@ do (function()
 		local Guards       = ClientCtx.Guards
 		local Movement     = ClientCtx.Movement
 		local Automation   = ClientCtx.Automation
+		local InstaKill    = ClientCtx.InstaKill
 		local notify       = ClientCtx.notify
 
 		-- Always enforce built-in smart combat rules (no clutter toggles needed)
@@ -266,7 +267,7 @@ do (function()
 		-- ====================================================================
 		-- 5 CLEAN TOP-LEVEL TABS (COMBAT · AUTOMATION · MOVEMENT · VISUALS · SETTINGS)
 		-- ====================================================================
-		local tabCombat   = Window:AddTab({ Name = "Combat",     Icon = "swords",     Description = "Auto parry, unblockable rolls & clash helpers" })
+		local tabCombat   = Window:AddTab({ Name = "Combat",     Icon = "swords",     Description = "Auto parry, insta kill & clash helpers" })
 		local tabAuto     = Window:AddTab({ Name = "Automation", Icon = "bot",        Description = "Hands-free boss, job, raid & stat progression" })
 		local tabMovement = Window:AddTab({ Name = "Movement",   Icon = "navigation", Description = "Safe flight, noclip, speed boost & fast travel" })
 		local tabVisuals  = Window:AddTab({ Name = "Visuals",    Icon = "eye",        Description = "Quest arrow, player/enemy ESP & map brightness" })
@@ -281,6 +282,12 @@ do (function()
 				Name        = "Auto Parry",
 				IconName    = "shield",
 				Description = "Automatic parry, unblockable roll, feint & ranged defense",
+			})
+			local gbInsta = tabCombat:AddGroupbox({
+				Side        = "Right",
+				Name        = "Insta Kill",
+				IconName    = "skull",
+				Description = "Instantly finishes nearby damaged enemies (PvE)",
 			})
 			local gbQte = tabCombat:AddGroupbox({
 				Side        = "Right",
@@ -358,6 +365,44 @@ do (function()
 				Tooltip = "Shows a compact draggable defense bar on screen.",
 				Callback = function(v) S.parry.threatHud = v end,
 			})
+
+			local tgInsta = gbInsta:AddToggle("InstaKillEnabled", {
+				Text    = "Insta Kill",
+				Default = S.farm.instaKill,
+				Tooltip = "Instantly kills nearby enemies once their HP drops under your threshold (works manually and with Auto Farm).",
+				Callback = function(v)
+					S.farm.instaKill = v
+					if not v and InstaKill and type(InstaKill.reset) == "function" then
+						InstaKill.reset()
+					end
+				end,
+			})
+			ClientCtx.Toggles.InstaKillEnabled = tgInsta
+			tgInsta:AddKeyPicker("InstaKillKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Insta Kill" })
+
+			gbInsta:AddSlider("InstaKillThreshold", {
+				Text     = "HP Threshold",
+				Default  = S.farm.instaKillThreshold,
+				Min      = 5,
+				Max      = 100,
+				Rounding = 0,
+				Suffix   = "%",
+				Tooltip  = "Enemy HP percentage where Insta Kill finishes them off (bosses always require at least one hit for drop credit).",
+				Callback = function(v) S.farm.instaKillThreshold = v end,
+			})
+
+			gbInsta:AddSlider("InstaKillRange", {
+				Text     = "Kill Range",
+				Default  = S.farm.instaKillRange,
+				Min      = 15,
+				Max      = 250,
+				Rounding = 0,
+				Suffix   = "m",
+				Tooltip  = "Maximum distance around your character to finish damaged enemies.",
+				Callback = function(v) S.farm.instaKillRange = v end,
+			})
+
+			ui.lblInstaKillStatus = gbInsta:AddLabel("Status: Off", true)
 
 			gbQte:AddToggle("QteAutoClash", {
 				Text    = "Auto Clash",
@@ -458,7 +503,11 @@ do (function()
 					if not v then
 						Movement.setFarmDriving(false)
 						GameAdapter.setHoldAction("Charge", false)
-						if Automation then Automation.status = "Idle" end
+						if InstaKill then
+						setLbl(ui.lblInstaKillStatus, "Status: " .. tostring(InstaKill.status or "Off"))
+					end
+
+					if Automation then Automation.status = "Idle" end
 					end
 				end,
 			})
@@ -1055,6 +1104,10 @@ do (function()
 						#(logTbl.logs or {})
 					))
 
+					if InstaKill then
+						setLbl(ui.lblInstaKillStatus, "Status: " .. tostring(InstaKill.status or "Off"))
+					end
+
 					if Automation then
 						setLbl(ui.lblFarmStatus, "Status: " .. tostring(Automation.status or "Idle"))
 						local ast = Automation.stats
@@ -1106,6 +1159,7 @@ do (function()
 					activeTags[#activeTags + 1] = "Paused"
 				else
 					if S.parry.enabled then activeTags[#activeTags + 1] = "Parry" end
+					if S.farm.instaKill then activeTags[#activeTags + 1] = "InstaKill" end
 					if S.farm.enabled then activeTags[#activeTags + 1] = "Farm" end
 					if S.qte.autoClash or S.qte.autoVeilChant or S.qte.autoMomentum then
 						activeTags[#activeTags + 1] = "Clash"

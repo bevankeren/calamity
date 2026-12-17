@@ -346,7 +346,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "1.6",
+	Version            = "1.7",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -426,7 +426,10 @@ local S = {
 		tweenTarget   = "[Quest] Current Objective",
 	},
 	farm = {
-		enabled    = false,
+		enabled            = false,
+		instaKill          = false,
+		instaKillThreshold = 85,  -- 5..100% HP threshold (capped <=92% on Bosses to guarantee drop credit)
+		instaKillRange     = 120, -- 15..250m scan radius
 		activities = {
 			["Phone & Career Jobs"] = true,
 			["World & Mist Bosses"] = true,
@@ -666,6 +669,7 @@ function ClientCtx.Unload(opts)
 	S.qte.autoVeilChant = false
 	S.qte.autoMomentum = false
 	S.farm.enabled = false
+	S.farm.instaKill = false
 	S.farm.autoStats = false
 	S.quest.enabled = false
 	S.esp.enabled = false
