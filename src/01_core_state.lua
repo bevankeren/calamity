@@ -353,7 +353,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "2.3",
+	Version            = "1.0",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -457,10 +457,10 @@ local S = {
 			["Toji Fushiguro"] = true,
 			["Yuta Okkotsu"]   = true,
 		},
-		bossSkipRewardCd = true, -- Skip bosses still on BossPaid reward cooldown
-		jobIncludeClan   = true, -- Run active Clan Work tasks during Clan & Quests
-		jobIncludeStory  = true, -- Run active Story Quests & Grade Trials during Clan & Quests
-		jobWaitEnemies   = true, -- Clear nearby enemies while waiting for Ijichi's next call
+		bossSkipRewardCd = false, -- Optional: skip bosses still on BossPaid reward cooldown
+		jobIncludeClan   = true,  -- Built-in: Clan Work handled automatically by Clan & Quests
+		jobIncludeStory  = true,  -- Built-in: Story Quests & Grade Trials handled automatically by Clan & Quests
+		jobWaitEnemies   = false, -- Optional: clear nearby enemies while waiting for Ijichi's next call
 		style            = "Stay Behind", -- "Stay Behind" | "Stay Below" | "Hover Above" | "Circle Around"
 		distance         = 6,             -- 3..14 studs
 		skills           = {
@@ -473,16 +473,16 @@ local S = {
 		},
 		raidArena    = "Disciplinary Pit (Endless)", -- "Disciplinary Pit (Endless)" | "Cursed Warehouse" | "Ton Room"
 		raidGrade    = "Auto Match My Power",
-		raidAutoSkip = true,                       -- Auto-vote Skip Wave during Raid rest phases (works with or without Auto Raid)
+		raidAutoSkip = false,                      -- Optional: auto-vote Skip Wave during Raid rest phases
 		autoStats  = false,
 		focusStat  = "Strength",                   -- "Strength" | "Defense" | "Agility" | "Intelligence" | "Barrier"
 		statBatch  = 3,                            -- 1..15 pts
 	},
 	guard = {
-		staffGuard   = true,
+		staffGuard   = false,
 		staffAction  = "Pause", -- "Pause" | "Notify" | "Hop"
 		permaProtect = false,   -- OFF by default: emergency Sky-Evade + hop only for non-infinite Perma-life slots when opted in
-		antiAfk      = true,
+		antiAfk      = false,
 	},
 	webhook = {
 		enabled = false,

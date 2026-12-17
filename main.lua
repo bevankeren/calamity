@@ -353,7 +353,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "2.3",
+	Version            = "1.0",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -457,10 +457,10 @@ local S = {
 			["Toji Fushiguro"] = true,
 			["Yuta Okkotsu"]   = true,
 		},
-		bossSkipRewardCd = true, -- Skip bosses still on BossPaid reward cooldown
-		jobIncludeClan   = true, -- Run active Clan Work tasks during Clan & Quests
-		jobIncludeStory  = true, -- Run active Story Quests & Grade Trials during Clan & Quests
-		jobWaitEnemies   = true, -- Clear nearby enemies while waiting for Ijichi's next call
+		bossSkipRewardCd = false, -- Optional: skip bosses still on BossPaid reward cooldown
+		jobIncludeClan   = true,  -- Built-in: Clan Work handled automatically by Clan & Quests
+		jobIncludeStory  = true,  -- Built-in: Story Quests & Grade Trials handled automatically by Clan & Quests
+		jobWaitEnemies   = false, -- Optional: clear nearby enemies while waiting for Ijichi's next call
 		style            = "Stay Behind", -- "Stay Behind" | "Stay Below" | "Hover Above" | "Circle Around"
 		distance         = 6,             -- 3..14 studs
 		skills           = {
@@ -473,16 +473,16 @@ local S = {
 		},
 		raidArena    = "Disciplinary Pit (Endless)", -- "Disciplinary Pit (Endless)" | "Cursed Warehouse" | "Ton Room"
 		raidGrade    = "Auto Match My Power",
-		raidAutoSkip = true,                       -- Auto-vote Skip Wave during Raid rest phases (works with or without Auto Raid)
+		raidAutoSkip = false,                      -- Optional: auto-vote Skip Wave during Raid rest phases
 		autoStats  = false,
 		focusStat  = "Strength",                   -- "Strength" | "Defense" | "Agility" | "Intelligence" | "Barrier"
 		statBatch  = 3,                            -- 1..15 pts
 	},
 	guard = {
-		staffGuard   = true,
+		staffGuard   = false,
 		staffAction  = "Pause", -- "Pause" | "Notify" | "Hop"
 		permaProtect = false,   -- OFF by default: emergency Sky-Evade + hop only for non-infinite Perma-life slots when opted in
-		antiAfk      = true,
+		antiAfk      = false,
 	},
 	webhook = {
 		enabled = false,
@@ -2843,7 +2843,7 @@ local ParryEngine = {
 	visualThreats     = {}, -- array snapshot for 3D Hitbox Visualizer
 	nextThreatId      = 0,
 	lastAction        = nil, -- { seq, kind, threatId, attName, src, clk }
-	lastHudSummary    = "Idle — Watching threats",
+	lastHudSummary    = "Idle",
 	Telemetry = {
 		schemaVersion = 5,
 		stats = {
@@ -5054,53 +5054,17 @@ do (function()
 		cursorModalBtn.Visible = false
 		cursorModalBtn.Parent = cursorGui
 
-		cursorRoot = Instance.new("Frame")
+		cursorRoot = Instance.new("ImageLabel")
 		cursorRoot.Name = "Pointer"
-		cursorRoot.Size = UDim2.fromOffset(20, 20)
+		cursorRoot.Image = "rbxasset://textures/Cursors/KeyboardMouse/ArrowFarCursor.png"
+		cursorRoot.AnchorPoint = Vector2.new(0.5, 0.5)
+		cursorRoot.Size = UDim2.fromOffset(64, 64)
 		cursorRoot.BackgroundTransparency = 1
 		cursorRoot.Active = false
 		pcall(function() cursorRoot.Interactable = false end)
 		cursorRoot.Visible = false
 		cursorRoot.ZIndex = 100
 		cursorRoot.Parent = cursorGui
-
-		local function makeBlade(name, x, y, w, h, rot, col, z)
-			local f = Instance.new("Frame")
-			f.Name = name
-			f.AnchorPoint = Vector2.new(0, 0)
-			f.Position = UDim2.fromOffset(x, y)
-			f.Size = UDim2.fromOffset(w, h)
-			f.Rotation = rot
-			f.BackgroundColor3 = col
-			f.BorderSizePixel = 0
-			f.Active = false
-			pcall(function() f.Interactable = false end)
-			f.ZIndex = z
-			f.Parent = cursorRoot
-			local st = Instance.new("UIStroke")
-			st.Color = PAL.Ink
-			st.Thickness = 1.3
-			st.LineJoinMode = Enum.LineJoinMode.Miter
-			st.Parent = f
-			return f
-		end
-
-		-- Sharp asymmetric tactical pointer arrow with exact (0, 0) hotspot tip
-		makeBlade("LeftEdge",  1, 1, 2, 15, 0,   PAL.Bone, 102)
-		makeBlade("TopDiag",   1, 1, 2, 14, -42, PAL.Bone, 102)
-		makeBlade("InnerFill", 3, 4, 4, 8,  -21, PAL.Bone, 101)
-		makeBlade("Stem",      5, 9, 2, 7,  -24, PAL.Gold, 102)
-
-		local tip = Instance.new("Frame")
-		tip.Name = "Hotspot"
-		tip.Size = UDim2.fromOffset(2, 2)
-		tip.Position = UDim2.fromOffset(0, 0)
-		tip.BackgroundColor3 = PAL.Gold
-		tip.BorderSizePixel = 0
-		tip.Active = false
-		pcall(function() tip.Interactable = false end)
-		tip.ZIndex = 104
-		tip.Parent = cursorRoot
 
 		return cursorGui
 	end
@@ -5161,7 +5125,7 @@ do (function()
 		if not S.guard.staffGuard or count == 0 then
 			if ClientCtx.StaffPaused then
 				ClientCtx.StaffPaused = false
-				ClientCtx.notify("Staff Protection", "Server is clear — features resumed.", 3.5)
+				ClientCtx.notify("Mod Protection", "Server is clear, resumed.", 3.5)
 			end
 			return
 		end
@@ -5178,8 +5142,8 @@ do (function()
 				if ClientCtx.Automation and type(ClientCtx.Automation.onStaffPause) == "function" then
 					ClientCtx.Automation.onStaffPause()
 				end
-				ClientCtx.sendWebhook("Staff Alert", "Moderator joined server: " .. joinedList .. " — features paused.", 0xE26856)
-				ClientCtx.notify("Staff Protection", "Moderator in server (" .. joinedList .. ") — features paused.", 6)
+				ClientCtx.sendWebhook("Staff Alert", "Moderator joined: " .. joinedList .. " (paused).", 0xE26856)
+				ClientCtx.notify("Mod Protection", "Moderator in server (" .. joinedList .. "), paused.", 6)
 			end
 		elseif action == "Hop" then
 			ClientCtx.StaffPaused = true
@@ -5190,8 +5154,8 @@ do (function()
 			if ClientCtx.Automation and type(ClientCtx.Automation.onStaffPause) == "function" then
 				ClientCtx.Automation.onStaffPause()
 			end
-			ClientCtx.sendWebhook("Staff Hop", "Moderator joined server: " .. joinedList .. " — switching servers.", 0xE26856)
-			ClientCtx.notify("Staff Protection", "Moderator detected (" .. joinedList .. ") — switching servers!", 6)
+			ClientCtx.sendWebhook("Staff Hop", "Moderator joined: " .. joinedList .. " (switching server).", 0xE26856)
+			ClientCtx.notify("Mod Protection", "Moderator detected (" .. joinedList .. "), switching server.", 6)
 			Guards.serverHop()
 		else
 			ClientCtx.StaffPaused = false
@@ -6734,7 +6698,7 @@ do (function()
 			local okSz, inSz = pcall(GameAdapter.SafeZone.At, destPos)
 			if okSz and inSz == true then
 				Movement.tweenStatus = "Blocked: Safe Zone while In Combat"
-				ClientCtx.notify("Safe Zone Blocked", "Leave combat first — game blocks entering Safe Zones during combat.", 4)
+				ClientCtx.notify("Safe Zone Blocked", "Leave combat first before entering safe zones.", 4)
 				return false
 			end
 		end
@@ -7056,8 +7020,8 @@ do (function()
 					softLandUntil = now + 0.5
 				elseif not inCombatNow then
 					Movement.permaEvading = false
-					ClientCtx.sendWebhook("Perma-Slot Saved", "Combat tag cleared during emergency evade — switching servers safely.", 0xE8C882)
-					ClientCtx.notify("Slot Protected", "Out of combat — switching servers safely!", 5)
+					ClientCtx.sendWebhook("Perma-Slot Saved", "Combat cleared during evade, switching server.", 0xE8C882)
+					ClientCtx.notify("Slot Protected", "Out of combat, switching server.", 5)
 					Guards.serverHop()
 					return
 				else
@@ -7089,13 +7053,13 @@ do (function()
 				if nearThreat then
 					if Movement.tweenActive then Movement.stopTween("Emergency Slot Save") end
 					if not inCombatNow then
-						ClientCtx.sendWebhook("Perma-Slot Saved", ("Critical HP (%d%%) — instant safe server switch."):format(math.floor(hpRatio * 100)), 0xE26856)
-						ClientCtx.notify("Slot Protected", "Critical HP — switching servers immediately!", 5)
+						ClientCtx.sendWebhook("Perma-Slot Saved", ("Critical HP (%d%%), switching server."):format(math.floor(hpRatio * 100)), 0xE26856)
+						ClientCtx.notify("Slot Protected", "Critical HP, switching server.", 5)
 						Guards.serverHop()
 						return
 					else
 						Movement.permaEvading = true
-						ClientCtx.notify("Slot Protection Active", "Critical HP in combat — evading into the sky until combat clears!", 5)
+						ClientCtx.notify("Slot Protection", "Critical HP in combat, evading upward.", 5)
 						return
 					end
 				end
@@ -7117,7 +7081,7 @@ do (function()
 				local okSz, inSz = pcall(GameAdapter.SafeZone.At, destPos)
 				if okSz and inSz == true then
 					Movement.stopTween("Blocked: Safe Zone in Combat")
-					ClientCtx.notify("Safe Zone Blocked", "Entered combat — stopped travel before Safe Zone barrier.", 3.5)
+					ClientCtx.notify("Safe Zone Blocked", "Entered combat, stopped before safe zone.", 3.5)
 					return
 				end
 			end
@@ -7906,7 +7870,7 @@ do (function()
 			if #activeQuestPins > 0 then
 				local p = activeQuestPins[1]
 				local d = math.floor((p.pos - myHrp.Position).Magnitude + 0.5)
-				ClientCtx.QuestState.summary = ("%s — %s (%dm)"):format(p.title, p.sub, d)
+				ClientCtx.QuestState.summary = ("%s: %s (%dm)"):format(p.title, p.sub, d)
 				ClientCtx.QuestState.count = #activeQuestPins
 			else
 				ClientCtx.QuestState.summary = "No active quest target found"
@@ -8288,7 +8252,7 @@ local Automation = {
 	status          = "Idle",
 	activeTask      = "None",
 	queueNote       = "Queue idle",
-	jobSummary      = "Clocked out — no active job",
+	jobSummary      = "No active job",
 	raidSummary     = "Outside raid",
 	unlockingShrine = false,
 	stats = {
@@ -8612,7 +8576,7 @@ do (function()
 	end
 
 	function RaidHelper.stepAutoSkip(now)
-		if S.farm.raidAutoSkip == false or not RaidHelper.isActive() then
+		if S.farm.raidAutoSkip ~= true or not RaidHelper.isActive() then
 			RaidHelper.restSince = 0
 			RaidHelper.votedWave = nil
 			return false
@@ -8666,7 +8630,7 @@ do (function()
 			local st   = tostring(rl:GetAttribute("State") or "wave")
 			local wStr = ofW and ("Wave %d/%d"):format(wave, ofW) or ("Wave %d"):format(wave)
 			if st == "rest" then
-				return ("%s · %s · Rest%s"):format(prettyArena, wStr, S.farm.raidAutoSkip ~= false and " (Auto Skip)" or "")
+				return ("%s · %s · Rest%s"):format(prettyArena, wStr, S.farm.raidAutoSkip == true and " (Auto Skip)" or "")
 			elseif st == "won" or st == "lost" then
 				return ("%s · %s · Finished (%s)"):format(prettyArena, wStr, st)
 			elseif st == "boss" then
@@ -10194,7 +10158,7 @@ do (function()
 			if LocalPlayer:GetAttribute("RaidDown") == true then -- EC-068
 				dismountUnderneathIfNeeded(myChar, myHrp)
 				Movement.setFarmDriving(false)
-				Automation.status = "Downed in Raid — waiting for revive..."
+				Automation.status = "Downed in raid, waiting for revive"
 				return true
 			end
 
@@ -10203,7 +10167,7 @@ do (function()
 			if rState == "won" or rState == "lost" then
 				dismountUnderneathIfNeeded(myChar, myHrp)
 				Movement.setFarmDriving(false)
-				Automation.status = ("Raid finished (%s) — waiting for exit..."):format(rState)
+				Automation.status = ("Raid finished (%s)"):format(rState)
 				return true
 			end
 
@@ -10257,9 +10221,9 @@ do (function()
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			Movement.setFarmDriving(false)
 			if rState == "rest" then
-				Automation.status = (S.farm.raidAutoSkip ~= false) and "Wave cleared — skipping rest..." or "Wave cleared — resting..."
+				Automation.status = (S.farm.raidAutoSkip == true) and "Wave cleared, skipping wait" or "Wave cleared"
 			else
-				Automation.status = "Raid active — waiting for next wave..."
+				Automation.status = "Waiting for next wave"
 			end
 			return true
 		end
@@ -10415,7 +10379,7 @@ do (function()
 
 		-- 2. Global BossTimers check filtered by S.farm.bossTargets & S.farm.bossSkipRewardCd
 		local bosses = Movement.getBossStatuses(false)
-		local skipRewardCd = (S.farm.bossSkipRewardCd ~= false)
+		local skipRewardCd = (S.farm.bossSkipRewardCd == true)
 		local bestEntry, bestDist = nil, math.huge
 		local anySelected = false
 		for _, b in ipairs(bosses) do
@@ -10935,15 +10899,15 @@ do (function()
 			local lift = (dist > 36) and 20 or 0
 			Movement.stepTowardPoint(myChar, myHrp, parkPos + Vector3.new(0, 2.2, 0), S.move.tweenSpeed, dt, lift)
 			Automation.status = ("Walking to pickup car (%dm)"):format(math.floor(dist + 0.5))
-			Automation.jobSummary = ("Ride parked %dm away — heading to pickup circle"):format(math.floor(dist + 0.5))
+			Automation.jobSummary = ("Pickup car %dm away"):format(math.floor(dist + 0.5))
 			return true
 		end
 
 		-- Stand cleanly on the ground inside PickupZone so the server fires PickupEvent("Board") & teleports us!
 		Movement.setFarmDriving(false)
 		Movement.armSoftLanding(0.5)
-		Automation.status = "Standing in pickup circle — departing..."
-		Automation.jobSummary = "Ride: Inside pickup circle, waiting for departure..."
+		Automation.status = "Standing in pickup circle, departing"
+		Automation.jobSummary = "Inside pickup circle, waiting"
 		return true
 	end
 
@@ -10965,8 +10929,8 @@ do (function()
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			Movement.setFarmDriving(false)
 			Automation.activeTask = "Phone Jobs"
-			Automation.status = "Mission complete — riding back..."
-			Automation.jobSummary = "Job complete — returning to town..."
+			Automation.status = "Job complete, riding back"
+			Automation.jobSummary = "Job complete, returning"
 			return true
 		end
 
@@ -11053,8 +11017,8 @@ do (function()
 					GameAdapter.tapAction("CursedSense")
 				end
 				Automation.activeTask = "Phone Jobs"
-				Automation.status = "Inside boss room — waking final boss..."
-				Automation.jobSummary = "Job: Triggering final boss..."
+				Automation.status = "Triggering final boss"
+				Automation.jobSummary = "Triggering final boss"
 				return true
 			end
 
@@ -11091,7 +11055,7 @@ do (function()
 		local kind = target.kind
 		local tPos = target.pos
 		local dist = (tPos - myHrp.Position).Magnitude
-		Automation.jobSummary = ("Job [%s]: %s (%dm)"):format(tostring(missionState.phase or "active"), target.name, math.floor(dist + 0.5))
+		Automation.jobSummary = ("%s (%dm)"):format(target.name, math.floor(dist + 0.5))
 
 		-- A. Carrying item/body -> go straight to exit drop-off van (NEVER stop to fight while carrying!)
 		if carrying and kind == "exit" then
@@ -11272,7 +11236,7 @@ do (function()
 				allyFoe, afHrp, afHp, afMax = scanNearestEnemy(myChar, myHrp.Position, 55, false, now)
 			end
 			if allyFoe and afHrp then
-				Automation.jobSummary = "Job [escort]: Protecting ally from monsters"
+				Automation.jobSummary = "Escort: clearing curses near ally"
 				return engageEnemy(myChar, myHrp, allyFoe, afHrp, afHp, afMax, dt, now)
 			end
 
@@ -11319,26 +11283,26 @@ do (function()
 			if escortAlly.dist > 44 then
 				Movement.setFarmDriving(true)
 				Movement.stepTowardPoint(myChar, myHrp, escortAlly.pos + Vector3.new(0, 2.2, 0), S.move.tweenSpeed, dt, 0)
-				Automation.status = ("Regrouping with escort ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
-				Automation.jobSummary = ("Job [escort]: Regrouping with ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
+				Automation.status = ("Regrouping with ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
+				Automation.jobSummary = ("Escort: regrouping with ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
 				return true
 			elseif escortAlly.dist > 26 and dist > 10 then
 				Movement.setFarmDriving(false)
 				Movement.armSoftLanding(0.5)
-				Automation.status = ("Waiting for ally to catch up (%dm)"):format(math.floor(escortAlly.dist + 0.5))
-				Automation.jobSummary = ("Job [escort]: Leading ally to exit (%dm left)"):format(math.floor(dist + 0.5))
+				Automation.status = ("Waiting for ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
+				Automation.jobSummary = ("Escort: waiting for ally (%dm to exit)"):format(math.floor(dist + 0.5))
 				return true
 			elseif dist <= 9.5 then
 				Movement.setFarmDriving(false)
 				Movement.armSoftLanding(0.5)
-				Automation.status = ("At exit — waiting for ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
-				Automation.jobSummary = "Job [escort]: Finishing extraction at exit..."
+				Automation.status = ("At exit, waiting for ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
+				Automation.jobSummary = "Escort: waiting at exit"
 				return true
 			else
 				Movement.setFarmDriving(true)
 				Movement.stepTowardPoint(myChar, myHrp, tPos + Vector3.new(0, 2.0, 0), math.min(S.move.tweenSpeed, 28), dt, 0)
 				Automation.status = ("Leading ally to exit (%dm)"):format(math.floor(dist + 0.5))
-				Automation.jobSummary = ("Job [escort]: Leading ally (%dm to exit)"):format(math.floor(dist + 0.5))
+				Automation.jobSummary = ("Escort: leading ally to exit (%dm)"):format(math.floor(dist + 0.5))
 				return true
 			end
 		end
@@ -11413,13 +11377,13 @@ do (function()
 				pcall(function() phoneRem:FireServer("In") end)
 			end
 		end
-		Automation.jobSummary = "Clocked in — waiting for call..."
+		Automation.jobSummary = "Clocked in, waiting for call"
 
 		if not allowWaitingFallback then
 			return false, "Waiting for phone call"
 		end
 
-		if S.farm.jobWaitEnemies ~= false then
+		if S.farm.jobWaitEnemies == true then
 			local waitEnemy, wHrp, wHp, wMax = scanNearestEnemy(myChar, myHrp.Position, 160, false, now)
 			if waitEnemy and wHrp then
 				Automation.activeTask = "Phone Jobs"
@@ -11429,7 +11393,7 @@ do (function()
 		dismountUnderneathIfNeeded(myChar, myHrp)
 		Movement.setFarmDriving(false)
 		Automation.activeTask = "Phone Jobs"
-		Automation.status = "Clocked in — waiting for next phone job..."
+		Automation.status = "Waiting for next call"
 		return true
 	end
 
@@ -11886,7 +11850,7 @@ do (function()
 					local bandRem = getRemote("Bandaging", "RemoteEvent")
 					if bandRem then pcall(function() bandRem:FireServer("start") end) end
 				end
-				Automation.status = ("Low HP (%d%%) — hovering safely to recover..."):format(math.floor(hpPct + 0.5))
+				Automation.status = ("Low HP (%d%%), recovering"):format(math.floor(hpPct + 0.5))
 				return
 			end
 		else
@@ -12451,11 +12415,11 @@ do (function()
 		-- ====================================================================
 		-- 5 CLEAN TOP-LEVEL TABS (COMBAT · AUTOMATION · MOVEMENT · VISUALS · SETTINGS)
 		-- ====================================================================
-		local tabCombat   = Window:AddTab({ Name = "Combat",     Icon = "swords",     Description = "Auto parry, insta kill & clash helpers" })
-		local modAuto     = Window:AddTab({ Name = "Automation", Icon = "bot",        Description = "Priority queue, boss farm, raids, jobs & stat upgrades" })
-		local tabMovement = Window:AddTab({ Name = "Movement",   Icon = "navigation", Description = "Safe flight, noclip, speed boost & fast travel" })
-		local tabVisuals  = Window:AddTab({ Name = "Visuals",    Icon = "eye",        Description = "Quest arrow, player/enemy ESP & map brightness" })
-		local modSettings = Window:AddTab({ Name = "Settings",   Icon = "settings",   Description = "Safety, Discord alerts, themes & saved configs" })
+		local tabCombat   = Window:AddTab({ Name = "Combat",     Icon = "swords",     Description = "Parry, insta kill, clashes" })
+		local modAuto     = Window:AddTab({ Name = "Automation", Icon = "bot",        Description = "Farms, bosses, raids, jobs" })
+		local tabMovement = Window:AddTab({ Name = "Movement",   Icon = "navigation", Description = "Fly, speed, fast travel" })
+		local tabVisuals  = Window:AddTab({ Name = "Visuals",    Icon = "eye",        Description = "Quest arrow, ESP, lighting" })
+		local modSettings = Window:AddTab({ Name = "Settings",   Icon = "settings",   Description = "Safety, themes, configs" })
 
 		-- ====================================================================
 		-- TAB 1: COMBAT (LEFT: AUTO PARRY | RIGHT: AUTO MINIGAMES & COMBAT LOG)
@@ -12465,19 +12429,19 @@ do (function()
 				Side        = "Left",
 				Name        = "Auto Parry",
 				IconName    = "shield",
-				Description = "Automatic parry, unblockable roll, feint & ranged defense",
+				Description = "Parry and dodge incoming hits",
 			})
 			local gbInsta = tabCombat:AddGroupbox({
 				Side        = "Right",
 				Name        = "Insta Kill",
 				IconName    = "skull",
-				Description = "Instantly finishes nearby damaged enemies (PvE)",
+				Description = "Finish low HP PvE enemies",
 			})
 			local gbQte = tabCombat:AddGroupbox({
 				Side        = "Right",
 				Name        = "Auto Minigames",
 				IconName    = "zap",
-				Description = "Win clashes, barrier chants & timed skill prompts",
+				Description = "Clashes, chants, skill timings",
 			})
 
 			local tgParry = gbParry:AddToggle("ParryEnabled", {
@@ -12613,19 +12577,19 @@ do (function()
 				Side        = "Right",
 				Name        = "Combat Log",
 				IconName    = "activity",
-				Description = "Session parry counter & combat log export",
+				Description = "Session stats and log export",
 			})
 
 			ui.lblCombatStats = gbLog:AddLabel("Parry: 0 · Dodge: 0 · Block: 0 · Hit: 0", true)
-			ui.lblLastEvent   = gbLog:AddLabel("Last: Idle — Ready", true)
+			ui.lblLastEvent   = gbLog:AddLabel("Last: Idle", true)
 
 			gbLog:AddButton({
 				Text    = "Copy Combat Log",
-				Tooltip = "Copies your current session combat log to clipboard.",
+				Tooltip = "Copy session combat log to clipboard.",
 				Func    = function()
 					local jsonStr, meta = ParryEngine.exportCombatLog(false)
 					if jsonStr and meta and meta.copied then
-						notify("Combat Log Copied", ("Copied %d log entries to clipboard."):format(meta.count or 0), 3)
+						notify("Combat Log Copied", ("Copied %d entries to clipboard."):format(meta.count or 0), 3)
 					elseif jsonStr then
 						notify("Clipboard Unavailable", "Use Save Log to File on this executor.", 3.5)
 					else
@@ -12636,13 +12600,13 @@ do (function()
 
 			gbLog:AddButton({
 				Text    = "Save Log to File",
-				Tooltip = "Saves your combat log into your workspace folder.",
+				Tooltip = "Save combat log to your workspace folder.",
 				Func    = function()
 					local jsonStr, meta = ParryEngine.exportCombatLog(true)
 					if jsonStr and meta and meta.savedFile then
 						notify("Combat Log Saved", ("Saved %d entries to file."):format(meta.count or 0), 3.5)
 					elseif jsonStr and meta and meta.copied then
-						notify("Combat Log Copied", "File write unavailable — copied to clipboard instead.", 3.5)
+						notify("Combat Log Copied", "File write unavailable, copied to clipboard instead.", 3.5)
 					else
 						notify("Save Failed", "Could not write combat log file.", 3)
 					end
@@ -12651,10 +12615,10 @@ do (function()
 
 			gbLog:AddButton({
 				Text    = "Clear Log",
-				Tooltip = "Resets your session parry counter and log history.",
+				Tooltip = "Reset session counters and log history.",
 				Func    = function()
 					ParryEngine.resetCombatLog()
-					ParryEngine.lastHudSummary = "Idle — Log cleared"
+					ParryEngine.lastHudSummary = "Log cleared"
 					notify("Log Cleared", "Session counters and combat log reset.", 2.5)
 				end,
 			})
@@ -12676,18 +12640,18 @@ do (function()
 			}
 
 			-- 2A. PRIORITY QUEUE
-			local subQueue = modAuto:AddSubTab("Priority Queue", "list-ordered", "Run activities in order — automatically falls through while bosses are on cooldown")
+			local subQueue = modAuto:AddSubTab("Priority Queue", "list-ordered", "Run selected farms in order")
 			local gbQueue = subQueue:AddGroupbox({
 				Side        = "Left",
 				Name        = "Auto Farm & Order",
 				IconName    = "flame",
-				Description = "Runs top available priority first, then switches back when cooldowns finish",
+				Description = "Runs top available activity first",
 			})
 			local gbCombat = subQueue:AddGroupbox({
 				Side        = "Right",
-				Name        = "Combat & Live Progress",
+				Name        = "Combat & Status",
 				IconName    = "crosshair",
-				Description = "Positioning style, skill weave & live queue readout",
+				Description = "Positioning, skills, live status",
 			})
 
 			local function syncFarmStopCleanup()
@@ -12783,24 +12747,24 @@ do (function()
 			ui.lblFarmStats  = gbCombat:AddLabel("Session: 0 Kills · 0 Jobs · 0 Loot · 0 Pts", true)
 
 			-- 2B. BOSS FARM
-			local subBoss = modAuto:AddSubTab("Boss Farm", "skull", "Choose target bosses & live spawn/reward cooldowns")
+			local subBoss = modAuto:AddSubTab("Boss Farm", "skull", "Boss farming and server timers")
 			local gbBossCfg = subBoss:AddGroupbox({
 				Side        = "Left",
 				Name        = "Boss Selection",
 				IconName    = "target",
-				Description = "Dedicated boss farming — runs directly without needing Priority Queue",
+				Description = "Pick bosses to farm",
 			})
 			local gbBossLive = subBoss:AddGroupbox({
 				Side        = "Right",
 				Name        = "Live Boss Timers",
 				IconName    = "clock",
-				Description = "Real-time spawn & reward cooldowns across the server",
+				Description = "Server spawn and reward timers",
 			})
 
 			local tgAutoBoss = gbBossCfg:AddToggle("FarmAutoBoss", {
 				Text    = "Auto Boss Farm",
-				Default = S.farm.autoBoss == true,
-				Tooltip = "Farms your selected bosses directly without needing Priority Queue enabled.",
+				Default = false,
+				Tooltip = "Farm selected bosses directly.",
 				Callback = function(v)
 					S.farm.autoBoss = v
 					if not v then syncFarmStopCleanup() end
@@ -12816,38 +12780,38 @@ do (function()
 				"Hanami",
 				"Toji Fushiguro",
 				"Yuta Okkotsu",
-			}, "Select which bosses Boss Farm hunts. Unchecked bosses are skipped.")
+			}, "Select which bosses to farm.")
 
 			gbBossCfg:AddToggle("FarmBossSkipRewardCd", {
-				Text    = "Skip Bosses on Reward Cooldown",
-				Default = S.farm.bossSkipRewardCd ~= false,
-				Tooltip = "Skips bosses whose reward cooldown is still ticking so Priority Queue moves on to your next activity.",
+				Text    = "Skip Reward Cooldown",
+				Default = false,
+				Tooltip = "Skip bosses while their reward cooldown is active.",
 				Callback = function(v) S.farm.bossSkipRewardCd = v end,
 			})
 
-			ui.lblBossTimers = gbBossLive:AddLabel("Bosses: Checking timers...", true)
-			gbBossLive:AddDivider("Per-Boss Status")
-			ui.lblBossBoard  = gbBossLive:AddLabel("Scanning bosses...", true)
+			ui.lblBossTimers = gbBossLive:AddLabel("Checking timers...", true)
+			gbBossLive:AddDivider("Bosses")
+			ui.lblBossBoard  = gbBossLive:AddLabel("Scanning...", true)
 
 			-- 2C. RAIDS
-			local subRaid = modAuto:AddSubTab("Raids", "swords", "Automatic wave raid arena & grade selection")
+			local subRaid = modAuto:AddSubTab("Raids", "swords", "Wave raids and auto skip")
 			local gbRaidCfg = subRaid:AddGroupbox({
 				Side        = "Left",
 				Name        = "Raid Setup",
 				IconName    = "swords",
-				Description = "Dedicated wave raids — runs directly without needing Priority Queue",
+				Description = "Arena, difficulty, auto skip",
 			})
 			local gbRaidLive = subRaid:AddGroupbox({
 				Side        = "Right",
 				Name        = "Raid Status",
 				IconName    = "activity",
-				Description = "Live raid wave & readiness readout",
+				Description = "Current wave and status",
 			})
 
 			local tgAutoRaid = gbRaidCfg:AddToggle("FarmAutoRaid", {
 				Text    = "Auto Raid",
-				Default = S.farm.autoRaid == true,
-				Tooltip = "Enters and clears your chosen raid arena directly without needing Priority Queue enabled.",
+				Default = false,
+				Tooltip = "Enter and clear your selected raid arena.",
 				Callback = function(v)
 					S.farm.autoRaid = v
 					if not v then syncFarmStopCleanup() end
@@ -12858,8 +12822,8 @@ do (function()
 
 			gbRaidCfg:AddToggle("FarmRaidAutoSkip", {
 				Text    = "Auto Skip Wave",
-				Default = S.farm.raidAutoSkip ~= false,
-				Tooltip = "Automatically votes to skip the rest timer between Raid waves (works even if Auto Raid is off).",
+				Default = false,
+				Tooltip = "Auto vote skip during the rest timer between raid waves.",
 				Callback = function(v) S.farm.raidAutoSkip = v end,
 			})
 
@@ -12867,7 +12831,7 @@ do (function()
 				Text    = "Raid Location",
 				Default = S.farm.raidArena,
 				Values  = { "Disciplinary Pit (Endless)", "Cursed Warehouse", "Ton Room" },
-				Tooltip = "Which wave arena to enter when Raids runs (Ton Room requires Level 40+).",
+				Tooltip = "Choose which raid arena to run (Ton Room requires Lv.40+).",
 				Callback = function(v) S.farm.raidArena = v end,
 			})
 
@@ -12883,31 +12847,31 @@ do (function()
 					"Grade 1",
 					"Special Grade",
 				},
-				Tooltip = "Auto Match picks the safest difficulty for your current level and stats.",
+				Tooltip = "Auto Match picks a safe difficulty for your stats.",
 				Callback = function(v) S.farm.raidGrade = v end,
 			})
 
 			ui.lblRaidStatus = gbRaidLive:AddLabel("Status: Outside raid", true)
 
 			-- 2D. JOBS & QUESTS
-			local subJobs = modAuto:AddSubTab("Jobs & Quests", "phone", "Phone missions, pickup car boarding, clan work & story quests")
+			local subJobs = modAuto:AddSubTab("Jobs & Quests", "phone", "Phone jobs, clan work, quests")
 			local gbJobsCfg = subJobs:AddGroupbox({
 				Side        = "Left",
-				Name        = "Mission & Quest Options",
+				Name        = "Jobs & Quests",
 				IconName    = "phone-call",
-				Description = "Dedicated Phone Jobs & Clan/Story farming — runs directly without Priority Queue",
+				Description = "Phone missions and active quests",
 			})
 			local gbJobsLive = subJobs:AddGroupbox({
 				Side        = "Right",
-				Name        = "Current Job & Ride",
+				Name        = "Current Job",
 				IconName    = "car",
-				Description = "Live phone status, pickup ride & active mission objective",
+				Description = "Active job and ride status",
 			})
 
 			local tgAutoJobs = gbJobsCfg:AddToggle("FarmAutoPhoneJobs", {
 				Text    = "Auto Phone Jobs",
-				Default = S.farm.autoPhoneJobs == true,
-				Tooltip = "Clocks in, answers calls, boards your pickup car, takes lifts/doors into boss rooms, and completes phone jobs directly without Priority Queue.",
+				Default = false,
+				Tooltip = "Clock in, answer calls, board pickup car, and finish phone jobs.",
 				Callback = function(v)
 					S.farm.autoPhoneJobs = v
 					if not v then syncFarmStopCleanup() end
@@ -12918,8 +12882,8 @@ do (function()
 
 			local tgAutoQuests = gbJobsCfg:AddToggle("FarmAutoClanQuests", {
 				Text    = "Auto Clan & Quests",
-				Default = S.farm.autoClanQuests == true,
-				Tooltip = "Completes active Clan Work trails and Story Quests directly without Priority Queue.",
+				Default = false,
+				Tooltip = "Complete active clan work and story quests.",
 				Callback = function(v)
 					S.farm.autoClanQuests = v
 					if not v then syncFarmStopCleanup() end
@@ -12927,46 +12891,28 @@ do (function()
 			})
 			ClientCtx.Toggles.FarmAutoClanQuests = tgAutoQuests
 
-			gbJobsCfg:AddDivider("Job Preferences")
-
 			gbJobsCfg:AddToggle("FarmJobWaitEnemies", {
-				Text    = "Fight Nearby While Waiting for Call",
-				Default = S.farm.jobWaitEnemies ~= false,
-				Tooltip = "Clears nearby enemies while clocked in waiting for your next phone call (stops immediately once your ride spawns).",
+				Text    = "Clear Nearby While Waiting",
+				Default = false,
+				Tooltip = "Fight nearby enemies while clocked in waiting for a call.",
 				Callback = function(v) S.farm.jobWaitEnemies = v end,
 			})
 
-			gbJobsCfg:AddToggle("FarmJobIncludeClan", {
-				Text    = "Include Clan Work",
-				Default = S.farm.jobIncludeClan ~= false,
-				Tooltip = "Completes active Clan Work trails and objectives when Clan & Quests runs.",
-				Callback = function(v) S.farm.jobIncludeClan = v end,
-			})
-
-			gbJobsCfg:AddToggle("FarmJobIncludeStory", {
-				Text    = "Include Story Quests",
-				Default = S.farm.jobIncludeStory ~= false,
-				Tooltip = "Follows your active Story Quest pins, search spots, and Grade Trials when Clan & Quests runs.",
-				Callback = function(v) S.farm.jobIncludeStory = v end,
-			})
-
-			ui.lblJobStatus = gbJobsLive:AddLabel("Clocked out — no active job", true)
-			gbJobsLive:AddDivider("Built-In Handling")
-			gbJobsLive:AddLabel("Automatically answers calls, boards your pickup car, uses lifts & mission doors, enters final boss rooms, talks to witnesses, carries objectives to exit, and avoids hurting civilians.", true)
+			ui.lblJobStatus = gbJobsLive:AddLabel("No active job", true)
 
 			-- 2E. STATS & SHRINES
-			local subStats = modAuto:AddSubTab("Stats & Shrines", "award", "Automatic Shrine stat spending & 1-click Shrine unlocker")
+			local subStats = modAuto:AddSubTab("Stats & Shrines", "award", "Stat upgrades and shrines")
 			local gbStatCfg = subStats:AddGroupbox({
 				Side        = "Left",
 				Name        = "Stat Upgrades",
 				IconName    = "award",
-				Description = "Visits a Shrine out of combat to spend your stat points",
+				Description = "Spend stat points at a shrine",
 			})
 			local gbShrineUtil = subStats:AddGroupbox({
 				Side        = "Right",
 				Name        = "Shrines & Points",
 				IconName    = "sparkles",
-				Description = "Unspent stat points & fast-travel Shrine discovery",
+				Description = "Points and shrine discovery",
 			})
 
 			local tgStats = gbStatCfg:AddToggle("FarmAutoStats", {
@@ -13017,13 +12963,13 @@ do (function()
 				Side        = "Left",
 				Name        = "Flight & Speed",
 				IconName    = "wind",
-				Description = "Smooth flight, noclip & sprint boost within safe game speeds",
+				Description = "Fly, noclip, run speed",
 			})
 			local gbTravel = tabMovement:AddGroupbox({
 				Side        = "Right",
 				Name        = "Fast Travel",
 				IconName    = "map-pin",
-				Description = "Smooth travel to quests, shops, story NPCs & shrines",
+				Description = "Travel to NPCs, shops, shrines",
 			})
 
 			local tgFly = gbMove:AddToggle("MoveFly", {
@@ -13127,7 +13073,7 @@ do (function()
 
 			gbTravel:AddButton({
 				Text    = "Refresh List",
-				Tooltip = "Rescans nearby story NPCs, shops, townsfolk, and shrines.",
+				Tooltip = "Rescan nearby NPCs, shops, and shrines.",
 				Func    = function()
 					if Movement and type(Movement.refreshDestinations) == "function" then
 						local updated = Movement.refreshDestinations()
@@ -13137,17 +13083,7 @@ do (function()
 								pcall(ddDest.SetValue, ddDest, updated[1])
 							end
 						end
-						notify("Destinations Updated", ("Found %d world destinations."):format(#updated), 2.5)
-					end
-				end,
-			})
-
-			gbTravel:AddButton({
-				Text    = "Unlock All Shrines",
-				Tooltip = "Visits every undiscovered Shrine once out of combat to unlock in-game Shrine travel.",
-				Func    = function()
-					if Automation and type(Automation.unlockAllShrines) == "function" then
-						Automation.unlockAllShrines()
+						notify("Destinations Updated", ("Found %d destinations."):format(#updated), 2.5)
 					end
 				end,
 			})
@@ -13164,19 +13100,19 @@ do (function()
 				Side        = "Left",
 				Name        = "Quest Helper",
 				IconName    = "compass",
-				Description = "On-screen quest arrow, footprint trail & goal beacon",
+				Description = "Quest arrow and waypoints",
 			})
 			local gbEsp = tabVisuals:AddGroupbox({
 				Side        = "Right",
 				Name        = "ESP",
 				IconName    = "eye",
-				Description = "Clean player, boss, curse, shop & loot highlights",
+				Description = "Highlight players, mobs, loot",
 			})
 
 			local tgQuest = gbQuest:AddToggle("QuestArrowEnabled", {
 				Text    = "Quest Arrow",
-				Default = S.quest.enabled,
-				Tooltip = "Points straight to your active quest, clue trail, search spot, or job target.",
+				Default = false,
+				Tooltip = "Points to your active quest or job target.",
 				Callback = function(v) S.quest.enabled = v end,
 			})
 			ClientCtx.Toggles.QuestArrowEnabled = tgQuest
@@ -13191,32 +13127,23 @@ do (function()
 					"All Active Quests",
 					"Nearby Quest Givers",
 				},
-				Tooltip = "Choose whether the arrow guides you to your current objective, all active quests, or nearby quest givers.",
+				Tooltip = "Pick which objectives the arrow tracks.",
 				Callback = function(v) S.quest.mode = v end,
 			})
 
-			gbQuest:AddToggle("QuestShowTrail", {
-				Text    = "Show Footprint Trail",
-				Default = S.quest.showTrail,
-				Tooltip = "Highlights footprint and clue steps along the ground.",
-				Callback = function(v) S.quest.showTrail = v end,
-			})
-
-			gbQuest:AddToggle("QuestShowBeacon", {
-				Text    = "Show Goal Beacon",
-				Default = S.quest.showBeacon,
-				Tooltip = "Places a clean light beam at your destination.",
-				Callback = function(v) S.quest.showBeacon = v end,
-			})
+			bindGroupedFlags(gbQuest, "QuestDisplay", "Display", S.quest, {
+				{ "Footprint Trail", { "showTrail" } },
+				{ "Goal Beacon",     { "showBeacon" } },
+			}, "Choose which quest markers appear in world.")
 
 			gbQuest:AddDivider("Current Objective")
-			ui.lblQuestTarget = gbQuest:AddLabel("Turn on Quest Arrow to track objectives", true)
+			ui.lblQuestTarget = gbQuest:AddLabel("Off", true)
 
 			local gbLight = tabVisuals:AddGroupbox({
 				Side        = "Left",
-				Name        = "Map Brightness & FPS",
+				Name        = "Lighting & FPS",
 				IconName    = "sun",
-				Description = "Brighten dark areas, clear fog & boost framerate",
+				Description = "Brightness, fog, FPS boost",
 			})
 
 			gbLight:AddToggle("WorldFullbright", {
@@ -13281,24 +13208,24 @@ do (function()
 		-- TAB 5A: SETTINGS -> GENERAL
 		-- ====================================================================
 		do
-			local tabGen = modSettings:AddSubTab("General", "sliders", "Safety, perma-life guard, Discord alerts & FPS")
+			local tabGen = modSettings:AddSubTab("General", "sliders", "Safety, alerts, FPS")
 			local gbSafe = tabGen:AddGroupbox({
 				Side        = "Left",
-				Name        = "Safety & Session",
+				Name        = "Safety & Alerts",
 				IconName    = "shield-alert",
-				Description = "Mod protection, perma-life safety & Discord alerts",
+				Description = "Mod guard, slot safety, Discord",
 			})
 			local gbPerf = tabGen:AddGroupbox({
 				Side        = "Right",
 				Name        = "Menu & FPS",
 				IconName    = "cpu",
-				Description = "Name privacy, FPS cap & clean close",
+				Description = "Privacy and performance",
 			})
 
 			gbSafe:AddToggle("GuardStaff", {
 				Text    = "Mod Protection",
-				Default = S.guard.staffGuard,
-				Tooltip = "Automatically pauses or switches servers if a game moderator joins.",
+				Default = false,
+				Tooltip = "Pause or switch servers when a game mod joins.",
 				Callback = function(v)
 					S.guard.staffGuard = v
 					Guards.refreshStaffAction()
@@ -13317,8 +13244,8 @@ do (function()
 
 			gbSafe:AddToggle("GuardPermaProtect", {
 				Text    = "Protect Perma-Death Slot",
-				Default = S.guard.permaProtect == true,
-				Tooltip = "OFF by default. For non-infinite Perma-Death slots only: evades upward in combat when critically low HP and switches servers once combat clears (disabled inside Raids).",
+				Default = false,
+				Tooltip = "Sky-evade and server hop on low HP (perma-death slots only).",
 				Callback = function(v)
 					S.guard.permaProtect = v
 					if not v and Movement then
@@ -13329,8 +13256,8 @@ do (function()
 
 			gbSafe:AddToggle("GuardAntiAfk", {
 				Text    = "Anti-AFK",
-				Default = S.guard.antiAfk,
-				Tooltip = "Keeps you from getting kicked while idle.",
+				Default = false,
+				Tooltip = "Prevents idle kick.",
 				Callback = function(v) S.guard.antiAfk = v end,
 			})
 
@@ -13395,20 +13322,14 @@ do (function()
 
 			gbPerf:AddToggle("UiHideName", {
 				Text    = "Hide My Name",
-				Default = S.ui.hideName,
-				Tooltip = "Hides your Roblox username and display name on the menu.",
+				Default = false,
+				Tooltip = "Hides your username on the menu.",
 				Callback = function(v) applyHideName(v) end,
-			})
-
-			gbPerf:AddToggle("UiShowIsland", {
-				Text    = "Show Top Bar When Minimized",
-				Default = S.ui.showIsland,
-				Callback = function(v) applyIslandVisibility(v) end,
 			})
 
 			gbPerf:AddToggle("PerfLowPower", {
 				Text    = "Background Saver (25 FPS)",
-				Default = S.perf.lowPower,
+				Default = false,
 				Callback = function(v)
 					S.perf.lowPower = v
 					ClientCtx.applyPerf()
@@ -13439,7 +13360,7 @@ do (function()
 		-- TAB 5B: SETTINGS -> THEMES & CONFIGS
 		-- ====================================================================
 		do
-			local subAppear = modSettings:AddSubTab("Themes & Configs", "palette", "Custom color themes & saved configs")
+			local subAppear = modSettings:AddSubTab("Themes & Configs", "palette", "Themes and saved configs")
 			if ThemeManager then
 				pcall(function()
 					ThemeManager:SetLibrary(Library)
@@ -13454,9 +13375,7 @@ do (function()
 					SaveManager:SetIgnoreIndexes({ "MenuKeybind", "KeybindMenuOpen" })
 					SaveManager:SetFolder("Fluffy/Calamity")
 					SaveManager:BuildConfigSection(subAppear, "folder-cog")
-					if not ClientCtx.SkipUIAutoload then
-						SaveManager:LoadAutoloadConfig()
-					end
+					-- Fresh start on every execute (no autoload)
 				end)
 			end
 		end
@@ -13505,7 +13424,7 @@ do (function()
 					if Automation then
 						setLbl(ui.lblFarmStatus, "Status: " .. tostring(Automation.status or "Idle"))
 						setLbl(ui.lblQueueNote, "Queue: " .. tostring(Automation.queueNote or "Idle"))
-						setLbl(ui.lblJobStatus, tostring(Automation.jobSummary or "Clocked out — no active job"))
+						setLbl(ui.lblJobStatus, tostring(Automation.jobSummary or "No active job"))
 						setLbl(ui.lblRaidStatus, "Status: " .. tostring(Automation.raidSummary or "Outside raid"))
 						local ast = Automation.stats
 						setLbl(ui.lblFarmStats, ("Session: %d Kills · %d Jobs · %d Loot · %d Pts"):format(
@@ -13514,8 +13433,8 @@ do (function()
 					end
 					if Movement and type(Movement.getBossStatuses) == "function" then
 						Movement.getBossStatuses(false)
-						setLbl(ui.lblBossTimers, tostring(Movement.bossSummary or "Bosses: Checking timers..."))
-						setLbl(ui.lblBossBoard, tostring(Movement.bossDetailLines or "Scanning bosses..."))
+						setLbl(ui.lblBossTimers, tostring(Movement.bossSummary or "Checking timers..."))
+						setLbl(ui.lblBossBoard, tostring(Movement.bossDetailLines or "Scanning..."))
 					end
 					setLbl(ui.lblStatPoints, ("Unspent Points: %d (Cap %d)"):format(
 						tonumber(LocalPlayer:GetAttribute("InvestmentPoints")) or 0,
@@ -13525,7 +13444,7 @@ do (function()
 					if S.quest.enabled then
 						setLbl(ui.lblQuestTarget, tostring(ClientCtx.QuestState and ClientCtx.QuestState.summary or "Scanning..."))
 					else
-						setLbl(ui.lblQuestTarget, "Turn on Quest Arrow to track objectives")
+						setLbl(ui.lblQuestTarget, "Off")
 					end
 
 					if ui.lblTravelStatus and Movement and type(Movement.getTravelStatus) == "function" then
@@ -13547,7 +13466,7 @@ do (function()
 					local grade = tostring(LocalPlayer:GetAttribute("Grade") or "-")
 					local myChar = LocalPlayer.Character
 					local wpn = myChar and tostring(myChar:GetAttribute("Weapon") or "Fist") or "-"
-					setLbl(ui.lblProfileInfo, ("Lv.%s · %s · Grade %s · %s"):format(lv, clan, grade, wpn))
+					setLbl(ui.lblProfileInfo, ("Lv.%s · %s · %s · %s"):format(lv, clan, grade, wpn))
 
 					local footerStr = ("%s · %dfps · %dms"):format(versionBadge, fpsInt, pingMs)
 					if footerStr ~= lastFooterRight then

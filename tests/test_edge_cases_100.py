@@ -990,10 +990,11 @@ def _():
         assert "LocalPlayer.PlayerGui" not in CODE[mod]
 
 
-@case("EC-096", "CalamityCursorOverlay restores hardware pointer & modal mouse unlock when UI opens")
+@case("EC-096", "CalamityCursorOverlay renders native Roblox ArrowFarCursor.png & modal mouse unlock when UI opens")
 def _():
     c08 = CODE["08_overlay_guards.lua"]
     assert 'cursorGui.Name = "CalamityCursorOverlay"' in c08
+    assert 'ArrowFarCursor.png' in c08 and 'makeBlade' not in c08
     assert "cursorModalBtn.Modal = true" in c08
 
 

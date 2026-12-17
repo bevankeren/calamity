@@ -416,9 +416,15 @@ def verify_bundles() -> None:
         if term in ui_code:
             fail(f"Technical/robotic term leaked in buyer UI (11_ui_builder.lua): {term}")
 
-    # Verify v2.3 UX, RaidHelper (string InRaid + RaidArena bounds + Auto Skip Wave) & PermaProtect Default Off
-    if not re.search(r'Version\s*=\s*"2\.3"', main_txt):
-        fail("Bundle missing Version = 2.3")
+    # Verify v1.0 release reset, clean cursor, zero em-dashes, no autoload, all toggles default OFF
+    if not re.search(r'Version\s*=\s*"1\.0"', main_txt):
+        fail("Bundle missing Version = 1.0")
+    if "—" in ui_code or "–" in ui_code:
+        fail("11_ui_builder.lua must not contain em-dashes or en-dashes in UI copy")
+    if "LoadAutoloadConfig" in ui_code:
+        fail("11_ui_builder.lua must start fresh without SaveManager:LoadAutoloadConfig()")
+    if "Built-In Handling" in ui_code:
+        fail("11_ui_builder.lua must not contain filler Built-In Handling text blocks")
     core_code = strip_comments((SRC / "01_core_state.lua").read_text(encoding="utf-8"))
     viz_code = strip_comments((SRC / "05_hitbox_trajectory.lua").read_text(encoding="utf-8"))
     ov_code = strip_comments((SRC / "08_overlay_guards.lua").read_text(encoding="utf-8"))
@@ -483,8 +489,10 @@ def verify_bundles() -> None:
     rend_pos = pe_code.find("HitboxMath.renderThreats")
     if exec_pos < 0 or rend_pos < 0 or exec_pos > rend_pos:
         fail("06_parry_engine.lua must run executeDefense BEFORE HitboxMath.renderThreats")
-    if "CalamityCursorOverlay" not in ov_code or "Sarpanch.json" not in ov_code or "93830898841247" not in ov_code:
-        fail("08_overlay_guards.lua missing CalamityCursorOverlay, Sarpanch font, or MissionMarkers.Art sprite sheet")
+    if "CalamityCursorOverlay" not in ov_code or "ArrowFarCursor.png" not in ov_code or "Sarpanch.json" not in ov_code or "93830898841247" not in ov_code:
+        fail("08_overlay_guards.lua missing CalamityCursorOverlay (ArrowFarCursor.png), Sarpanch font, or MissionMarkers.Art sprite sheet")
+    if "makeBlade" in ov_code:
+        fail("08_overlay_guards.lua must use native ArrowFarCursor.png instead of rotated makeBlade frames")
     if "ParryShowHitboxes" not in ui_code or "Copy Combat Log" not in ui_code or "MoveTravelTarget" not in ui_code:
         fail("11_ui_builder.lua missing ParryShowHitboxes, Combat Log export, or Fast Travel controls")
     if "FarmEnabled" not in ui_code or "FarmAutoStats" not in ui_code or "Unlock All Shrines" not in ui_code or "GuardPermaProtect" not in ui_code:
@@ -494,7 +502,7 @@ def verify_bundles() -> None:
 
     ok(
         f"Bundles verified: unified main.lua ({len(main_txt):,} B) == main_free.lua — "
-        "v2.3, 0 hooks, RaidHelper string InRaid + RaidArena bounds + Auto Skip Wave & PermaProtect default OFF intact"
+        "v1.0 release, 0 hooks, ArrowFarCursor, 0 em-dashes, no autoload, all toggles OFF by default"
     )
 
 

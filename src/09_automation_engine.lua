@@ -8,7 +8,7 @@ local Automation = {
 	status          = "Idle",
 	activeTask      = "None",
 	queueNote       = "Queue idle",
-	jobSummary      = "Clocked out — no active job",
+	jobSummary      = "No active job",
 	raidSummary     = "Outside raid",
 	unlockingShrine = false,
 	stats = {
@@ -332,7 +332,7 @@ do (function()
 	end
 
 	function RaidHelper.stepAutoSkip(now)
-		if S.farm.raidAutoSkip == false or not RaidHelper.isActive() then
+		if S.farm.raidAutoSkip ~= true or not RaidHelper.isActive() then
 			RaidHelper.restSince = 0
 			RaidHelper.votedWave = nil
 			return false
@@ -386,7 +386,7 @@ do (function()
 			local st   = tostring(rl:GetAttribute("State") or "wave")
 			local wStr = ofW and ("Wave %d/%d"):format(wave, ofW) or ("Wave %d"):format(wave)
 			if st == "rest" then
-				return ("%s · %s · Rest%s"):format(prettyArena, wStr, S.farm.raidAutoSkip ~= false and " (Auto Skip)" or "")
+				return ("%s · %s · Rest%s"):format(prettyArena, wStr, S.farm.raidAutoSkip == true and " (Auto Skip)" or "")
 			elseif st == "won" or st == "lost" then
 				return ("%s · %s · Finished (%s)"):format(prettyArena, wStr, st)
 			elseif st == "boss" then
@@ -1914,7 +1914,7 @@ do (function()
 			if LocalPlayer:GetAttribute("RaidDown") == true then -- EC-068
 				dismountUnderneathIfNeeded(myChar, myHrp)
 				Movement.setFarmDriving(false)
-				Automation.status = "Downed in Raid — waiting for revive..."
+				Automation.status = "Downed in raid, waiting for revive"
 				return true
 			end
 
@@ -1923,7 +1923,7 @@ do (function()
 			if rState == "won" or rState == "lost" then
 				dismountUnderneathIfNeeded(myChar, myHrp)
 				Movement.setFarmDriving(false)
-				Automation.status = ("Raid finished (%s) — waiting for exit..."):format(rState)
+				Automation.status = ("Raid finished (%s)"):format(rState)
 				return true
 			end
 
@@ -1977,9 +1977,9 @@ do (function()
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			Movement.setFarmDriving(false)
 			if rState == "rest" then
-				Automation.status = (S.farm.raidAutoSkip ~= false) and "Wave cleared — skipping rest..." or "Wave cleared — resting..."
+				Automation.status = (S.farm.raidAutoSkip == true) and "Wave cleared, skipping wait" or "Wave cleared"
 			else
-				Automation.status = "Raid active — waiting for next wave..."
+				Automation.status = "Waiting for next wave"
 			end
 			return true
 		end
@@ -2135,7 +2135,7 @@ do (function()
 
 		-- 2. Global BossTimers check filtered by S.farm.bossTargets & S.farm.bossSkipRewardCd
 		local bosses = Movement.getBossStatuses(false)
-		local skipRewardCd = (S.farm.bossSkipRewardCd ~= false)
+		local skipRewardCd = (S.farm.bossSkipRewardCd == true)
 		local bestEntry, bestDist = nil, math.huge
 		local anySelected = false
 		for _, b in ipairs(bosses) do
@@ -2655,15 +2655,15 @@ do (function()
 			local lift = (dist > 36) and 20 or 0
 			Movement.stepTowardPoint(myChar, myHrp, parkPos + Vector3.new(0, 2.2, 0), S.move.tweenSpeed, dt, lift)
 			Automation.status = ("Walking to pickup car (%dm)"):format(math.floor(dist + 0.5))
-			Automation.jobSummary = ("Ride parked %dm away — heading to pickup circle"):format(math.floor(dist + 0.5))
+			Automation.jobSummary = ("Pickup car %dm away"):format(math.floor(dist + 0.5))
 			return true
 		end
 
 		-- Stand cleanly on the ground inside PickupZone so the server fires PickupEvent("Board") & teleports us!
 		Movement.setFarmDriving(false)
 		Movement.armSoftLanding(0.5)
-		Automation.status = "Standing in pickup circle — departing..."
-		Automation.jobSummary = "Ride: Inside pickup circle, waiting for departure..."
+		Automation.status = "Standing in pickup circle, departing"
+		Automation.jobSummary = "Inside pickup circle, waiting"
 		return true
 	end
 
@@ -2685,8 +2685,8 @@ do (function()
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			Movement.setFarmDriving(false)
 			Automation.activeTask = "Phone Jobs"
-			Automation.status = "Mission complete — riding back..."
-			Automation.jobSummary = "Job complete — returning to town..."
+			Automation.status = "Job complete, riding back"
+			Automation.jobSummary = "Job complete, returning"
 			return true
 		end
 
@@ -2773,8 +2773,8 @@ do (function()
 					GameAdapter.tapAction("CursedSense")
 				end
 				Automation.activeTask = "Phone Jobs"
-				Automation.status = "Inside boss room — waking final boss..."
-				Automation.jobSummary = "Job: Triggering final boss..."
+				Automation.status = "Triggering final boss"
+				Automation.jobSummary = "Triggering final boss"
 				return true
 			end
 
@@ -2811,7 +2811,7 @@ do (function()
 		local kind = target.kind
 		local tPos = target.pos
 		local dist = (tPos - myHrp.Position).Magnitude
-		Automation.jobSummary = ("Job [%s]: %s (%dm)"):format(tostring(missionState.phase or "active"), target.name, math.floor(dist + 0.5))
+		Automation.jobSummary = ("%s (%dm)"):format(target.name, math.floor(dist + 0.5))
 
 		-- A. Carrying item/body -> go straight to exit drop-off van (NEVER stop to fight while carrying!)
 		if carrying and kind == "exit" then
@@ -2992,7 +2992,7 @@ do (function()
 				allyFoe, afHrp, afHp, afMax = scanNearestEnemy(myChar, myHrp.Position, 55, false, now)
 			end
 			if allyFoe and afHrp then
-				Automation.jobSummary = "Job [escort]: Protecting ally from monsters"
+				Automation.jobSummary = "Escort: clearing curses near ally"
 				return engageEnemy(myChar, myHrp, allyFoe, afHrp, afHp, afMax, dt, now)
 			end
 
@@ -3039,26 +3039,26 @@ do (function()
 			if escortAlly.dist > 44 then
 				Movement.setFarmDriving(true)
 				Movement.stepTowardPoint(myChar, myHrp, escortAlly.pos + Vector3.new(0, 2.2, 0), S.move.tweenSpeed, dt, 0)
-				Automation.status = ("Regrouping with escort ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
-				Automation.jobSummary = ("Job [escort]: Regrouping with ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
+				Automation.status = ("Regrouping with ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
+				Automation.jobSummary = ("Escort: regrouping with ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
 				return true
 			elseif escortAlly.dist > 26 and dist > 10 then
 				Movement.setFarmDriving(false)
 				Movement.armSoftLanding(0.5)
-				Automation.status = ("Waiting for ally to catch up (%dm)"):format(math.floor(escortAlly.dist + 0.5))
-				Automation.jobSummary = ("Job [escort]: Leading ally to exit (%dm left)"):format(math.floor(dist + 0.5))
+				Automation.status = ("Waiting for ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
+				Automation.jobSummary = ("Escort: waiting for ally (%dm to exit)"):format(math.floor(dist + 0.5))
 				return true
 			elseif dist <= 9.5 then
 				Movement.setFarmDriving(false)
 				Movement.armSoftLanding(0.5)
-				Automation.status = ("At exit — waiting for ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
-				Automation.jobSummary = "Job [escort]: Finishing extraction at exit..."
+				Automation.status = ("At exit, waiting for ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
+				Automation.jobSummary = "Escort: waiting at exit"
 				return true
 			else
 				Movement.setFarmDriving(true)
 				Movement.stepTowardPoint(myChar, myHrp, tPos + Vector3.new(0, 2.0, 0), math.min(S.move.tweenSpeed, 28), dt, 0)
 				Automation.status = ("Leading ally to exit (%dm)"):format(math.floor(dist + 0.5))
-				Automation.jobSummary = ("Job [escort]: Leading ally (%dm to exit)"):format(math.floor(dist + 0.5))
+				Automation.jobSummary = ("Escort: leading ally to exit (%dm)"):format(math.floor(dist + 0.5))
 				return true
 			end
 		end
@@ -3133,13 +3133,13 @@ do (function()
 				pcall(function() phoneRem:FireServer("In") end)
 			end
 		end
-		Automation.jobSummary = "Clocked in — waiting for call..."
+		Automation.jobSummary = "Clocked in, waiting for call"
 
 		if not allowWaitingFallback then
 			return false, "Waiting for phone call"
 		end
 
-		if S.farm.jobWaitEnemies ~= false then
+		if S.farm.jobWaitEnemies == true then
 			local waitEnemy, wHrp, wHp, wMax = scanNearestEnemy(myChar, myHrp.Position, 160, false, now)
 			if waitEnemy and wHrp then
 				Automation.activeTask = "Phone Jobs"
@@ -3149,7 +3149,7 @@ do (function()
 		dismountUnderneathIfNeeded(myChar, myHrp)
 		Movement.setFarmDriving(false)
 		Automation.activeTask = "Phone Jobs"
-		Automation.status = "Clocked in — waiting for next phone job..."
+		Automation.status = "Waiting for next call"
 		return true
 	end
 
@@ -3606,7 +3606,7 @@ do (function()
 					local bandRem = getRemote("Bandaging", "RemoteEvent")
 					if bandRem then pcall(function() bandRem:FireServer("start") end) end
 				end
-				Automation.status = ("Low HP (%d%%) — hovering safely to recover..."):format(math.floor(hpPct + 0.5))
+				Automation.status = ("Low HP (%d%%), recovering"):format(math.floor(hpPct + 0.5))
 				return
 			end
 		else

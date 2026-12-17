@@ -173,53 +173,17 @@ do (function()
 		cursorModalBtn.Visible = false
 		cursorModalBtn.Parent = cursorGui
 
-		cursorRoot = Instance.new("Frame")
+		cursorRoot = Instance.new("ImageLabel")
 		cursorRoot.Name = "Pointer"
-		cursorRoot.Size = UDim2.fromOffset(20, 20)
+		cursorRoot.Image = "rbxasset://textures/Cursors/KeyboardMouse/ArrowFarCursor.png"
+		cursorRoot.AnchorPoint = Vector2.new(0.5, 0.5)
+		cursorRoot.Size = UDim2.fromOffset(64, 64)
 		cursorRoot.BackgroundTransparency = 1
 		cursorRoot.Active = false
 		pcall(function() cursorRoot.Interactable = false end)
 		cursorRoot.Visible = false
 		cursorRoot.ZIndex = 100
 		cursorRoot.Parent = cursorGui
-
-		local function makeBlade(name, x, y, w, h, rot, col, z)
-			local f = Instance.new("Frame")
-			f.Name = name
-			f.AnchorPoint = Vector2.new(0, 0)
-			f.Position = UDim2.fromOffset(x, y)
-			f.Size = UDim2.fromOffset(w, h)
-			f.Rotation = rot
-			f.BackgroundColor3 = col
-			f.BorderSizePixel = 0
-			f.Active = false
-			pcall(function() f.Interactable = false end)
-			f.ZIndex = z
-			f.Parent = cursorRoot
-			local st = Instance.new("UIStroke")
-			st.Color = PAL.Ink
-			st.Thickness = 1.3
-			st.LineJoinMode = Enum.LineJoinMode.Miter
-			st.Parent = f
-			return f
-		end
-
-		-- Sharp asymmetric tactical pointer arrow with exact (0, 0) hotspot tip
-		makeBlade("LeftEdge",  1, 1, 2, 15, 0,   PAL.Bone, 102)
-		makeBlade("TopDiag",   1, 1, 2, 14, -42, PAL.Bone, 102)
-		makeBlade("InnerFill", 3, 4, 4, 8,  -21, PAL.Bone, 101)
-		makeBlade("Stem",      5, 9, 2, 7,  -24, PAL.Gold, 102)
-
-		local tip = Instance.new("Frame")
-		tip.Name = "Hotspot"
-		tip.Size = UDim2.fromOffset(2, 2)
-		tip.Position = UDim2.fromOffset(0, 0)
-		tip.BackgroundColor3 = PAL.Gold
-		tip.BorderSizePixel = 0
-		tip.Active = false
-		pcall(function() tip.Interactable = false end)
-		tip.ZIndex = 104
-		tip.Parent = cursorRoot
 
 		return cursorGui
 	end
@@ -280,7 +244,7 @@ do (function()
 		if not S.guard.staffGuard or count == 0 then
 			if ClientCtx.StaffPaused then
 				ClientCtx.StaffPaused = false
-				ClientCtx.notify("Staff Protection", "Server is clear — features resumed.", 3.5)
+				ClientCtx.notify("Mod Protection", "Server is clear, resumed.", 3.5)
 			end
 			return
 		end
@@ -297,8 +261,8 @@ do (function()
 				if ClientCtx.Automation and type(ClientCtx.Automation.onStaffPause) == "function" then
 					ClientCtx.Automation.onStaffPause()
 				end
-				ClientCtx.sendWebhook("Staff Alert", "Moderator joined server: " .. joinedList .. " — features paused.", 0xE26856)
-				ClientCtx.notify("Staff Protection", "Moderator in server (" .. joinedList .. ") — features paused.", 6)
+				ClientCtx.sendWebhook("Staff Alert", "Moderator joined: " .. joinedList .. " (paused).", 0xE26856)
+				ClientCtx.notify("Mod Protection", "Moderator in server (" .. joinedList .. "), paused.", 6)
 			end
 		elseif action == "Hop" then
 			ClientCtx.StaffPaused = true
@@ -309,8 +273,8 @@ do (function()
 			if ClientCtx.Automation and type(ClientCtx.Automation.onStaffPause) == "function" then
 				ClientCtx.Automation.onStaffPause()
 			end
-			ClientCtx.sendWebhook("Staff Hop", "Moderator joined server: " .. joinedList .. " — switching servers.", 0xE26856)
-			ClientCtx.notify("Staff Protection", "Moderator detected (" .. joinedList .. ") — switching servers!", 6)
+			ClientCtx.sendWebhook("Staff Hop", "Moderator joined: " .. joinedList .. " (switching server).", 0xE26856)
+			ClientCtx.notify("Mod Protection", "Moderator detected (" .. joinedList .. "), switching server.", 6)
 			Guards.serverHop()
 		else
 			ClientCtx.StaffPaused = false
@@ -1853,7 +1817,7 @@ do (function()
 			local okSz, inSz = pcall(GameAdapter.SafeZone.At, destPos)
 			if okSz and inSz == true then
 				Movement.tweenStatus = "Blocked: Safe Zone while In Combat"
-				ClientCtx.notify("Safe Zone Blocked", "Leave combat first — game blocks entering Safe Zones during combat.", 4)
+				ClientCtx.notify("Safe Zone Blocked", "Leave combat first before entering safe zones.", 4)
 				return false
 			end
 		end
@@ -2175,8 +2139,8 @@ do (function()
 					softLandUntil = now + 0.5
 				elseif not inCombatNow then
 					Movement.permaEvading = false
-					ClientCtx.sendWebhook("Perma-Slot Saved", "Combat tag cleared during emergency evade — switching servers safely.", 0xE8C882)
-					ClientCtx.notify("Slot Protected", "Out of combat — switching servers safely!", 5)
+					ClientCtx.sendWebhook("Perma-Slot Saved", "Combat cleared during evade, switching server.", 0xE8C882)
+					ClientCtx.notify("Slot Protected", "Out of combat, switching server.", 5)
 					Guards.serverHop()
 					return
 				else
@@ -2208,13 +2172,13 @@ do (function()
 				if nearThreat then
 					if Movement.tweenActive then Movement.stopTween("Emergency Slot Save") end
 					if not inCombatNow then
-						ClientCtx.sendWebhook("Perma-Slot Saved", ("Critical HP (%d%%) — instant safe server switch."):format(math.floor(hpRatio * 100)), 0xE26856)
-						ClientCtx.notify("Slot Protected", "Critical HP — switching servers immediately!", 5)
+						ClientCtx.sendWebhook("Perma-Slot Saved", ("Critical HP (%d%%), switching server."):format(math.floor(hpRatio * 100)), 0xE26856)
+						ClientCtx.notify("Slot Protected", "Critical HP, switching server.", 5)
 						Guards.serverHop()
 						return
 					else
 						Movement.permaEvading = true
-						ClientCtx.notify("Slot Protection Active", "Critical HP in combat — evading into the sky until combat clears!", 5)
+						ClientCtx.notify("Slot Protection", "Critical HP in combat, evading upward.", 5)
 						return
 					end
 				end
@@ -2236,7 +2200,7 @@ do (function()
 				local okSz, inSz = pcall(GameAdapter.SafeZone.At, destPos)
 				if okSz and inSz == true then
 					Movement.stopTween("Blocked: Safe Zone in Combat")
-					ClientCtx.notify("Safe Zone Blocked", "Entered combat — stopped travel before Safe Zone barrier.", 3.5)
+					ClientCtx.notify("Safe Zone Blocked", "Entered combat, stopped before safe zone.", 3.5)
 					return
 				end
 			end
@@ -3025,7 +2989,7 @@ do (function()
 			if #activeQuestPins > 0 then
 				local p = activeQuestPins[1]
 				local d = math.floor((p.pos - myHrp.Position).Magnitude + 0.5)
-				ClientCtx.QuestState.summary = ("%s — %s (%dm)"):format(p.title, p.sub, d)
+				ClientCtx.QuestState.summary = ("%s: %s (%dm)"):format(p.title, p.sub, d)
 				ClientCtx.QuestState.count = #activeQuestPins
 			else
 				ClientCtx.QuestState.summary = "No active quest target found"
