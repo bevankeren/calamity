@@ -577,8 +577,8 @@ do (function()
 
 			gbCombat:AddToggle("FarmLowHpSafe", {
 				Text    = "Safe Retreat on Low HP",
-				Default = S.farm.lowHpSafe ~= false,
-				Tooltip = "Flies safely above combat and bandages when your HP drops under 25% until you recover above 55%. Turn off to keep fighting nonstop.",
+				Default = S.farm.lowHpSafe == true,
+				Tooltip = "Flies safely above combat and bandages when your HP drops under 25% until you recover above 55%. Off by default.",
 				Callback = function(v) S.farm.lowHpSafe = v end,
 			})
 

@@ -548,10 +548,12 @@ def _():
     assert 'GameAdapter.tapAction("Critical")' in c09
 
 
-@case("EC-038", "Hotbar skill rotation respects 0.48s inter-skill gap and per-slot cooldown")
+@case("EC-038", "Round-robin hotbar skill rotation uses real ClientInput Ability+Aim trigger, server CD/CE check & 0.28s weave gap")
 def _():
     assert "skillGapSec" in CODE["01_core_state.lua"]
-    assert "GameAdapter.fireHotbarSlot(slotIdx)" in CODE["09_automation_engine.lua"]
+    assert "GameAdapter.fireHotbarSlot(slotIdx, tPos)" in CODE["09_automation_engine.lua"]
+    assert 'ep.Input:Fire("Ability", true, tool)' in CODE["02_game_adapters.lua"]
+    assert 'ep.Input:Fire("Aim", true, targetPos)' in CODE["02_game_adapters.lua"]
 
 
 @case("EC-039", "12-second zero-damage anti-stuck watchdog blacklists stagnant target for 20s")

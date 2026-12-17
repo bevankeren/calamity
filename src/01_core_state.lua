@@ -256,7 +256,7 @@ local AC_LIMITS = {
 		maxPacketsPerFrame   = 2,
 		attackCadenceSec     = 0.16,
 		heavyCooldownSec     = 1.65,
-		skillGapSec          = 0.48,
+		skillGapSec          = 0.28,
 		promptCooldownSec    = 0.25,
 		phoneAnswerMinSec    = 0.45,
 		phoneAnswerMaxSec    = 0.75,
@@ -353,7 +353,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "2.1",
+	Version            = "2.2",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -438,7 +438,7 @@ local S = {
 		autoRaid           = false, -- Dedicated Auto Raid toggle (standalone without Priority Queue)
 		autoPhoneJobs      = false, -- Dedicated Auto Phone Jobs toggle (standalone without Priority Queue)
 		autoClanQuests     = false, -- Dedicated Auto Clan & Quests toggle (standalone without Priority Queue)
-		lowHpSafe          = true,  -- Aerial safe retreat on <25% HP + Bandage (toggleable)
+		lowHpSafe          = false, -- Aerial safe retreat on <25% HP + Bandage (OFF by default, toggleable)
 		instaKill          = false,
 		instaKillThreshold = 85,  -- 5..100% HP threshold (capped <=92% on Bosses to guarantee drop credit)
 		instaKillRange     = 120, -- 15..250m scan radius
@@ -468,6 +468,8 @@ local S = {
 			["Slot 2"] = true,
 			["Slot 3"] = true,
 			["Slot 4"] = true,
+			["Slot 5"] = true,
+			["Slot 6"] = true,
 		},
 		raidArena  = "Disciplinary Pit (Endless)", -- "Disciplinary Pit (Endless)" | "Cursed Warehouse" | "Ton Room"
 		raidGrade  = "Auto Match My Power",

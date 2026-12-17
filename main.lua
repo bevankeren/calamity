@@ -256,7 +256,7 @@ local AC_LIMITS = {
 		maxPacketsPerFrame   = 2,
 		attackCadenceSec     = 0.16,
 		heavyCooldownSec     = 1.65,
-		skillGapSec          = 0.48,
+		skillGapSec          = 0.28,
 		promptCooldownSec    = 0.25,
 		phoneAnswerMinSec    = 0.45,
 		phoneAnswerMaxSec    = 0.75,
@@ -353,7 +353,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "2.1",
+	Version            = "2.2",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -438,7 +438,7 @@ local S = {
 		autoRaid           = false, -- Dedicated Auto Raid toggle (standalone without Priority Queue)
 		autoPhoneJobs      = false, -- Dedicated Auto Phone Jobs toggle (standalone without Priority Queue)
 		autoClanQuests     = false, -- Dedicated Auto Clan & Quests toggle (standalone without Priority Queue)
-		lowHpSafe          = true,  -- Aerial safe retreat on <25% HP + Bandage (toggleable)
+		lowHpSafe          = false, -- Aerial safe retreat on <25% HP + Bandage (OFF by default, toggleable)
 		instaKill          = false,
 		instaKillThreshold = 85,  -- 5..100% HP threshold (capped <=92% on Bosses to guarantee drop credit)
 		instaKillRange     = 120, -- 15..250m scan radius
@@ -468,6 +468,8 @@ local S = {
 			["Slot 2"] = true,
 			["Slot 3"] = true,
 			["Slot 4"] = true,
+			["Slot 5"] = true,
+			["Slot 6"] = true,
 		},
 		raidArena  = "Disciplinary Pit (Endless)", -- "Disciplinary Pit (Endless)" | "Cursed Warehouse" | "Ton Room"
 		raidGrade  = "Auto Match My Power",
@@ -1266,56 +1268,150 @@ do
 		return false, "no_adapter"
 	end
 
-	function GameAdapter.fireHotbarMove(moveName)
-		GameAdapter.init()
-		if not moveName or moveName == "" then return false end
-		local barNow = LocalPlayer:GetAttribute("BarNow")
-		local attrName = (barNow == 3 and "HotbarSlot3") or (barNow == 2 and "HotbarSlot2") or "HotbarSlot"
-		local slotNum = nil
-		for _, container in ipairs({ LocalPlayer:FindFirstChildOfClass("Backpack"), LocalPlayer.Character }) do
-			local tool = container and container:FindFirstChild(moveName)
-			local s = tool and tool:GetAttribute(attrName)
-			if type(s) == "number" and s >= 1 and s <= 10 then
-				slotNum = math.floor(s)
-				break
+	-- Utility / non-offensive abilities skipped by offensive Auto Skill rotation
+	-- (still castable explicitly via GameAdapter.fireHotbarMove("Veil" / "Simple Domain" / etc.))
+	local NON_OFFENSIVE_SKILLS = {
+		["Veil"]                      = true,
+		["Simple Domain"]             = true,
+		["Hollow Wicker Basket"]      = true,
+		["Falling Blossom Emotion"]   = true,
+		["Reversed Cursed Technique"] = true,
+		["Angelic Flight"]            = true,
+		["Teleport"]                  = true,
+		["Learn"]                     = true,
+		["Unseal"]                    = true,
+		["Arsenal"]                   = true,
+	}
+
+	local cachedConfigCosts = nil
+	local function getSkillCastCost(skillName)
+		if cachedConfigCosts == nil then
+			cachedConfigCosts = false
+			pcall(function()
+				local titan = ReplicatedStorage:FindFirstChild("Titan")
+				local cfgMod = titan and titan:FindFirstChild("Config")
+				local cfg = cfgMod and require(cfgMod)
+				if type(cfg) == "table" and type(cfg.CursedEnergy) == "table" and type(cfg.CursedEnergy.Costs) == "table" then
+					cachedConfigCosts = cfg.CursedEnergy.Costs
+				end
+			end)
+		end
+		local entry = type(cachedConfigCosts) == "table" and cachedConfigCosts[skillName]
+		return (type(entry) == "table" and tonumber(entry.Cast)) or 0
+	end
+
+	local function isAbilityToolReady(tool, offensiveOnly)
+		if not tool or not tool.Parent or not tool:IsA("Tool") then return false end
+		if tool:GetAttribute("WeaponClass") == nil then return false end
+		if offensiveOnly and NON_OFFENSIVE_SKILLS[tool.Name] then return false end
+
+		-- 1. Real server cooldown check (TitanHUD/init.luau:620-622)
+		local beh = GameAdapter.getLocalBehavior()
+		if beh then
+			local cdKey = string.gsub(string.gsub(tool.Name, " and ", "And"), "%s", "") .. "Cooldown"
+			if beh:HasCooldown(cdKey) or beh:HasCooldown(tool.Name) then
+				return false
 			end
 		end
-		if not slotNum then return false end
+
+		-- 2. Real Cursed Energy affordability check (TitanHUD/init.luau:821-828)
+		local castCost = getSkillCastCost(tool.Name)
+		if castCost > 0 then
+			local totalCe = (tonumber(LocalPlayer:GetAttribute("CursedEnergy")) or 0)
+				+ (tonumber(LocalPlayer:GetAttribute("CursedReservoir")) or 0)
+			if totalCe < castCost then
+				return false
+			end
+		end
+
+		-- 3. Zone / Vessel unlock gate (TitanHUD/init.luau:830-846, 903-911)
+		local zoneNeed = tonumber(tool:GetAttribute("ZoneNeed"))
+		if zoneNeed and (tonumber(LocalPlayer:GetAttribute("Zone")) or 0) + 0.001 < zoneNeed
+			and LocalPlayer:GetAttribute("ZoneOverdrive") ~= true
+		then
+			return false
+		end
+		local vesselAt = tonumber(tool:GetAttribute("VesselAt"))
+		if tool:GetAttribute("VesselKey") ~= nil and vesselAt then
+			local _, _, hum = GameAdapter.getLocalCharacter()
+			if hum and hum.Health > (hum.MaxHealth * vesselAt + 0.001) then
+				return false
+			end
+		end
+		return true
+	end
+
+	-- Fire an ability Tool through the exact ClientInput path (ClientInput/init.luau:49-57):
+	-- Aim at targetPos -> EntityPacket.Input:Fire("Ability", true, tool) -> release HoldKey if applicable
+	local function triggerAbilityTool(tool, targetPos)
 		if not allowPacketNow() then return false end
 		local ep = GameAdapter.EntityPacket
-		if ep and ep.HotbarAbility then
-			pcall(function() ep.HotbarAbility:Fire(slotNum) end)
-			return true, slotNum
+		if ep and ep.Input then
+			pcall(function()
+				if typeof(targetPos) == "Vector3" then
+					ep.Input:Fire("Aim", true, targetPos)
+				end
+				ep.Input:Fire("Ability", true, tool)
+				if tool:GetAttribute("HoldKey") == true then
+					task.delay(0.18, function()
+						if isAliveEpoch() and tool and tool.Parent then
+							pcall(function() ep.Input:Fire("Ability", false, tool) end)
+						end
+					end)
+				end
+			end)
+			return true
+		end
+		-- Fallback: TitanHUD EquipTool path triggers ClientInput.onChildAdded
+		local _, _, hum = GameAdapter.getLocalCharacter()
+		if hum then
+			local ok = pcall(function() hum:EquipTool(tool) end)
+			return ok
 		end
 		return false
 	end
 
-	-- Rate-guarded direct hotbar slot trigger (1..10)
-	function GameAdapter.fireHotbarSlot(slotNum)
+	function GameAdapter.fireHotbarMove(moveName, targetPos)
+		GameAdapter.init()
+		if not moveName or moveName == "" then return false end
+		local foundTool = nil
+		for _, container in ipairs({ LocalPlayer:FindFirstChildOfClass("Backpack"), LocalPlayer.Character }) do
+			local tool = container and container:FindFirstChild(moveName)
+			if tool and tool:IsA("Tool") then
+				foundTool = tool
+				break
+			end
+		end
+		if not foundTool or not isAbilityToolReady(foundTool, false) then return false end
+		if triggerAbilityTool(foundTool, targetPos) then
+			return true, foundTool.Name
+		end
+		return false
+	end
+
+	-- Cooldown-aware, CE-checked, Aim-locked hotbar skill trigger (Slot 1..10, ClientInput/TitanHUD v1301)
+	function GameAdapter.fireHotbarSlot(slotNum, targetPos)
 		GameAdapter.init()
 		local s = tonumber(slotNum)
 		if not s or s < 1 or s > 10 then return false end
 		s = math.floor(s)
 		local barNow = LocalPlayer:GetAttribute("BarNow")
 		local attrName = (barNow == 3 and "HotbarSlot3") or (barNow == 2 and "HotbarSlot2") or "HotbarSlot"
-		local hasToolInSlot = false
+		local matchedTool = nil
 		for _, container in ipairs({ LocalPlayer:FindFirstChildOfClass("Backpack"), LocalPlayer.Character }) do
 			if container then
 				for _, ch in ipairs(container:GetChildren()) do
-					if ch:GetAttribute(attrName) == s then
-						hasToolInSlot = true
+					if ch:IsA("Tool") and (ch:GetAttribute(attrName) == s or (barNow ~= 2 and barNow ~= 3 and ch:GetAttribute("BarPlaceNow") == s)) then
+						matchedTool = ch
 						break
 					end
 				end
 			end
-			if hasToolInSlot then break end
+			if matchedTool then break end
 		end
-		if not hasToolInSlot then return false end
-		if not allowPacketNow() then return false end
-		local ep = GameAdapter.EntityPacket
-		if ep and ep.HotbarAbility then
-			pcall(function() ep.HotbarAbility:Fire(s) end)
-			return true, s
+		if not matchedTool or not isAbilityToolReady(matchedTool, true) then return false end
+		if triggerAbilityTool(matchedTool, targetPos) then
+			return true, matchedTool.Name
 		end
 		return false
 	end
@@ -9777,8 +9873,16 @@ do (function()
 			and ("Finishing %s..."):format(enemyLabel)
 			or ("Fighting %s (%d%% HP)"):format(enemyLabel, hpPct)
 
-		-- Offensive actions (only within melee/skill range & when defense-yield and counter-stance are clear)
-		if rawDist > 16 then return true end
+		-- Auto-equip combat stance / unsheathe weapon (Z) early on approach — applies to ALL weapons including Fist & Feral (EC-036, ChargedPunch:166)
+		if rawDist <= 45 and myChar:GetAttribute("HasWeapon") ~= true and not yieldDef then
+			if (now - lastUnsheatheAt) >= 0.85 then
+				lastUnsheatheAt = now
+				GameAdapter.tapAction("Weapon")
+			end
+		end
+
+		-- Offensive actions (skills up to 26st, melee M1/Critical inside close range; clear of defense-yield and counter-stance)
+		if rawDist > 26 then return true end
 		if yieldDef then return true end
 		if ParryEngine.isInCounterStance(targetModel, now) then -- EC-014
 			Automation.status = ("Waiting out %s's counter..."):format(enemyLabel)
@@ -9788,14 +9892,13 @@ do (function()
 		local defState = GameAdapter.getDefenseState()
 		if not defState.ok then return true end
 
-		-- Auto-unsheathe weapon (EC-036)
-		local wpn = tostring(myChar:GetAttribute("Weapon") or "Fist")
-		if wpn ~= "" and wpn ~= "Fist" and wpn ~= "Feral" and myChar:GetAttribute("HasWeapon") ~= true then
-			if (now - lastUnsheatheAt) >= 1.3 then
+		-- Ensure combat stance / weapon (Z) is drawn before swinging
+		if myChar:GetAttribute("HasWeapon") ~= true then
+			if (now - lastUnsheatheAt) >= 0.85 then
 				lastUnsheatheAt = now
 				GameAdapter.tapAction("Weapon")
-				return true
 			end
+			return true
 		end
 
 		if downed then
@@ -9815,13 +9918,16 @@ do (function()
 			return true
 		end
 
-		-- Enabled Hotbar Skills (Slot 1..Slot 8) (EC-038)
-		if type(S.farm.skills) == "table" and (now - lastSkillAt) >= lim.skillGapSec then
-			for slotIdx = 1, 8 do
+		-- Optimized round-robin Hotbar Skill Rotation (Slot 1..Slot 8, real CD/CE check & target Aim lock) (EC-038)
+		if type(S.farm.skills) == "table" and not defState.inAction and (now - lastSkillAt) >= lim.skillGapSec then
+			local startIdx = ((missionState.skillCursor or 0) % 8) + 1
+			for offset = 0, 7 do
+				local slotIdx = ((startIdx + offset - 1) % 8) + 1
 				if S.farm.skills["Slot " .. slotIdx] == true and now >= (slotCooldownUntil[slotIdx] or 0) then
-					local fired = GameAdapter.fireHotbarSlot(slotIdx)
-					slotCooldownUntil[slotIdx] = now + 2.6
+					local fired = GameAdapter.fireHotbarSlot(slotIdx, tPos)
 					if fired then
+						slotCooldownUntil[slotIdx] = now + 0.85
+						missionState.skillCursor = slotIdx
 						lastSkillAt = now
 						return true
 					end
@@ -9867,6 +9973,12 @@ do (function()
 				Movement.setFarmDriving(false)
 				Automation.status = "Downed in Raid — waiting for revive..."
 				return true
+			end
+
+			-- Immediately draw weapon / combat stance (Z) upon entering Raid so first wave starts fighting instantly
+			if myChar:GetAttribute("HasWeapon") ~= true and (now - lastUnsheatheAt) >= 0.85 then
+				lastUnsheatheAt = now
+				GameAdapter.tapAction("Weapon")
 			end
 
 			-- In Cursed Warehouse, measure proximity from arena center to protect cursed objects (EC-065)
@@ -11496,9 +11608,9 @@ do (function()
 			leaveShrineIfOwned()
 		end
 
-		-- 1. Optional Low-HP Aerial Breather (< 25% -> 55% HP) + Auto Bandage (S.farm.lowHpSafe)
+		-- 1. Optional Low-HP Aerial Breather (< 25% -> 55% HP) + Auto Bandage (S.farm.lowHpSafe, OFF by default)
 		local hpPct = (myHum.Health / math.max(myHum.MaxHealth, 1)) * 100
-		if farmOn and S.farm.lowHpSafe ~= false then
+		if farmOn and S.farm.lowHpSafe == true then
 			if hpPct < 25 then
 				lowHpRetreating = true
 			elseif hpPct >= 55 then
@@ -12391,8 +12503,8 @@ do (function()
 
 			gbCombat:AddToggle("FarmLowHpSafe", {
 				Text    = "Safe Retreat on Low HP",
-				Default = S.farm.lowHpSafe ~= false,
-				Tooltip = "Flies safely above combat and bandages when your HP drops under 25% until you recover above 55%. Turn off to keep fighting nonstop.",
+				Default = S.farm.lowHpSafe == true,
+				Tooltip = "Flies safely above combat and bandages when your HP drops under 25% until you recover above 55%. Off by default.",
 				Callback = function(v) S.farm.lowHpSafe = v end,
 			})
 

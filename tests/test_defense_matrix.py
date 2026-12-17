@@ -416,9 +416,9 @@ def verify_bundles() -> None:
         if term in ui_code:
             fail(f"Technical/robotic term leaked in buyer UI (11_ui_builder.lua): {term}")
 
-    # Verify v2.1 UX, Friendly-NPC Guard (Ally/MissionEscort/Kaisen/Assessor), Escort Guidance & 16-Kind Story Quests
-    if not re.search(r'Version\s*=\s*"2\.1"', main_txt):
-        fail("Bundle missing Version = 2.1")
+    # Verify v2.2 UX, Auto-Z Weapon Equip (all weapons + Raid), Low-HP Default Off & Real Ability Engine
+    if not re.search(r'Version\s*=\s*"2\.2"', main_txt):
+        fail("Bundle missing Version = 2.2")
     core_code = strip_comments((SRC / "01_core_state.lua").read_text(encoding="utf-8"))
     viz_code = strip_comments((SRC / "05_hitbox_trajectory.lua").read_text(encoding="utf-8"))
     ov_code = strip_comments((SRC / "08_overlay_guards.lua").read_text(encoding="utf-8"))
@@ -441,13 +441,19 @@ def verify_bundles() -> None:
     for req_v19_ui in ("FarmAutoBoss", "FarmAutoRaid", "FarmAutoPhoneJobs", "FarmAutoClanQuests", "FarmLowHpSafe"):
         if req_v19_ui not in ui_code:
             fail(f"11_ui_builder.lua missing v1.9 control: {req_v19_ui}")
-    for req_v19_auto in (
+    for req_v21_auto in (
         "CalamityInstaKillChams", "IK_COL_OWNED", "IK_COL_UNOWNED", "stepMissionRouteDoor", "BossSpots", "S.farm.lowHpSafe",
         "reconcileMissionTransitState", "releaseActivePromptHold", "escortAlly", "StoryAct", "findNearestGatherNode",
         "MissionEscort", "EscortUp", "Assessor",
     ):
-        if req_v19_auto not in auto_code and req_v19_auto not in ov_code:
-            fail(f"Missing v2.1 feature symbol: {req_v19_auto}")
+        if req_v21_auto not in auto_code and req_v21_auto not in ov_code:
+            fail(f"Missing v2.1/v2.2 feature symbol: {req_v21_auto}")
+    ga_code = strip_comments((SRC / "02_game_adapters.lua").read_text(encoding="utf-8"))
+    for req_v22 in ('ep.Input:Fire("Ability", true, tool)', 'ep.Input:Fire("Aim", true, targetPos)', 'isAbilityToolReady', 'NON_OFFENSIVE_SKILLS'):
+        if req_v22 not in ga_code:
+            fail(f"02_game_adapters.lua missing v2.2 real Ability trigger: {req_v22}")
+    if "lowHpSafe          = false" not in core_code:
+        fail("01_core_state.lua must default lowHpSafe to false")
 
     # Speed-capped Movement & FloatFree/FallDamage/SafeZone safety contracts
     m_ceil = re.search(r"nueFastFlyCeiling\s*=\s*([0-9.]+)", core_code)
@@ -486,7 +492,7 @@ def verify_bundles() -> None:
 
     ok(
         f"Bundles verified: unified main.lua ({len(main_txt):,} B) == main_free.lua — "
-        "v2.1, 0 hooks, Ally/MissionEscort/Kaisen/Assessor guard, smooth Escort lead-to-exit & 16-kind Story Quests intact"
+        "v2.2, 0 hooks, Auto-Z all weapons + Raid, Low-HP retreat default OFF & real ClientInput Ability skill rotation intact"
     )
 
 

@@ -1593,8 +1593,16 @@ do (function()
 			and ("Finishing %s..."):format(enemyLabel)
 			or ("Fighting %s (%d%% HP)"):format(enemyLabel, hpPct)
 
-		-- Offensive actions (only within melee/skill range & when defense-yield and counter-stance are clear)
-		if rawDist > 16 then return true end
+		-- Auto-equip combat stance / unsheathe weapon (Z) early on approach — applies to ALL weapons including Fist & Feral (EC-036, ChargedPunch:166)
+		if rawDist <= 45 and myChar:GetAttribute("HasWeapon") ~= true and not yieldDef then
+			if (now - lastUnsheatheAt) >= 0.85 then
+				lastUnsheatheAt = now
+				GameAdapter.tapAction("Weapon")
+			end
+		end
+
+		-- Offensive actions (skills up to 26st, melee M1/Critical inside close range; clear of defense-yield and counter-stance)
+		if rawDist > 26 then return true end
 		if yieldDef then return true end
 		if ParryEngine.isInCounterStance(targetModel, now) then -- EC-014
 			Automation.status = ("Waiting out %s's counter..."):format(enemyLabel)
@@ -1604,14 +1612,13 @@ do (function()
 		local defState = GameAdapter.getDefenseState()
 		if not defState.ok then return true end
 
-		-- Auto-unsheathe weapon (EC-036)
-		local wpn = tostring(myChar:GetAttribute("Weapon") or "Fist")
-		if wpn ~= "" and wpn ~= "Fist" and wpn ~= "Feral" and myChar:GetAttribute("HasWeapon") ~= true then
-			if (now - lastUnsheatheAt) >= 1.3 then
+		-- Ensure combat stance / weapon (Z) is drawn before swinging
+		if myChar:GetAttribute("HasWeapon") ~= true then
+			if (now - lastUnsheatheAt) >= 0.85 then
 				lastUnsheatheAt = now
 				GameAdapter.tapAction("Weapon")
-				return true
 			end
+			return true
 		end
 
 		if downed then
@@ -1631,13 +1638,16 @@ do (function()
 			return true
 		end
 
-		-- Enabled Hotbar Skills (Slot 1..Slot 8) (EC-038)
-		if type(S.farm.skills) == "table" and (now - lastSkillAt) >= lim.skillGapSec then
-			for slotIdx = 1, 8 do
+		-- Optimized round-robin Hotbar Skill Rotation (Slot 1..Slot 8, real CD/CE check & target Aim lock) (EC-038)
+		if type(S.farm.skills) == "table" and not defState.inAction and (now - lastSkillAt) >= lim.skillGapSec then
+			local startIdx = ((missionState.skillCursor or 0) % 8) + 1
+			for offset = 0, 7 do
+				local slotIdx = ((startIdx + offset - 1) % 8) + 1
 				if S.farm.skills["Slot " .. slotIdx] == true and now >= (slotCooldownUntil[slotIdx] or 0) then
-					local fired = GameAdapter.fireHotbarSlot(slotIdx)
-					slotCooldownUntil[slotIdx] = now + 2.6
+					local fired = GameAdapter.fireHotbarSlot(slotIdx, tPos)
 					if fired then
+						slotCooldownUntil[slotIdx] = now + 0.85
+						missionState.skillCursor = slotIdx
 						lastSkillAt = now
 						return true
 					end
@@ -1683,6 +1693,12 @@ do (function()
 				Movement.setFarmDriving(false)
 				Automation.status = "Downed in Raid — waiting for revive..."
 				return true
+			end
+
+			-- Immediately draw weapon / combat stance (Z) upon entering Raid so first wave starts fighting instantly
+			if myChar:GetAttribute("HasWeapon") ~= true and (now - lastUnsheatheAt) >= 0.85 then
+				lastUnsheatheAt = now
+				GameAdapter.tapAction("Weapon")
 			end
 
 			-- In Cursed Warehouse, measure proximity from arena center to protect cursed objects (EC-065)
@@ -3312,9 +3328,9 @@ do (function()
 			leaveShrineIfOwned()
 		end
 
-		-- 1. Optional Low-HP Aerial Breather (< 25% -> 55% HP) + Auto Bandage (S.farm.lowHpSafe)
+		-- 1. Optional Low-HP Aerial Breather (< 25% -> 55% HP) + Auto Bandage (S.farm.lowHpSafe, OFF by default)
 		local hpPct = (myHum.Health / math.max(myHum.MaxHealth, 1)) * 100
-		if farmOn and S.farm.lowHpSafe ~= false then
+		if farmOn and S.farm.lowHpSafe == true then
 			if hpPct < 25 then
 				lowHpRetreating = true
 			elseif hpPct >= 55 then
