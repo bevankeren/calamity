@@ -244,7 +244,7 @@ do
 			kind = "melee_tele", src = "Katana:Heavy",
 			branches = {
 				Start  = { kind = "melee_tele", delay = 0.510, special = "katana_heavy", reach = 12.5, width = 11.0, shape = "lane", resp = "parry", guardbreak = true },
-				Step   = { kind = "melee_tele", delay = 0.12,  reach = 12.5, width = 11.0, shape = "lane", resp = "parry", guardbreak = true },
+				Step   = { kind = "melee_tele", delay = 0.16,  reach = 12.5, width = 11.0, shape = "lane", resp = "parry", guardbreak = true },
 				Struck = { kind = "ignore" },
 			},
 		},
@@ -338,9 +338,9 @@ do
 		["Weapons/Fist/FistAerial"] = {
 			kind = "melee_tele", src = "Fist:Aerial",
 			branches = {
-				Start    = { kind = "melee_tele", delay = 0.45, timeField = "Hang", usePropsTime = true, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
-				Spin     = { kind = "melee_tele", delay = 0.28, timeField = "Flight", usePropsTime = true, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
-				_default = { kind = "melee_tele", delay = 0.28, timeField = "Flight", usePropsTime = true, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				Start    = { kind = "ignore" }, -- Midair hang/gather before dive; Spin signals actual dive!
+				Spin     = { kind = "melee_tele", delay = 0.28, timeField = "Flight", usePropsTime = true, diveSpeed = 82, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				_default = { kind = "melee_tele", delay = 0.28, timeField = "Flight", usePropsTime = true, diveSpeed = 82, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
 				Hit      = { kind = "cancel" },
 				Whiff    = { kind = "cancel" },
 			},
@@ -348,9 +348,9 @@ do
 		["Weapons/Fist/FistAerialDown"] = {
 			kind = "melee_tele", src = "Fist:AerialDown",
 			branches = {
-				Start    = { kind = "melee_tele", delay = 0.45, timeField = "Hang", usePropsTime = true, reach = 24.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
-				Spin2    = { kind = "melee_tele", delay = 0.26, timeField = "Fly", usePropsTime = true, reach = 24.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
-				_default = { kind = "melee_tele", delay = 0.26, timeField = "Fly", usePropsTime = true, reach = 24.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				Start    = { kind = "ignore" }, -- Midair hang/gather before dive; Spin2 signals actual dive!
+				Spin2    = { kind = "melee_tele", delay = 0.26, timeField = "Fly", usePropsTime = true, diveSpeed = 82, reach = 24.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				_default = { kind = "melee_tele", delay = 0.26, timeField = "Fly", usePropsTime = true, diveSpeed = 82, reach = 24.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
 				Hit      = { kind = "cancel" },
 				Whiff    = { kind = "cancel" },
 			},
@@ -358,9 +358,9 @@ do
 		["Weapons/Feral/FistAerial"] = {
 			kind = "melee_tele", src = "Feral:Aerial",
 			branches = {
-				Start    = { kind = "melee_tele", delay = 0.45, timeField = "Hang", usePropsTime = true, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
-				Spin     = { kind = "melee_tele", delay = 0.28, timeField = "Flight", usePropsTime = true, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
-				_default = { kind = "melee_tele", delay = 0.28, timeField = "Flight", usePropsTime = true, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				Start    = { kind = "ignore" },
+				Spin     = { kind = "melee_tele", delay = 0.28, timeField = "Flight", usePropsTime = true, diveSpeed = 82, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				_default = { kind = "melee_tele", delay = 0.28, timeField = "Flight", usePropsTime = true, diveSpeed = 82, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
 				Hit      = { kind = "cancel" },
 				Whiff    = { kind = "cancel" },
 			},
@@ -368,9 +368,9 @@ do
 		["Weapons/Feral/FistAerialDown"] = {
 			kind = "melee_tele", src = "Feral:AerialDown",
 			branches = {
-				Start    = { kind = "melee_tele", delay = 0.45, timeField = "Hang", usePropsTime = true, reach = 24.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
-				Spin2    = { kind = "melee_tele", delay = 0.26, timeField = "Fly", usePropsTime = true, reach = 24.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
-				_default = { kind = "melee_tele", delay = 0.26, timeField = "Fly", usePropsTime = true, reach = 24.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				Start    = { kind = "ignore" },
+				Spin2    = { kind = "melee_tele", delay = 0.26, timeField = "Fly", usePropsTime = true, diveSpeed = 82, reach = 24.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				_default = { kind = "melee_tele", delay = 0.26, timeField = "Fly", usePropsTime = true, diveSpeed = 82, reach = 24.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
 				Hit      = { kind = "cancel" },
 				Whiff    = { kind = "cancel" },
 			},
@@ -916,10 +916,10 @@ do
 		["Abilities/Ten-Shadows/Shadows"] = {
 			kind = "aoe", src = "TenShadows:Shikigami",
 			branches = {
-				Telegraph = { kind = "aoe", delay = 0.70, usePropsTime = true, radius = 11.5, resp = "dodge", blockBypass = true, isGrab = true },
+				Telegraph = { kind = "aoe", delay = 0.55, usePropsTime = true, radius = 7.5, resp = "dodge", blockBypass = true, isGrab = true },
 				BurrowRun = { kind = "aoe", delay = 0.34, usePropsTime = true, usePropsToAsCenter = true, radius = 10.0, resp = "parry" },
 				Dash      = { kind = "melee_tele", delay = 0.20, usePropsTime = true, usePropsToAsCenter = true, reach = 12.0, width = 7.5, shape = "lane", resp = "parry" },
-				Erupt     = { kind = "aoe", delay = 0.14, radius = 11.5, resp = "parry" },
+				Erupt     = { kind = "aoe", delay = 0.20, radius = 7.0, resp = "dodge", blockBypass = true, isGrab = true },
 				Drop      = { kind = "aoe", delay = 0.80, usePropsTime = true, radius = 26.0, resp = "parry", guardbreak = true },
 				Spray     = { kind = "melee_tele", delay = 0.24, reach = 46.0, width = 16.0, shape = "cone", resp = "parry" },
 				Zone      = { kind = "aoe", delay = 0.80, usePropsTime = true, special = "shadows_zone", radius = 12.0, resp = "parry" },

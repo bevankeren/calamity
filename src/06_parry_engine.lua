@@ -59,6 +59,9 @@ do
 		judgementScale   = {}, -- [attacker] = number
 		thrownToolPos    = {}, -- [id] = Vector3
 		didLoopTracks    = setmetatable({}, { __mode = "k" }),
+		triggeredTracks  = setmetatable({}, { __mode = "k" }),
+		lastTriggeredBy  = setmetatable({}, { __mode = "k" }),
+		lastSerpentErupt = nil,
 	}
 
 	local FRIENDLY_TAGS = { "WeaponShop_Keeper", "FoodShop_Keeper", "Tailor_Keeper", "BM_Vendor" }
@@ -222,7 +225,7 @@ do
 		return 1.0 + (s - 1.0) * 0.55
 	end
 
-	function ParryEngine.classifyEntity(model)
+	function ParryEngine.classifyEntity(model, isAttacking)
 		if typeof(model) ~= "Instance" or not model:IsA("Model") then
 			return nil, false
 		end
@@ -301,9 +304,18 @@ do
 		end
 		if model:GetAttribute("KaisenFolk") == true or faction == "Kaisen" then
 			local kState = tostring(model:GetAttribute("KaisenState") or "")
-			local kAggro = model:GetAttribute("KaisenAggro")
-			if kState == "escort" or kAggro == nil or kAggro == 0 or (kAggro ~= LocalPlayer.UserId and kAggro ~= LocalPlayer.Name) then
+			if kState == "escort" then
 				return "friendly_npc", false
+			end
+			if not isAttacking then
+				local kAggro = model:GetAttribute("KaisenAggro")
+				local isHostileKaisen = (kState == "fight")
+					or (kAggro ~= nil and kAggro ~= 0 and kAggro ~= false)
+					or (model:GetAttribute("InCombat") == true)
+					or (model:GetAttribute("HasWeapon") == true)
+				if not isHostileKaisen then
+					return "friendly_npc", false
+				end
 			end
 		end
 
@@ -395,11 +407,13 @@ do
 
 		-- Perfect Parry is first 0.100s (Guard.Knobs.PerfectWindow) ONLY when player owns `def_perfect`.
 		-- Target 0.068s so core(68ms) + lead(18ms) - avgFlush(8ms) lands cleanly at ~78ms inside 100ms!
+		-- Without `def_perfect`, target 0.085s (not 0.165s!) so 350ms M1 feints abort BEFORE we raise Block
+		-- while Block still lands ~95ms before server impact inside the 300ms base Parry window.
 		local coreParrySec
 		if (cfg.aimPerfectParry ~= false) and (hasPerfectParry ~= false) then
 			coreParrySec = math.min(0.068, pWin * 0.68)
 		else
-			coreParrySec = math.min(0.165, pWin * 0.55)
+			coreParrySec = math.min(0.085, pWin * 0.34)
 		end
 		-- Perfect Dodge is first 0.14s of dash on server; total dodge i-frames = 0.40s.
 		local coreDodgeSec = 0.108
@@ -409,7 +423,7 @@ do
 		return parryTriggerSec, dodgeTriggerSec, pingCompSec
 	end
 
-	function ParryEngine.chooseAction(threat, defState, cfg)
+	function ParryEngine.chooseAction(threat, defState, cfg, eta, effParryWin)
 		cfg = cfg or S.parry
 		if not defState or not defState.ok then
 			return nil, (defState and defState.reason) or "incapacitated"
@@ -445,6 +459,19 @@ do
 				end
 				return nil, "Dodge unavailable for unparryable"
 			else
+				-- If our own Block is already held and still covers this parryable hit inside our live Parry window
+				-- (even after server Block/Parry cooldown replicates), extend smoothly — NEVER drop Block to burn Dash!
+				if defState.ourBlockHeld == true and (threat.blockBypass ~= true) then
+					local effWin = tonumber(effParryWin) or AC_LIMITS.guard.baseParryWindowSec
+					local heldAge = tonumber(defState.ourBlockAge) or 999
+					local hitEta = math.max(tonumber(eta) or 0, 0)
+					if (heldAge + hitEta) < (effWin - 0.045) then
+						return "Parry", "held_cover"
+					end
+					if (not defState.canParry) and (not threat.guardbreak) and heldAge < effWin then
+						return nil, "already_blocking"
+					end
+				end
 				if defState.canParry then
 					return "Parry", nil
 				elseif defState.canDodge then
@@ -646,10 +673,10 @@ do
 			return
 		end
 
-		local entityCat, allowed = ParryEngine.classifyEntity(model)
+		local spec = AnimCatalog.getAttack(numId)
+		local entityCat, allowed = ParryEngine.classifyEntity(model, spec ~= nil)
 		if not allowed then return end
 
-		local spec = AnimCatalog.getAttack(numId)
 		if not spec then
 			local prio = track.Priority
 			local isAction = (prio == Enum.AnimationPriority.Action)
@@ -697,12 +724,14 @@ do
 		local scaleMult = getModelScaleFactor(model)
 
 		-- Bind DidLoop once for looping attacks (e.g. FistStorm) so cycle 2+ re-arms immediately
-		if (spec.looped or track.Looped) and not engineState.didLoopTracks[track] then
+		local isLooped = (spec.looped == true) or (track.Looped == true)
+		if isLooped and not engineState.didLoopTracks[track] then
 			engineState.didLoopTracks[track] = true
 			pcall(function()
 				regConn(track.DidLoop:Connect(function()
 					if not isAliveEpoch() then return end
 					local tNow = os.clock()
+					engineState.triggeredTracks[track] = nil
 					for _, th in pairs(ParryEngine.activeThreats) do
 						if th.track == track then
 							th.triggered = false
@@ -717,6 +746,37 @@ do
 			end)
 		end
 
+		-- Spatial dedup: TenShadows_GreatSerpent:Emerge (79138643787628) vs attackerless Shadows:Erupt
+		if numId == "79138643787628" then
+			local serpRoot = GameAdapter.getModelRoot(model)
+			local serpPos = serpRoot and serpRoot.Position or nil
+			if serpPos then
+				local lastE = engineState.lastSerpentErupt
+				if lastE and (now - lastE.at) <= 0.48 and (lastE.pos - serpPos).Magnitude <= 14.0 then
+					return
+				end
+				for _, th in pairs(ParryEngine.activeThreats) do
+					if not th.canceled and th.replKey == "Abilities/Ten-Shadows/Shadows"
+						and th.src and th.src:find("Erupt", 1, true)
+						and th.origin and (th.origin - serpPos).Magnitude <= 14.0
+					then
+						if th.triggered and (now - (th.triggeredAt or 0)) <= 0.48 then
+							return
+						end
+						-- Merge into single unified grab threat (prefer tighter ETA)
+						local remE = computeTrackRemainingSec(tPos, spec.hitAt, speed, spec.slowFrom, spec.slowTo, spec.slowRate)
+						if remE > 0 then
+							th.hitTime = math.min(th.hitTime or (now + remE), now + remE)
+						end
+						th.attacker = model
+						th.attName = model.Name
+						th.animId = numId
+						return
+					end
+				end
+			end
+		end
+
 		local hitTimes = { spec.hitAt }
 		if type(spec.multiHits) == "table" then
 			for _, mh in ipairs(spec.multiHits) do
@@ -724,9 +784,12 @@ do
 			end
 		end
 
+		local trigMap = (not isLooped) and engineState.triggeredTracks[track] or nil
 		for hitIdx, hitAtPos in ipairs(hitTimes) do
 			local key = tostring(track) .. "#" .. tostring(hitIdx)
-			if forceReingest or not ParryEngine.activeThreats[key] then
+			if (not forceReingest) and trigMap and trigMap[hitIdx] then
+				-- Never re-spawn an already-triggered non-looped track hit during 30ms track sweeps (fixes AirKick double-trigger!)
+			elseif forceReingest or not ParryEngine.activeThreats[key] then
 				local remSec = computeTrackRemainingSec(tPos, hitAtPos, speed, spec.slowFrom, spec.slowTo, spec.slowRate)
 				if remSec >= -0.03 then
 					local isGb = (spec.guardbreak == true) or (spec.gbHitIndex ~= nil and spec.gbHitIndex == hitIdx)
@@ -1367,14 +1430,60 @@ do
 		return pId
 	end
 
-	local function spawnTimedThreat(key, spec, props, attacker, entityCat, origin, dir, delaySec, reach, width, shape, preElapsed, now, subKey)
+	local function spawnTimedThreat(key, spec, props, attacker, entityCat, origin, dir, delaySec, reach, width, shape, preElapsed, now, subKey, forceLockedOnMe)
 		local runtimeUnparry = hasRuntimeUnparryable(attacker, props)
 		local isUnparry = (spec.unparryable == true) or runtimeUnparry
 		local isBb = (spec.blockBypass == true) or isUnparry or (props.BlockBypass == true)
 		local replId = props.Id or props.Bud
 		local idPart = (replId ~= nil) and (":" .. tostring(replId)) or ""
-		local tKey = ("REPL:%s:%s:%s%s"):format(tostring(attacker or origin or key), key, tostring(subKey or props.Index or "0"), idPart)
+		local subStr = tostring(subKey or props.Index or "0")
+		local tKey = ("REPL:%s:%s:%s%s"):format(tostring(attacker or origin or key), key, subStr, idPart)
 		local adjDelay = math.max(0.01, (tonumber(delaySec) or 0.15) - preElapsed)
+		local newHitTime = now + adjDelay
+
+		-- Spatial dedup for attackerless Shadows:Erupt vs nearby GreatSerpent:Emerge ANIM threat
+		if key == "Abilities/Ten-Shadows/Shadows" and subStr == "Erupt" and origin then
+			local lastE = engineState.lastSerpentErupt
+			if lastE and (now - lastE.at) <= 0.48 and (lastE.pos - origin).Magnitude <= 14.0 then
+				return
+			end
+			for oldK, th in pairs(ParryEngine.activeThreats) do
+				if not th.canceled and (th.animId == "79138643787628" or (th.attName and th.attName:find("GreatSerpent", 1, true))) then
+					local thPos = th.origin
+					if not thPos and th.attacker then
+						local r = GameAdapter.getModelRoot(th.attacker)
+						thPos = r and r.Position or nil
+					end
+					if thPos and (thPos - origin).Magnitude <= 14.0 then
+						if th.triggered and (now - (th.triggeredAt or 0)) <= 0.48 then
+							return
+						end
+						ParryEngine.activeThreats[oldK] = nil
+					end
+				end
+			end
+		end
+
+		-- Multi-phase same-skill deduplication (e.g. Katana:Heavy Start -> Step, Axe:Heavy Start -> Glint -> Step)
+		-- Preserve multi-object subKeys (B1..Bn, Root1..n, FR1..n, CR1..n, CL1..n) and distinct replId instances.
+		local isMultiObjSub = (subStr:match("^[A-Z]+%d+$") ~= nil) or (subStr:match("^Root%d+$") ~= nil)
+		if attacker ~= nil and replId == nil and not isMultiObjSub then
+			local lastTr = engineState.lastTriggeredBy[attacker]
+			if lastTr and (now - lastTr.at) <= 0.35 and math.abs((lastTr.hitTime or now) - newHitTime) <= 0.28 then
+				if lastTr.replKey == key or (spec.kind == "melee_tele" and (not isUnparry) and (not spec.isGrab)) then
+					return
+				end
+			end
+			for oldK, th in pairs(ParryEngine.activeThreats) do
+				if oldK ~= tKey and not th.canceled and th.attacker == attacker and th.replKey == key and th.replId == nil then
+					if th.triggered and (now - (th.triggeredAt or 0)) <= 0.38 then
+						return
+					end
+					ParryEngine.activeThreats[oldK] = nil
+				end
+			end
+		end
+
 		ParryEngine.activeThreats[tKey] = {
 			id                  = newThreatId(),
 			key                 = tKey,
@@ -1386,8 +1495,8 @@ do
 			entityCat           = entityCat,
 			origin              = origin,
 			dir                 = dir,
-			lockedOnMe          = spec.lockedOnMe or nil,
-			hitTime             = now + adjDelay,
+			lockedOnMe          = (forceLockedOnMe == true) or spec.lockedOnMe or nil,
+			hitTime             = newHitTime,
 			bornAt              = now,
 			t0CompSec           = preElapsed,
 			hitTimeLockedByRepl = true,
@@ -1702,7 +1811,7 @@ do
 			end
 			return true
 		elseif sp == "katana_heavy" then
-			local dly = (props.Variant == "Iai") and 0.561 or 0.510
+			local dly = (props.Variant == "Iai") and 0.600 or 0.510
 			local width = (props.Variant == "Iai") and 13.0 or 11.0
 			local reach = (props.Variant == "Iai") and 13.0 or 11.5
 			local existing = findMatchingAnimThreat(attacker, bodyModel, dly, 1.0, now)
@@ -1885,7 +1994,7 @@ do
 
 		local entityCat = "unknown"
 		if attacker then
-			local cat, allowed = ParryEngine.classifyEntity(attacker)
+			local cat, allowed = ParryEngine.classifyEntity(attacker, true)
 			if not allowed then return end
 			entityCat = cat
 		end
@@ -2145,7 +2254,7 @@ do
 		if spec.kind == "indicator" then
 			if not attacker then return end
 			local isCrit = (props.Spot == "Critical") or (props.Critical == true)
-			local existing = findMatchingAnimThreat(attacker, nil, isCrit and 0.36 or 0.27, 0.70, now)
+			local existing = findMatchingAnimThreat(attacker, nil, isCrit and 0.36 or 0.27, 0.75, now)
 			if existing then
 				if isCrit then existing.guardbreak = true end
 				if runtimeUnparry then
@@ -2154,9 +2263,22 @@ do
 				end
 				return
 			end
+			-- If attacker ALREADY has a recently triggered threat (e.g. Tanto:M1_1 we just raised Block for!),
+			-- do NOT spawn a phantom IND:* threat that would drop Block or burn Dash!
+			if not runtimeUnparry then
+				local lastTr = engineState.lastTriggeredBy[attacker]
+				if lastTr and (now - lastTr.at) <= 0.48 then
+					return
+				end
+				for _, th in pairs(ParryEngine.activeThreats) do
+					if not th.canceled and th.attacker == attacker and th.triggered and (now - (th.triggeredAt or 0)) <= 0.48 then
+						return
+					end
+				end
+			end
 			local delaySec = isCrit and (spec.critDelay or 0.36) or (spec.normalDelay or 0.27)
 			local reach = isCrit and (spec.critReach or 12.0) or (spec.normalReach or 9.0)
-			local tKey = ("IND:%s:%d"):format(tostring(attacker), math.floor(now * 20))
+			local tKey = ("IND:%s"):format(tostring(attacker))
 			ParryEngine.activeThreats[tKey] = {
 				id          = newThreatId(),
 				key         = tKey,
@@ -2215,6 +2337,12 @@ do
 					origin = impactPt
 				end
 			end
+			-- Dynamic dive ETA for AirKick / FistAerialDown (Movers/AirKick DiveSpeed = 82 st/s)
+			if spec.diveSpeed and origin then
+				local diveDist = (myHrp.Position - origin).Magnitude
+				local maxFly = math.clamp(tonumber(props.Fly or props.Flight) or delaySec or 0.32, 0.04, 0.80)
+				delaySec = math.clamp(diveDist / spec.diveSpeed, 0.04, maxFly)
+			end
 
 			local shape = spec.shape or (spec.kind == "aoe" and "circle") or (spec.kind == "beam" and "ray") or "lane"
 			local reach = tonumber(props.Reach or props.Range or props.Length or props.Len or props.Half)
@@ -2256,8 +2384,7 @@ do
 				return
 			end
 
-			if isDirectVictim then spec.lockedOnMe = true end
-			spawnTimedThreat(key, spec, props, attacker, entityCat, origin, dir, delaySec, reach, width, shape, preElapsed, now, idx)
+			spawnTimedThreat(key, spec, props, attacker, entityCat, origin, dir, delaySec, reach, width, shape, preElapsed, now, idx, isDirectVictim)
 		end
 	end
 
@@ -2300,6 +2427,19 @@ do
 			if fired then
 				ref.triggered = true
 				ref.triggeredAt = now
+				if ref.track and not ref.looped then
+					local tm = engineState.triggeredTracks[ref.track]
+					if not tm then tm = {}; engineState.triggeredTracks[ref.track] = tm end
+					tm[ref.hitIndex or 1] = true
+				end
+				if ref.attacker then
+					engineState.lastTriggeredBy[ref.attacker] = {
+						at      = now,
+						hitTime = ref.hitTime or now,
+						replKey = ref.replKey,
+						src     = ref.src,
+					}
+				end
 				Telemetry.stats.defBlock = Telemetry.stats.defBlock + 1
 				local seq = pushLog({
 					kind          = "DEF_BLK",
@@ -2346,11 +2486,30 @@ do
 				end
 			end
 		elseif action == "Dodge" then
-			local dirKey = GameAdapter.solveRollDirection(candidate.origin, candidate.dir, ref.preferLateral)
-			fired, status = GameAdapter.fireDodge(dirKey, defState.swinging)
+			local rollDirArg = (ref.shape == "circle") and nil or candidate.dir
+			local dirKey = GameAdapter.solveRollDirection(candidate.origin, rollDirArg, ref.preferLateral)
+			fired, status = GameAdapter.fireDodge(dirKey, defState.swinging, { hitEta = candidate.eta })
 			if fired then
 				ref.triggered = true
 				ref.triggeredAt = now
+				if ref.track and not ref.looped then
+					local tm = engineState.triggeredTracks[ref.track]
+					if not tm then tm = {}; engineState.triggeredTracks[ref.track] = tm end
+					tm[ref.hitIndex or 1] = true
+				end
+				if ref.attacker then
+					engineState.lastTriggeredBy[ref.attacker] = {
+						at      = now,
+						hitTime = ref.hitTime or now,
+						replKey = ref.replKey,
+						src     = ref.src,
+					}
+				end
+				if candidate.origin and (ref.animId == "79138643787628"
+					or (ref.replKey == "Abilities/Ten-Shadows/Shadows" and ref.src and ref.src:find("Erupt", 1, true)))
+				then
+					engineState.lastSerpentErupt = { pos = candidate.origin, at = now, hitTime = ref.hitTime or now }
+				end
 				Telemetry.stats.defDodge = Telemetry.stats.defDodge + 1
 				local seq = pushLog({
 					kind          = "DEF_DDG",
@@ -2668,7 +2827,7 @@ do
 			for i = 1, #candidates do
 				local bestCandidate = candidates[i]
 				local ref = bestCandidate.ref
-				local action, fallbackNote = ParryEngine.chooseAction(ref, defState, S.parry)
+				local action, fallbackNote = ParryEngine.chooseAction(ref, defState, S.parry, bestCandidate.eta, effParryWin)
 				if action then
 					local baseWin = (action == "Dodge") and dodgeTrigSec or parryTrigSec
 					-- Subtract already-applied T0 downlink compensation so T0 threats never double-compensate!
@@ -2682,7 +2841,7 @@ do
 							ref.lastGateReason = "chance_skip"
 						else
 							ref.lastGateReason = reason or "adapter_busy"
-							if reason == "refresh_drop" or reason == "flood_guard" then
+							if reason == "refresh_drop" or reason == "dodge_drop_block" or reason == "flood_guard" then
 								break
 							end
 						end
@@ -2843,6 +3002,7 @@ do
 		table.clear(engineState.mahoRitualPos)
 		table.clear(engineState.judgementScale)
 		table.clear(engineState.thrownToolPos)
+		engineState.lastSerpentErupt = nil
 	end)
 
 	if GameAdapter.Remotes then

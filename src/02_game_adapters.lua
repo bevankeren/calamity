@@ -296,6 +296,8 @@ do
 			canParry    = canParry,
 			canDodge    = canDodge,
 			blocking    = blocking,
+			ourBlockHeld = GameAdapter.ourBlockHeld,
+			ourBlockAge = GameAdapter.ourBlockHeld and (now - GameAdapter.ourBlockDownAt) or 999,
 			swinging    = swinging,
 			dashing     = dashing,
 			exhausted   = exhausted,
@@ -574,7 +576,7 @@ do
 		return bestKey
 	end
 
-	function GameAdapter.fireDodge(dirKey, needFeintFirst)
+	function GameAdapter.fireDodge(dirKey, needFeintFirst, opts)
 		GameAdapter.init()
 		local now = os.clock()
 		if now - GameAdapter.lastDashFireAt < 0.18 then
@@ -583,6 +585,12 @@ do
 
 		if GameAdapter.ourBlockHeld then
 			GameAdapter.releaseBlock("switch_to_dodge")
+			-- When we have > 32ms before impact, let Block(false) flush on its own 1/60s Networker frame
+			-- so the server clears guard state before receiving Dash(true) on the very next frame!
+			local hitEta = (type(opts) == "table" and tonumber(opts.hitEta)) or 0
+			if hitEta > 0.032 then
+				return false, "dodge_drop_block"
+			end
 		end
 		if needFeintFirst and S.parry.feintOwnSwing then
 			GameAdapter.tapFeint()

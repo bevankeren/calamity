@@ -426,13 +426,38 @@ def verify_geometry_and_timing() -> None:
         fail(f"Bow ballistic gravity drop mismatch: pos_y={pos_bow[1]:.3f}")
 
     # H. Perfect Parry core + lead lands strictly inside 100ms PerfectWindow (0.068 + 0.018 = 0.086s < 0.100s)
+    #    and non-def_perfect anti-feint core targets 0.085s (prevents feint baits on 350ms M1s!)
     pe_src = (SRC / "06_parry_engine.lua").read_text(encoding="utf-8")
     if "math.min(0.068, pWin * 0.68)" not in pe_src:
         fail("06_parry_engine.lua missing calibrated 0.068s PerfectWindow target")
-    if "threat.blockBypass == true" in pe_src.split("function ParryEngine.chooseAction")[1].split("end")[0]:
+    if "math.min(0.085, pWin * 0.34)" not in pe_src:
+        fail("06_parry_engine.lua missing anti-feint 0.085s non-def_perfect coreParrySec")
+    if "threat.blockBypass == true" in pe_src.split("function ParryEngine.chooseAction")[1].split("if mode ==")[0]:
         fail("ParryEngine.chooseAction must NOT put blockBypass into mustDodge")
     if "HollowNukeFX" not in pe_src or "getLiveDomainRadius" not in pe_src:
         fail("06_parry_engine.lua missing HollowNukeFX listener or Workspace.World.Domains radius reader")
+
+    # H2. v1.2 live-telemetry regression guards (Bugs #1-#7 from live combat log seq 1..65)
+    ht_src = (SRC / "05_hitbox_trajectory.lua").read_text(encoding="utf-8")
+    anim_src = (SRC / "03_anim_catalog.lua").read_text(encoding="utf-8")
+    repl_src = (SRC / "04_replicator_catalog.lua").read_text(encoding="utf-8")
+    ga_src = (SRC / "02_game_adapters.lua").read_text(encoding="utf-8")
+    if "isHostileKaisen" not in pe_src or 'kState == "escort"' not in pe_src:
+        fail("06_parry_engine.lua missing v1.2 KaisenFolk combat-hostility check / escort guard")
+    if "held_cover" not in pe_src or "lastTriggeredBy" not in pe_src:
+        fail("06_parry_engine.lua missing v1.2 Combat/Indicator dedup or active-block held_cover guard")
+    if "lastSerpentErupt" not in pe_src or "dodge_drop_block" not in ga_src or "dodge_drop_block" not in pe_src:
+        fail("Missing v1.2 GreatSerpent:Emerge/Shadows:Erupt spatial dedup or 1-frame dodge_drop_block guard")
+    if '["79138643787628"]' not in anim_src or 'TenShadows_GreatSerpent:Emerge", cat = "shikigami", hitAt = 0.42, len = 1.8, reach = 7.0, width = 7.0, shape = "circle", resp = "dodge", blockBypass = true, isGrab = true' not in anim_src:
+        fail("03_anim_catalog.lua missing v1.2 GreatSerpent:Emerge grab/radius calibration")
+    if 'Erupt     = { kind = "aoe", delay = 0.20, radius = 7.0, resp = "dodge", blockBypass = true, isGrab = true }' not in repl_src:
+        fail("04_replicator_catalog.lua missing v1.2 Shadows:Erupt dodge/0.20s/7.0st calibration")
+    if '["90620047760829"]' not in anim_src or "deferFarProjectile = true" not in anim_src.split('["90620047760829"]')[1].splitlines()[0]:
+        fail("03_anim_catalog.lua missing v1.2 Combat:AirKick deferFarProjectile=true & close reach=10.0")
+    if "diveSpeed = 82" not in repl_src or "triggeredTracks" not in pe_src:
+        fail("Missing v1.2 FistAerialDown diveSpeed=82 ETA or non-looped triggeredTracks re-ingest guard")
+    if "if facingDeg > 105 then" not in ht_src or "fwdPred >= -1.2" not in ht_src:
+        fail("05_hitbox_trajectory.lua missing v1.2 rear-facing (>105 deg / fwd >= -1.2) lane filter")
 
     # I. QTE Server Safety Floor check (07_minigames_qte.lua)
     qte_src = (SRC / "07_minigames_qte.lua").read_text(encoding="utf-8")
@@ -519,9 +544,9 @@ def verify_bundles() -> None:
         if term in ui_code:
             fail(f"Technical/robotic term leaked in buyer UI (11_ui_builder.lua): {term}")
 
-    # Verify v1.1 release, clean cursor, zero em-dashes, no autoload, all toggles default OFF
-    if not re.search(r'Version\s*=\s*"1\.1"', main_txt):
-        fail("Bundle missing Version = 1.1")
+    # Verify v1.2 release, clean cursor, zero em-dashes, no autoload, all toggles default OFF
+    if not re.search(r'Version\s*=\s*"1\.2"', main_txt):
+        fail("Bundle missing Version = 1.2")
     if "—" in ui_code or "–" in ui_code:
         fail("11_ui_builder.lua must not contain em-dashes or en-dashes in UI copy")
     if "LoadAutoloadConfig" in ui_code:
@@ -605,7 +630,7 @@ def verify_bundles() -> None:
 
     ok(
         f"Bundles verified: unified main.lua ({len(main_txt):,} B) == main_free.lua — "
-        "v1.1 release, 0 hooks, ArrowFarCursor, 0 em-dashes, no autoload, all toggles OFF by default"
+        "v1.2 release, 0 hooks, ArrowFarCursor, 0 em-dashes, no autoload, all toggles OFF by default"
     )
 
 
