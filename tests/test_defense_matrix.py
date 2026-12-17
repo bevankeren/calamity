@@ -405,12 +405,38 @@ def verify_bundles() -> None:
         if term in ui_code:
             fail(f"Technical/internal term leaked in buyer UI (10_ui_builder.lua): {term}")
 
-    # Verify v1.4 UX, Thread-Identity & Visual contracts
-    if not re.search(r'Version\s*=\s*"1\.4"', main_txt):
-        fail("Bundle missing Version = 1.4")
+    # Verify v1.5 UX, Re-Exec Leak Fix, Speed-Capped Movement & Visual contracts
+    if not re.search(r'Version\s*=\s*"1\.5"', main_txt):
+        fail("Bundle missing Version = 1.5")
+    core_code = strip_comments((SRC / "01_core_state.lua").read_text(encoding="utf-8"))
     viz_code = strip_comments((SRC / "05_hitbox_trajectory.lua").read_text(encoding="utf-8"))
     ov_code = strip_comments((SRC / "08_overlay_guards.lua").read_text(encoding="utf-8"))
     pe_code = strip_comments((SRC / "06_parry_engine.lua").read_text(encoding="utf-8"))
+
+    # Re-exec signal leak & Debris CPU lag regression guards
+    if "opts.isReexec" in core_code and "not (opts and opts.isReexec)" in core_code:
+        fail("01_core_state.lua must NOT skip Library:Unload() on re-execution")
+    if "prevLib.Signals" not in core_code or "Library.Signals" not in core_code:
+        fail("01_core_state.lua must explicitly disconnect Library.Signals on unload/re-exec")
+    if 'FindFirstChild("Debris")' in pe_code or "model.DescendantAdded" in pe_code:
+        fail("06_parry_engine.lua must not deep-watch World.Debris or attach model.DescendantAdded")
+
+    # Speed-capped Movement & FloatFree/FallDamage/SafeZone safety contracts
+    m_ceil = re.search(r"nueFastFlyCeiling\s*=\s*([0-9.]+)", core_code)
+    m_fly = re.search(r"safeFlyMaxSpeed\s*=\s*([0-9.]+)", core_code)
+    m_twn = re.search(r"safeTweenMaxSpeed\s*=\s*([0-9.]+)", core_code)
+    m_wlk = re.search(r"safeWalkBoostMax\s*=\s*([0-9.]+)", core_code)
+    if not (m_ceil and m_fly and m_twn and m_wlk):
+        fail("01_core_state.lua missing verified AC_LIMITS.movement speed caps")
+    ceil_v, fly_v, twn_v, wlk_v = float(m_ceil.group(1)), float(m_fly.group(1)), float(m_twn.group(1)), float(m_wlk.group(1))
+    if not (fly_v <= ceil_v and twn_v <= ceil_v and wlk_v <= 70.0):
+        fail(f"Movement caps exceed safe bounds: fly={fly_v}, tween={twn_v}, walk={wlk_v}, ceil={ceil_v}")
+    for bad_mover in ('Instance.new("BodyVelocity")', 'Instance.new("LinearVelocity")', 'Instance.new("AlignPosition")', 'Instance.new("BodyGyro")'):
+        if bad_mover in ov_code:
+            fail(f"08_overlay_guards.lua must not insert FloatFree-flagged mover {bad_mover}")
+    if "restoreCharacterCollision" not in ov_code or "restoreWorldVisuals" not in ov_code or "SafeZone.At" not in ov_code:
+        fail("08_overlay_guards.lua missing collision/lighting restore hooks or SafeZone tween guard")
+
     if 'FindFirstChildOfClass("Terrain")' in viz_code or 'FindFirstChildOfClass("Terrain")' in ov_code:
         fail("HandleAdornments must never use Workspace.Terrain as Adornee (use myHrp + ToObjectSpace)")
     if "get3dOverlayParent()" not in viz_code or "get3dOverlayParent()" not in ov_code:
@@ -423,12 +449,12 @@ def verify_bundles() -> None:
         fail("06_parry_engine.lua must run executeDefense BEFORE HitboxMath.renderThreats")
     if "CalamityCursorOverlay" not in ov_code or "Sarpanch.json" not in ov_code or "93830898841247" not in ov_code:
         fail("08_overlay_guards.lua missing CalamityCursorOverlay, Sarpanch font, or MissionMarkers.Art sprite sheet")
-    if "ParryShowHitboxes" not in ui_code or "Copy Telemetry JSON" not in ui_code:
-        fail("10_ui_builder.lua missing ParryShowHitboxes toggle or Telemetry export controls")
+    if "ParryShowHitboxes" not in ui_code or "Copy Telemetry JSON" not in ui_code or "MoveTweenTarget" not in ui_code:
+        fail("10_ui_builder.lua missing ParryShowHitboxes, Telemetry export, or Movement Tween controls")
 
     ok(
         f"Bundles verified: main.lua ({len(main_txt):,} B) & main_free.lua ({len(free_txt):,} B) — "
-        "v1.4, 0 hooks, identity-8 guard, 3D CoreGui parenting, Cursor+Sarpanch+Telemetry UI intact"
+        "v1.5, 0 hooks, re-exec leak fixed, speed-capped Fly/Tween, Rich ESP & Lighting intact"
     )
 
 

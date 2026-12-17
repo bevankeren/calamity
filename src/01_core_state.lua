@@ -27,6 +27,19 @@ do
 					for _, fn in ipairs(prev.Cleanups or {}) do pcall(fn) end
 					for _, conn in ipairs(prev.Connections or {}) do pcall(function() conn:Disconnect() end) end
 				end
+				local prevLib = prev.Library
+				if type(prevLib) == "table" then
+					if prevLib.Unloaded ~= true and type(prevLib.Unload) == "function" then
+						pcall(prevLib.Unload, prevLib)
+					end
+					if type(prevLib.Signals) == "table" then
+						for i = #prevLib.Signals, 1, -1 do
+							local c = prevLib.Signals[i]
+							prevLib.Signals[i] = nil
+							if c then pcall(function() c:Disconnect() end) end
+						end
+					end
+				end
 			end
 		end
 	end
@@ -206,6 +219,28 @@ local AC_LIMITS = {
 		AdminCommand = true,
 		AdminPanel = true,
 	},
+	-- Verified PlaceVersion 1295/1297 Movement & Physics Ceilings:
+	--   Entity/Managers/Controller/init.luau:698,770,837 (Walk=16, Sprint=30, Traversal=40+)
+	--   DynamicMovement/Configuration/Ground.luau:12-25 (BaseRun=27, FastRun=42, Slide=70..90)
+	--   Titan/FlashStep.luau:28 (Dash=55)
+	--   Abilities/Ten-Shadows/Nue/Fly.luau:5-6 (Sustained Fly=74, Fast=74*1.3=96.2 studs/s)
+	--   Utilities/Common/WallSweep.luau:9 (MaxStep=60/frame)
+	--   PlayerScripts/FallDamage.luau:73 (Arms fall impact when Velocity.Y < -40)
+	--   PlayerScripts/SafeZoneBarrier.luau:92 (InCombat bounce within <= 300 studs)
+	movement = {
+		baseWalkSpeed        = 16.0,
+		baseSprintSpeed      = 30.0,
+		traversalSprintSpeed = 42.0,
+		flashStepDashSpeed   = 55.0,
+		nueNormalFlySpeed    = 74.0,
+		nueFastFlyCeiling    = 96.2,
+		safeFlyMaxSpeed      = 95.0,
+		safeTweenMaxSpeed    = 92.0,
+		safeWalkBoostMax     = 65.0,
+		wallSweepMaxStep     = 60.0,
+		fallDamageVelYFloor  = -40.0,
+		safeZoneBounceRange  = 300.0,
+	},
 }
 
 local STAFF_META = {
@@ -291,7 +326,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "1.4",
+	Version            = "1.5",
 	Edition            = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
 	AllowAutoQTE       = true,      -- Automatically forced false in main_free.lua
 	UniverseVerified   = UNIVERSE_VERIFIED,
@@ -363,6 +398,15 @@ local S = {
 		showTrail    = true,                       -- Renders 3D trail path steps & end goal for residue/footprint quests
 		showBeacon   = true,                       -- Renders 3D world waypoint pillar at destination
 	},
+	move = {
+		flyEnabled    = false,
+		flySpeed      = 72,                        -- Capped <= 95 (Nue sustained flight ceiling 96.2)
+		noclipEnabled = false,
+		speedEnabled  = false,
+		walkSpeed     = 42,                        -- Capped <= 65 (Ground FastRunSpeed=42, Sprint+Agility)
+		tweenSpeed    = 74,                        -- Capped <= 92 (Nue sustained flight speed 74..96.2)
+		tweenTarget   = "[Quest] Current Objective",
+	},
 	guard = {
 		staffGuard  = true,
 		staffAction = "Pause", -- "Pause" | "Notify" | "Hop"
@@ -374,13 +418,19 @@ local S = {
 		showPlayers  = true,
 		showBosses   = true, -- Bosses, Sorcerers & Curse Users
 		showCurses   = true, -- Curse Spirits & Summons
+		showNpcs     = true, -- Shopkeepers, Black Market Broker, Tailor, Bathhouse & Story NPCs
 		showLoot     = true, -- Loot Bags, Dropped Items/Yen, Cursed Tools, Domain Shards
 		showShrines  = false,
 		showBars     = true, -- Visual Health & Posture bars
-		showWeapon   = true,
+		showWeapon   = true, -- Equipped Weapon + Grade, Technique & Clan metadata
 		showAlerts   = true, -- [COUNTER] & [STEALTH] warnings
 		showBoxes    = true, -- Crisp 2D bounding boxes
 		showChams    = false, -- Subtle character Highlight chams
+	},
+	world = {
+		fullbright    = false,
+		noFog         = false,
+		disablePostFx = false,
 	},
 	perf = {
 		lowPower  = false,
@@ -405,7 +455,23 @@ end
 ClientCtx.isAliveEpoch = isAliveEpoch
 
 local function regConn(conn)
-	if conn then table.insert(ClientCtx.Connections, conn) end
+	if conn then
+		local list = ClientCtx.Connections
+		if #list >= 256 then
+			local writeIdx = 0
+			for i = 1, #list do
+				local c = list[i]
+				if c and c.Connected then
+					writeIdx = writeIdx + 1
+					list[writeIdx] = c
+				end
+			end
+			for i = #list, writeIdx + 1, -1 do
+				list[i] = nil
+			end
+		end
+		list[#list + 1] = conn
+	end
 	return conn
 end
 ClientCtx.regConn = regConn
@@ -521,6 +587,12 @@ function ClientCtx.Unload(opts)
 	S.qte.autoMomentum = false
 	S.quest.enabled = false
 	S.esp.enabled = false
+	S.move.flyEnabled = false
+	S.move.noclipEnabled = false
+	S.move.speedEnabled = false
+	S.world.fullbright = false
+	S.world.noFog = false
+	S.world.disablePostFx = false
 	pcall(function() RunService:Set3dRenderingEnabled(true) end)
 	pcall(function() if type(setfpscap) == "function" then setfpscap(0) end end)
 	for i = #ClientCtx.Cleanups, 1, -1 do
@@ -535,8 +607,17 @@ function ClientCtx.Unload(opts)
 	table.clear(ClientCtx.Cleanups)
 	table.clear(ClientCtx.Threads)
 	table.clear(ClientCtx.Connections)
-	if not (opts and opts.isReexec) and Library and type(Library.Unload) == "function" then
-		pcall(Library.Unload, Library)
+	if Library then
+		if Library.Unloaded ~= true and type(Library.Unload) == "function" then
+			pcall(Library.Unload, Library)
+		end
+		if type(Library.Signals) == "table" then
+			for i = #Library.Signals, 1, -1 do
+				local c = Library.Signals[i]
+				Library.Signals[i] = nil
+				if c then pcall(function() c:Disconnect() end) end
+			end
+		end
 	end
 	ClientCtx.Unloaded = true
 	ClientCtx.Unloading = false

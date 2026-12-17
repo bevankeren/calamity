@@ -1,5 +1,5 @@
 -- ============================================================================
--- FLUFFY (CALAMITY) — 10 BUYER-GRADE CLEAN UI BUILDER (3 TABS, ZERO BLOAT)
+-- FLUFFY (CALAMITY) — 10 BUYER-GRADE CLEAN UI BUILDER (4 TABS, ZERO BLOAT)
 -- ============================================================================
 do (function()
 	_G.__ClientPreUIId = type(getthreadidentity) == "function" and getthreadidentity() or -1
@@ -16,6 +16,7 @@ do (function()
 		local ParryEngine  = ClientCtx.ParryEngine
 		local Minigames    = ClientCtx.Minigames
 		local Guards       = ClientCtx.Guards
+		local Movement     = ClientCtx.Movement
 		local notify       = ClientCtx.notify
 
 		-- Always enforce built-in smart combat engine rules (no clutter toggles needed)
@@ -240,11 +241,12 @@ do (function()
 		local ui = {}
 
 		-- ====================================================================
-		-- 3 CLEAN TOP-LEVEL TABS (COMBAT · VISUALS · SETTINGS)
+		-- 4 CLEAN TOP-LEVEL TABS (COMBAT · MOVEMENT · VISUALS · SETTINGS)
 		-- ====================================================================
-		local tabCombat   = Window:AddTab({ Name = "Combat",   Icon = "swords",   Description = "Smart Auto Parry, Dodge & Clash Minigames" })
-		local tabVisuals  = Window:AddTab({ Name = "Visuals",  Icon = "eye",      Description = "Quest Arrow Navigator & World ESP" })
-		local modSettings = Window:AddTab({ Name = "Settings", Icon = "settings", Description = "Safety, Interface, Themes & Configs" })
+		local tabCombat   = Window:AddTab({ Name = "Combat",   Icon = "swords",     Description = "Smart Auto Parry, Dodge & Clash Minigames" })
+		local tabMovement = Window:AddTab({ Name = "Movement", Icon = "navigation", Description = "Speed-Capped Fly, Noclip & World/NPC Tween" })
+		local tabVisuals  = Window:AddTab({ Name = "Visuals",  Icon = "eye",        Description = "Quest Arrow, Tactical ESP & Lighting Boost" })
+		local modSettings = Window:AddTab({ Name = "Settings", Icon = "settings",   Description = "Safety, Interface, Themes & Configs" })
 
 		-- ====================================================================
 		-- TAB 1: COMBAT (SINGLE-PAGE — LEFT: AUTO PARRY | RIGHT: AUTO MINIGAMES)
@@ -431,7 +433,151 @@ do (function()
 		end
 
 		-- ====================================================================
-		-- TAB 2: VISUALS (SINGLE-PAGE — LEFT: QUEST NAVIGATOR | RIGHT: ESP)
+		-- TAB 2: MOVEMENT (LEFT: FLIGHT & MOBILITY | RIGHT: WORLD & NPC TWEEN)
+		-- ====================================================================
+		do
+			local movLimits = AC_LIMITS.movement
+			local gbMove = tabMovement:AddGroupbox({
+				Side        = "Left",
+				Name        = "Flight & Mobility",
+				IconName    = "wind",
+				Description = "Speed-capped to verified game physics bounds",
+			})
+			local gbTween = tabMovement:AddGroupbox({
+				Side        = "Right",
+				Name        = "World & NPC Tween",
+				IconName    = "map-pin",
+				Description = "Smooth speed-limited travel to quests, shops & NPCs",
+			})
+
+			local tgFly = gbMove:AddToggle("MoveFly", {
+				Text    = "Fly",
+				Default = S.move.flyEnabled,
+				Tooltip = "Camera-guided flight (WASD + Space / LeftCtrl) with zero fall damage.",
+				Callback = function(v)
+					S.move.flyEnabled = v
+				end,
+			})
+			ClientCtx.Toggles.MoveFly = tgFly
+			tgFly:AddKeyPicker("MoveFlyKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Fly" })
+
+			gbMove:AddSlider("MoveFlySpeed", {
+				Text     = "Fly Speed",
+				Default  = S.move.flySpeed,
+				Min      = 20,
+				Max      = movLimits.safeFlyMaxSpeed,
+				Rounding = 0,
+				Suffix   = " st/s",
+				Tooltip  = "Capped within Calamity's legitimate Nue flight speed ceiling (95 st/s).",
+				Callback = function(v) S.move.flySpeed = v end,
+			})
+
+			local tgNoclip = gbMove:AddToggle("MoveNoclip", {
+				Text    = "Noclip",
+				Default = S.move.noclipEnabled,
+				Tooltip = "Walk or fly cleanly through walls, cliffs, and buildings.",
+				Callback = function(v)
+					S.move.noclipEnabled = v
+				end,
+			})
+			ClientCtx.Toggles.MoveNoclip = tgNoclip
+			tgNoclip:AddKeyPicker("MoveNoclipKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Noclip" })
+
+			gbMove:AddDivider("Ground Mobility")
+
+			local tgSpeed = gbMove:AddToggle("MoveSpeedBoost", {
+				Text    = "Speed Boost",
+				Default = S.move.speedEnabled,
+				Tooltip = "Smooth ground speed boost compatible with Calamity's sprint controller.",
+				Callback = function(v)
+					S.move.speedEnabled = v
+				end,
+			})
+			ClientCtx.Toggles.MoveSpeedBoost = tgSpeed
+			tgSpeed:AddKeyPicker("MoveSpeedKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Speed Boost" })
+
+			gbMove:AddSlider("MoveWalkSpeed", {
+				Text     = "Walk / Sprint Speed",
+				Default  = S.move.walkSpeed,
+				Min      = 24,
+				Max      = movLimits.safeWalkBoostMax,
+				Rounding = 0,
+				Suffix   = " st/s",
+				Tooltip  = "Capped within legitimate FastRun / Agility sprint limits (65 st/s).",
+				Callback = function(v) S.move.walkSpeed = v end,
+			})
+
+			local initDestList = (Movement and type(Movement.refreshDestinations) == "function")
+				and Movement.refreshDestinations()
+				or { "[Quest] Current Objective" }
+
+			local ddDest = gbTween:AddDropdown("MoveTweenTarget", {
+				Text       = "Destination",
+				Values     = initDestList,
+				Default    = S.move.tweenTarget,
+				Searchable = true,
+				Tooltip    = "Select your active quest, Black Market broker, shopkeeper, story NPC, or shrine.",
+				Callback   = function(v)
+					if type(v) == "string" and v ~= "" then
+						S.move.tweenTarget = v
+					end
+				end,
+			})
+
+			gbTween:AddSlider("MoveTweenSpeed", {
+				Text     = "Tween Speed",
+				Default  = S.move.tweenSpeed,
+				Min      = 30,
+				Max      = movLimits.safeTweenMaxSpeed,
+				Rounding = 0,
+				Suffix   = " st/s",
+				Tooltip  = "Speed-limited interpolation (capped <= 92 st/s to stay inside flight bounds).",
+				Callback = function(v) S.move.tweenSpeed = v end,
+			})
+
+			gbTween:AddButton({
+				Text    = "Travel to Destination",
+				Tooltip = "Starts smooth speed-capped travel with automatic obstacle & Safe Zone checks.",
+				Func    = function()
+					if Movement and type(Movement.startTween) == "function" then
+						Movement.startTween(S.move.tweenTarget)
+					end
+				end,
+			})
+
+			gbTween:AddButton({
+				Text    = "Stop Travel",
+				Tooltip = "Immediately stops active travel and restores normal collision.",
+				Func    = function()
+					if Movement and type(Movement.stopTween) == "function" then
+						Movement.stopTween("Stopped")
+					end
+				end,
+			})
+
+			gbTween:AddButton({
+				Text    = "Refresh Destinations",
+				Tooltip = "Re-scans nearby story NPCs, townsfolk, shops, and shrines.",
+				Func    = function()
+					if Movement and type(Movement.refreshDestinations) == "function" then
+						local updated = Movement.refreshDestinations()
+						if ddDest and type(ddDest.SetValues) == "function" then
+							pcall(ddDest.SetValues, ddDest, updated)
+							if ddDest.Value == nil and updated[1] and type(ddDest.SetValue) == "function" then
+								pcall(ddDest.SetValue, ddDest, updated[1])
+							end
+						end
+						notify("Destinations Updated", ("Loaded %d world destinations."):format(#updated), 2.5)
+					end
+				end,
+			})
+
+			gbTween:AddDivider("Travel Status")
+			ui.lblTweenStatus = gbTween:AddLabel("Status: Idle", true)
+		end
+
+		-- ====================================================================
+		-- TAB 3: VISUALS (LEFT: QUEST & LIGHTING | RIGHT: ESP OVERLAY)
 		-- ====================================================================
 		do
 			local gbQuest = tabVisuals:AddGroupbox({
@@ -486,10 +632,38 @@ do (function()
 			gbQuest:AddDivider("Current Objective")
 			ui.lblQuestTarget = gbQuest:AddLabel("Turn on Quest Arrow to track objectives", true)
 
+			local gbLight = tabVisuals:AddGroupbox({
+				Side        = "Left",
+				Name        = "Lighting & FPS Boost",
+				IconName    = "sun",
+				Description = "Clear dark caves, snowstorms & heavy post-processing",
+			})
+
+			gbLight:AddToggle("WorldFullbright", {
+				Text    = "Fullbright",
+				Default = S.world.fullbright,
+				Tooltip = "Brightens dark nights, caves, and indoor areas without flicker.",
+				Callback = function(v) S.world.fullbright = v end,
+			})
+
+			gbLight:AddToggle("WorldNoFog", {
+				Text    = "No Fog & Haze",
+				Default = S.world.noFog,
+				Tooltip = "Clears snow haze, mist, and distance atmosphere fog.",
+				Callback = function(v) S.world.noFog = v end,
+			})
+
+			gbLight:AddToggle("WorldDisablePostFx", {
+				Text    = "Disable Shadows & Post-FX",
+				Default = S.world.disablePostFx,
+				Tooltip = "Turns off global shadows, bloom, blur, and depth-of-field to boost FPS.",
+				Callback = function(v) S.world.disablePostFx = v end,
+			})
+
 			local tgEsp = gbEsp:AddToggle("EspEnabled", {
 				Text    = "Enable ESP",
 				Default = S.esp.enabled,
-				Tooltip = "Highlights nearby players, bosses, curses, shrines, and loot.",
+				Tooltip = "Highlights nearby players, bosses, curses, shops, story NPCs, shrines, and loot.",
 				Callback = function(v) S.esp.enabled = v end,
 			})
 			ClientCtx.Toggles.EspEnabled = tgEsp
@@ -499,17 +673,18 @@ do (function()
 				{ "Players",            { "showPlayers" } },
 				{ "Bosses & Sorcerers", { "showBosses" } },
 				{ "Curse Spirits",      { "showCurses" } },
+				{ "Shops & Story NPCs", { "showNpcs" } },
 				{ "Loot & Drops",       { "showLoot" } },
 				{ "Shrines",            { "showShrines" } },
-			}, "Choose which entities and world items appear on ESP.")
+			}, "Choose which entities, NPCs, and world items appear on ESP.")
 
 			bindGroupedFlags(gbEsp, "EspDetails", "Visual Elements", S.esp, {
 				{ "Bounding Box",            { "showBoxes" } },
 				{ "Health & Posture Bars",   { "showBars" } },
-				{ "Equipped Weapon",         { "showWeapon" } },
+				{ "Weapon, Grade & Clan",    { "showWeapon" } },
 				{ "Counter & Stealth Alert", { "showAlerts" } },
 				{ "Character Highlight",     { "showChams" } },
-			}, "Customize how targets are displayed on screen.")
+			}, "Customize how targets and their Grade/Technique/Clan details are displayed.")
 
 			gbEsp:AddSlider("EspMaxDist", {
 				Text     = "Max Distance",
@@ -698,6 +873,10 @@ do (function()
 						setLbl(ui.lblQuestTarget, "Turn on Quest Arrow to track objectives")
 					end
 
+					if ui.lblTweenStatus then
+						setLbl(ui.lblTweenStatus, "Status: " .. tostring(Movement and Movement.tweenStatus or "Idle"))
+					end
+
 					local staffNames = {}
 					for _, label in pairs(ClientCtx.ActiveStaff) do
 						staffNames[#staffNames + 1] = label
@@ -730,6 +909,14 @@ do (function()
 					if ClientCtx.AllowAutoQTE and (S.qte.autoClash or S.qte.autoVeilChant or S.qte.autoMomentum) then
 						activeTags[#activeTags + 1] = "Clash"
 					end
+					if Movement and Movement.tweenActive then
+						activeTags[#activeTags + 1] = "Tween"
+					elseif S.move.flyEnabled then
+						activeTags[#activeTags + 1] = "Fly"
+					elseif S.move.speedEnabled then
+						activeTags[#activeTags + 1] = "Speed"
+					end
+					if S.move.noclipEnabled then activeTags[#activeTags + 1] = "Noclip" end
 					if S.quest.enabled then activeTags[#activeTags + 1] = "Quest" end
 					if S.esp.enabled then activeTags[#activeTags + 1] = "ESP" end
 				end

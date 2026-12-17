@@ -27,6 +27,19 @@ do
 					for _, fn in ipairs(prev.Cleanups or {}) do pcall(fn) end
 					for _, conn in ipairs(prev.Connections or {}) do pcall(function() conn:Disconnect() end) end
 				end
+				local prevLib = prev.Library
+				if type(prevLib) == "table" then
+					if prevLib.Unloaded ~= true and type(prevLib.Unload) == "function" then
+						pcall(prevLib.Unload, prevLib)
+					end
+					if type(prevLib.Signals) == "table" then
+						for i = #prevLib.Signals, 1, -1 do
+							local c = prevLib.Signals[i]
+							prevLib.Signals[i] = nil
+							if c then pcall(function() c:Disconnect() end) end
+						end
+					end
+				end
 			end
 		end
 	end
@@ -206,6 +219,28 @@ local AC_LIMITS = {
 		AdminCommand = true,
 		AdminPanel = true,
 	},
+	-- Verified PlaceVersion 1295/1297 Movement & Physics Ceilings:
+	--   Entity/Managers/Controller/init.luau:698,770,837 (Walk=16, Sprint=30, Traversal=40+)
+	--   DynamicMovement/Configuration/Ground.luau:12-25 (BaseRun=27, FastRun=42, Slide=70..90)
+	--   Titan/FlashStep.luau:28 (Dash=55)
+	--   Abilities/Ten-Shadows/Nue/Fly.luau:5-6 (Sustained Fly=74, Fast=74*1.3=96.2 studs/s)
+	--   Utilities/Common/WallSweep.luau:9 (MaxStep=60/frame)
+	--   PlayerScripts/FallDamage.luau:73 (Arms fall impact when Velocity.Y < -40)
+	--   PlayerScripts/SafeZoneBarrier.luau:92 (InCombat bounce within <= 300 studs)
+	movement = {
+		baseWalkSpeed        = 16.0,
+		baseSprintSpeed      = 30.0,
+		traversalSprintSpeed = 42.0,
+		flashStepDashSpeed   = 55.0,
+		nueNormalFlySpeed    = 74.0,
+		nueFastFlyCeiling    = 96.2,
+		safeFlyMaxSpeed      = 95.0,
+		safeTweenMaxSpeed    = 92.0,
+		safeWalkBoostMax     = 65.0,
+		wallSweepMaxStep     = 60.0,
+		fallDamageVelYFloor  = -40.0,
+		safeZoneBounceRange  = 300.0,
+	},
 }
 
 local STAFF_META = {
@@ -291,7 +326,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "1.4",
+	Version            = "1.5",
 	Edition            = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
 	AllowAutoQTE       = true,      -- Automatically forced false in main_free.lua
 	UniverseVerified   = UNIVERSE_VERIFIED,
@@ -363,6 +398,15 @@ local S = {
 		showTrail    = true,                       -- Renders 3D trail path steps & end goal for residue/footprint quests
 		showBeacon   = true,                       -- Renders 3D world waypoint pillar at destination
 	},
+	move = {
+		flyEnabled    = false,
+		flySpeed      = 72,                        -- Capped <= 95 (Nue sustained flight ceiling 96.2)
+		noclipEnabled = false,
+		speedEnabled  = false,
+		walkSpeed     = 42,                        -- Capped <= 65 (Ground FastRunSpeed=42, Sprint+Agility)
+		tweenSpeed    = 74,                        -- Capped <= 92 (Nue sustained flight speed 74..96.2)
+		tweenTarget   = "[Quest] Current Objective",
+	},
 	guard = {
 		staffGuard  = true,
 		staffAction = "Pause", -- "Pause" | "Notify" | "Hop"
@@ -374,13 +418,19 @@ local S = {
 		showPlayers  = true,
 		showBosses   = true, -- Bosses, Sorcerers & Curse Users
 		showCurses   = true, -- Curse Spirits & Summons
+		showNpcs     = true, -- Shopkeepers, Black Market Broker, Tailor, Bathhouse & Story NPCs
 		showLoot     = true, -- Loot Bags, Dropped Items/Yen, Cursed Tools, Domain Shards
 		showShrines  = false,
 		showBars     = true, -- Visual Health & Posture bars
-		showWeapon   = true,
+		showWeapon   = true, -- Equipped Weapon + Grade, Technique & Clan metadata
 		showAlerts   = true, -- [COUNTER] & [STEALTH] warnings
 		showBoxes    = true, -- Crisp 2D bounding boxes
 		showChams    = false, -- Subtle character Highlight chams
+	},
+	world = {
+		fullbright    = false,
+		noFog         = false,
+		disablePostFx = false,
 	},
 	perf = {
 		lowPower  = false,
@@ -405,7 +455,23 @@ end
 ClientCtx.isAliveEpoch = isAliveEpoch
 
 local function regConn(conn)
-	if conn then table.insert(ClientCtx.Connections, conn) end
+	if conn then
+		local list = ClientCtx.Connections
+		if #list >= 256 then
+			local writeIdx = 0
+			for i = 1, #list do
+				local c = list[i]
+				if c and c.Connected then
+					writeIdx = writeIdx + 1
+					list[writeIdx] = c
+				end
+			end
+			for i = #list, writeIdx + 1, -1 do
+				list[i] = nil
+			end
+		end
+		list[#list + 1] = conn
+	end
 	return conn
 end
 ClientCtx.regConn = regConn
@@ -521,6 +587,12 @@ function ClientCtx.Unload(opts)
 	S.qte.autoMomentum = false
 	S.quest.enabled = false
 	S.esp.enabled = false
+	S.move.flyEnabled = false
+	S.move.noclipEnabled = false
+	S.move.speedEnabled = false
+	S.world.fullbright = false
+	S.world.noFog = false
+	S.world.disablePostFx = false
 	pcall(function() RunService:Set3dRenderingEnabled(true) end)
 	pcall(function() if type(setfpscap) == "function" then setfpscap(0) end end)
 	for i = #ClientCtx.Cleanups, 1, -1 do
@@ -535,8 +607,17 @@ function ClientCtx.Unload(opts)
 	table.clear(ClientCtx.Cleanups)
 	table.clear(ClientCtx.Threads)
 	table.clear(ClientCtx.Connections)
-	if not (opts and opts.isReexec) and Library and type(Library.Unload) == "function" then
-		pcall(Library.Unload, Library)
+	if Library then
+		if Library.Unloaded ~= true and type(Library.Unload) == "function" then
+			pcall(Library.Unload, Library)
+		end
+		if type(Library.Signals) == "table" then
+			for i = #Library.Signals, 1, -1 do
+				local c = Library.Signals[i]
+				Library.Signals[i] = nil
+				if c then pcall(function() c:Disconnect() end) end
+			end
+		end
 	end
 	ClientCtx.Unloaded = true
 	ClientCtx.Unloading = false
@@ -2912,6 +2993,39 @@ do
 			regConn(c)
 		end
 
+		local function watchSoloBody(objVal)
+			if not objVal or not objVal:IsA("ObjectValue") then return end
+			if objVal.Value and objVal.Value:IsA("Model") then
+				attachEntity(objVal.Value)
+			end
+			local vc = objVal:GetPropertyChangedSignal("Value"):Connect(function()
+				if isAliveEpoch() and objVal.Value and objVal.Value:IsA("Model") then
+					attachEntity(objVal.Value)
+				end
+			end)
+			rec.conns[#rec.conns + 1] = vc
+			regConn(vc)
+		end
+
+		local function watchAnimatorContainer(container)
+			if not container or rec.animator then return end
+			local existing = container:FindFirstChildOfClass("Animator")
+			if existing then
+				bindAnimator(existing)
+				return
+			end
+			local acConn
+			acConn = container.ChildAdded:Connect(function(ch)
+				if not isAliveEpoch() then return end
+				if ch:IsA("Animator") then
+					bindAnimator(ch)
+					if acConn then pcall(function() acConn:Disconnect() end) end
+				end
+			end)
+			rec.conns[#rec.conns + 1] = acConn
+			regConn(acConn)
+		end
+
 		local hum = model:FindFirstChildOfClass("Humanoid")
 		local ac  = model:FindFirstChildOfClass("AnimationController")
 		local animObj = (hum and hum:FindFirstChildOfClass("Animator"))
@@ -2919,32 +3033,28 @@ do
 			or model:FindFirstChildWhichIsA("Animator", true)
 		if animObj then
 			bindAnimator(animObj)
+		else
+			if hum then watchAnimatorContainer(hum) end
+			if ac then watchAnimatorContainer(ac) end
 		end
 
-		local soloBody = model:FindFirstChild("RikaSoloBody")
-		if soloBody and soloBody:IsA("ObjectValue") and soloBody.Value and soloBody.Value:IsA("Model") then
-			attachEntity(soloBody.Value)
-		end
+		watchSoloBody(model:FindFirstChild("RikaSoloBody"))
 
-		local descConn = model.DescendantAdded:Connect(function(desc)
+		local childConn = model.ChildAdded:Connect(function(ch)
 			if not isAliveEpoch() then return end
-			if desc:IsA("Animator") then
-				bindAnimator(desc)
-			elseif desc.Name == "RikaSoloBody" and desc:IsA("ObjectValue") then
-				if desc.Value and desc.Value:IsA("Model") then
-					attachEntity(desc.Value)
+			if not rec.animator then
+				if ch:IsA("Animator") then
+					bindAnimator(ch)
+				elseif ch:IsA("Humanoid") or ch:IsA("AnimationController") then
+					watchAnimatorContainer(ch)
 				end
-				local vc = desc:GetPropertyChangedSignal("Value"):Connect(function()
-					if isAliveEpoch() and desc.Value and desc.Value:IsA("Model") then
-						attachEntity(desc.Value)
-					end
-				end)
-				rec.conns[#rec.conns + 1] = vc
-				regConn(vc)
+			end
+			if ch.Name == "RikaSoloBody" and ch:IsA("ObjectValue") then
+				watchSoloBody(ch)
 			end
 		end)
-		rec.conns[#rec.conns + 1] = descConn
-		regConn(descConn)
+		rec.conns[#rec.conns + 1] = childConn
+		regConn(childConn)
 	end
 
 	local function detachEntity(model)
@@ -3011,12 +3121,15 @@ do
 
 		local world = Workspace:FindFirstChild("World")
 		if world then
-			watchFolder(world:FindFirstChild("Entities"), true)
+			-- World.Entities holds direct character Models (skip deep DescendantAdded to avoid per-hit blood/cloth/VFX lag).
+			-- Never deep-watch World.Debris (spawns hundreds of rubble/particle parts per second).
+			watchFolder(world:FindFirstChild("Entities"), false)
 			watchFolder(world:FindFirstChild("Missions"), true)
-			watchFolder(world:FindFirstChild("Debris"), true)
 			regConn(world.ChildAdded:Connect(function(ch)
 				if not isAliveEpoch() then return end
-				if ch.Name == "Entities" or ch.Name == "Missions" or ch.Name == "Debris" then
+				if ch.Name == "Entities" then
+					watchFolder(ch, false)
+				elseif ch.Name == "Missions" then
 					watchFolder(ch, true)
 				end
 			end))
@@ -3027,10 +3140,10 @@ do
 			if ch.Name == "World" then
 				task.defer(function()
 					if not isAliveEpoch() then return end
-					for _, subName in ipairs({ "Entities", "Missions", "Debris" }) do
-						local sub = ch:FindFirstChild(subName)
-						if sub then watchFolder(sub, true) end
-					end
+					local ent = ch:FindFirstChild("Entities")
+					if ent then watchFolder(ent, false) end
+					local mis = ch:FindFirstChild("Missions")
+					if mis then watchFolder(mis, true) end
 				end)
 			elseif ch.Name == "TenShadows" then
 				watchFolder(ch, true)
@@ -4359,7 +4472,7 @@ do
 end
 
 -- ============================================================================
--- FLUFFY (CALAMITY) — 08 STAFF PROTECTION, QUEST ARROW NAVIGATOR & 2D/CHAMS ESP
+-- FLUFFY (CALAMITY) — 08 STAFF PROTECTION, MOVEMENT/TWEEN, QUEST ARROW & ESP
 -- All visual layers live strictly inside gethui()/CoreGui (zero Workspace/PlayerGui edits).
 -- ============================================================================
 local Guards = {
@@ -4367,18 +4480,31 @@ local Guards = {
 }
 ClientCtx.Guards = Guards
 
+local Movement = {
+	tweenActive      = false,
+	tweenLabel       = "",
+	tweenStatus      = "Idle",
+	destinationNames = { "[Quest] Current Objective" },
+	destinationMap   = {},
+}
+ClientCtx.Movement = Movement
+
 ClientCtx.QuestState = {
 	summary = "No active objective",
 	count   = 0,
 }
 
 do
+	local Lighting    = game:GetService("Lighting")
 	local GameAdapter = ClientCtx.GameAdapter
 	local ParryEngine = ClientCtx.ParryEngine
 	local Minigames   = ClientCtx.Minigames
 
 	local MissionMarkersMod = nil
 	local StoryMod = nil
+	local WallSweepMod = nil
+	local FoodMod = nil
+	local WeaponShopMod = nil
 	pcall(function()
 		local vis = ReplicatedStorage:FindFirstChild("Utilities")
 			and ReplicatedStorage.Utilities:FindFirstChild("Visuals")
@@ -4387,9 +4513,18 @@ do
 		end
 	end)
 	pcall(function()
+		local com = ReplicatedStorage:FindFirstChild("Utilities")
+			and ReplicatedStorage.Utilities:FindFirstChild("Common")
+		if com and com:FindFirstChild("WallSweep") then
+			WallSweepMod = require(com.WallSweep)
+		end
+	end)
+	pcall(function()
 		local titan = ReplicatedStorage:FindFirstChild("Titan")
-		if titan and titan:FindFirstChild("Story") then
-			StoryMod = require(titan.Story)
+		if titan then
+			if titan:FindFirstChild("Story") then StoryMod = require(titan.Story) end
+			if titan:FindFirstChild("Food") then FoodMod = require(titan.Food) end
+			if titan:FindFirstChild("WeaponShop") then WeaponShopMod = require(titan.WeaponShop) end
 		end
 	end)
 
@@ -4615,11 +4750,17 @@ do
 			if not ClientCtx.StaffPaused then
 				ClientCtx.StaffPaused = true
 				GameAdapter.releaseBlock("staff_pause")
+				if type(Movement.stopTween) == "function" then
+					Movement.stopTween("Paused (Staff in server)")
+				end
 				ClientCtx.notify("Staff Protection", "Moderator in server (" .. joinedList .. ") — features paused.", 6)
 			end
 		elseif action == "Hop" then
 			ClientCtx.StaffPaused = true
 			GameAdapter.releaseBlock("staff_hop")
+			if type(Movement.stopTween) == "function" then
+				Movement.stopTween("Switching servers")
+			end
 			ClientCtx.notify("Staff Protection", "Moderator detected (" .. joinedList .. ") — switching servers!", 6)
 			Guards.serverHop()
 		else
@@ -5453,10 +5594,728 @@ do
 		boss     = PAL.Ember,
 		sorcerer = PAL.Slate,
 		curse    = PAL.Curse,
+		npc      = PAL.Gold,
 		loot     = PAL.Sage,
 		drop     = PAL.Gold,
 		shrine   = PAL.Slate,
 	}
+
+	-- ========================================================================
+	-- 4B. WORLD / SHOPKEEPER / BROKER / STORY CATALOG & SPEED-CAPPED MOVEMENT
+	-- Verified PlaceVersion 1295/1297 Limits:
+	--   Fly <= 95 studs/s, Tween <= 92 studs/s (Nue Fast ceiling = 96.2 studs/s)
+	--   Walk Boost <= 65 studs/s (Controller overwrites WalkSpeed on PreRender)
+	--   Zero BodyMovers inserted (FloatFree.luau safe), Velocity.Y >= 0 (FallDamage.luau safe)
+	-- ========================================================================
+	local KAISEN_GRADES = { "Grade 4", "Grade 3", "Grade 2", "Semi-Grade 1", "Grade 1", "Special Grade" }
+
+	local function formatShortGrade(g)
+		if type(g) == "number" then
+			g = KAISEN_GRADES[g]
+		end
+		if type(g) ~= "string" or g == "" then return nil end
+		local low = g:lower()
+		if low:find("special", 1, true) then return "SPECIAL" end
+		if low:find("semi", 1, true) then return "SEMI-G1" end
+		local num = g:match("(%d)")
+		if num then return "G" .. num end
+		return g:upper()
+	end
+
+	local function followWorkspacePath(pathList)
+		local cur = Workspace
+		for _, seg in ipairs(pathList) do
+			cur = cur and cur:FindFirstChild(seg)
+		end
+		if not cur then return nil end
+		if cur:IsA("Attachment") then return cur.WorldPosition end
+		if cur:IsA("BasePart") then return cur.Position end
+		return getModelPos(cur)
+	end
+
+	local function isLocalInCombat(ch)
+		local beh = GameAdapter.getLocalBehavior()
+		if beh then
+			local ok, res = pcall(function() return beh:GetBehavior("InCombat") end)
+			if ok and res ~= nil then
+				if (ch and ch:GetAttribute("Sparring")) or LocalPlayer:GetAttribute("Sparring") then
+					return false
+				end
+				return true
+			end
+		end
+		return false
+	end
+
+	local cachedWorldPoints = {}
+	local lastWorldPointsAt = 0
+
+	function Movement.collectWorldPoints(myPos, forceRefresh)
+		local now = os.clock()
+		if not forceRefresh and (now - lastWorldPointsAt) < 1.2 and #cachedWorldPoints > 0 then
+			return cachedWorldPoints
+		end
+		lastWorldPointsAt = now
+		table.clear(cachedWorldPoints)
+
+		local refPos = myPos or Vector3.zero
+		local dedup = {}
+		local function addPoint(order, label, espName, espRole, pos, liveFn, showInEsp)
+			if typeof(pos) ~= "Vector3" then return end
+			for _, ex in ipairs(dedup) do
+				if ex.espRole == espRole and (ex.pos - pos).Magnitude < 26 then
+					return
+				end
+			end
+			local entry = {
+				order     = order,
+				label     = label,
+				espName   = espName,
+				espRole   = espRole,
+				pos       = pos,
+				liveFn    = liveFn,
+				showInEsp = (showInEsp ~= false),
+				dist      = (pos - refPos).Magnitude,
+			}
+			dedup[#dedup + 1] = entry
+			cachedWorldPoints[#cachedWorldPoints + 1] = entry
+		end
+
+		-- 1. Black Market Broker (Kagemura)
+		do
+			local bmPos, bmModel = nil, nil
+			for _, inst in ipairs(CollectionService:GetTagged("BM_Vendor")) do
+				local p = getModelPos(inst)
+				if p then bmPos, bmModel = p, inst; break end
+			end
+			if not bmPos then
+				local kg = findStoryPersonModel("kagemura")
+				local p = getModelPos(kg)
+				if p then bmPos, bmModel = p, kg end
+			end
+			if bmPos then
+				addPoint(2, "[Broker] Kagemura (Black Market)", "Kagemura", "Black Market Broker", bmPos, function()
+					return (bmModel and bmModel.Parent and getModelPos(bmModel)) or bmPos
+				end, true)
+			end
+		end
+
+		-- 2. Weapon & Gear Shops (Live Keepers + ReplicatedStorage.ShopPins1129 + Fight Club Oda)
+		for _, inst in ipairs(CollectionService:GetTagged("WeaponShop_Keeper")) do
+			if inst:IsDescendantOf(Workspace) then
+				local p = getModelPos(inst)
+				if p then
+					local kName = tostring(inst:GetAttribute("KaisenName") or inst:GetAttribute("Keeper") or inst.Name)
+					if kName:match("^%x+%-%x+") or kName == "Model" then kName = "Armorer" end
+					addPoint(3, "[Weapons] " .. kName, kName, "Weapon Shop", p, function()
+						return (inst.Parent and getModelPos(inst)) or p
+					end, true)
+				end
+			end
+		end
+		local shopPins1129 = ReplicatedStorage:FindFirstChild("ShopPins1129")
+		if shopPins1129 then
+			for attrName, v3 in pairs(shopPins1129:GetAttributes()) do
+				if typeof(v3) == "Vector3" then
+					local kind, townKey = string.match(attrName, "^(%a+)_(.+)$")
+					local prettyTown = (townKey == "JujutsuHigh") and "Jujutsu High" or tostring(townKey or attrName)
+					if kind == "weapon" then
+						local shopMeta = WeaponShopMod and WeaponShopMod.Shops and WeaponShopMod.Shops[townKey]
+						local keeper = shopMeta and shopMeta.Keeper and shopMeta.Keeper.Name or nil
+						local lbl = keeper and ("[Weapons] %s (%s)"):format(prettyTown, keeper) or ("[Weapons] " .. prettyTown)
+						local eName = keeper and ("%s (%s)"):format(keeper, prettyTown) or (prettyTown .. " Weapons")
+						addPoint(3, lbl, eName, "Weapon Shop", v3, nil, true)
+					elseif kind == "tailor" then
+						addPoint(4, "[Tailor] " .. prettyTown, "Tailor (" .. prettyTown .. ")", "Tailor Shop", v3, nil, true)
+					end
+				end
+			end
+		end
+		do
+			local odaPos = followWorkspacePath({ "Map", "Setup", "CarPark", "Crowd", "Oda", "Head" })
+				or Vector3.new(786.8, 3.8, 1174.7)
+			addPoint(3, "[Fight Club] Oda", "Oda", "Fight Club Broker", odaPos, nil, true)
+		end
+
+		-- 3. Tailor (Tsumugi) & Bathhouses (ShopPins.luau verified coordinates)
+		for _, inst in ipairs(CollectionService:GetTagged("Tailor_Keeper")) do
+			if inst:IsDescendantOf(Workspace) then
+				local p = getModelPos(inst)
+				if p then
+					addPoint(4, "[Tailor] Tsumugi", "Tsumugi", "Tailor Shop", p, function()
+						return (inst.Parent and getModelPos(inst)) or p
+					end, true)
+				end
+			end
+		end
+		do
+			local tPos = followWorkspacePath({ "Map", "Setup", "Tailor", "Markers", "EntranceSouth" })
+				or Vector3.new(242.9, 0.25, 1204.7)
+			addPoint(4, "[Tailor] Tsumugi (Main)", "Tsumugi", "Tailor Shop", tPos, nil, true)
+			addPoint(4, "[Bathhouse] Kagenuma", "Bathhouse (Kagenuma)", "Rest & Heal Bones", Vector3.new(84.2, 0.8, 798.4), nil, true)
+			addPoint(4, "[Bathhouse] Shimonuma", "Bathhouse (Shimonuma)", "Rest & Heal Bones", Vector3.new(796, 23.6, -1663.8), nil, true)
+		end
+
+		-- 4. Food Shops (Live FoodShop_Keeper + ReplicatedStorage.FoodShopPins)
+		for _, inst in ipairs(CollectionService:GetTagged("FoodShop_Keeper")) do
+			if inst:IsDescendantOf(Workspace) then
+				local p = getModelPos(inst)
+				if p then
+					local kName = tostring(inst:GetAttribute("KaisenName") or inst.Name)
+					if kName:match("^%x+%-%x+") or kName == "Model" then kName = "Chef" end
+					addPoint(5, "[Food] " .. kName, kName, "Food Shop", p, function()
+						return (inst.Parent and getModelPos(inst)) or p
+					end, true)
+				end
+			end
+		end
+		local foodPins = ReplicatedStorage:FindFirstChild("FoodShopPins")
+		if foodPins then
+			for key, v3 in pairs(foodPins:GetAttributes()) do
+				if typeof(v3) == "Vector3" then
+					local shop = FoodMod and FoodMod.Shops and FoodMod.Shops[key]
+					local title = shop and shop.Keeper and shop.Keeper.Title or "Food Shop"
+					local kName = shop and shop.Keeper and shop.Keeper.Name or tostring(key)
+					addPoint(5, ("[Food] %s (%s)"):format(title, kName), ("%s (%s)"):format(kName, title), "Food Shop", v3, nil, true)
+				end
+			end
+		end
+
+		-- 5. Story People & Friendly Named Townsfolk / Quest NPCs
+		if StoryMod and type(StoryMod.People) == "table" then
+			for pid, pInfo in pairs(StoryMod.People) do
+				if type(pInfo) == "table" and tostring(pid) ~= "kagemura" then
+					local mdl = findStoryPersonModel(tostring(pid))
+					local p = getModelPos(mdl)
+					if p then
+						local pName = tostring(pInfo.Name or pid)
+						local role = tostring(pInfo.Role or "Story NPC")
+						addPoint(6, ("[Story] %s (%s)"):format(pName, role), pName, role, p, function()
+							local m = (mdl and mdl.Parent and mdl) or findStoryPersonModel(tostring(pid))
+							return getModelPos(m) or p
+						end, true)
+					end
+				end
+			end
+		end
+		for _, containerName in ipairs({ "StoryPeople", "StoryClient" }) do
+			local folder = Workspace:FindFirstChild(containerName)
+			if folder then
+				for _, ch in ipairs(folder:GetChildren()) do
+					if ch:IsA("Model") then
+						local p = getModelPos(ch)
+						if p then
+							local cleanName = ch.Name:gsub("^Person_", "")
+							addPoint(6, "[Story] " .. cleanName, cleanName, "Story NPC", p, function()
+								return (ch.Parent and getModelPos(ch)) or p
+							end, true)
+						end
+					end
+				end
+			end
+		end
+		local world = Workspace:FindFirstChild("World")
+		local entities = world and world:FindFirstChild("Entities")
+		if entities then
+			for _, m in ipairs(entities:GetChildren()) do
+				if m:IsA("Model") and m:GetAttribute("KaisenFolk") == true and (tonumber(m:GetAttribute("KaisenAggro") or 0) == 0) then
+					local kName = m:GetAttribute("KaisenName")
+					if type(kName) == "string" and kName ~= "" and not kName:match("^%x+%-%x+") then
+						local p = getModelPos(m)
+						if p then
+							local kTitle = tostring(m:GetAttribute("KaisenTitle") or "Townsfolk")
+							addPoint(7, ("[NPC] %s (%s)"):format(kName, kTitle), kName, kTitle, p, function()
+								return (m.Parent and getModelPos(m)) or nil
+							end, true)
+						end
+					end
+				end
+			end
+		end
+
+		-- 6. Nearest Shrine (for Tween dropdown convenience; Shrine ESP has its own toggle)
+		do
+			local bestShrine, bestDist = nil, math.huge
+			for _, sh in ipairs(CollectionService:GetTagged("Shrine")) do
+				local p = getModelPos(sh)
+				if p then
+					local d = (p - refPos).Magnitude
+					if d < bestDist then
+						bestDist = d
+						bestShrine = p
+					end
+				end
+			end
+			if bestShrine then
+				addPoint(8, "[Shrine] Nearest Upgrade Shrine", "Shrine", "Upgrade & Meditate", bestShrine, nil, false)
+			end
+		end
+
+		table.sort(cachedWorldPoints, function(a, b)
+			if a.order ~= b.order then return a.order < b.order end
+			if math.abs(a.dist - b.dist) > 25 then return a.dist < b.dist end
+			return a.label < b.label
+		end)
+		return cachedWorldPoints
+	end
+
+	function Movement.refreshDestinations()
+		local _, myHrp = GameAdapter.getLocalCharacter()
+		local myPos = myHrp and myHrp.Position or Vector3.zero
+		local pts = Movement.collectWorldPoints(myPos, true)
+
+		local names = { "[Quest] Current Objective" }
+		local map = {}
+		map["[Quest] Current Objective"] = {
+			label  = "[Quest] Current Objective",
+			short  = "Quest Objective",
+			liveFn = function()
+				local _, h = GameAdapter.getLocalCharacter()
+				local p = h and h.Position or Vector3.zero
+				resolveQuestTargets(p)
+				return activeQuestPins[1] and activeQuestPins[1].pos or nil
+			end,
+		}
+
+		for _, pt in ipairs(pts) do
+			local lbl = pt.label
+			if not map[lbl] then
+				names[#names + 1] = lbl
+				map[lbl] = {
+					label  = lbl,
+					short  = pt.espName or lbl,
+					pos    = pt.pos,
+					liveFn = pt.liveFn,
+				}
+			end
+		end
+
+		Movement.destinationNames = names
+		Movement.destinationMap = map
+		if not map[S.move.tweenTarget] then
+			S.move.tweenTarget = names[1]
+		end
+		return names
+	end
+
+	-- Noclip & WallSweep state management (restores 100% cleanly on toggle-off / respawn / unload)
+	local savedCanCollide = setmetatable({}, { __mode = "k" })
+	local noclipActiveNow = false
+	local wallSweepOverridden = false
+	local wallSweepOrigOn = true
+	local softLandUntil = 0
+	local tweenState = nil -- { targetEntry, shortLabel }
+
+	local function restoreCharacterCollision()
+		for part, orig in pairs(savedCanCollide) do
+			if typeof(part) == "Instance" and part.Parent then
+				pcall(function() part.CanCollide = orig end)
+			end
+		end
+		table.clear(savedCanCollide)
+		if wallSweepOverridden and WallSweepMod and type(WallSweepMod.K) == "table" then
+			WallSweepMod.K.On = wallSweepOrigOn
+			wallSweepOverridden = false
+		end
+		noclipActiveNow = false
+	end
+
+	function Movement.stopTween(reason)
+		local wasActive = Movement.tweenActive
+		Movement.tweenActive = false
+		tweenState = nil
+		Movement.tweenStatus = tostring(reason or "Idle")
+		softLandUntil = math.max(softLandUntil, os.clock() + 0.45)
+		if not S.move.noclipEnabled then
+			restoreCharacterCollision()
+		end
+		if wasActive and reason and reason:find("Arrived", 1, true) then
+			ClientCtx.notify("Tween Complete", reason, 3)
+		end
+	end
+
+	function Movement.startTween(targetKey)
+		if ClientCtx.StaffPaused then
+			ClientCtx.notify("Staff Protection", "Movement is paused while a moderator is in server.", 3.5)
+			return false
+		end
+		local myChar, myHrp = GameAdapter.getLocalCharacter()
+		if not myChar or not myHrp then
+			ClientCtx.notify("Tween Unavailable", "Spawn your character before starting tween.", 3)
+			return false
+		end
+
+		if not next(Movement.destinationMap) then
+			Movement.refreshDestinations()
+		end
+		local key = tostring(targetKey or S.move.tweenTarget or "[Quest] Current Objective")
+		local entry = Movement.destinationMap[key]
+		if not entry then
+			Movement.refreshDestinations()
+			entry = Movement.destinationMap[key]
+		end
+		if not entry then
+			ClientCtx.notify("Destination Not Found", "Click Refresh Destinations and pick a valid target.", 3)
+			return false
+		end
+
+		local destPos = (type(entry.liveFn) == "function" and entry.liveFn()) or entry.pos
+		if typeof(destPos) ~= "Vector3" then
+			ClientCtx.notify("No Target Position", (key == "[Quest] Current Objective")
+				and "No active quest pin found right now."
+				or "Target NPC is currently unloaded or unavailable.", 3.5)
+			return false
+		end
+
+		-- SafeZoneBarrier.luau guard: prevent slamming into a SafeZone while InCombat
+		if isLocalInCombat(myChar) and GameAdapter.SafeZone and type(GameAdapter.SafeZone.At) == "function" then
+			local okSz, inSz = pcall(GameAdapter.SafeZone.At, destPos)
+			if okSz and inSz == true then
+				Movement.tweenStatus = "Blocked: Safe Zone while In Combat"
+				ClientCtx.notify("Safe Zone Blocked", "Leave combat first — game blocks entering Safe Zones during combat.", 4)
+				return false
+			end
+		end
+
+		tweenState = {
+			entry = entry,
+			short = tostring(entry.short or key),
+		}
+		Movement.tweenLabel = key
+		Movement.tweenActive = true
+		local d = math.floor((destPos - myHrp.Position).Magnitude + 0.5)
+		Movement.tweenStatus = ("Moving to %s (%dm)"):format(tweenState.short, d)
+		return true
+	end
+
+	local function isBlueFloatWindow(ch)
+		local blueAt = ch and ch:GetAttribute("BlueLetAt")
+		if type(blueAt) == "number" then
+			local okT, srvNow = pcall(Workspace.GetServerTimeNow, Workspace)
+			if okT and (srvNow - blueAt) >= -1 and (srvNow - blueAt) <= 15 then
+				return true
+			end
+		end
+		return false
+	end
+
+	-- PreSimulation: enforce Noclip CanCollide=false before physics step & prevent downward velocity fall-arming
+	regConn(RunService.PreSimulation:Connect(function()
+		if not isAliveEpoch() then return end
+		local wantNoclip = (not ClientCtx.StaffPaused) and (S.move.noclipEnabled or Movement.tweenActive)
+		local ch, hrp = GameAdapter.getLocalCharacter()
+
+		if wantNoclip and ch then
+			noclipActiveNow = true
+			if not wallSweepOverridden and WallSweepMod and type(WallSweepMod.K) == "table" then
+				wallSweepOrigOn = (WallSweepMod.K.On ~= false)
+				WallSweepMod.K.On = false
+				wallSweepOverridden = true
+			end
+			for _, part in ipairs(ch:GetDescendants()) do
+				if part:IsA("BasePart") then
+					if savedCanCollide[part] == nil then
+						savedCanCollide[part] = part.CanCollide
+					end
+					if part.CanCollide then
+						part.CanCollide = false
+					end
+				end
+			end
+		elseif noclipActiveNow or wallSweepOverridden then
+			restoreCharacterCollision()
+		end
+
+		local now = os.clock()
+		local activeAirControl = (not ClientCtx.StaffPaused)
+			and (S.move.flyEnabled or Movement.tweenActive or now < softLandUntil)
+		if activeAirControl and ch and hrp and ch:GetAttribute("HeldAt") == nil and not isBlueFloatWindow(ch) then
+			if S.move.flyEnabled or Movement.tweenActive then
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.AssemblyAngularVelocity = Vector3.zero
+			elseif hrp.AssemblyLinearVelocity.Y < -18 then
+				-- Soft-landing cushion so FallDamage.luau (Y < -40) never triggers after dismount
+				local v = hrp.AssemblyLinearVelocity
+				hrp.AssemblyLinearVelocity = Vector3.new(v.X * 0.5, -12, v.Z * 0.5)
+			end
+		end
+	end))
+
+	-- Heartbeat: Speed-capped Fly (<= 95), World/NPC Tween (<= 92), and Controller-safe Speed Boost (<= 65)
+	regConn(RunService.Heartbeat:Connect(function(dt)
+		if not isAliveEpoch() then return end
+		if ClientCtx.StaffPaused then
+			if Movement.tweenActive then
+				Movement.stopTween("Paused (Staff)")
+			end
+			return
+		end
+
+		local ch, hrp, hum = GameAdapter.getLocalCharacter()
+		if not ch or not hrp or not hum then
+			if Movement.tweenActive then
+				Movement.stopTween("Stopped (Respawning)")
+			end
+			return
+		end
+		if ch:GetAttribute("HeldAt") ~= nil or ch:GetAttribute("Died") or LocalPlayer:GetAttribute("InCutscene") == true then
+			return
+		end
+
+		local now = os.clock()
+		local stepDt = math.clamp(dt, 0.001, 0.05)
+		local limits = AC_LIMITS.movement
+
+		-- 1. World & NPC Speed-Capped Tween (<= 92 studs/s, Nue sustained flight envelope)
+		if Movement.tweenActive and tweenState then
+			if isBlueFloatWindow(ch) then return end
+			local entry = tweenState.entry
+			local destPos = (entry and type(entry.liveFn) == "function" and entry.liveFn()) or (entry and entry.pos)
+			if typeof(destPos) ~= "Vector3" then
+				Movement.stopTween("Target despawned")
+				return
+			end
+			if isLocalInCombat(ch) and GameAdapter.SafeZone and type(GameAdapter.SafeZone.At) == "function" then
+				local okSz, inSz = pcall(GameAdapter.SafeZone.At, destPos)
+				if okSz and inSz == true then
+					Movement.stopTween("Blocked: Safe Zone in Combat")
+					ClientCtx.notify("Safe Zone Blocked", "Entered combat — stopped tween before Safe Zone barrier.", 3.5)
+					return
+				end
+			end
+
+			local speed = math.clamp(tonumber(S.move.tweenSpeed) or 74, 30, limits.safeTweenMaxSpeed)
+			local goalPos = destPos + Vector3.new(0, 3.0, 0)
+			local curPos = hrp.Position
+			local flatVec = Vector3.new(goalPos.X - curPos.X, 0, goalPos.Z - curPos.Z)
+			local flatDist = flatVec.Magnitude
+			local totalDist = (goalPos - curPos).Magnitude
+
+			if totalDist <= 3.2 then
+				hrp.CFrame = hrp.CFrame.Rotation + goalPos
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.AssemblyAngularVelocity = Vector3.zero
+				Movement.stopTween("Arrived at " .. tweenState.short)
+				return
+			end
+
+			-- Elevated cruise arc (+24 studs clearance) over obstacles when > 28 studs away
+			local waypoint = goalPos
+			if flatDist > 28 then
+				local cruiseY = math.max(curPos.Y, goalPos.Y + 24)
+				if curPos.Y < goalPos.Y + 20 then
+					waypoint = Vector3.new(curPos.X, goalPos.Y + 24, curPos.Z) + (flatVec.Unit * math.min(flatDist, 10))
+				else
+					waypoint = Vector3.new(goalPos.X, cruiseY, goalPos.Z)
+				end
+			end
+
+			local toWay = waypoint - curPos
+			local maxStep = speed * stepDt
+			local nextPos = (toWay.Magnitude <= maxStep) and waypoint or (curPos + toWay.Unit * maxStep)
+			local lookFlat = (flatDist > 0.5) and flatVec.Unit or hrp.CFrame.LookVector
+			lookFlat = Vector3.new(lookFlat.X, 0, lookFlat.Z)
+			if lookFlat.Magnitude > 0.01 then
+				hrp.CFrame = CFrame.lookAt(nextPos, nextPos + lookFlat.Unit)
+			else
+				hrp.CFrame = hrp.CFrame.Rotation + nextPos
+			end
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+			softLandUntil = now + 0.45
+
+			local eta = totalDist / math.max(speed, 1)
+			Movement.tweenStatus = ("Moving to %s (%dm · %.1fs)"):format(
+				tweenState.short, math.floor(totalDist + 0.5), eta
+			)
+			return
+		end
+
+		-- 2. Zero-BodyMover Camera-Guided Fly (<= 95 studs/s, Nue Fast flight ceiling 96.2)
+		if S.move.flyEnabled then
+			if isBlueFloatWindow(ch) then return end
+			local cam = Workspace.CurrentCamera
+			if not cam then return end
+
+			local fwd, right, up = 0, 0, 0
+			local typing = (UserInputService:GetFocusedTextBox() ~= nil) or GameAdapter.isMenuBlocked()
+			if not typing then
+				if UserInputService:IsKeyDown(Enum.KeyCode.W) then fwd = fwd + 1 end
+				if UserInputService:IsKeyDown(Enum.KeyCode.S) then fwd = fwd - 1 end
+				if UserInputService:IsKeyDown(Enum.KeyCode.D) then right = right + 1 end
+				if UserInputService:IsKeyDown(Enum.KeyCode.A) then right = right - 1 end
+				if UserInputService:IsKeyDown(Enum.KeyCode.Space) then up = up + 1 end
+				if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.LeftAlt) then
+					up = up - 1
+				end
+			end
+
+			local camCF = cam.CFrame
+			local moveVec = (camCF.LookVector * fwd) + (camCF.RightVector * right) + Vector3.new(0, up, 0)
+			if moveVec.Magnitude < 0.05 and not typing and hum.MoveDirection.Magnitude > 0.05 then
+				-- Mobile / gamepad thumbstick fallback
+				moveVec = hum.MoveDirection + Vector3.new(0, camCF.LookVector.Y * hum.MoveDirection.Magnitude, 0)
+			end
+
+			local flySpeed = math.clamp(tonumber(S.move.flySpeed) or 72, 20, limits.safeFlyMaxSpeed)
+			local curPos = hrp.Position
+			local nextPos = curPos
+			if moveVec.Magnitude > 0.05 then
+				nextPos = curPos + (moveVec.Unit * (flySpeed * stepDt))
+				if not S.move.noclipEnabled and WallSweepMod and type(WallSweepMod.Clear) == "function" then
+					local okCl, cleared = pcall(WallSweepMod.Clear, ch, hrp, curPos, nextPos)
+					if okCl and typeof(cleared) == "Vector3" then
+						nextPos = cleared
+					end
+				end
+			end
+
+			local flatLook = Vector3.new(camCF.LookVector.X, 0, camCF.LookVector.Z)
+			if flatLook.Magnitude > 0.01 then
+				hrp.CFrame = CFrame.lookAt(nextPos, nextPos + flatLook.Unit)
+			else
+				hrp.CFrame = hrp.CFrame.Rotation + nextPos
+			end
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+			softLandUntil = now + 0.45
+			return
+		end
+
+		-- 3. Controller-Safe Ground Speed Boost (<= 65 studs/s; Controller resets WalkSpeed on PreRender)
+		if S.move.speedEnabled and hum.MoveDirection.Magnitude > 0.05 then
+			if not GameAdapter.isMenuBlocked()
+				and not GameAdapter.ourBlockHeld
+				and ch:GetAttribute("Limp") ~= true
+				and ch:GetAttribute("Kneeling") ~= true
+			then
+				local wantSpeed = math.clamp(tonumber(S.move.walkSpeed) or 42, 20, limits.safeWalkBoostMax)
+				local curWalk = math.max(tonumber(hum.WalkSpeed) or 16, 0)
+				local extra = wantSpeed - curWalk
+				if extra > 0.5 then
+					local flatDir = Vector3.new(hum.MoveDirection.X, 0, hum.MoveDirection.Z)
+					if flatDir.Magnitude > 0.05 then
+						local curPos = hrp.Position
+						local nextPos = curPos + (flatDir.Unit * (extra * stepDt))
+						if not S.move.noclipEnabled and WallSweepMod and type(WallSweepMod.Clear) == "function" then
+							local okCl, cleared = pcall(WallSweepMod.Clear, ch, hrp, curPos, nextPos)
+							if okCl and typeof(cleared) == "Vector3" then
+								nextPos = cleared
+							end
+						end
+						hrp.CFrame = hrp.CFrame.Rotation + nextPos
+					end
+				end
+			end
+		end
+	end))
+
+	-- ========================================================================
+	-- 4C. ZERO-FLICKER LIGHTING & FPS BOOSTER (Runs after WorldSky RenderPriority.First)
+	-- ========================================================================
+	local savedLightingState = {
+		shadowsOverridden = false,
+		origShadows       = true,
+		cloudsOverridden  = false,
+		origCloudsEnabled = true,
+		postFxOverridden  = false,
+		postFxStates      = {},
+	}
+
+	local function restoreWorldVisuals()
+		if savedLightingState.shadowsOverridden then
+			pcall(function() Lighting.GlobalShadows = savedLightingState.origShadows end)
+			savedLightingState.shadowsOverridden = false
+		end
+		if savedLightingState.cloudsOverridden then
+			local clouds = Workspace.Terrain and Workspace.Terrain:FindFirstChildOfClass("Clouds")
+			if clouds then
+				pcall(function() clouds.Enabled = savedLightingState.origCloudsEnabled end)
+			end
+			savedLightingState.cloudsOverridden = false
+		end
+		if savedLightingState.postFxOverridden then
+			for inst, origEn in pairs(savedLightingState.postFxStates) do
+				if typeof(inst) == "Instance" and inst.Parent then
+					pcall(function() inst.Enabled = origEn end)
+				end
+			end
+			table.clear(savedLightingState.postFxStates)
+			savedLightingState.postFxOverridden = false
+		end
+	end
+
+	local function applyWorldVisualsFrame()
+		local fb = (S.world.fullbright == true)
+		local nf = (S.world.noFog == true)
+		local dp = (S.world.disablePostFx == true)
+
+		if fb or dp then
+			if not savedLightingState.shadowsOverridden then
+				savedLightingState.origShadows = Lighting.GlobalShadows
+				savedLightingState.shadowsOverridden = true
+			end
+			if Lighting.GlobalShadows then
+				Lighting.GlobalShadows = false
+			end
+		elseif savedLightingState.shadowsOverridden then
+			pcall(function() Lighting.GlobalShadows = savedLightingState.origShadows end)
+			savedLightingState.shadowsOverridden = false
+		end
+
+		if fb then
+			Lighting.Brightness = 2.4
+			Lighting.ClockTime = 13.5
+			Lighting.ExposureCompensation = 0.22
+			Lighting.Ambient = Color3.fromRGB(178, 180, 188)
+			Lighting.OutdoorAmbient = Color3.fromRGB(178, 180, 188)
+		end
+
+		if nf then
+			Lighting.FogStart = 100000
+			Lighting.FogEnd = 100000
+			local atmos = Lighting:FindFirstChildOfClass("Atmosphere")
+			if atmos then
+				atmos.Density = 0
+				atmos.Haze = 0
+				atmos.Glare = 0
+			end
+			local clouds = Workspace.Terrain and Workspace.Terrain:FindFirstChildOfClass("Clouds")
+			if clouds then
+				if not savedLightingState.cloudsOverridden then
+					savedLightingState.origCloudsEnabled = clouds.Enabled
+					savedLightingState.cloudsOverridden = true
+				end
+				if clouds.Enabled then clouds.Enabled = false end
+			end
+		elseif savedLightingState.cloudsOverridden then
+			local clouds = Workspace.Terrain and Workspace.Terrain:FindFirstChildOfClass("Clouds")
+			if clouds then
+				pcall(function() clouds.Enabled = savedLightingState.origCloudsEnabled end)
+			end
+			savedLightingState.cloudsOverridden = false
+		end
+
+		if dp then
+			savedLightingState.postFxOverridden = true
+			for _, eff in ipairs(Lighting:GetChildren()) do
+				if eff:IsA("BloomEffect") or eff:IsA("DepthOfFieldEffect") or eff:IsA("SunRaysEffect") or eff:IsA("BlurEffect") then
+					if savedLightingState.postFxStates[eff] == nil then
+						savedLightingState.postFxStates[eff] = eff.Enabled
+					end
+					if eff.Enabled then eff.Enabled = false end
+				end
+			end
+		elseif savedLightingState.postFxOverridden then
+			for inst, origEn in pairs(savedLightingState.postFxStates) do
+				if typeof(inst) == "Instance" and inst.Parent then
+					pcall(function() inst.Enabled = origEn end)
+				end
+			end
+			table.clear(savedLightingState.postFxStates)
+			savedLightingState.postFxOverridden = false
+		end
+	end
 
 	local function ensureEspOverlay()
 		ClientCtx.elevateThread()
@@ -5608,12 +6467,12 @@ do
 		topLbl.Parent = holder
 		addInkStroke(topLbl, 1.6, 0.08)
 
-		-- Bottom Weapon / Sub-Readout Label (Sarpanch SemiBold)
+		-- Bottom Weapon / Metadata Sub-Readout Label (Sarpanch SemiBold)
 		local botLbl = Instance.new("TextLabel")
 		botLbl.BackgroundTransparency = 1
 		botLbl.AnchorPoint = Vector2.new(0.5, 0)
 		botLbl.Position = UDim2.new(0.5, 0, 1, 6)
-		botLbl.Size = UDim2.fromOffset(220, 13)
+		botLbl.Size = UDim2.fromOffset(300, 13)
 		botLbl.FontFace = FONT_SEMI
 		botLbl.TextSize = 11
 		botLbl.TextColor3 = PAL.Dim
@@ -5672,6 +6531,9 @@ do
 
 	regCleanup(function()
 		ClientCtx.elevateThread()
+		Movement.stopTween("Unloaded")
+		restoreCharacterCollision()
+		restoreWorldVisuals()
 		hideAllQuestVisuals()
 		hideAllEspVisuals()
 		for _, g in ipairs({ cursorGui, hudGui, questGui, questWorldFolder, espGui, chamsFolder }) do
@@ -5708,13 +6570,14 @@ do
 			if ownerId == LocalPlayer.UserId then return end
 
 			local plr = Players:GetPlayerFromCharacter(model)
+			local kGradeIdx = tonumber(model:GetAttribute("KaisenGrade"))
 			local isBoss = (not plr) and (
 				CollectionService:HasTag(model, "Boss")
 				or model:GetAttribute("Boss") ~= nil
 				or model:GetAttribute("BossId") ~= nil
 				or model:GetAttribute("ChallengeBoss") ~= nil
 				or model:GetAttribute("Mammoth") ~= nil
-				or ((tonumber(model:GetAttribute("KaisenGrade")) or 99) <= 1)
+				or (kGradeIdx ~= nil and kGradeIdx >= 6) -- 6 = Special Grade in Kaisen.luau:9
 			)
 			local isCurse = (not plr) and (not isBoss) and (
 				model:GetAttribute("CursePersona") ~= nil
@@ -5754,6 +6617,47 @@ do
 				local isStealth = (plr and plr:GetAttribute("Energy") == "none")
 					or (model:GetAttribute("GuardUnseen") == true)
 
+				-- Build rich tactical sub-label (Player: Grade · Technique · Clan · Weapon | NPC: Title · Grade · Weapon)
+				local metaParts = {}
+				if plr then
+					local gShort = formatShortGrade(plr:GetAttribute("Grade"))
+					if gShort then metaParts[#metaParts + 1] = gShort end
+					local tech = plr:GetAttribute("Technique")
+					if plr:GetAttribute("Energy") == "none" then
+						metaParts[#metaParts + 1] = "HR"
+					elseif type(tech) == "string" and tech ~= "" and tech:lower() ~= "none" then
+						metaParts[#metaParts + 1] = tech
+					end
+					local clan = plr:GetAttribute("Clan")
+					if type(clan) == "string" and clan ~= "" and clan:lower() ~= "none" then
+						metaParts[#metaParts + 1] = clan
+					end
+					local wpn = formatWeapon(tostring(model:GetAttribute("Weapon") or "Fist"))
+					metaParts[#metaParts + 1] = wpn
+				else
+					local kTitle = model:GetAttribute("KaisenTitle") or model:GetAttribute("Faction")
+					local gFull = kGradeIdx and KAISEN_GRADES[kGradeIdx] or nil
+					if isCurse then
+						metaParts[#metaParts + 1] = gFull and (gFull .. " Curse") or "Curse Spirit"
+					else
+						if type(kTitle) == "string" and kTitle ~= "" then
+							metaParts[#metaParts + 1] = kTitle
+						end
+						if gFull then
+							metaParts[#metaParts + 1] = gFull
+						end
+						local kTech = model:GetAttribute("KaisenTechnique")
+						if type(kTech) == "string" and kTech ~= "" then
+							metaParts[#metaParts + 1] = kTech
+						else
+							local rawWpn = model:GetAttribute("Weapon")
+							if type(rawWpn) == "string" and rawWpn ~= "" then
+								metaParts[#metaParts + 1] = formatWeapon(rawWpn)
+							end
+						end
+					end
+				end
+
 				trackedTargets[#trackedTargets + 1] = {
 					isChar   = true,
 					model    = model,
@@ -5762,6 +6666,7 @@ do
 					curHp    = curHp or 100,
 					maxHp    = maxHp or 100,
 					name     = dispName,
+					detail   = string.upper(table.concat(metaParts, " · ")),
 					category = category,
 					color    = ESP_COLORS[category] or ESP_COLORS.sorcerer,
 					stealth  = isStealth,
@@ -5861,7 +6766,32 @@ do
 			end
 		end
 
-		-- 3. Shrines
+		-- 3. Shops, Black Market Broker, Tailor, Bathhouse & Story NPCs
+		if S.esp.showNpcs then
+			local pts = Movement.collectWorldPoints(myPos, false)
+			for _, pt in ipairs(pts) do
+				if pt.showInEsp then
+					local p = (type(pt.liveFn) == "function" and pt.liveFn()) or pt.pos
+					if typeof(p) == "Vector3" then
+						local d = (p - myPos).Magnitude
+						if d <= maxDist then
+							trackedTargets[#trackedTargets + 1] = {
+								isChar   = false,
+								pos      = p,
+								name     = tostring(pt.espName or pt.label),
+								sub      = tostring(pt.espRole or "NPC"),
+								category = "npc",
+								color    = ESP_COLORS.npc,
+								dist     = d,
+								rank     = 5,
+							}
+						end
+					end
+				end
+			end
+		end
+
+		-- 4. Shrines
 		if S.esp.showShrines then
 			for _, sh in ipairs(CollectionService:GetTagged("Shrine")) do
 				local pos = getModelPos(sh)
@@ -6249,8 +7179,11 @@ do
 							end
 
 							if S.esp.showWeapon then
-								local wpn = formatWeapon(tostring(t.model:GetAttribute("Weapon") or "Fist"))
-								slot.botLbl.Text = string.upper(wpn)
+								local detailTxt = t.detail
+								if not detailTxt or detailTxt == "" then
+									detailTxt = string.upper(formatWeapon(tostring(t.model:GetAttribute("Weapon") or "Fist")))
+								end
+								slot.botLbl.Text = detailTxt
 								slot.botLbl.Visible = true
 							else
 								slot.botLbl.Visible = false
@@ -6260,7 +7193,7 @@ do
 						end
 					end
 				elseif t.pos then
-					-- World Item / Loot / Shrine Sharp Diamond Marker (zero emojis)
+					-- World Item / Shop / Story NPC / Loot / Shrine Sharp Diamond Marker
 					local pVp = cam:WorldToViewportPoint(t.pos + Vector3.new(0, 1.5, 0))
 					if pVp.Z > 0 and pVp.X >= -40 and pVp.X <= vpSize.X + 40 and pVp.Y >= -40 and pVp.Y <= vpSize.Y + 40 then
 						slotUsed = slotUsed + 1
@@ -6276,7 +7209,12 @@ do
 						slot.posBg.Visible = false
 						slot.topLbl.Text = ("%s   %dM"):format(string.upper(t.name), dist)
 						slot.topLbl.TextColor3 = t.color
-						slot.botLbl.Visible = false
+						if type(t.sub) == "string" and t.sub ~= "" and S.esp.showWeapon then
+							slot.botLbl.Text = string.upper(t.sub)
+							slot.botLbl.Visible = true
+						else
+							slot.botLbl.Visible = false
+						end
 						slot.holder.Visible = true
 					end
 				end
@@ -6296,6 +7234,9 @@ do
 		else
 			hideAllEspVisuals()
 		end
+
+		-- C. Apply Fullbright / No Fog / Post-FX Booster cleanly after WorldSky's RenderPriority.First step
+		applyWorldVisualsFrame()
 	end))
 end
 
@@ -6374,7 +7315,7 @@ do
 end
 
 -- ============================================================================
--- FLUFFY (CALAMITY) — 10 BUYER-GRADE CLEAN UI BUILDER (3 TABS, ZERO BLOAT)
+-- FLUFFY (CALAMITY) — 10 BUYER-GRADE CLEAN UI BUILDER (4 TABS, ZERO BLOAT)
 -- ============================================================================
 do (function()
 	_G.__ClientPreUIId = type(getthreadidentity) == "function" and getthreadidentity() or -1
@@ -6391,6 +7332,7 @@ do (function()
 		local ParryEngine  = ClientCtx.ParryEngine
 		local Minigames    = ClientCtx.Minigames
 		local Guards       = ClientCtx.Guards
+		local Movement     = ClientCtx.Movement
 		local notify       = ClientCtx.notify
 
 		-- Always enforce built-in smart combat engine rules (no clutter toggles needed)
@@ -6615,11 +7557,12 @@ do (function()
 		local ui = {}
 
 		-- ====================================================================
-		-- 3 CLEAN TOP-LEVEL TABS (COMBAT · VISUALS · SETTINGS)
+		-- 4 CLEAN TOP-LEVEL TABS (COMBAT · MOVEMENT · VISUALS · SETTINGS)
 		-- ====================================================================
-		local tabCombat   = Window:AddTab({ Name = "Combat",   Icon = "swords",   Description = "Smart Auto Parry, Dodge & Clash Minigames" })
-		local tabVisuals  = Window:AddTab({ Name = "Visuals",  Icon = "eye",      Description = "Quest Arrow Navigator & World ESP" })
-		local modSettings = Window:AddTab({ Name = "Settings", Icon = "settings", Description = "Safety, Interface, Themes & Configs" })
+		local tabCombat   = Window:AddTab({ Name = "Combat",   Icon = "swords",     Description = "Smart Auto Parry, Dodge & Clash Minigames" })
+		local tabMovement = Window:AddTab({ Name = "Movement", Icon = "navigation", Description = "Speed-Capped Fly, Noclip & World/NPC Tween" })
+		local tabVisuals  = Window:AddTab({ Name = "Visuals",  Icon = "eye",        Description = "Quest Arrow, Tactical ESP & Lighting Boost" })
+		local modSettings = Window:AddTab({ Name = "Settings", Icon = "settings",   Description = "Safety, Interface, Themes & Configs" })
 
 		-- ====================================================================
 		-- TAB 1: COMBAT (SINGLE-PAGE — LEFT: AUTO PARRY | RIGHT: AUTO MINIGAMES)
@@ -6806,7 +7749,151 @@ do (function()
 		end
 
 		-- ====================================================================
-		-- TAB 2: VISUALS (SINGLE-PAGE — LEFT: QUEST NAVIGATOR | RIGHT: ESP)
+		-- TAB 2: MOVEMENT (LEFT: FLIGHT & MOBILITY | RIGHT: WORLD & NPC TWEEN)
+		-- ====================================================================
+		do
+			local movLimits = AC_LIMITS.movement
+			local gbMove = tabMovement:AddGroupbox({
+				Side        = "Left",
+				Name        = "Flight & Mobility",
+				IconName    = "wind",
+				Description = "Speed-capped to verified game physics bounds",
+			})
+			local gbTween = tabMovement:AddGroupbox({
+				Side        = "Right",
+				Name        = "World & NPC Tween",
+				IconName    = "map-pin",
+				Description = "Smooth speed-limited travel to quests, shops & NPCs",
+			})
+
+			local tgFly = gbMove:AddToggle("MoveFly", {
+				Text    = "Fly",
+				Default = S.move.flyEnabled,
+				Tooltip = "Camera-guided flight (WASD + Space / LeftCtrl) with zero fall damage.",
+				Callback = function(v)
+					S.move.flyEnabled = v
+				end,
+			})
+			ClientCtx.Toggles.MoveFly = tgFly
+			tgFly:AddKeyPicker("MoveFlyKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Fly" })
+
+			gbMove:AddSlider("MoveFlySpeed", {
+				Text     = "Fly Speed",
+				Default  = S.move.flySpeed,
+				Min      = 20,
+				Max      = movLimits.safeFlyMaxSpeed,
+				Rounding = 0,
+				Suffix   = " st/s",
+				Tooltip  = "Capped within Calamity's legitimate Nue flight speed ceiling (95 st/s).",
+				Callback = function(v) S.move.flySpeed = v end,
+			})
+
+			local tgNoclip = gbMove:AddToggle("MoveNoclip", {
+				Text    = "Noclip",
+				Default = S.move.noclipEnabled,
+				Tooltip = "Walk or fly cleanly through walls, cliffs, and buildings.",
+				Callback = function(v)
+					S.move.noclipEnabled = v
+				end,
+			})
+			ClientCtx.Toggles.MoveNoclip = tgNoclip
+			tgNoclip:AddKeyPicker("MoveNoclipKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Noclip" })
+
+			gbMove:AddDivider("Ground Mobility")
+
+			local tgSpeed = gbMove:AddToggle("MoveSpeedBoost", {
+				Text    = "Speed Boost",
+				Default = S.move.speedEnabled,
+				Tooltip = "Smooth ground speed boost compatible with Calamity's sprint controller.",
+				Callback = function(v)
+					S.move.speedEnabled = v
+				end,
+			})
+			ClientCtx.Toggles.MoveSpeedBoost = tgSpeed
+			tgSpeed:AddKeyPicker("MoveSpeedKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Speed Boost" })
+
+			gbMove:AddSlider("MoveWalkSpeed", {
+				Text     = "Walk / Sprint Speed",
+				Default  = S.move.walkSpeed,
+				Min      = 24,
+				Max      = movLimits.safeWalkBoostMax,
+				Rounding = 0,
+				Suffix   = " st/s",
+				Tooltip  = "Capped within legitimate FastRun / Agility sprint limits (65 st/s).",
+				Callback = function(v) S.move.walkSpeed = v end,
+			})
+
+			local initDestList = (Movement and type(Movement.refreshDestinations) == "function")
+				and Movement.refreshDestinations()
+				or { "[Quest] Current Objective" }
+
+			local ddDest = gbTween:AddDropdown("MoveTweenTarget", {
+				Text       = "Destination",
+				Values     = initDestList,
+				Default    = S.move.tweenTarget,
+				Searchable = true,
+				Tooltip    = "Select your active quest, Black Market broker, shopkeeper, story NPC, or shrine.",
+				Callback   = function(v)
+					if type(v) == "string" and v ~= "" then
+						S.move.tweenTarget = v
+					end
+				end,
+			})
+
+			gbTween:AddSlider("MoveTweenSpeed", {
+				Text     = "Tween Speed",
+				Default  = S.move.tweenSpeed,
+				Min      = 30,
+				Max      = movLimits.safeTweenMaxSpeed,
+				Rounding = 0,
+				Suffix   = " st/s",
+				Tooltip  = "Speed-limited interpolation (capped <= 92 st/s to stay inside flight bounds).",
+				Callback = function(v) S.move.tweenSpeed = v end,
+			})
+
+			gbTween:AddButton({
+				Text    = "Travel to Destination",
+				Tooltip = "Starts smooth speed-capped travel with automatic obstacle & Safe Zone checks.",
+				Func    = function()
+					if Movement and type(Movement.startTween) == "function" then
+						Movement.startTween(S.move.tweenTarget)
+					end
+				end,
+			})
+
+			gbTween:AddButton({
+				Text    = "Stop Travel",
+				Tooltip = "Immediately stops active travel and restores normal collision.",
+				Func    = function()
+					if Movement and type(Movement.stopTween) == "function" then
+						Movement.stopTween("Stopped")
+					end
+				end,
+			})
+
+			gbTween:AddButton({
+				Text    = "Refresh Destinations",
+				Tooltip = "Re-scans nearby story NPCs, townsfolk, shops, and shrines.",
+				Func    = function()
+					if Movement and type(Movement.refreshDestinations) == "function" then
+						local updated = Movement.refreshDestinations()
+						if ddDest and type(ddDest.SetValues) == "function" then
+							pcall(ddDest.SetValues, ddDest, updated)
+							if ddDest.Value == nil and updated[1] and type(ddDest.SetValue) == "function" then
+								pcall(ddDest.SetValue, ddDest, updated[1])
+							end
+						end
+						notify("Destinations Updated", ("Loaded %d world destinations."):format(#updated), 2.5)
+					end
+				end,
+			})
+
+			gbTween:AddDivider("Travel Status")
+			ui.lblTweenStatus = gbTween:AddLabel("Status: Idle", true)
+		end
+
+		-- ====================================================================
+		-- TAB 3: VISUALS (LEFT: QUEST & LIGHTING | RIGHT: ESP OVERLAY)
 		-- ====================================================================
 		do
 			local gbQuest = tabVisuals:AddGroupbox({
@@ -6861,10 +7948,38 @@ do (function()
 			gbQuest:AddDivider("Current Objective")
 			ui.lblQuestTarget = gbQuest:AddLabel("Turn on Quest Arrow to track objectives", true)
 
+			local gbLight = tabVisuals:AddGroupbox({
+				Side        = "Left",
+				Name        = "Lighting & FPS Boost",
+				IconName    = "sun",
+				Description = "Clear dark caves, snowstorms & heavy post-processing",
+			})
+
+			gbLight:AddToggle("WorldFullbright", {
+				Text    = "Fullbright",
+				Default = S.world.fullbright,
+				Tooltip = "Brightens dark nights, caves, and indoor areas without flicker.",
+				Callback = function(v) S.world.fullbright = v end,
+			})
+
+			gbLight:AddToggle("WorldNoFog", {
+				Text    = "No Fog & Haze",
+				Default = S.world.noFog,
+				Tooltip = "Clears snow haze, mist, and distance atmosphere fog.",
+				Callback = function(v) S.world.noFog = v end,
+			})
+
+			gbLight:AddToggle("WorldDisablePostFx", {
+				Text    = "Disable Shadows & Post-FX",
+				Default = S.world.disablePostFx,
+				Tooltip = "Turns off global shadows, bloom, blur, and depth-of-field to boost FPS.",
+				Callback = function(v) S.world.disablePostFx = v end,
+			})
+
 			local tgEsp = gbEsp:AddToggle("EspEnabled", {
 				Text    = "Enable ESP",
 				Default = S.esp.enabled,
-				Tooltip = "Highlights nearby players, bosses, curses, shrines, and loot.",
+				Tooltip = "Highlights nearby players, bosses, curses, shops, story NPCs, shrines, and loot.",
 				Callback = function(v) S.esp.enabled = v end,
 			})
 			ClientCtx.Toggles.EspEnabled = tgEsp
@@ -6874,17 +7989,18 @@ do (function()
 				{ "Players",            { "showPlayers" } },
 				{ "Bosses & Sorcerers", { "showBosses" } },
 				{ "Curse Spirits",      { "showCurses" } },
+				{ "Shops & Story NPCs", { "showNpcs" } },
 				{ "Loot & Drops",       { "showLoot" } },
 				{ "Shrines",            { "showShrines" } },
-			}, "Choose which entities and world items appear on ESP.")
+			}, "Choose which entities, NPCs, and world items appear on ESP.")
 
 			bindGroupedFlags(gbEsp, "EspDetails", "Visual Elements", S.esp, {
 				{ "Bounding Box",            { "showBoxes" } },
 				{ "Health & Posture Bars",   { "showBars" } },
-				{ "Equipped Weapon",         { "showWeapon" } },
+				{ "Weapon, Grade & Clan",    { "showWeapon" } },
 				{ "Counter & Stealth Alert", { "showAlerts" } },
 				{ "Character Highlight",     { "showChams" } },
-			}, "Customize how targets are displayed on screen.")
+			}, "Customize how targets and their Grade/Technique/Clan details are displayed.")
 
 			gbEsp:AddSlider("EspMaxDist", {
 				Text     = "Max Distance",
@@ -7073,6 +8189,10 @@ do (function()
 						setLbl(ui.lblQuestTarget, "Turn on Quest Arrow to track objectives")
 					end
 
+					if ui.lblTweenStatus then
+						setLbl(ui.lblTweenStatus, "Status: " .. tostring(Movement and Movement.tweenStatus or "Idle"))
+					end
+
 					local staffNames = {}
 					for _, label in pairs(ClientCtx.ActiveStaff) do
 						staffNames[#staffNames + 1] = label
@@ -7105,6 +8225,14 @@ do (function()
 					if ClientCtx.AllowAutoQTE and (S.qte.autoClash or S.qte.autoVeilChant or S.qte.autoMomentum) then
 						activeTags[#activeTags + 1] = "Clash"
 					end
+					if Movement and Movement.tweenActive then
+						activeTags[#activeTags + 1] = "Tween"
+					elseif S.move.flyEnabled then
+						activeTags[#activeTags + 1] = "Fly"
+					elseif S.move.speedEnabled then
+						activeTags[#activeTags + 1] = "Speed"
+					end
+					if S.move.noclipEnabled then activeTags[#activeTags + 1] = "Noclip" end
 					if S.quest.enabled then activeTags[#activeTags + 1] = "Quest" end
 					if S.esp.enabled then activeTags[#activeTags + 1] = "ESP" end
 				end

@@ -508,6 +508,39 @@ do
 			regConn(c)
 		end
 
+		local function watchSoloBody(objVal)
+			if not objVal or not objVal:IsA("ObjectValue") then return end
+			if objVal.Value and objVal.Value:IsA("Model") then
+				attachEntity(objVal.Value)
+			end
+			local vc = objVal:GetPropertyChangedSignal("Value"):Connect(function()
+				if isAliveEpoch() and objVal.Value and objVal.Value:IsA("Model") then
+					attachEntity(objVal.Value)
+				end
+			end)
+			rec.conns[#rec.conns + 1] = vc
+			regConn(vc)
+		end
+
+		local function watchAnimatorContainer(container)
+			if not container or rec.animator then return end
+			local existing = container:FindFirstChildOfClass("Animator")
+			if existing then
+				bindAnimator(existing)
+				return
+			end
+			local acConn
+			acConn = container.ChildAdded:Connect(function(ch)
+				if not isAliveEpoch() then return end
+				if ch:IsA("Animator") then
+					bindAnimator(ch)
+					if acConn then pcall(function() acConn:Disconnect() end) end
+				end
+			end)
+			rec.conns[#rec.conns + 1] = acConn
+			regConn(acConn)
+		end
+
 		local hum = model:FindFirstChildOfClass("Humanoid")
 		local ac  = model:FindFirstChildOfClass("AnimationController")
 		local animObj = (hum and hum:FindFirstChildOfClass("Animator"))
@@ -515,32 +548,28 @@ do
 			or model:FindFirstChildWhichIsA("Animator", true)
 		if animObj then
 			bindAnimator(animObj)
+		else
+			if hum then watchAnimatorContainer(hum) end
+			if ac then watchAnimatorContainer(ac) end
 		end
 
-		local soloBody = model:FindFirstChild("RikaSoloBody")
-		if soloBody and soloBody:IsA("ObjectValue") and soloBody.Value and soloBody.Value:IsA("Model") then
-			attachEntity(soloBody.Value)
-		end
+		watchSoloBody(model:FindFirstChild("RikaSoloBody"))
 
-		local descConn = model.DescendantAdded:Connect(function(desc)
+		local childConn = model.ChildAdded:Connect(function(ch)
 			if not isAliveEpoch() then return end
-			if desc:IsA("Animator") then
-				bindAnimator(desc)
-			elseif desc.Name == "RikaSoloBody" and desc:IsA("ObjectValue") then
-				if desc.Value and desc.Value:IsA("Model") then
-					attachEntity(desc.Value)
+			if not rec.animator then
+				if ch:IsA("Animator") then
+					bindAnimator(ch)
+				elseif ch:IsA("Humanoid") or ch:IsA("AnimationController") then
+					watchAnimatorContainer(ch)
 				end
-				local vc = desc:GetPropertyChangedSignal("Value"):Connect(function()
-					if isAliveEpoch() and desc.Value and desc.Value:IsA("Model") then
-						attachEntity(desc.Value)
-					end
-				end)
-				rec.conns[#rec.conns + 1] = vc
-				regConn(vc)
+			end
+			if ch.Name == "RikaSoloBody" and ch:IsA("ObjectValue") then
+				watchSoloBody(ch)
 			end
 		end)
-		rec.conns[#rec.conns + 1] = descConn
-		regConn(descConn)
+		rec.conns[#rec.conns + 1] = childConn
+		regConn(childConn)
 	end
 
 	local function detachEntity(model)
@@ -607,12 +636,15 @@ do
 
 		local world = Workspace:FindFirstChild("World")
 		if world then
-			watchFolder(world:FindFirstChild("Entities"), true)
+			-- World.Entities holds direct character Models (skip deep DescendantAdded to avoid per-hit blood/cloth/VFX lag).
+			-- Never deep-watch World.Debris (spawns hundreds of rubble/particle parts per second).
+			watchFolder(world:FindFirstChild("Entities"), false)
 			watchFolder(world:FindFirstChild("Missions"), true)
-			watchFolder(world:FindFirstChild("Debris"), true)
 			regConn(world.ChildAdded:Connect(function(ch)
 				if not isAliveEpoch() then return end
-				if ch.Name == "Entities" or ch.Name == "Missions" or ch.Name == "Debris" then
+				if ch.Name == "Entities" then
+					watchFolder(ch, false)
+				elseif ch.Name == "Missions" then
 					watchFolder(ch, true)
 				end
 			end))
@@ -623,10 +655,10 @@ do
 			if ch.Name == "World" then
 				task.defer(function()
 					if not isAliveEpoch() then return end
-					for _, subName in ipairs({ "Entities", "Missions", "Debris" }) do
-						local sub = ch:FindFirstChild(subName)
-						if sub then watchFolder(sub, true) end
-					end
+					local ent = ch:FindFirstChild("Entities")
+					if ent then watchFolder(ent, false) end
+					local mis = ch:FindFirstChild("Missions")
+					if mis then watchFolder(mis, true) end
 				end)
 			elseif ch.Name == "TenShadows" then
 				watchFolder(ch, true)
