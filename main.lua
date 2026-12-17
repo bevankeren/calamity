@@ -121,19 +121,23 @@ do
 	if pg then roots[#roots + 1] = pg end
 	for _, root in ipairs(roots) do
 		if root then
-			for _, ch in ipairs(root:GetChildren()) do
-				if names[ch.Name] then
-					pcall(function() ch:Destroy() end)
-				elseif (ch:IsA("ScreenGui") or ch:IsA("Folder")) and (
-					ch:GetAttribute("FluffyOwner") == "Calamity"
-					or ch.Name == "BeverlyLib"
-					or ch.Name == "Obsidian"
-					or ch.Name == "ObsidianOverlay"
-					or ch.Name == "ObsidianLoading"
-				) then
-					pcall(function() ch:Destroy() end)
+			pcall(function()
+				for _, ch in ipairs(root:GetChildren()) do
+					pcall(function()
+						if names[ch.Name] then
+							ch:Destroy()
+						elseif (ch:IsA("ScreenGui") or ch:IsA("Folder")) and (
+							ch:GetAttribute("FluffyOwner") == "Calamity"
+							or ch.Name == "BeverlyLib"
+							or ch.Name == "Obsidian"
+							or ch.Name == "ObsidianOverlay"
+							or ch.Name == "ObsidianLoading"
+						) then
+							ch:Destroy()
+						end
+					end)
 				end
-			end
+			end)
 		end
 	end
 end
@@ -143,7 +147,7 @@ end
 -- Provenance: CALAMITY Universe 10771959469 (2026-12-17, Composite Dump v1295)
 -- ============================================================================
 local SUPPORTED_PLACES = {
-	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, version = 1297, role = "gameplay" },
+	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, version = 1299, role = "gameplay" },
 	[106602008843053] = { name = "CALAMITY (Ranked)", gameId = 10771959469, version = nil,  role = "ranked" },
 	[113191753203169] = { name = "CALAMITY (Menu)",   gameId = 10771959469, version = 2404, role = "menu" },
 }
@@ -177,7 +181,7 @@ end
 local AC_LIMITS = {
 	gameId = 10771959469,
 	gameplayPlaceId = 92364864530407,
-	verifiedPlaceVersion = 1297,
+	verifiedPlaceVersion = 1299,
 	networker = {
 		maxFrameVirtualBytes = 8000,
 		minCallVirtualBytes  = 800, -- >10 raw FireServer calls/frame triggers "Flood"
@@ -240,6 +244,22 @@ local AC_LIMITS = {
 		wallSweepMaxStep     = 60.0,
 		fallDamageVelYFloor  = -40.0,
 		safeZoneBounceRange  = 300.0,
+	},
+	automation = {
+		maxPacketsPerFrame   = 2,
+		attackCadenceSec     = 0.16,
+		heavyCooldownSec     = 1.65,
+		skillGapSec          = 0.48,
+		promptCooldownSec    = 0.25,
+		phoneAnswerMinSec    = 0.45,
+		phoneAnswerMaxSec    = 0.75,
+		shrineReach          = 9.0,
+		stuckTimeoutSec      = 12.0,
+		blacklistDurationSec = 20.0,
+		postKillLootHoldSec  = 1.80,
+		parryYieldEtaSec     = 0.19,
+		dodgeYieldSec        = 0.36,
+		voidFloorY           = -180.0,
 	},
 }
 
@@ -326,9 +346,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "1.5",
-	Edition            = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
-	AllowAutoQTE       = true,      -- Automatically forced false in main_free.lua
+	Version            = "1.6",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -407,10 +425,35 @@ local S = {
 		tweenSpeed    = 74,                        -- Capped <= 92 (Nue sustained flight speed 74..96.2)
 		tweenTarget   = "[Quest] Current Objective",
 	},
+	farm = {
+		enabled    = false,
+		activities = {
+			["Phone & Career Jobs"] = true,
+			["World & Mist Bosses"] = true,
+		},
+		style      = "Stay Behind", -- "Stay Behind" | "Hover Above" | "Circle Around"
+		distance   = 6,             -- 3..14 studs
+		skills     = {
+			["Slot 1"] = true,
+			["Slot 2"] = true,
+			["Slot 3"] = true,
+			["Slot 4"] = true,
+		},
+		raidArena  = "Disciplinary Pit (Endless)", -- "Disciplinary Pit (Endless)" | "Cursed Warehouse" | "Ton Room"
+		raidGrade  = "Auto Match My Power",
+		autoStats  = false,
+		focusStat  = "Strength",                   -- "Strength" | "Defense" | "Agility" | "Intelligence" | "Barrier"
+		statBatch  = 3,                            -- 1..15 pts
+	},
 	guard = {
-		staffGuard  = true,
-		staffAction = "Pause", -- "Pause" | "Notify" | "Hop"
-		antiAfk     = true,
+		staffGuard   = true,
+		staffAction  = "Pause", -- "Pause" | "Notify" | "Hop"
+		permaProtect = true,    -- Emergency Sky-Evade while InCombat + safe hop for critical Perma-life protection
+		antiAfk      = true,
+	},
+	webhook = {
+		enabled = false,
+		url     = "",
 	},
 	esp = {
 		enabled      = false,
@@ -562,6 +605,44 @@ function ClientCtx.applyPerf()
 	end)
 end
 
+local lastWebhookAt = 0
+function ClientCtx.sendWebhook(title, description, colorInt)
+	if not S.webhook.enabled then return false end
+	local url = tostring(S.webhook.url or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if url == "" or not url:find("^https://discord", 1, false) then return false end
+	local reqFn = (type(request) == "function" and request)
+		or (type(http_request) == "function" and http_request)
+		or (syn and type(syn.request) == "function" and syn.request)
+		or (fluxus and type(fluxus.request) == "function" and fluxus.request)
+	if type(reqFn) ~= "function" then return false end
+	local now = os.clock()
+	if now - lastWebhookAt < 2.2 then return false end
+	lastWebhookAt = now
+
+	task.spawn(function()
+		pcall(function()
+			local payload = HttpService:JSONEncode({
+				username = "Fluffy · Calamity",
+				embeds = {
+					{
+						title = tostring(title or "Calamity Update"),
+						description = tostring(description or ""),
+						color = tonumber(colorInt) or 0xE8C882,
+						footer = { text = ("Fluffy v%s · %s"):format(tostring(ClientCtx.Version), os.date("%H:%M:%S")) },
+					},
+				},
+			})
+			reqFn({
+				Url = url,
+				Method = "POST",
+				Headers = { ["Content-Type"] = "application/json" },
+				Body = payload,
+			})
+		end)
+	end)
+	return true
+end
+
 local autoReexecQueued = false
 function ClientCtx.setupAutoReexec()
 	if autoReexecQueued then return end
@@ -571,8 +652,7 @@ function ClientCtx.setupAutoReexec()
 	regConn(LocalPlayer.OnTeleport:Connect(function()
 		if not S.ui.autoReexec then return end
 		pcall(function()
-			local targetFile = (ClientCtx.Edition == "Free") and "loader_free.lua" or "loader.lua"
-			local url = "https://raw.githubusercontent.com/bevankeren/calamity/main/" .. targetFile
+			local url = "https://raw.githubusercontent.com/bevankeren/calamity/main/loader.lua"
 			qot(('pcall(function() loadstring(game:HttpGet(%q .. "?t=" .. tostring(os.time()), true))() end)'):format(url))
 		end)
 	end))
@@ -585,6 +665,8 @@ function ClientCtx.Unload(opts)
 	S.qte.autoClash = false
 	S.qte.autoVeilChant = false
 	S.qte.autoMomentum = false
+	S.farm.enabled = false
+	S.farm.autoStats = false
 	S.quest.enabled = false
 	S.esp.enabled = false
 	S.move.flyEnabled = false
@@ -651,6 +733,9 @@ local GameAdapter = {
 	serverParryReadyAt = 0,
 	serverDodgeReadyAt = 0,
 	inputTimestamps = {},
+	heldActions = {},
+	frameSlotKey = 0,
+	frameSlotCount = 0,
 }
 ClientCtx.GameAdapter = GameAdapter
 
@@ -689,7 +774,7 @@ do
 
 	GameAdapter.init()
 
-	-- Clean release of any held virtual block on script unload
+	-- Clean release of any held virtual block / charge / actions on script unload
 	regCleanup(function()
 		if GameAdapter.ourBlockHeld then
 			GameAdapter.ourBlockHeld = false
@@ -701,11 +786,32 @@ do
 				end
 			end)
 		end
+		for actName, isHeld in pairs(GameAdapter.heldActions) do
+			if isHeld then
+				GameAdapter.heldActions[actName] = false
+				pcall(function()
+					if GameAdapter.VirtualKeys and type(GameAdapter.VirtualKeys.Press) == "function" then
+						GameAdapter.VirtualKeys.Press(actName, false)
+					elseif GameAdapter.EntityPacket and GameAdapter.EntityPacket.Input then
+						GameAdapter.EntityPacket.Input:Fire(actName, false, {})
+					end
+				end)
+			end
+		end
 	end)
 
-	-- Packet rate guard strictly below Networker "Flood" threshold (8000 virtual bytes/frame)
+	-- Packet rate guard strictly below Networker "Flood" threshold (8000 virtual bytes/frame & <= 28/sec)
 	local function allowPacketNow()
 		local now = os.clock()
+		local frameBucket = math.floor(now * 60)
+		if frameBucket ~= GameAdapter.frameSlotKey then
+			GameAdapter.frameSlotKey = frameBucket
+			GameAdapter.frameSlotCount = 0
+		end
+		local maxPerFrame = (AC_LIMITS.automation and AC_LIMITS.automation.maxPacketsPerFrame) or 2
+		if GameAdapter.frameSlotCount >= maxPerFrame then
+			return false
+		end
 		local ts = GameAdapter.inputTimestamps
 		for i = #ts, 1, -1 do
 			if now - ts[i] > 1.0 then
@@ -715,9 +821,11 @@ do
 		if #ts >= AC_LIMITS.networker.safeActionsPerSec then
 			return false
 		end
+		GameAdapter.frameSlotCount = GameAdapter.frameSlotCount + 1
 		ts[#ts + 1] = now
 		return true
 	end
+	GameAdapter.allowPacketNow = allowPacketNow
 
 	function GameAdapter.getLocalRig()
 		local er = GameAdapter.EntityReplicator
@@ -1114,6 +1222,83 @@ do
 		if ep and ep.HotbarAbility then
 			pcall(function() ep.HotbarAbility:Fire(slotNum) end)
 			return true, slotNum
+		end
+		return false
+	end
+
+	-- Rate-guarded direct hotbar slot trigger (1..10)
+	function GameAdapter.fireHotbarSlot(slotNum)
+		GameAdapter.init()
+		local s = tonumber(slotNum)
+		if not s or s < 1 or s > 10 then return false end
+		s = math.floor(s)
+		local barNow = LocalPlayer:GetAttribute("BarNow")
+		local attrName = (barNow == 3 and "HotbarSlot3") or (barNow == 2 and "HotbarSlot2") or "HotbarSlot"
+		local hasToolInSlot = false
+		for _, container in ipairs({ LocalPlayer:FindFirstChildOfClass("Backpack"), LocalPlayer.Character }) do
+			if container then
+				for _, ch in ipairs(container:GetChildren()) do
+					if ch:GetAttribute(attrName) == s then
+						hasToolInSlot = true
+						break
+					end
+				end
+			end
+			if hasToolInSlot then break end
+		end
+		if not hasToolInSlot then return false end
+		if not allowPacketNow() then return false end
+		local ep = GameAdapter.EntityPacket
+		if ep and ep.HotbarAbility then
+			pcall(function() ep.HotbarAbility:Fire(s) end)
+			return true, s
+		end
+		return false
+	end
+
+	-- Rate-guarded ClientInput action tap ("M1", "Critical", "Weapon", "Execute", "Carry", "CursedSense")
+	function GameAdapter.tapAction(actionName, fallbackDownArg, fallbackUpArg)
+		GameAdapter.init()
+		if type(actionName) ~= "string" or actionName == "" then return false end
+		if not allowPacketNow() then return false end
+		local vk = GameAdapter.VirtualKeys
+		if vk and type(vk.Tap) == "function" then
+			local ok = pcall(vk.Tap, actionName)
+			if ok then return true end
+		end
+		local ep = GameAdapter.EntityPacket
+		if ep and ep.Input then
+			local downArg = (fallbackDownArg ~= nil) and fallbackDownArg or {}
+			local upArg = (fallbackUpArg ~= nil) and fallbackUpArg or {}
+			pcall(function()
+				ep.Input:Fire(actionName, true, downArg)
+				task.delay(0.055, function()
+					if isAliveEpoch() then
+						pcall(function() ep.Input:Fire(actionName, false, upArg) end)
+					end
+				end)
+			end)
+			return true
+		end
+		return false
+	end
+
+	-- Rate-guarded continuous hold action (e.g. "Charge" Cursed Energy)
+	function GameAdapter.setHoldAction(actionName, wantDown)
+		GameAdapter.init()
+		local cur = GameAdapter.heldActions[actionName] == true
+		if cur == (wantDown == true) then return true end
+		if wantDown and not allowPacketNow() then return false end
+		GameAdapter.heldActions[actionName] = (wantDown == true)
+		local vk = GameAdapter.VirtualKeys
+		if vk and type(vk.Press) == "function" then
+			pcall(vk.Press, actionName, wantDown == true)
+			return true
+		end
+		local ep = GameAdapter.EntityPacket
+		if ep and ep.Input then
+			pcall(function() ep.Input:Fire(actionName, wantDown == true, {}) end)
+			return true
 		end
 		return false
 	end
@@ -2615,6 +2800,10 @@ do
 		end
 		return encoded, { copied = copied, savedFile = savedFile, count = #logs }
 	end
+
+	ParryEngine.CombatLog       = Telemetry
+	ParryEngine.resetCombatLog  = ParryEngine.resetTelemetry
+	ParryEngine.exportCombatLog = ParryEngine.exportTelemetryJson
 
 	-- ========================================================================
 	-- ENTITY CLASSIFICATION & COUNTER-STANCE TRACKING
@@ -4215,6 +4404,7 @@ end
 -- ============================================================================
 local Minigames = {
 	activeChantToken   = nil,
+	momentumPendingUntil = 0,
 	lastMomentumSolved = 0,
 	stats = {
 		clashSolved    = 0,
@@ -4223,6 +4413,11 @@ local Minigames = {
 	},
 }
 ClientCtx.Minigames = Minigames
+
+function Minigames.isBusy(now)
+	local t = now or os.clock()
+	return (Minigames.activeChantToken ~= nil) or (t < (Minigames.momentumPendingUntil or 0))
+end
 
 do
 	local GameAdapter = ClientCtx.GameAdapter
@@ -4335,7 +4530,7 @@ do
 		end
 
 		if type(keys) ~= "table" or #keys == 0 then return end
-		if not ClientCtx.AllowAutoQTE or ClientCtx.StaffPaused then return end
+		if ClientCtx.StaffPaused then return end
 
 		local enabled = isClash and (S.qte.autoClash == true) or (S.qte.autoVeilChant == true)
 		if not enabled then return end
@@ -4349,7 +4544,7 @@ do
 				local delaySec = Minigames.computeChantDelaySec(isClash, windowSec, S.qte)
 				task.wait(delaySec)
 
-				if not isAliveEpoch() or ClientCtx.StaffPaused or not ClientCtx.AllowAutoQTE then
+				if not isAliveEpoch() or ClientCtx.StaffPaused then
 					return
 				end
 				if Minigames.activeChantToken ~= token then
@@ -4415,7 +4610,7 @@ do
 		if not char then return end
 
 		local function checkMomentum()
-			if not isAliveEpoch() or not ClientCtx.AllowAutoQTE or ClientCtx.StaffPaused then return end
+			if not isAliveEpoch() or ClientCtx.StaffPaused then return end
 			if not S.qte.autoMomentum then return end
 
 			local atTime = tonumber(char:GetAttribute("MomentumAt"))
@@ -4433,7 +4628,8 @@ do
 
 			Minigames.lastMomentumSolved = atTime
 			local jitterMs = rng:NextNumber(-8, 12)
-			local targetSrv = Minigames.computeMomentumTriggerAt(atTime, dur, S.qte.momentumOffsetMs, jitterMs)
+			local targetSrv, clampedOff = Minigames.computeMomentumTriggerAt(atTime, dur, S.qte.momentumOffsetMs, jitterMs)
+			Minigames.momentumPendingUntil = os.clock() + math.max(0.15, (targetSrv - nowSrv) + 0.08)
 
 			regTask(task.spawn(function()
 				while isAliveEpoch() do
@@ -4442,7 +4638,8 @@ do
 					if rem <= 0 then break end
 					task.wait(math.min(rem, 0.015))
 				end
-				if not isAliveEpoch() or ClientCtx.StaffPaused or not ClientCtx.AllowAutoQTE or not S.qte.autoMomentum then
+				Minigames.momentumPendingUntil = 0
+				if not isAliveEpoch() or ClientCtx.StaffPaused or not S.qte.autoMomentum then
 					return
 				end
 				if LocalPlayer.Character ~= char or char:GetAttribute("MomentumAt") ~= atTime then
@@ -4482,8 +4679,11 @@ ClientCtx.Guards = Guards
 
 local Movement = {
 	tweenActive      = false,
+	farmDriving      = false,
+	permaEvading     = false,
 	tweenLabel       = "",
 	tweenStatus      = "Idle",
+	bossSummary      = "Scanning bosses...",
 	destinationNames = { "[Quest] Current Objective" },
 	destinationMap   = {},
 }
@@ -4494,7 +4694,7 @@ ClientCtx.QuestState = {
 	count   = 0,
 }
 
-do
+do (function()
 	local Lighting    = game:GetService("Lighting")
 	local GameAdapter = ClientCtx.GameAdapter
 	local ParryEngine = ClientCtx.ParryEngine
@@ -4505,6 +4705,8 @@ do
 	local WallSweepMod = nil
 	local FoodMod = nil
 	local WeaponShopMod = nil
+	local JournalMod = nil
+	local BossWhereMod = nil
 	pcall(function()
 		local vis = ReplicatedStorage:FindFirstChild("Utilities")
 			and ReplicatedStorage.Utilities:FindFirstChild("Visuals")
@@ -4525,6 +4727,8 @@ do
 			if titan:FindFirstChild("Story") then StoryMod = require(titan.Story) end
 			if titan:FindFirstChild("Food") then FoodMod = require(titan.Food) end
 			if titan:FindFirstChild("WeaponShop") then WeaponShopMod = require(titan.WeaponShop) end
+			if titan:FindFirstChild("Journal") then JournalMod = require(titan.Journal) end
+			if titan:FindFirstChild("BossWhere") then BossWhereMod = require(titan.BossWhere) end
 		end
 	end)
 
@@ -4753,6 +4957,10 @@ do
 				if type(Movement.stopTween) == "function" then
 					Movement.stopTween("Paused (Staff in server)")
 				end
+				if ClientCtx.Automation and type(ClientCtx.Automation.onStaffPause) == "function" then
+					ClientCtx.Automation.onStaffPause()
+				end
+				ClientCtx.sendWebhook("Staff Alert", "Moderator joined server: " .. joinedList .. " — features paused.", 0xE26856)
 				ClientCtx.notify("Staff Protection", "Moderator in server (" .. joinedList .. ") — features paused.", 6)
 			end
 		elseif action == "Hop" then
@@ -4761,6 +4969,10 @@ do
 			if type(Movement.stopTween) == "function" then
 				Movement.stopTween("Switching servers")
 			end
+			if ClientCtx.Automation and type(ClientCtx.Automation.onStaffPause) == "function" then
+				ClientCtx.Automation.onStaffPause()
+			end
+			ClientCtx.sendWebhook("Staff Hop", "Moderator joined server: " .. joinedList .. " — switching servers.", 0xE26856)
 			ClientCtx.notify("Staff Protection", "Moderator detected (" .. joinedList .. ") — switching servers!", 6)
 			Guards.serverHop()
 		else
@@ -5015,6 +5227,8 @@ do
 	local cachedQuestBook = nil
 	local cachedGuideRaw = nil
 	local cachedGuide = nil
+	local cachedTrialRaw = nil
+	local cachedTrial = nil
 
 	local function getDecodedQuestBook()
 		local raw = LocalPlayer:GetAttribute("QuestBook")
@@ -5042,6 +5256,20 @@ do
 			cachedGuide = (ok and type(dec) == "table") and dec or nil
 		end
 		return cachedGuide
+	end
+
+	local function getDecodedGradeTrial()
+		local raw = LocalPlayer:GetAttribute("GradeTrial")
+		if type(raw) ~= "string" or raw == "" then
+			cachedTrialRaw, cachedTrial = nil, nil
+			return nil
+		end
+		if raw ~= cachedTrialRaw then
+			cachedTrialRaw = raw
+			local ok, dec = pcall(HttpService.JSONDecode, HttpService, raw)
+			cachedTrial = (ok and type(dec) == "table") and dec or nil
+		end
+		return cachedTrial
 	end
 
 	local activeQuestPins = {}   -- array of { pos, title, sub, kind, color, isPrimary }
@@ -5290,8 +5518,27 @@ do
 			return
 		end
 
-		-- 5. Fallback / Guide Objectives (GuideNext & MissionMarkers.Extra: Vouch, Gojo, Shrine, SensePlace)
+		-- 5. Fallback / Guide Objectives (GradeTrial, GuideNext & MissionMarkers.Extra: Vouch, Gojo, Shrine, SensePlace)
 		if mode ~= "Tracked Quest Only" then
+			local trial = (LocalPlayer:GetAttribute("MissionCover") ~= true) and getDecodedGradeTrial() or nil
+			if trial and type(trial.Pin) == "table" and #trial.Pin == 3 then
+				local tPos = vecFromArr(trial.Pin)
+				if tPos then
+					local kind = type(trial.PinKind) == "string" and trial.PinKind or "search"
+					activeQuestPins[#activeQuestPins + 1] = {
+						pos       = tPos,
+						title     = type(trial.PinName) == "string" and trial.PinName or "Grade Promotion Trial",
+						sub       = type(trial.PinSub) == "string" and trial.PinSub or "Complete your next Grade trial",
+						kind      = kind,
+						color     = KIND_COLORS[kind] or KIND_COLORS.onward,
+						isPrimary = (#activeQuestPins == 0),
+					}
+					if mode ~= "All Active Quests" then
+						return
+					end
+				end
+			end
+
 			local gn = getDecodedGuideNext()
 			for _, g in ipairs(gn or {}) do
 				if type(g) == "table" then
@@ -5833,7 +6080,15 @@ do
 			end
 		end
 
-		-- 6. Nearest Shrine (for Tween dropdown convenience; Shrine ESP has its own toggle)
+		-- 6. Boss Entrances & Nearest Shrine (for Fast Travel dropdown convenience)
+		if JournalMod and type(JournalMod.Bosses) == "table" then
+			for _, b in ipairs(JournalMod.Bosses) do
+				if typeof(b.Door) == "Vector3" then
+					local bName = tostring(b.Name or b.Key or "Boss")
+					addPoint(8, "[Boss] " .. bName, bName, "Boss Entrance", b.Door, nil, false)
+				end
+			end
+		end
 		do
 			local bestShrine, bestDist = nil, math.huge
 			for _, sh in ipairs(CollectionService:GetTagged("Shrine")) do
@@ -5930,18 +6185,18 @@ do
 			restoreCharacterCollision()
 		end
 		if wasActive and reason and reason:find("Arrived", 1, true) then
-			ClientCtx.notify("Tween Complete", reason, 3)
+			ClientCtx.notify("Arrived", reason, 3)
 		end
 	end
 
 	function Movement.startTween(targetKey)
 		if ClientCtx.StaffPaused then
-			ClientCtx.notify("Staff Protection", "Movement is paused while a moderator is in server.", 3.5)
+			ClientCtx.notify("Mod Protection", "Fast travel is paused while a moderator is in server.", 3.5)
 			return false
 		end
 		local myChar, myHrp = GameAdapter.getLocalCharacter()
 		if not myChar or not myHrp then
-			ClientCtx.notify("Tween Unavailable", "Spawn your character before starting tween.", 3)
+			ClientCtx.notify("Cannot Travel", "Spawn your character before starting fast travel.", 3)
 			return false
 		end
 
@@ -5988,6 +6243,16 @@ do
 		return true
 	end
 
+	Movement.startTravel         = Movement.startTween
+	Movement.stopTravel          = Movement.stopTween
+	Movement.isTraveling         = function() return Movement.tweenActive == true end
+	Movement.getTravelStatus     = function() return Movement.tweenStatus or "Idle" end
+	Movement.getTravelSpeedLimit = function() return AC_LIMITS.movement.safeTweenMaxSpeed end
+	Movement.getTravelSpeed      = function() return S.move.tweenSpeed end
+	Movement.setTravelSpeed      = function(v) S.move.tweenSpeed = v end
+	Movement.getTravelTarget     = function() return S.move.tweenTarget end
+	Movement.setTravelTarget     = function(v) S.move.tweenTarget = v end
+
 	local function isBlueFloatWindow(ch)
 		local blueAt = ch and ch:GetAttribute("BlueLetAt")
 		if type(blueAt) == "number" then
@@ -5999,10 +6264,187 @@ do
 		return false
 	end
 
+	Movement.isLocalInCombat = isLocalInCombat
+	Movement.isBlueFloatWindow = isBlueFloatWindow
+	Movement.getModelPos = getModelPos
+	Movement.findStoryPersonModel = findStoryPersonModel
+
+	function Movement.armSoftLanding(durationSec)
+		softLandUntil = math.max(softLandUntil, os.clock() + (tonumber(durationSec) or 0.45))
+	end
+
+	function Movement.setFarmDriving(active)
+		if Movement.farmDriving == (active == true) then return end
+		Movement.farmDriving = (active == true)
+		if not Movement.farmDriving then
+			softLandUntil = math.max(softLandUntil, os.clock() + 0.45)
+			if not S.move.noclipEnabled and not Movement.tweenActive and not Movement.permaEvading then
+				restoreCharacterCollision()
+			end
+		end
+	end
+
+	function Movement.isManualOverrideActive()
+		return (S.move.flyEnabled == true) or (Movement.tweenActive == true) or (Movement.permaEvading == true)
+	end
+
+	function Movement.resolvePrimaryQuestPin(myPos)
+		resolveQuestTargets(myPos or Vector3.zero)
+		return activeQuestPins[1], activeQuestPins, activeTrailNodes
+	end
+
+	-- Shared speed-clamped, void-floor-guarded CFrame stepper for Fast Travel & Auto Farm
+	function Movement.stepTowardPoint(ch, hrp, goalPos, reqSpeed, dt, liftClearance, lookTarget)
+		if not ch or not hrp or typeof(goalPos) ~= "Vector3" then return false, 999 end
+		if isBlueFloatWindow(ch) or ch:GetAttribute("HeldAt") ~= nil then return false, 999 end
+		local voidFloor = (AC_LIMITS.automation and AC_LIMITS.automation.voidFloorY) or -180
+		local safeGoal = Vector3.new(goalPos.X, math.max(goalPos.Y, voidFloor), goalPos.Z)
+
+		local speed = math.clamp(tonumber(reqSpeed) or 74, 25, AC_LIMITS.movement.safeTweenMaxSpeed)
+		local stepDt = math.clamp(tonumber(dt) or 0.016, 0.001, 0.05)
+		local curPos = hrp.Position
+		local flatVec = Vector3.new(safeGoal.X - curPos.X, 0, safeGoal.Z - curPos.Z)
+		local flatDist = flatVec.Magnitude
+		local totalDist = (safeGoal - curPos).Magnitude
+
+		local lift = tonumber(liftClearance) or 0
+		local waypoint = safeGoal
+		if lift > 0 and flatDist > 28 then
+			local cruiseY = math.max(curPos.Y, safeGoal.Y + lift)
+			if curPos.Y < safeGoal.Y + (lift - 4) then
+				waypoint = Vector3.new(curPos.X, safeGoal.Y + lift, curPos.Z) + (flatVec.Unit * math.min(flatDist, 10))
+			else
+				waypoint = Vector3.new(safeGoal.X, cruiseY, safeGoal.Z)
+			end
+		end
+
+		local toWay = waypoint - curPos
+		local maxStep = speed * stepDt
+		local nextPos = (toWay.Magnitude <= maxStep) and waypoint or (curPos + toWay.Unit * maxStep)
+		if typeof(lookTarget) == "Vector3" and (lookTarget - nextPos).Magnitude > 0.25 then
+			hrp.CFrame = CFrame.lookAt(nextPos, lookTarget)
+		else
+			local lookFlat = (flatDist > 0.5) and flatVec.Unit or Vector3.new(hrp.CFrame.LookVector.X, 0, hrp.CFrame.LookVector.Z)
+			if lookFlat.Magnitude > 0.01 then
+				hrp.CFrame = CFrame.lookAt(nextPos, nextPos + lookFlat.Unit)
+			else
+				hrp.CFrame = hrp.CFrame.Rotation + nextPos
+			end
+		end
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+		softLandUntil = math.max(softLandUntil, os.clock() + 0.45)
+		return (totalDist <= 3.4), totalDist
+	end
+
+	-- Global Boss Spawn & Reward Timer Resolver (BossTimers.luau without 150-stud line-of-sight hide)
+	local cachedBossList = {}
+	local lastBossScanAt = 0
+	function Movement.getBossStatuses(forceRefresh)
+		local now = os.clock()
+		if not forceRefresh and (now - lastBossScanAt) < 1.0 and #cachedBossList > 0 then
+			return cachedBossList
+		end
+		lastBossScanAt = now
+		table.clear(cachedBossList)
+
+		local okSrv, srvNow = pcall(Workspace.GetServerTimeNow, Workspace)
+		if not okSrv then srvNow = os.time() end
+
+		local bosses = (JournalMod and type(JournalMod.Bosses) == "table") and JournalMod.Bosses or {}
+		local readyNames = {}
+		local soonestText = nil
+		local soonestSec = math.huge
+
+		for _, b in ipairs(bosses) do
+			local key = string.lower(tostring(b.Key or ""))
+			if key ~= "" then
+				local gate = (type(b.Gate) == "table") and followWorkspacePath(b.Gate) or nil
+				local gateInst = nil
+				if type(b.Gate) == "table" then
+					local cur = Workspace
+					for _, seg in ipairs(b.Gate) do cur = cur and cur:FindFirstChild(seg) end
+					if cur and cur ~= Workspace then gateInst = cur end
+				end
+
+				local backAt = tonumber(ReplicatedStorage:GetAttribute("BossBack_" .. key))
+					or (gateInst and tonumber(gateInst:GetAttribute("BackAt")))
+				local openAt = gateInst and tonumber(gateInst:GetAttribute("OpenAt")) or nil
+				local sealed = (gateInst ~= nil) and (gateInst:GetAttribute("Sealed") ~= nil) and (b.Kind ~= "WorldBoss")
+
+				local payWait = 0
+				for attrName, attrVal in pairs(LocalPlayer:GetAttributes()) do
+					if attrName:sub(1, 9) == "BossPaid_"
+						and attrName:sub(10):lower():find(key, 1, true)
+						and type(attrVal) == "number"
+						and srvNow < attrVal
+					then
+						payWait = math.max(payWait, attrVal - srvNow)
+					end
+				end
+
+				local spot = nil
+				if gateInst and gateInst:IsA("PVInstance") and b.Kind ~= "WorldBoss" then
+					local okP, cf = pcall(gateInst.GetPivot, gateInst)
+					if okP and typeof(cf) == "CFrame" then spot = cf.Position end
+				end
+				if not spot and BossWhereMod then
+					local okW, res = pcall(BossWhereMod, b.Key)
+					if okW and typeof(res) == "Vector3" then spot = res end
+				end
+				if not spot and typeof(b.Door) == "Vector3" then spot = b.Door end
+				if not spot and typeof(gate) == "Vector3" then spot = gate end
+
+				local waitSec = 0
+				if backAt and srvNow < backAt then
+					waitSec = backAt - srvNow
+				elseif openAt and srvNow < openAt then
+					waitSec = openAt - srvNow
+				end
+
+				local isUp = (waitSec <= 0) and (not sealed)
+				local fullReward = (payWait <= 0)
+				local bName = tostring(b.Name or b.Key)
+
+				cachedBossList[#cachedBossList + 1] = {
+					key        = key,
+					rawKey     = b.Key,
+					name       = bName,
+					kind       = tostring(b.Kind or "Boss"),
+					pos        = spot,
+					gate       = gateInst,
+					isUp       = isUp,
+					sealed     = sealed,
+					waitSec    = waitSec,
+					payWaitSec = payWait,
+					fullReward = fullReward,
+				}
+
+				if isUp and fullReward then
+					readyNames[#readyNames + 1] = bName
+				elseif waitSec > 0 and waitSec < soonestSec then
+					soonestSec = waitSec
+					local s = math.ceil(waitSec)
+					soonestText = ("%s in %d:%02d"):format(bName, math.floor(s / 60), s % 60)
+				end
+			end
+		end
+
+		if #readyNames > 0 then
+			Movement.bossSummary = "Boss Ready: " .. table.concat(readyNames, ", ")
+		elseif soonestText then
+			Movement.bossSummary = "Next Boss: " .. soonestText
+		else
+			Movement.bossSummary = "Bosses: Checking timers..."
+		end
+		return cachedBossList
+	end
+
 	-- PreSimulation: enforce Noclip CanCollide=false before physics step & prevent downward velocity fall-arming
 	regConn(RunService.PreSimulation:Connect(function()
 		if not isAliveEpoch() then return end
-		local wantNoclip = (not ClientCtx.StaffPaused) and (S.move.noclipEnabled or Movement.tweenActive)
+		local wantNoclip = (not ClientCtx.StaffPaused)
+			and (S.move.noclipEnabled or Movement.tweenActive or Movement.farmDriving or Movement.permaEvading)
 		local ch, hrp = GameAdapter.getLocalCharacter()
 
 		if wantNoclip and ch then
@@ -6028,9 +6470,9 @@ do
 
 		local now = os.clock()
 		local activeAirControl = (not ClientCtx.StaffPaused)
-			and (S.move.flyEnabled or Movement.tweenActive or now < softLandUntil)
+			and (S.move.flyEnabled or Movement.tweenActive or Movement.farmDriving or Movement.permaEvading or now < softLandUntil)
 		if activeAirControl and ch and hrp and ch:GetAttribute("HeldAt") == nil and not isBlueFloatWindow(ch) then
-			if S.move.flyEnabled or Movement.tweenActive then
+			if S.move.flyEnabled or Movement.tweenActive or Movement.farmDriving or Movement.permaEvading then
 				hrp.AssemblyLinearVelocity = Vector3.zero
 				hrp.AssemblyAngularVelocity = Vector3.zero
 			elseif hrp.AssemblyLinearVelocity.Y < -18 then
@@ -6066,6 +6508,68 @@ do
 		local stepDt = math.clamp(dt, 0.001, 0.05)
 		local limits = AC_LIMITS.movement
 
+		-- 0. Perma-Death Slot Protection (Lives.luau + anti-combat-log Sky Evade -> safe Server Hop)
+		if S.guard.permaProtect and ClientCtx.PlaceRole == "gameplay" and not Guards.hopping then
+			local hpRatio = hum.Health / math.max(hum.MaxHealth, 1)
+			local isDownedRisk = (ch:GetAttribute("Limp") == true and hpRatio <= 0.30) or (hpRatio > 0 and hpRatio <= 0.16)
+			local inCombatNow = isLocalInCombat(ch)
+
+			if Movement.permaEvading then
+				if hpRatio >= 0.62 and not isDownedRisk then
+					Movement.permaEvading = false
+					softLandUntil = now + 0.5
+				elseif not inCombatNow then
+					Movement.permaEvading = false
+					ClientCtx.sendWebhook("Perma-Slot Saved", "Combat tag cleared during emergency evade — switching servers safely.", 0xE8C882)
+					ClientCtx.notify("Slot Protected", "Out of combat — switching servers safely!", 5)
+					Guards.serverHop()
+					return
+				else
+					-- Hold +62 studs above danger while keeping velocity 0 so nobody can Grip/Execute us
+					local safeSkyPos = Vector3.new(hrp.Position.X, math.max(hrp.Position.Y, 40) + math.min(78 * stepDt, 3.5), hrp.Position.Z)
+					if safeSkyPos.Y > 360 then
+						safeSkyPos = Vector3.new(hrp.Position.X, 360, hrp.Position.Z)
+					end
+					hrp.CFrame = hrp.CFrame.Rotation + safeSkyPos
+					hrp.AssemblyLinearVelocity = Vector3.zero
+					hrp.AssemblyAngularVelocity = Vector3.zero
+					softLandUntil = now + 0.5
+					return
+				end
+			elseif isDownedRisk and LocalPlayer:GetAttribute("InRaid") ~= true then
+				-- Confirm an active threat exists within 65 studs before triggering emergency escape
+				local nearThreat = inCombatNow
+				if not nearThreat then
+					local world = Workspace:FindFirstChild("World")
+					local ents = world and world:FindFirstChild("Entities")
+					for _, m in ipairs(ents and ents:GetChildren() or {}) do
+						if m ~= ch and m:IsA("Model") then
+							local r = GameAdapter.getModelRoot(m)
+							if r and (r.Position - hrp.Position).Magnitude <= 65 then
+								nearThreat = true
+								break
+							end
+						end
+					end
+				end
+				if nearThreat then
+					if Movement.tweenActive then Movement.stopTween("Emergency Slot Save") end
+					if not inCombatNow then
+						ClientCtx.sendWebhook("Perma-Slot Saved", ("Critical HP (%d%%) — instant safe server switch."):format(math.floor(hpRatio * 100)), 0xE26856)
+						ClientCtx.notify("Slot Protected", "Critical HP — switching servers immediately!", 5)
+						Guards.serverHop()
+						return
+					else
+						Movement.permaEvading = true
+						ClientCtx.notify("Slot Protection Active", "Critical HP in combat — evading into the sky until combat clears!", 5)
+						return
+					end
+				end
+			end
+		elseif Movement.permaEvading then
+			Movement.permaEvading = false
+		end
+
 		-- 1. World & NPC Speed-Capped Tween (<= 92 studs/s, Nue sustained flight envelope)
 		if Movement.tweenActive and tweenState then
 			if isBlueFloatWindow(ch) then return end
@@ -6079,7 +6583,7 @@ do
 				local okSz, inSz = pcall(GameAdapter.SafeZone.At, destPos)
 				if okSz and inSz == true then
 					Movement.stopTween("Blocked: Safe Zone in Combat")
-					ClientCtx.notify("Safe Zone Blocked", "Entered combat — stopped tween before Safe Zone barrier.", 3.5)
+					ClientCtx.notify("Safe Zone Blocked", "Entered combat — stopped travel before Safe Zone barrier.", 3.5)
 					return
 				end
 			end
@@ -7238,7 +7742,1585 @@ do
 		-- C. Apply Fullbright / No Fog / Post-FX Booster cleanly after WorldSky's RenderPriority.First step
 		applyWorldVisualsFrame()
 	end))
-end
+end)() end
+
+-- ============================================================================
+-- FLUFFY (CALAMITY) — 09 UNIFIED PROGRESSION & AUTOMATION ENGINE
+-- Defense-first state machine: yields 100% priority to Auto Parry & Auto QTE,
+-- reuses zero-BodyMover speed-capped flight (<= 92 st/s), and enforces all
+-- verified server preconditions (Shrine Kneeling, RaidZone, SafeZone, Networker).
+-- ============================================================================
+local Automation = {
+	status          = "Idle",
+	activeTask      = "None",
+	unlockingShrine = false,
+	stats = {
+		kills       = 0,
+		loots       = 0,
+		missions    = 0,
+		raidWaves   = 0,
+		statsSpent  = 0,
+	},
+}
+ClientCtx.Automation = Automation
+
+do (function()
+	local GameAdapter = ClientCtx.GameAdapter
+	local ParryEngine = ClientCtx.ParryEngine
+	local Minigames   = ClientCtx.Minigames
+	local Movement    = ClientCtx.Movement
+	local rng         = Random.new()
+
+	local ShrineMod        = nil
+	local RaidsMod         = nil
+	local BountyMod        = nil
+	local MissionMarkers   = nil
+	local MissionPickupMod = nil
+
+	pcall(function()
+		local titan = ReplicatedStorage:FindFirstChild("Titan")
+		if titan then
+			if titan:FindFirstChild("Shrine") then ShrineMod = require(titan.Shrine) end
+			if titan:FindFirstChild("Raids") then RaidsMod = require(titan.Raids) end
+			if titan:FindFirstChild("Bounty") then BountyMod = require(titan.Bounty) end
+		end
+	end)
+	pcall(function()
+		local vis = ReplicatedStorage:FindFirstChild("Utilities")
+			and ReplicatedStorage.Utilities:FindFirstChild("Visuals")
+		if vis then
+			if vis:FindFirstChild("MissionMarkers") then MissionMarkers = require(vis.MissionMarkers) end
+			if vis:FindFirstChild("MissionPickup") then MissionPickupMod = require(vis.MissionPickup) end
+		end
+	end)
+
+	local function getRemotes()
+		return GameAdapter.Remotes
+			or (ReplicatedStorage:FindFirstChild("Titan") and ReplicatedStorage.Titan:FindFirstChild("Remotes"))
+	end
+
+	local function getRemote(name, className)
+		local remFolder = getRemotes()
+		local r = remFolder and remFolder:FindFirstChild(name)
+		if r and (not className or r:IsA(className)) then
+			return r
+		end
+		return nil
+	end
+
+	local function myMissionRunId()
+		local mw = LocalPlayer:GetAttribute("MissionWith")
+		return (type(mw) == "number") and mw or LocalPlayer.UserId
+	end
+
+	-- ========================================================================
+	-- RUNTIME STATE, ANTI-STUCK BLACKLIST & CLEANUP
+	-- ========================================================================
+	local targetBlacklist   = setmetatable({}, { __mode = "k" }) -- [Instance] = expireClock
+	local promptAttempts    = setmetatable({}, { __mode = "k" }) -- [ProximityPrompt] = count
+	local promptBlacklist   = setmetatable({}, { __mode = "k" }) -- [ProximityPrompt] = expireClock
+
+	local engagedTarget     = nil
+	local engagedBestHp     = math.huge
+	local engagedLastDropAt = 0
+
+	local lastM1At          = 0
+	local lastHeavyAt       = 0
+	local lastSkillAt       = 0
+	local slotCooldownUntil = {}
+	local lastUnsheatheAt   = 0
+	local lastExecuteAt     = 0
+	local lastPromptAt      = 0
+	local lastSenseAt       = 0
+	local lastBandageAt     = 0
+	local lastEatAt         = 0
+	local lastSimpleDomAt   = 0
+
+	local postKillLootUntil = 0
+	local lowHpRetreating   = false
+	local chargingCeNow     = false
+
+	-- Phone / Raid / Bounty / Shrine state
+	local lastPhoneClockAt  = 0
+	local lastPhoneAnswerAt = 0
+	local phoneRingPending  = false
+	local lastMissionDoneAt = 0
+	local lastRaidStartAt   = 0
+	local lastRaidSkipAt    = 0
+	local lastBountyPollAt  = 0
+	local shrineKneelOwned  = false
+	local shrineBusy        = false
+	local shrineBackoffTo   = 0
+	local cappedAtStatCap   = -1
+
+	local function stopChargingCe()
+		if chargingCeNow then
+			chargingCeNow = false
+			GameAdapter.setHoldAction("Charge", false)
+		end
+	end
+
+	local function leaveShrineIfOwned()
+		if shrineKneelOwned or (shrineBusy and LocalPlayer:GetAttribute("Kneeling") ~= nil) then
+			shrineKneelOwned = false
+			shrineBusy = false
+			local shRem = getRemote("Shrine", "RemoteEvent")
+			if shRem then
+				pcall(function() shRem:FireServer("leave") end)
+			end
+		end
+	end
+
+	local function haltAllAutomation(statusMsg)
+		stopChargingCe()
+		leaveShrineIfOwned()
+		Movement.setFarmDriving(false)
+		lowHpRetreating = false
+		engagedTarget = nil
+		if statusMsg then
+			Automation.status = statusMsg
+		end
+	end
+
+	function Automation.onStaffPause()
+		haltAllAutomation("Paused (Moderator in server)")
+	end
+
+	regCleanup(function()
+		Automation.unlockingShrine = false
+		haltAllAutomation("Unloaded")
+	end)
+
+	-- ========================================================================
+	-- PROGRESSION & BOSS ROOM / CHALLENGE / MISSION EVENT LISTENERS
+	-- ========================================================================
+	do
+		-- Level & Grade Up Discord Webhook Alerts
+		local prevLevel = tonumber(LocalPlayer:GetAttribute("Level")) or 1
+		local prevGrade = tostring(LocalPlayer:GetAttribute("Grade") or "")
+
+		regConn(LocalPlayer:GetAttributeChangedSignal("Level"):Connect(function()
+			if not isAliveEpoch() then return end
+			local lv = tonumber(LocalPlayer:GetAttribute("Level")) or prevLevel
+			if lv > prevLevel then
+				prevLevel = lv
+				cappedAtStatCap = -1
+				ClientCtx.sendWebhook("Level Up!", ("Reached **Level %d** (`InvestmentPoints: %d`)."):format(
+					lv, tonumber(LocalPlayer:GetAttribute("InvestmentPoints")) or 0
+				), 0xE8C882)
+			end
+		end))
+
+		regConn(LocalPlayer:GetAttributeChangedSignal("Grade"):Connect(function()
+			if not isAliveEpoch() then return end
+			local gr = tostring(LocalPlayer:GetAttribute("Grade") or "")
+			if gr ~= "" and gr ~= prevGrade then
+				prevGrade = gr
+				cappedAtStatCap = -1
+				ClientCtx.sendWebhook("Grade Promoted!", ("Promoted to **%s**!"):format(gr), 0xA4D2B0)
+			end
+		end))
+
+		-- Auto-confirm BossRoom invites & cutscenes (EC-087, EC-088)
+		local bossRoomRem = getRemote("BossRoom", "RemoteEvent")
+		if bossRoomRem then
+			regConn(bossRoomRem.OnClientEvent:Connect(function(opts)
+				if not isAliveEpoch() or ClientCtx.StaffPaused or type(opts) ~= "table" then return end
+				if not S.farm.enabled then return end
+				if opts.K == "Ask" and opts.Id ~= nil then
+					task.delay(0.45, function()
+						if isAliveEpoch() and S.farm.enabled and not ClientCtx.StaffPaused then
+							pcall(function()
+								bossRoomRem:FireServer({ K = "Answer", Id = opts.Id, Yes = true })
+							end)
+						end
+					end)
+				elseif opts.K == "Cutscene" and opts.Id ~= nil then
+					task.delay(0.8, function()
+						if isAliveEpoch() and S.farm.enabled and not ClientCtx.StaffPaused then
+							pcall(function()
+								bossRoomRem:FireServer({ K = "Done", Id = opts.Id })
+							end)
+						end
+					end)
+				end
+			end))
+		end
+
+		-- Auto-ready Challenge Boss arena after floor raycast settles (EC-089)
+		local challengeRem = getRemote("Challenge", "RemoteEvent")
+		if challengeRem then
+			regConn(challengeRem.OnClientEvent:Connect(function(opts)
+				if not isAliveEpoch() or ClientCtx.StaffPaused or type(opts) ~= "table" then return end
+				if not S.farm.enabled then return end
+				if opts.K == "There" and typeof(opts.At) == "Vector3" then
+					regTask(task.spawn(function()
+						local t0 = os.clock()
+						local rp = RaycastParams.new()
+						rp.FilterType = Enum.RaycastFilterType.Exclude
+						while isAliveEpoch() and (os.clock() - t0) < 5.0 do
+							local ch, hrp = GameAdapter.getLocalCharacter()
+							if ch and hrp then
+								rp.FilterDescendantsInstances = { ch }
+								if (hrp.Position - opts.At).Magnitude < 12
+									and Workspace:Raycast(opts.At + Vector3.new(0, 2, 0), Vector3.new(0, -14, 0), rp)
+								then
+									break
+								end
+							end
+							task.wait(0.08)
+						end
+						if isAliveEpoch() and S.farm.enabled and not ClientCtx.StaffPaused then
+							pcall(function() challengeRem:FireServer("Ready") end)
+						end
+					end))
+				end
+			end))
+		end
+
+		-- Auto-pick Cursed Spirit Manipulation absorption cards & track Mission Completion
+		local csRem = getRemote("CursedSpirits", "RemoteEvent")
+		if csRem then
+			regConn(csRem.OnClientEvent:Connect(function(kind, token, cards)
+				if not isAliveEpoch() or ClientCtx.StaffPaused or not S.farm.enabled then return end
+				if type(token) == "string" and type(cards) == "table" and #cards > 0 then
+					local first = cards[1]
+					local pickId = type(first) == "table" and (first.id or first.Id) or first
+					if pickId then
+						task.delay(0.35, function()
+							if isAliveEpoch() and S.farm.enabled and not ClientCtx.StaffPaused then
+								pcall(function() csRem:FireServer("Pick", token, pickId) end)
+							end
+						end)
+					end
+				end
+			end))
+		end
+
+		local compRem = getRemote("Completion", "RemoteEvent")
+		if compRem then
+			regConn(compRem.OnClientEvent:Connect(function(payload)
+				if not isAliveEpoch() then return end
+				Automation.stats.missions = Automation.stats.missions + 1
+				lastMissionDoneAt = os.clock()
+				postKillLootUntil = math.max(postKillLootUntil, os.clock() + AC_LIMITS.automation.postKillLootHoldSec)
+				local title = (type(payload) == "table" and tostring(payload.Title or payload.Name or "Job Completed")) or "Job Completed"
+				ClientCtx.sendWebhook("Job Completed", ("Finished **%s** (Session total: %d)."):format(title, Automation.stats.missions), 0xA4D2B0)
+			end))
+		end
+
+		local exorciseRem = getRemote("CurseExorcised", "RemoteEvent")
+		if exorciseRem then
+			regConn(exorciseRem.OnClientEvent:Connect(function(info)
+				if not isAliveEpoch() then return end
+				Automation.stats.kills = Automation.stats.kills + 1
+				postKillLootUntil = math.max(postKillLootUntil, os.clock() + AC_LIMITS.automation.postKillLootHoldSec)
+				if type(info) == "table" and (info.Boss or info.Kind == "Boss") then
+					ClientCtx.sendWebhook("Boss Exorcised", ("Defeated **%s**!"):format(tostring(info.Name or info.Boss or "Boss")), 0xE26856)
+				end
+			end))
+		end
+
+		-- Phone incoming call listener (EC-052, EC-053)
+		local missionEv = getRemote("MissionEvent", "RemoteEvent")
+		local missionAct = getRemote("MissionAction", "RemoteEvent")
+		local function handlePhoneCall()
+			if phoneRingPending or not S.farm.enabled or ClientCtx.StaffPaused then return end
+			if not (S.farm.activities and S.farm.activities["Phone & Career Jobs"]) then return end
+			local now = os.clock()
+			if now - lastPhoneAnswerAt < 2.0 then return end
+			phoneRingPending = true
+			lastPhoneAnswerAt = now
+			regTask(task.spawn(function()
+				local lim = AC_LIMITS.automation
+				local delaySec = lim.phoneAnswerMinSec + rng:NextNumber() * (lim.phoneAnswerMaxSec - lim.phoneAnswerMinSec)
+				task.wait(delaySec)
+				phoneRingPending = false
+				if not isAliveEpoch() or not S.farm.enabled or ClientCtx.StaffPaused then return end
+				if missionAct then
+					pcall(function() missionAct:FireServer("answer") end)
+					task.wait(0.35)
+					if isAliveEpoch() and S.farm.enabled then
+						pcall(function() missionAct:FireServer("go") end)
+					end
+					task.wait(0.65)
+					if isAliveEpoch() and S.farm.enabled and LocalPlayer:GetAttribute("MissionCover") == true then
+						pcall(function() missionAct:FireServer("black") end)
+						task.wait(0.45)
+						pcall(function() missionAct:FireServer("ready") end)
+					end
+				end
+			end))
+		end
+
+		regConn(LocalPlayer:GetAttributeChangedSignal("MissionCall"):Connect(function()
+			if isAliveEpoch() and LocalPlayer:GetAttribute("MissionCall") ~= nil then
+				handlePhoneCall()
+			end
+		end))
+		if missionEv then
+			regConn(missionEv.OnClientEvent:Connect(function(evKind, data)
+				if not isAliveEpoch() or not S.farm.enabled or ClientCtx.StaffPaused then return end
+				local k = tostring(evKind or (type(data) == "table" and data.K) or ""):lower()
+				if k:find("call", 1, true) or k:find("ring", 1, true) or LocalPlayer:GetAttribute("MissionCall") ~= nil then
+					handlePhoneCall()
+				elseif (k:find("travel", 1, true) or k:find("drive", 1, true) or k:find("cover", 1, true)) and missionAct then
+					task.delay(0.45, function()
+						if isAliveEpoch() and S.farm.enabled then
+							pcall(function() missionAct:FireServer("black") end)
+							task.wait(0.4)
+							pcall(function() missionAct:FireServer("ready") end)
+						end
+					end)
+				end
+			end))
+		end
+	end
+
+	-- ========================================================================
+	-- DEFENSE-FIRST YIELD & AUTO SIMPLE DOMAIN (EC-011..EC-020)
+	-- ========================================================================
+	function Automation.shouldYieldToDefense(now)
+		if GameAdapter.ourBlockHeld then
+			return true, "blocking"
+		end
+		if Minigames and Minigames.isBusy(now) then
+			return true, "qte"
+		end
+		local lim = AC_LIMITS.automation
+		if (now - (GameAdapter.lastDashFireAt or 0)) < lim.dodgeYieldSec then
+			return true, "rolling"
+		end
+		local pingExtra = (ClientCtx.getPingMs() * 0.00055)
+		local yieldWindow = lim.parryYieldEtaSec + pingExtra
+		for _, th in pairs(ParryEngine.threats or {}) do
+			if type(th) == "table" and not th.defended and type(th.impactAt) == "number" then
+				local eta = th.impactAt - now
+				if eta >= -0.06 and eta <= yieldWindow then
+					return true, (th.unparryable and "rolling" or "incoming_attack")
+				end
+			end
+		end
+		return false, nil
+	end
+
+	local DOMAIN_KEYWORDS = {
+		"MalevolentShrine", "UnlimitedVoid", "ChimeraShadowGarden",
+		"CoffinoftheIronMountain", "TimeCellMoonPalace", "AuthenticMutualLove",
+	}
+	local function checkAutoSimpleDomain(myChar, myPos, now)
+		if (now - lastSimpleDomAt) < 6.0 then return end
+		if myChar:GetAttribute("SimpleDomain") == true then return end
+		local domainNear = false
+		for _, kw in ipairs(DOMAIN_KEYWORDS) do
+			if LocalPlayer:GetAttribute(kw) ~= nil or myChar:GetAttribute(kw) ~= nil then
+				domainNear = true
+				break
+			end
+		end
+		if not domainNear then
+			local world = Workspace:FindFirstChild("World")
+			local veils = world and world:FindFirstChild("Veils")
+			for _, v in ipairs(veils and veils:GetChildren() or {}) do
+				if v:GetAttribute("Domain") == true and v:GetAttribute("OwnerUserId") ~= LocalPlayer.UserId then
+					local p = Movement.getModelPos(v)
+					if p and (p - myPos).Magnitude <= 85 then
+						domainNear = true
+						break
+					end
+				end
+			end
+		end
+		if domainNear then
+			for _, sdName in ipairs({ "Simple Domain", "Hollow Wicker Basket", "Falling Blossom Emotion" }) do
+				local ok = GameAdapter.fireHotbarMove(sdName)
+				if ok then
+					lastSimpleDomAt = now
+					return
+				end
+			end
+		end
+	end
+
+	-- ========================================================================
+	-- UNIVERSAL PROXIMITYPROMPT & LOOT / CURSED ORB HARVESTER (EC-043..EC-050)
+	-- ========================================================================
+	local firePromptFn = (type(fireproximityprompt) == "function" and fireproximityprompt) or nil
+
+	local function triggerPromptSafe(prompt, now)
+		if not prompt or not prompt.Parent or not prompt:IsA("ProximityPrompt") or not prompt.Enabled then
+			return false
+		end
+		local exp = promptBlacklist[prompt]
+		if exp and now < exp then return false end
+		if (now - lastPromptAt) < AC_LIMITS.automation.promptCooldownSec then
+			return false
+		end
+
+		local tries = (promptAttempts[prompt] or 0) + 1
+		promptAttempts[prompt] = tries
+		if tries > 3 then
+			promptBlacklist[prompt] = now + 25.0
+			return false
+		end
+
+		lastPromptAt = now
+		if firePromptFn then
+			local ok = pcall(firePromptFn, prompt)
+			if ok then return true end
+		end
+		local holdDur = math.clamp(tonumber(prompt.HoldDuration) or 0, 0, 4.0)
+		pcall(function()
+			prompt:InputHoldBegin()
+			task.delay(holdDur + 0.06, function()
+				if prompt and prompt.Parent then
+					pcall(function() prompt:InputHoldEnd() end)
+				end
+			end)
+		end)
+		return true
+	end
+
+	local function findFirstEnabledPrompt(rootInst, requiredAttr)
+		if not rootInst then return nil end
+		for _, d in ipairs(rootInst:GetDescendants()) do
+			if d:IsA("ProximityPrompt") and d.Enabled then
+				if not requiredAttr or d:GetAttribute(requiredAttr) == true then
+					local exp = promptBlacklist[d]
+					if not exp or os.clock() >= exp then
+						return d
+					end
+				end
+			end
+		end
+		return nil
+	end
+
+	local function findNearestClaimableLoot(myPos, maxRadius)
+		local now = os.clock()
+		local runId = myMissionRunId()
+		local bestPrompt, bestPos, bestLabel, bestDist = nil, nil, nil, maxRadius or 95
+
+		local function considerContainer(inst, prompt, label)
+			if not prompt then return end
+			local p = Movement.getModelPos(prompt.Parent) or Movement.getModelPos(inst)
+			if not p or p.Y < AC_LIMITS.automation.voidFloorY then return end
+			local d = (p - myPos).Magnitude
+			if d < bestDist then
+				bestDist = d
+				bestPrompt = prompt
+				bestPos = p
+				bestLabel = label
+			end
+		end
+
+		-- 1. Owned LootBags (EC-043)
+		for _, bag in ipairs(CollectionService:GetTagged("LootBag")) do
+			local forAttr = bag:GetAttribute("For")
+			if forAttr == nil or forAttr == runId then
+				local pr = findFirstEnabledPrompt(bag, "LootPrompt") or findFirstEnabledPrompt(bag, nil)
+				considerContainer(bag, pr, "Loot Bag")
+			end
+		end
+
+		-- 2. Cursed Spirit Manipulation Orbs owned by LocalPlayer
+		for _, orb in ipairs(CollectionService:GetTagged("CursedOrb")) do
+			if orb:GetAttribute("OrbFor") == LocalPlayer.UserId then
+				local pr = findFirstEnabledPrompt(orb, nil)
+				considerContainer(orb, pr, "Cursed Orb")
+			end
+		end
+
+		-- 3. Dropped Yen / Items / Heads not yet Taken or Gone (EC-044)
+		for _, drop in ipairs(CollectionService:GetTagged("Dropped")) do
+			if not drop:GetAttribute("Taken") and not drop:GetAttribute("Gone") then
+				local pr = findFirstEnabledPrompt(drop, nil)
+				if pr and not pr:GetAttribute("ShopPrompt") and not pr:GetAttribute("BountyPrompt") and not pr:GetAttribute("ShrinePrompt") then
+					considerContainer(drop, pr, "Dropped Loot")
+				end
+			end
+		end
+
+		-- 4. Severed Head Bounties
+		for _, head in ipairs(CollectionService:GetTagged("SeveredHeadCopy")) do
+			local pr = findFirstEnabledPrompt(head, nil)
+			considerContainer(head, pr, "Bounty Head")
+		end
+
+		return bestPrompt, bestPos, bestLabel, bestDist
+	end
+
+	-- ========================================================================
+	-- SHRINE AUTO-STATS & 1-CLICK SHRINE UNLOCKER (EC-071..EC-080)
+	-- ========================================================================
+	local STAT_CASCADE_ORDER = { "Strength", "Defense", "Agility", "Intelligence", "Barrier" }
+
+	local function pickSpendableStat()
+		local pts = tonumber(LocalPlayer:GetAttribute("InvestmentPoints")) or 0
+		if pts <= 0 then return nil, 0 end
+
+		local globalCap = tonumber(LocalPlayer:GetAttribute("StatCap")) or 100
+		if cappedAtStatCap == globalCap then
+			return nil, 0
+		end
+		local noCe = (LocalPlayer:GetAttribute("Energy") == "none")
+
+		local ordered = { tostring(S.farm.focusStat or "Strength") }
+		for _, st in ipairs(STAT_CASCADE_ORDER) do
+			if st ~= ordered[1] then
+				ordered[#ordered + 1] = st
+			end
+		end
+
+		for _, statName in ipairs(ordered) do
+			if not (noCe and (statName == "Intelligence" or statName == "Barrier")) then
+				local curVal = tonumber(LocalPlayer:GetAttribute(statName)) or 0
+				local thisCap = tonumber(LocalPlayer:GetAttribute(statName .. "Cap")) or globalCap
+				if thisCap > 0 and curVal < thisCap then
+					local room = thisCap - curVal
+					local chunk = (pts >= 10 and room >= 10) and 10 or 1
+					return statName, chunk
+				end
+			end
+		end
+
+		cappedAtStatCap = globalCap
+		return nil, 0
+	end
+
+	local function findNearestShrine(myPos)
+		local bestModel, bestKneelPos, bestDist = nil, nil, math.huge
+		for _, sh in ipairs(CollectionService:GetTagged("Shrine")) do
+			if sh:IsDescendantOf(Workspace) then
+				local kneelCF = (ShrineMod and type(ShrineMod.KneelOf) == "function" and ShrineMod.KneelOf(sh)) or nil
+				local p = (typeof(kneelCF) == "CFrame" and kneelCF.Position) or Movement.getModelPos(sh)
+				if p then
+					local d = (p - myPos).Magnitude
+					if d < bestDist then
+						bestDist = d
+						bestModel = sh
+						bestKneelPos = p
+					end
+				end
+			end
+		end
+		return bestModel, bestKneelPos, bestDist
+	end
+
+	local function runShrineStatSession(myChar, myHrp, dt, now)
+		if now < shrineBackoffTo then return false end
+		if Movement.isLocalInCombat(myChar) or LocalPlayer:GetAttribute("InRaid") == true then
+			if shrineKneelOwned then leaveShrineIfOwned() end
+			return false
+		end
+
+		local pts = tonumber(LocalPlayer:GetAttribute("InvestmentPoints")) or 0
+		local minBatch = math.max(1, tonumber(S.farm.statBatch) or 3)
+		local targetStat, chunk = pickSpendableStat()
+		if not targetStat or (not shrineKneelOwned and pts < minBatch) then
+			if shrineKneelOwned then leaveShrineIfOwned() end
+			return false
+		end
+
+		local shrineModel, kneelPos, dist = findNearestShrine(myHrp.Position)
+		if not shrineModel or not kneelPos then return false end
+
+		-- Travel to exact Shrine.KneelOf position (EC-073)
+		if dist > AC_LIMITS.automation.shrineReach then
+			Movement.setFarmDriving(true)
+			Movement.stepTowardPoint(myChar, myHrp, kneelPos + Vector3.new(0, 2.5, 0), S.move.tweenSpeed, dt, 22)
+			Automation.status = ("Visiting Shrine to upgrade %s (%dm)"):format(targetStat, math.floor(dist + 0.5))
+			return true
+		end
+
+		-- Trigger ShrinePrompt & wait for server Kneeling attribute (EC-071)
+		if LocalPlayer:GetAttribute("Kneeling") == nil then
+			Movement.setFarmDriving(false)
+			local pr = findFirstEnabledPrompt(shrineModel, "ShrinePrompt") or findFirstEnabledPrompt(shrineModel, nil)
+			if pr then
+				shrineKneelOwned = true
+				triggerPromptSafe(pr, now)
+				Automation.status = "Kneeling at Shrine..."
+			else
+				shrineBackoffTo = now + 10.0
+			end
+			return true
+		end
+
+		-- Server confirmed Kneeling ~= nil -> safe to invoke InvestStat (EC-071, EC-075)
+		if not shrineBusy then
+			shrineBusy = true
+			shrineKneelOwned = true
+			regTask(task.spawn(function()
+				task.wait(0.35)
+				local invRem = getRemote("InvestStat", "RemoteFunction")
+				while isAliveEpoch() and S.farm.autoStats and not ClientCtx.StaffPaused do
+					local curCh = LocalPlayer.Character
+					if not curCh or Movement.isLocalInCombat(curCh) or LocalPlayer:GetAttribute("Kneeling") == nil then
+						break
+					end
+					local stName, amt = pickSpendableStat()
+					if not stName or amt <= 0 or not invRem then break end
+					Automation.status = ("Upgrading %s (+%d)..."):format(stName, amt)
+					local beforeVal = tonumber(LocalPlayer:GetAttribute(stName)) or 0
+					local okInv = pcall(function() invRem:InvokeServer(stName, amt) end)
+					task.wait(0.28)
+					local afterVal = tonumber(LocalPlayer:GetAttribute(stName)) or beforeVal
+					if not okInv or afterVal <= beforeVal then
+						shrineBackoffTo = os.clock() + 15.0
+						break
+					end
+					Automation.stats.statsSpent = Automation.stats.statsSpent + (afterVal - beforeVal)
+				end
+				leaveShrineIfOwned()
+				shrineBusy = false
+			end))
+		end
+		return true
+	end
+
+	-- 1-Click Unlock All Shrines utility button action
+	function Automation.unlockAllShrines()
+		if Automation.unlockingShrine then
+			ClientCtx.notify("Shrine Unlocker", "Already unlocking shrines...", 2.5)
+			return
+		end
+		if ClientCtx.StaffPaused then
+			ClientCtx.notify("Paused", "Paused while a moderator is in the server.", 3)
+			return
+		end
+		local ch, hrp = GameAdapter.getLocalCharacter()
+		if not ch or not hrp or Movement.isLocalInCombat(ch) then
+			ClientCtx.notify("Cannot Start", "Leave combat and spawn your character first.", 3.5)
+			return
+		end
+
+		local shrines = {}
+		local knownStr = tostring(LocalPlayer:GetAttribute("ShrinesKnown") or "")
+		for _, sh in ipairs(CollectionService:GetTagged("Shrine")) do
+			if sh:IsDescendantOf(Workspace) then
+				local shId = (ShrineMod and type(ShrineMod.IdOf) == "function" and ShrineMod.IdOf(sh)) or tostring(sh:GetAttribute("ShrineId") or "")
+				if shId == "" or not knownStr:find(shId, 1, true) then
+					local kcf = (ShrineMod and type(ShrineMod.KneelOf) == "function" and ShrineMod.KneelOf(sh)) or nil
+					local pos = (typeof(kcf) == "CFrame" and kcf.Position) or Movement.getModelPos(sh)
+					if pos then
+						shrines[#shrines + 1] = { model = sh, pos = pos, title = (ShrineMod and ShrineMod.TitleOf and ShrineMod.TitleOf(sh)) or "Shrine" }
+					end
+				end
+			end
+		end
+		if #shrines == 0 then
+			ClientCtx.notify("All Shrines Unlocked", "Every Shrine in this area is already unlocked!", 3.5)
+			return
+		end
+
+		Automation.unlockingShrine = true
+		ClientCtx.notify("Unlocking Shrines", ("Visiting %d undiscovered shrines..."):format(#shrines), 3.5)
+		regTask(task.spawn(function()
+			local unlocked = 0
+			for idx, item in ipairs(shrines) do
+				if not isAliveEpoch() or not Automation.unlockingShrine or ClientCtx.StaffPaused then break end
+				local t0 = os.clock()
+				while isAliveEpoch() and Automation.unlockingShrine and (os.clock() - t0) < 35 do
+					local c, h = GameAdapter.getLocalCharacter()
+					if not c or not h or Movement.isLocalInCombat(c) then break end
+					Movement.setFarmDriving(true)
+					local arrived = Movement.stepTowardPoint(c, h, item.pos + Vector3.new(0, 2.5, 0), S.move.tweenSpeed, 0.03, 24)
+					Automation.status = ("Unlocking %s (%d/%d)"):format(item.title, idx, #shrines)
+					if arrived then break end
+					task.wait(0.03)
+				end
+				Movement.setFarmDriving(false)
+				local pr = findFirstEnabledPrompt(item.model, "ShrinePrompt") or findFirstEnabledPrompt(item.model, nil)
+				if pr then
+					shrineKneelOwned = true
+					triggerPromptSafe(pr, os.clock())
+					local waitK = os.clock()
+					while isAliveEpoch() and LocalPlayer:GetAttribute("Kneeling") == nil and (os.clock() - waitK) < 2.6 do
+						task.wait(0.1)
+					end
+					if LocalPlayer:GetAttribute("Kneeling") ~= nil then
+						unlocked = unlocked + 1
+						task.wait(0.45)
+						leaveShrineIfOwned()
+						task.wait(0.7)
+					else
+						shrineKneelOwned = false
+					end
+				end
+			end
+			Movement.setFarmDriving(false)
+			Automation.unlockingShrine = false
+			Automation.status = "Idle"
+			ClientCtx.notify("Shrines Unlocked", ("Unlocked %d shrines for fast travel."):format(unlocked), 4)
+		end))
+	end
+
+	-- ========================================================================
+	-- TARGET FILTERING, COMBAT POSITIONING & OFFENSIVES (EC-031..EC-042)
+	-- ========================================================================
+	local function getEntityHealth(model)
+		local hum = model:FindFirstChildOfClass("Humanoid")
+		if hum then
+			return hum.Health, math.max(hum.MaxHealth, 1), hum
+		end
+		local cur = tonumber(model:GetAttribute("Health"))
+		local mx  = tonumber(model:GetAttribute("MaxHealth")) or 100
+		return cur, math.max(mx, 1), nil
+	end
+
+	local function isDownedExecuteTarget(model, curHp)
+		if not curHp or curHp <= 0 or model:GetAttribute("Died") == true then
+			return false
+		end
+		return (model:GetAttribute("Limp") == true)
+			or (model:GetAttribute("DownKill") == true)
+			or (tostring(model:GetAttribute("state") or "") == "Knocked")
+	end
+
+	local function isHostilePvETarget(model, myChar, onlyBosses, now)
+		if not model or model == myChar or not model:IsA("Model") or not model.Parent then
+			return false
+		end
+		local exp = targetBlacklist[model]
+		if exp and now < exp then return false end
+		if Players:GetPlayerFromCharacter(model) ~= nil then return false end -- PvE farm never attacks players (EC-034)
+		if model:GetAttribute("SpawnProtected") == true or model:GetAttribute("Died") == true then return false end
+
+		local ownerId = model:GetAttribute("SummonOf") or model:GetAttribute("OwnerId") or model:GetAttribute("OwnerUserId")
+		if ownerId == LocalPlayer.UserId or ownerId == myMissionRunId() then return false end -- EC-032
+
+		if CollectionService:HasTag(model, "WeaponShop_Keeper")
+			or CollectionService:HasTag(model, "FoodShop_Keeper")
+			or CollectionService:HasTag(model, "Tailor_Keeper")
+			or CollectionService:HasTag(model, "BM_Vendor")
+		then
+			return false
+		end
+
+		local isBoss = CollectionService:HasTag(model, "Boss")
+			or model:GetAttribute("Boss") ~= nil
+			or model:GetAttribute("BossId") ~= nil
+			or model:GetAttribute("ChallengeBoss") ~= nil
+			or model:GetAttribute("Mammoth") ~= nil
+			or ((tonumber(model:GetAttribute("KaisenGrade")) or 0) >= 6)
+
+		if onlyBosses and not isBoss then return false end
+
+		if not isBoss and model:GetAttribute("KaisenFolk") == true and (tonumber(model:GetAttribute("KaisenAggro") or 0) == 0) then
+			return false -- Peaceful townsfolk (EC-033)
+		end
+
+		local hrp = GameAdapter.getModelRoot(model)
+		if not hrp or hrp.Position.Y < AC_LIMITS.automation.voidFloorY then return false end -- EC-029
+
+		local curHp, maxHp = getEntityHealth(model)
+		if not curHp or (curHp <= 0 and not isBoss) then return false end
+		if curHp <= 0 then return false end
+
+		return true, hrp, curHp, maxHp, isBoss
+	end
+
+	local function scanNearestEnemy(myChar, refPos, maxRadius, onlyBosses, now)
+		local bestModel, bestHrp, bestHp, bestMaxHp, bestDist = nil, nil, 0, 100, maxRadius or 900
+		local candidates = {}
+
+		local world = Workspace:FindFirstChild("World")
+		local entities = world and world:FindFirstChild("Entities")
+		if entities then
+			for _, m in ipairs(entities:GetChildren()) do
+				candidates[#candidates + 1] = m
+			end
+		end
+		for _, b in ipairs(CollectionService:GetTagged("Boss")) do
+			if b:IsA("Model") then
+				candidates[#candidates + 1] = b
+			elseif b.Parent and b.Parent:IsA("Model") then
+				candidates[#candidates + 1] = b.Parent
+			end
+		end
+
+		for _, m in ipairs(candidates) do
+			local ok, hrp, curHp, maxHp, isBoss = isHostilePvETarget(m, myChar, onlyBosses, now)
+			if ok and hrp then
+				local d = (hrp.Position - refPos).Magnitude
+				local scoreDist = isBoss and (d * 0.65) or d
+				if scoreDist < bestDist then
+					bestDist = scoreDist
+					bestModel = m
+					bestHrp = hrp
+					bestHp = curHp
+					bestMaxHp = maxHp
+				end
+			end
+		end
+		return bestModel, bestHrp, bestHp, bestMaxHp
+	end
+
+	local function getPrettyEnemyName(model)
+		local raw = tostring(model:GetAttribute("Boss") or model:GetAttribute("KaisenName") or model:GetAttribute("CursePersona") or model.Name)
+		if raw:match("^%x+%-%x+%-%x+") then
+			return (model:GetAttribute("Curse") or model:GetAttribute("CursePersona")) and "Curse Spirit" or "Sorcerer"
+		end
+		return raw
+	end
+
+	local function engageEnemy(myChar, myHrp, targetModel, targetHrp, curHp, maxHp, dt, now)
+		local lim = AC_LIMITS.automation
+
+		-- 12-second zero-damage anti-stuck watchdog (QoL #4, EC-039)
+		if engagedTarget ~= targetModel then
+			engagedTarget = targetModel
+			engagedBestHp = curHp
+			engagedLastDropAt = now
+		elseif curHp < engagedBestHp - 0.5 then
+			engagedBestHp = curHp
+			engagedLastDropAt = now
+		elseif (now - engagedLastDropAt) >= lim.stuckTimeoutSec and (targetHrp.Position - myHrp.Position).Magnitude <= 18 then
+			targetBlacklist[targetModel] = now + lim.blacklistDurationSec
+			engagedTarget = nil
+			return false
+		end
+
+		stopChargingCe()
+		local yieldDef, yieldReason = Automation.shouldYieldToDefense(now)
+
+		-- Yield CFrame lock during directional dodge roll so we evade unblockables cleanly (EC-016)
+		if yieldReason == "rolling" then
+			Movement.setFarmDriving(false)
+			Automation.status = "Evading unblockable attack..."
+			return true
+		end
+
+		-- Downed enemy -> approach within 4.2st & Execute (B) (EC-041)
+		local downed = isDownedExecuteTarget(targetModel, curHp)
+		local distSetting = math.clamp(tonumber(S.farm.distance) or 6, 3, 14)
+		local style = tostring(S.farm.style or "Stay Behind")
+		local tCF = targetHrp.CFrame
+		local tPos = tCF.Position
+
+		local desiredPos
+		if downed then
+			desiredPos = tPos - (tCF.LookVector * 3.2) + Vector3.new(0, 0.5, 0)
+		elseif style == "Hover Above" then
+			desiredPos = tPos + Vector3.new(0, math.clamp(distSetting, 5.0, 7.5), 0) -- EC-040
+		elseif style == "Circle Around" then
+			local ang = now * 1.85
+			desiredPos = tPos + Vector3.new(math.cos(ang) * distSetting, 0.6, math.sin(ang) * distSetting)
+		else
+			desiredPos = (tCF * CFrame.new(0, 0.4, distSetting)).Position
+		end
+
+		local rawDist = (tPos - myHrp.Position).Magnitude
+		if not Movement.isLocalInCombat(myChar) or not (GameAdapter.SafeZone and GameAdapter.SafeZone.At and GameAdapter.SafeZone.At(desiredPos)) then
+			Movement.setFarmDriving(true)
+			local lift = (rawDist > 38) and 22 or 0
+			Movement.stepTowardPoint(myChar, myHrp, desiredPos, S.move.tweenSpeed, dt, lift, tPos)
+		end
+
+		-- Aim camera gently toward target when Hover Above so server raycast Aim hits vertically (EC-040)
+		local cam = Workspace.CurrentCamera
+		if style == "Hover Above" and rawDist <= 16 and cam and cam.CameraType == Enum.CameraType.Custom then
+			pcall(function()
+				cam.CFrame = CFrame.lookAt(cam.CFrame.Position, tPos)
+			end)
+		end
+
+		local enemyLabel = getPrettyEnemyName(targetModel)
+		local hpPct = math.clamp(math.floor((curHp / math.max(maxHp, 1)) * 100 + 0.5), 0, 100)
+		Automation.status = downed
+			and ("Finishing %s..."):format(enemyLabel)
+			or ("Fighting %s (%d%% HP)"):format(enemyLabel, hpPct)
+
+		-- Offensive actions (only within melee/skill range & when defense-yield and counter-stance are clear)
+		if rawDist > 16 then return true end
+		if yieldDef then return true end
+		if ParryEngine.isInCounterStance(targetModel, now) then -- EC-014
+			Automation.status = ("Waiting out %s's counter..."):format(enemyLabel)
+			return true
+		end
+
+		local defState = GameAdapter.getDefenseState()
+		if not defState.ok then return true end
+
+		-- Auto-unsheathe weapon (EC-036)
+		local wpn = tostring(myChar:GetAttribute("Weapon") or "Fist")
+		if wpn ~= "" and wpn ~= "Fist" and wpn ~= "Feral" and myChar:GetAttribute("HasWeapon") ~= true then
+			if (now - lastUnsheatheAt) >= 1.3 then
+				lastUnsheatheAt = now
+				GameAdapter.tapAction("Weapon")
+				return true
+			end
+		end
+
+		if downed then
+			if (now - lastExecuteAt) >= 0.65 and rawDist <= 7.5 then
+				lastExecuteAt = now
+				GameAdapter.tapAction("Execute")
+			end
+			return true
+		end
+
+		-- Guardbreak blocking foes with Heavy / Critical (R) (EC-037)
+		local foeBlocking = (tostring(targetModel:GetAttribute("state") or "") == "Block")
+			or (targetModel:GetAttribute("Blocking") == true)
+		if (foeBlocking or (now - lastHeavyAt) >= 4.2) and (now - lastHeavyAt) >= lim.heavyCooldownSec and rawDist <= 10.5 then
+			lastHeavyAt = now
+			GameAdapter.tapAction("Critical")
+			return true
+		end
+
+		-- Enabled Hotbar Skills (Slot 1..Slot 8) (EC-038)
+		if type(S.farm.skills) == "table" and (now - lastSkillAt) >= lim.skillGapSec then
+			for slotIdx = 1, 8 do
+				if S.farm.skills["Slot " .. slotIdx] == true and now >= (slotCooldownUntil[slotIdx] or 0) then
+					local fired = GameAdapter.fireHotbarSlot(slotIdx)
+					slotCooldownUntil[slotIdx] = now + 2.6
+					if fired then
+						lastSkillAt = now
+						return true
+					end
+				end
+			end
+		end
+
+		-- Standard M1 Combo String
+		if (now - lastM1At) >= lim.attackCadenceSec and rawDist <= 11.5 then
+			lastM1At = now
+			local lookDir = (tPos - myHrp.Position)
+			lookDir = (lookDir.Magnitude > 0.05) and lookDir.Unit or myHrp.CFrame.LookVector
+			GameAdapter.tapAction("M1", "Default", lookDir)
+		end
+
+		return true
+	end
+
+	-- ========================================================================
+	-- ACTIVITY SOLVERS (BOSSES, RAIDS, PHONE JOBS, BOUNTIES, VEILS, QUESTS)
+	-- ========================================================================
+	local RAID_NAME_TO_ID = {
+		["Disciplinary Pit (Endless)"] = "pit",
+		["Cursed Warehouse"]           = "vault",
+		["Ton Room"]                   = "ton",
+	}
+
+	-- Verified overworld compound anchors (PlaceVersion 1299 NegativityState) so StreamingEnabled
+	-- streams Workspace.Map.Setup.RaidZones in when approaching from across the map:
+	local RAID_STREAM_ANCHORS = {
+		pit   = Vector3.new(1170, 140, -646), -- The Zen'in Estate
+		ton   = Vector3.new(1170, 140, -646), -- The Zen'in Estate
+		vault = Vector3.new(-1540, 30, 660),  -- Jujutsu High Main Hall
+	}
+
+	local function stepWaveRaids(myChar, myHrp, myHum, dt, now)
+		local raidsRem = getRemote("Raids", "RemoteEvent")
+		if not raidsRem then return false end
+
+		-- Inside active Raid Arena (EC-065..EC-070)
+		if LocalPlayer:GetAttribute("InRaid") == true then
+			if LocalPlayer:GetAttribute("RaidDown") == true then -- EC-068
+				Movement.setFarmDriving(false)
+				Automation.status = "Downed in Raid — waiting for revive..."
+				return true
+			end
+
+			-- In Cursed Warehouse, measure proximity from arena center to protect cursed objects (EC-065)
+			local refPos = myHrp.Position
+			local enemy, eHrp, eHp, eMax = scanNearestEnemy(myChar, refPos, 450, false, now)
+			if enemy and eHrp then
+				return engageEnemy(myChar, myHrp, enemy, eHrp, eHp, eMax, dt, now)
+			end
+
+			-- Between waves: sweep loot & send Skip vote (EC-067)
+			local lPr, lPos, lName, lDist = findNearestClaimableLoot(myHrp.Position, 120)
+			if lPr and lPos then
+				if lDist > 7.5 then
+					Movement.setFarmDriving(true)
+					Movement.stepTowardPoint(myChar, myHrp, lPos + Vector3.new(0, 2.5, 0), S.move.tweenSpeed, dt, 0)
+				else
+					Movement.setFarmDriving(false)
+					if triggerPromptSafe(lPr, now) then Automation.stats.loots = Automation.stats.loots + 1 end
+				end
+				Automation.status = "Collecting Raid " .. tostring(lName)
+				return true
+			end
+
+			Movement.setFarmDriving(false)
+			if (now - lastRaidSkipAt) >= 4.0 then
+				lastRaidSkipAt = now
+				pcall(function() raidsRem:FireServer("Skip") end)
+			end
+			Automation.status = "Raid active — waiting for next wave..."
+			return true
+		end
+
+		-- Outside Raid: cannot enter lobby while InCombat (EC-061)
+		if Movement.isLocalInCombat(myChar) then
+			local nearFoe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, 55, false, now)
+			if nearFoe and fHrp then
+				return engageEnemy(myChar, myHrp, nearFoe, fHrp, fHp, fMax, dt, now)
+			end
+			Automation.status = "Waiting to leave combat before entering Raid..."
+			return true
+		end
+
+		local wantId = RAID_NAME_TO_ID[tostring(S.farm.raidArena or "")] or "pit"
+		local myLv = tonumber(LocalPlayer:GetAttribute("Level")) or 1
+		if wantId == "ton" and myLv < 40 then -- EC-063
+			wantId = "pit"
+		end
+
+		local bestZone, bestZonePos, bestDist = nil, nil, math.huge
+		for _, z in ipairs(CollectionService:GetTagged("RaidZone")) do
+			if z:IsDescendantOf(Workspace) then
+				local zId = tostring(z:GetAttribute("Raid") or z:GetAttribute("RaidId") or z.Name):lower()
+				if zId:find(wantId, 1, true) or bestZone == nil then
+					local p = Movement.getModelPos(z)
+					if p then
+						local matchScore = zId:find(wantId, 1, true) and (p - myHrp.Position).Magnitude or ((p - myHrp.Position).Magnitude + 10000)
+						if matchScore < bestDist then
+							bestDist = matchScore
+							bestZone = z
+							bestZonePos = p
+						end
+					end
+				end
+			end
+		end
+		if not bestZonePos then
+			local streamAnchor = RAID_STREAM_ANCHORS[wantId]
+			if not streamAnchor then return false end
+			local streamDist = (streamAnchor - myHrp.Position).Magnitude
+			if streamDist > 18.0 then
+				Movement.setFarmDriving(true)
+				Movement.stepTowardPoint(myChar, myHrp, streamAnchor + Vector3.new(0, 4.0, 0), S.move.tweenSpeed, dt, 26)
+				Automation.status = ("Heading to Raid compound (%dm)"):format(math.floor(streamDist + 0.5))
+				return true
+			end
+			return false
+		end
+
+		local rawDist = (bestZonePos - myHrp.Position).Magnitude
+		if rawDist > 7.0 then
+			Movement.setFarmDriving(true)
+			Movement.stepTowardPoint(myChar, myHrp, bestZonePos + Vector3.new(0, 2.5, 0), S.move.tweenSpeed, dt, 24)
+			Automation.status = ("Heading to Raid (%dm)"):format(math.floor(rawDist + 0.5))
+			return true
+		end
+
+		Movement.setFarmDriving(false)
+		if (now - lastRaidStartAt) >= 3.8 then -- EC-064
+			lastRaidStartAt = now
+			local pickIdx = 1
+			if RaidsMod and type(RaidsMod.Power) == "function" and type(RaidsMod.Recommend) == "function" then
+				local gChoice = tostring(S.farm.raidGrade or "Auto Match My Power")
+				local explicitIdx = RaidsMod.Grades and table.find(RaidsMod.Grades, gChoice)
+				if explicitIdx then
+					pickIdx = explicitIdx
+				else
+					local okP, pwr = pcall(RaidsMod.Power, LocalPlayer)
+					if okP and type(pwr) == "number" then
+						local okR, rec = pcall(RaidsMod.Recommend, pwr)
+						if okR and type(rec) == "number" then pickIdx = rec end
+					end
+				end
+			end
+			pcall(function()
+				raidsRem:FireServer("Grade", pickIdx)
+				task.delay(0.35, function()
+					if isAliveEpoch() and S.farm.enabled and LocalPlayer:GetAttribute("InRaid") ~= true then
+						pcall(function() raidsRem:FireServer("Start") end)
+					end
+				end)
+			end)
+			Automation.status = "Starting Raid..."
+		end
+		return true
+	end
+
+	local function stepWorldAndMistBosses(myChar, myHrp, dt, now)
+		-- 1. Live spawned Boss entity in Workspace
+		local liveBoss, bHrp, bHp, bMax = scanNearestEnemy(myChar, myHrp.Position, 2500, true, now)
+		if liveBoss and bHrp then
+			return engageEnemy(myChar, myHrp, liveBoss, bHrp, bHp, bMax, dt, now)
+		end
+
+		-- 2. Global BossTimers check for ready Boss with full reward
+		local bosses = Movement.getBossStatuses(false)
+		local bestEntry, bestDist = nil, math.huge
+		for _, b in ipairs(bosses) do
+			if b.isUp and b.fullReward and typeof(b.pos) == "Vector3" then
+				local d = (b.pos - myHrp.Position).Magnitude
+				if d < bestDist then
+					bestDist = d
+					bestEntry = b
+				end
+			end
+		end
+		if not bestEntry then return false end
+
+		if bestDist > 10.0 then
+			Movement.setFarmDriving(true)
+			Movement.stepTowardPoint(myChar, myHrp, bestEntry.pos + Vector3.new(0, 3.0, 0), S.move.tweenSpeed, dt, 26)
+			Automation.status = ("Heading to %s (%dm)"):format(bestEntry.name, math.floor(bestDist + 0.5))
+			return true
+		end
+
+		Movement.setFarmDriving(false)
+		if bestEntry.gate then
+			local pr = findFirstEnabledPrompt(bestEntry.gate, nil)
+			if pr then
+				triggerPromptSafe(pr, now)
+				Automation.status = "Entering " .. bestEntry.name .. " mist gate..."
+				return true
+			end
+		end
+		return false
+	end
+
+	local function stepPhoneAndCareerJobs(myChar, myHrp, dt, now)
+		-- 1. Check if MissionPickup car arrived to drive us (EC-054)
+		if MissionPickupMod and type(MissionPickupMod.State) == "function" then
+			local okCar, cars = pcall(MissionPickupMod.State)
+			if okCar and type(cars) == "table" and next(cars) ~= nil then
+				-- Car pickup pin appears in MissionMarkers or World
+				if MissionMarkers and type(MissionMarkers.State) == "function" then
+					local okM, st = pcall(MissionMarkers.State)
+					if okM and type(st) == "table" and type(st.pins) == "table" then
+						for _, pin in ipairs(st.pins) do
+							local pPos = (typeof(pin.Model) == "Instance" and Movement.getModelPos(pin.Model))
+								or (typeof(pin.At) == "Vector3" and pin.At)
+							if pPos and tostring(pin.Name or ""):lower():find("car", 1, true) then
+								Movement.setFarmDriving(true)
+								Movement.stepTowardPoint(myChar, myHrp, pPos + Vector3.new(0, 2.5, 0), S.move.tweenSpeed, dt, 20)
+								Automation.status = "Boarding mission car..."
+								return true
+							end
+						end
+					end
+				end
+			end
+		end
+
+		-- 2. Active Mission Objectives via MissionMarkers.State() (EC-055..EC-059)
+		if MissionMarkers and type(MissionMarkers.State) == "function" then
+			local okSt, st = pcall(MissionMarkers.State)
+			if okSt and type(st) == "table" and st.on == true and type(st.pins) == "table" and #st.pins > 0 then
+				local carrying = (myChar:GetAttribute("CarryBox") ~= nil)
+					or (myChar:GetAttribute("MissionItem") ~= nil)
+					or (myChar:GetAttribute("Carrying") ~= nil)
+
+				local chosenPin, chosenPos = nil, nil
+				for _, pin in ipairs(st.pins) do
+					local kind = tostring(pin.Kind or "onward")
+					local pPos = (typeof(pin.Model) == "Instance" and Movement.getModelPos(pin.Model))
+						or (typeof(pin.At) == "Vector3" and pin.At)
+					if pPos then
+						if carrying and (kind == "exit" or kind == "onward") then
+							chosenPin, chosenPos = pin, pPos
+							break
+						elseif not chosenPin then
+							chosenPin, chosenPos = pin, pPos
+						end
+					end
+				end
+
+				if chosenPin and chosenPos then
+					local kind = tostring(chosenPin.Kind or "onward")
+					local dist = (chosenPos - myHrp.Position).Magnitude
+
+					-- If we are NOT carrying an injured ally/item, fight nearby mission enemies first (EC-058)
+					if not carrying then
+						local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, chosenPos, 85, false, now)
+						if foe and fHrp then
+							return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
+						end
+					end
+
+					if dist > 8.5 then
+						Movement.setFarmDriving(true)
+						Movement.stepTowardPoint(myChar, myHrp, chosenPos + Vector3.new(0, 2.8, 0), S.move.tweenSpeed, dt, 22)
+						Automation.status = ("Mission: %s (%dm)"):format(tostring(chosenPin.Name or kind), math.floor(dist + 0.5))
+						return true
+					end
+
+					Movement.setFarmDriving(false)
+					if kind == "presence" and (now - lastSenseAt) >= 3.0 then -- EC-055
+						lastSenseAt = now
+						GameAdapter.tapAction("CursedSense")
+						Automation.status = "Sensing hidden curse..."
+						return true
+					end
+
+					-- Trigger nearby objective ProximityPrompt (clue / search / talk / carry / car)
+					local targetInst = (typeof(chosenPin.Model) == "Instance" and chosenPin.Model) or nil
+					local pr = targetInst and findFirstEnabledPrompt(targetInst, nil)
+					if not pr then
+						local world = Workspace:FindFirstChild("World")
+						for _, folder in ipairs({ world and world:FindFirstChild("Missions"), world and world:FindFirstChild("Interactables") }) do
+							if folder then
+								for _, d in ipairs(folder:GetDescendants()) do
+									if d:IsA("ProximityPrompt") and d.Enabled then
+										local dp = Movement.getModelPos(d.Parent)
+										if dp and (dp - chosenPos).Magnitude <= 16 then
+											pr = d
+											break
+										end
+									end
+								end
+							end
+							if pr then break end
+						end
+					end
+					if pr then
+						triggerPromptSafe(pr, now)
+					elseif (kind == "ally" or kind == "body" or kind == "item") and not carrying then
+						GameAdapter.tapAction("Carry")
+					elseif kind == "talk" then
+						local mAct = getRemote("MissionAction", "RemoteEvent")
+						if mAct and (now - lastPromptAt) >= 0.8 then
+							lastPromptAt = now
+							pcall(function() mAct:FireServer("talk", 1, tostring(chosenPin.Id or "1")) end)
+						end
+					end
+					Automation.status = "Completing mission step: " .. tostring(chosenPin.Name or kind)
+					return true
+				end
+			end
+		end
+
+		-- 3. Clock in on Jujutsu Tech phone app & farm nearby enemies while waiting for call (EC-051, EC-060)
+		if (now - lastMissionDoneAt) >= 1.5 and (now - lastPhoneClockAt) >= 8.5 and LocalPlayer:GetAttribute("MissionCall") == nil then
+			lastPhoneClockAt = now
+			local phoneRem = getRemote("Phone", "RemoteEvent")
+			if phoneRem then
+				pcall(function() phoneRem:FireServer("In") end)
+			end
+		end
+
+		local waitEnemy, wHrp, wHp, wMax = scanNearestEnemy(myChar, myHrp.Position, 160, false, now)
+		if waitEnemy and wHrp then
+			return engageEnemy(myChar, myHrp, waitEnemy, wHrp, wHp, wMax, dt, now)
+		end
+		Movement.setFarmDriving(false)
+		Automation.status = "Clocked in — waiting for next phone job..."
+		return true
+	end
+
+	local function stepWantedBounties(myChar, myHrp, dt, now)
+		-- Poll BountyBoard & take highest paying bounty (EC-086)
+		if BountyMod and type(BountyMod.Board) == "function" and (now - lastBountyPollAt) >= 10.0 then
+			lastBountyPollAt = now
+			local btRem = getRemote("BountyTake", "RemoteFunction")
+			if btRem then
+				local okB, board = pcall(BountyMod.Board)
+				if okB and type(board) == "table" and #board > 0 then
+					local bestId, bestPay = nil, -1
+					for _, row in ipairs(board) do
+						if type(row) == "table" then
+							local id = row.id or row.Id
+							local pay = tonumber(row.amount or row.Amount) or 0
+							if id and pay > bestPay then
+								bestPay = pay
+								bestId = id
+							end
+						end
+					end
+					if bestId then
+						task.spawn(function()
+							pcall(btRem.InvokeServer, btRem, tostring(bestId), "me")
+						end)
+					end
+				end
+			end
+		end
+
+		-- Hunt active bounty NPC target in World.Entities
+		local world = Workspace:FindFirstChild("World")
+		local ents = world and world:FindFirstChild("Entities")
+		if ents then
+			for _, m in ipairs(ents:GetChildren()) do
+				if m:GetAttribute("BountyOf") == LocalPlayer.UserId or m:GetAttribute("TargetOf") == LocalPlayer.UserId then
+					local ok, hrp, hp, mx = isHostilePvETarget(m, myChar, false, now)
+					if ok and hrp then
+						return engageEnemy(myChar, myHrp, m, hrp, hp, mx, dt, now)
+					end
+				end
+			end
+		end
+		return false
+	end
+
+	local function stepCursedGroundAndVeils(myChar, myHrp, dt, now)
+		local titan = ReplicatedStorage:FindFirstChild("Titan")
+		local negFolder = titan and titan:FindFirstChild("NegativityState")
+		if not negFolder then return false end
+
+		local bestAnchor, bestScore = nil, 0.25
+		for _, place in ipairs(negFolder:GetChildren()) do
+			local anc = place:GetAttribute("Anchor")
+			local lvl = tonumber(place:GetAttribute("Negativity") or place:GetAttribute("Level") or place:GetAttribute("Heat")) or 0
+			if typeof(anc) == "Vector3"
+				and math.abs(anc.X) < 9000
+				and math.abs(anc.Z) < 9000
+				and anc.Y < 1500
+				and lvl > bestScore
+			then
+				bestScore = lvl
+				bestAnchor = anc
+			end
+		end
+		if not bestAnchor then return false end
+
+		local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, bestAnchor, 130, false, now)
+		if foe and fHrp then
+			return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
+		end
+
+		local d = (bestAnchor - myHrp.Position).Magnitude
+		if d > 14 then
+			Movement.setFarmDriving(true)
+			Movement.stepTowardPoint(myChar, myHrp, bestAnchor + Vector3.new(0, 3.0, 0), S.move.tweenSpeed, dt, 24)
+			Automation.status = ("Heading to Cursed Ground (%dm)"):format(math.floor(d + 0.5))
+			return true
+		end
+		return false
+	end
+
+	local function stepCurrentQuestAndFinds(myChar, myHrp, dt, now)
+		local pin = Movement.resolvePrimaryQuestPin(myHrp.Position)
+		if not pin or typeof(pin.pos) ~= "Vector3" then return false end
+
+		local carrying = (myChar:GetAttribute("CarryBox") ~= nil) or (myChar:GetAttribute("StoryCarry") ~= nil)
+		if not carrying then
+			local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, pin.pos, 65, false, now)
+			if foe and fHrp then
+				return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
+			end
+		end
+
+		local d = (pin.pos - myHrp.Position).Magnitude
+		if d > 8.0 then
+			Movement.setFarmDriving(true)
+			Movement.stepTowardPoint(myChar, myHrp, pin.pos + Vector3.new(0, 2.8, 0), S.move.tweenSpeed, dt, 22)
+			Automation.status = ("Quest: %s (%dm)"):format(tostring(pin.title or "Objective"), math.floor(d + 0.5))
+			return true
+		end
+
+		Movement.setFarmDriving(false)
+		-- Trigger quest prop / carry / talk prompt within 16 studs (EC-083, EC-084)
+		for _, container in ipairs({ Workspace:FindFirstChild("StoryCarry"), Workspace:FindFirstChild("StoryPeople"), Workspace:FindFirstChild("StoryClient"), Workspace:FindFirstChild("World") }) do
+			if container then
+				for _, desc in ipairs(container:GetDescendants()) do
+					if desc:IsA("ProximityPrompt") and desc.Enabled
+						and not desc:GetAttribute("ShopPrompt")
+						and not desc:GetAttribute("ShrinePrompt")
+					then
+						local p = Movement.getModelPos(desc.Parent)
+						if p and (p - pin.pos).Magnitude <= 16 then
+							triggerPromptSafe(desc, now)
+							Automation.status = "Interacting with " .. tostring(pin.title or "quest target")
+							return true
+						end
+					end
+				end
+			end
+		end
+		return false
+	end
+
+	-- ========================================================================
+	-- MAIN AUTOMATION HEARTBEAT COORDINATOR
+	-- ========================================================================
+	regConn(RunService.Heartbeat:Connect(function(dt)
+		if not isAliveEpoch() then return end
+		ClientCtx.elevateThread() -- EC-001
+
+		local now = os.clock()
+		local myChar, myHrp, myHum = GameAdapter.getLocalCharacter()
+
+		-- Auto Simple Domain runs whenever Auto Parry or Auto Farm is active
+		if myChar and myHrp and (S.parry.enabled or S.farm.enabled) and not ClientCtx.StaffPaused then
+			checkAutoSimpleDomain(myChar, myHrp.Position, now)
+		end
+
+		if Automation.unlockingShrine then
+			return
+		end
+
+		if ClientCtx.StaffPaused then -- EC-093
+			haltAllAutomation("Paused (Moderator in server)")
+			return
+		end
+		if ClientCtx.PlaceRole == "menu" then -- EC-007
+			haltAllAutomation("Waiting to enter game...")
+			return
+		end
+		if ClientCtx.PlaceRole == "ranked" then -- EC-008
+			haltAllAutomation("Disabled in Ranked PvP")
+			return
+		end
+		if not S.farm.enabled and not S.farm.autoStats then
+			if Movement.farmDriving or chargingCeNow or shrineKneelOwned then
+				haltAllAutomation("Idle")
+			end
+			return
+		end
+		if not myChar or not myHrp or not myHum then -- EC-009, QoL #5
+			Movement.setFarmDriving(false)
+			stopChargingCe()
+			Automation.status = "Waiting for character respawn..."
+			return
+		end
+
+		-- Respect manual typing, dialogue, cutscenes & manual Fly / Fast Travel (QoL #3, QoL #6, EC-090, EC-094)
+		if UserInputService:GetFocusedTextBox() ~= nil
+			or LocalPlayer:GetAttribute("InDialogue") == true
+			or LocalPlayer:GetAttribute("StoryScene") ~= nil
+			or LocalPlayer:GetAttribute("InCutscene") == true
+			or myChar:GetAttribute("HeldAt") ~= nil
+			or Movement.isManualOverrideActive()
+		then
+			Movement.setFarmDriving(false)
+			stopChargingCe()
+			return
+		end
+
+		-- If attacked while kneeling at a Shrine, stand up immediately so Auto Parry can defend (EC-079)
+		if LocalPlayer:GetAttribute("Kneeling") ~= nil and Movement.isLocalInCombat(myChar) then
+			leaveShrineIfOwned()
+		end
+
+		-- 1. Low-HP Aerial Breather (< 25% -> 55% HP) + Auto Bandage (QoL #9)
+		local hpPct = (myHum.Health / math.max(myHum.MaxHealth, 1)) * 100
+		if S.farm.enabled then
+			if hpPct < 25 then
+				lowHpRetreating = true
+			elseif hpPct >= 55 then
+				lowHpRetreating = false
+			end
+			if lowHpRetreating then
+				stopChargingCe()
+				Movement.setFarmDriving(true)
+				local safePos = Vector3.new(myHrp.Position.X, math.min(myHrp.Position.Y + 30 * math.min(dt, 0.05), 320), myHrp.Position.Z)
+				myHrp.CFrame = myHrp.CFrame.Rotation + safePos
+				myHrp.AssemblyLinearVelocity = Vector3.zero
+				myHrp.AssemblyAngularVelocity = Vector3.zero
+				Movement.armSoftLanding(0.5)
+
+				if (now - lastBandageAt) >= 8.0 then
+					lastBandageAt = now
+					local bandRem = getRemote("Bandaging", "RemoteEvent")
+					if bandRem then pcall(function() bandRem:FireServer("start") end) end
+				end
+				Automation.status = ("Low HP (%d%%) — hovering safely to recover..."):format(math.floor(hpPct + 0.5))
+				return
+			end
+		end
+
+		-- 2. Post-Kill / Nearby Loot, Cursed Orb & Yen Sweep (QoL #7, EC-043..EC-050)
+		if S.farm.enabled then
+			local lootRadius = (now < postKillLootUntil) and 110 or 26
+			local lPrompt, lPos, lLabel, lDist = findNearestClaimableLoot(myHrp.Position, lootRadius)
+			if lPrompt and lPos then
+				stopChargingCe()
+				local maxReach = math.min((tonumber(lPrompt.MaxActivationDistance) or 10) - 1.5, 7.5) -- EC-046
+				if lDist > math.max(maxReach, 3.5) then
+					Movement.setFarmDriving(true)
+					Movement.stepTowardPoint(myChar, myHrp, lPos + Vector3.new(0, 2.4, 0), S.move.tweenSpeed, dt, 0)
+				else
+					Movement.setFarmDriving(false)
+					if triggerPromptSafe(lPrompt, now) then
+						Automation.stats.loots = Automation.stats.loots + 1
+					end
+				end
+				Automation.status = ("Claiming %s (%dm)"):format(tostring(lLabel), math.floor(lDist + 0.5))
+				return
+			end
+		end
+
+		-- 3. Shrine Auto-Stats when out of combat & threshold met (EC-071..EC-080)
+		if S.farm.autoStats then
+			if runShrineStatSession(myChar, myHrp, dt, now) then
+				stopChargingCe()
+				return
+			end
+		end
+
+		if not S.farm.enabled then
+			Movement.setFarmDriving(false)
+			stopChargingCe()
+			Automation.status = "Idle"
+			return
+		end
+
+		-- 4. Out-of-combat Sustain: Auto Charge CE & Auto Eat
+		local noCe = (LocalPlayer:GetAttribute("Energy") == "none")
+		if not noCe then
+			local curCe = tonumber(myChar:GetAttribute("CursedEnergy") or LocalPlayer:GetAttribute("CursedEnergy")) or 100
+			local maxCe = math.max(tonumber(myChar:GetAttribute("MaxCursedEnergy") or LocalPlayer:GetAttribute("MaxCursedEnergy")) or 100, 1)
+			local ceRatio = curCe / maxCe
+			local yieldNow = Automation.shouldYieldToDefense(now)
+			if yieldNow or ceRatio >= 0.78 then
+				stopChargingCe()
+			elseif ceRatio < 0.22 and not Movement.isLocalInCombat(myChar) then
+				chargingCeNow = true
+				Movement.setFarmDriving(false)
+				GameAdapter.setHoldAction("Charge", true)
+				Automation.status = ("Charging Cursed Energy (%d%%)..."):format(math.floor(ceRatio * 100))
+				return
+			end
+		end
+
+		local hunger = tonumber(LocalPlayer:GetAttribute("Hunger")) or 100
+		if hunger < 25 and not Movement.isLocalInCombat(myChar) and (now - lastEatAt) >= 12.0 then
+			lastEatAt = now
+			local quRem = getRemote("QuickUse", "RemoteEvent")
+			if quRem then
+				pcall(function() quRem:FireServer("use", 1) end)
+			end
+		end
+
+		-- 5. Multi-Priority Activity Queue Evaluation
+		local acts = type(S.farm.activities) == "table" and S.farm.activities or {}
+
+		if acts["World & Mist Bosses"] and stepWorldAndMistBosses(myChar, myHrp, dt, now) then
+			return
+		end
+		if acts["Raids"] and stepWaveRaids(myChar, myHrp, myHum, dt, now) then
+			return
+		end
+		if acts["Wanted Bounties"] and stepWantedBounties(myChar, myHrp, dt, now) then
+			return
+		end
+		if acts["Cursed Ground & Veils"] and stepCursedGroundAndVeils(myChar, myHrp, dt, now) then
+			return
+		end
+		if acts["Current Quest & Finds"] and stepCurrentQuestAndFinds(myChar, myHrp, dt, now) then
+			return
+		end
+		if acts["Phone & Career Jobs"] and stepPhoneAndCareerJobs(myChar, myHrp, dt, now) then
+			return
+		end
+		if acts["Nearby Enemies"] then
+			local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, 750, false, now)
+			if foe and fHrp then
+				engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
+				return
+			end
+		end
+
+		-- Fallback when selected activities have nothing spawned right now: clear any aggroed enemy nearby
+		local aggroFoe, aHrp, aHp, aMax = scanNearestEnemy(myChar, myHrp.Position, 85, false, now)
+		if aggroFoe and aHrp then
+			engageEnemy(myChar, myHrp, aggroFoe, aHrp, aHp, aMax, dt, now)
+			return
+		end
+
+		Movement.setFarmDriving(false)
+		Automation.status = "Scanning for next activity target..."
+	end))
+end)() end
 
 -- ============================================================================
 -- FLUFFY (CALAMITY) — 09 BRAND LOGO ASSET LOADER
@@ -7315,7 +9397,7 @@ do
 end
 
 -- ============================================================================
--- FLUFFY (CALAMITY) — 10 BUYER-GRADE CLEAN UI BUILDER (4 TABS, ZERO BLOAT)
+-- FLUFFY (CALAMITY) — 11 HUMANIZED MINIMALIST UI BUILDER (5 TABS, ZERO BLOAT)
 -- ============================================================================
 do (function()
 	_G.__ClientPreUIId = type(getthreadidentity) == "function" and getthreadidentity() or -1
@@ -7333,9 +9415,10 @@ do (function()
 		local Minigames    = ClientCtx.Minigames
 		local Guards       = ClientCtx.Guards
 		local Movement     = ClientCtx.Movement
+		local Automation   = ClientCtx.Automation
 		local notify       = ClientCtx.notify
 
-		-- Always enforce built-in smart combat engine rules (no clutter toggles needed)
+		-- Always enforce built-in smart combat rules (no clutter toggles needed)
 		S.parry.aimPerfectParry   = true
 		S.parry.cancelOnFeint     = true
 		S.parry.feintOwnSwing     = true
@@ -7361,15 +9444,14 @@ do (function()
 			end
 		end))
 
-		local isFreeEdition = (ClientCtx.Edition == "Free")
-		local editionBadge  = isFreeEdition and ("v" .. S.version .. " Free") or ("v" .. S.version)
-		local brandLogo     = type(ClientCtx.resolveBrandLogo) == "function" and ClientCtx.resolveBrandLogo(false) or nil
+		local versionBadge = "v" .. tostring(S.version)
+		local brandLogo    = type(ClientCtx.resolveBrandLogo) == "function" and ClientCtx.resolveBrandLogo(false) or nil
 
 		local Window = Library:CreateWindow({
 			Title                  = "Fluffy",
 			Icon                   = brandLogo,
 			IconSize               = UDim2.fromOffset(22, 22),
-			Version                = isFreeEdition and "Calamity Free" or "Calamity",
+			Version                = "Calamity",
 			TabLayout              = "Top",
 			IconRail               = true,
 			ExpandIconRail         = true,
@@ -7377,14 +9459,14 @@ do (function()
 			AdaptiveColumns        = true,
 			ShowProfile            = true,
 			Username               = true,
-			Badge                  = editionBadge,
+			Badge                  = versionBadge,
 			ScriptStatus           = true,
 			ScriptHeartbeatTimeout = 12,
 			GlobalSearch           = true,
 			Footer                 = "",
-			FooterLeft             = isFreeEdition and "Fluffy · Calamity Free" or "Fluffy · Calamity",
-			FooterRight            = editionBadge,
-			Size                   = UDim2.fromOffset(850, 495),
+			FooterLeft             = "Fluffy · Calamity",
+			FooterRight            = versionBadge,
+			Size                   = UDim2.fromOffset(860, 505),
 			SideTabsWidth          = 175,
 			Center                 = true,
 			AutoShow               = true,
@@ -7424,7 +9506,7 @@ do (function()
 		if type(Window.SetProfile) == "function" then
 			pcall(Window.SetProfile, Window, {
 				Name = S.ui.hideName and "Hidden" or LocalPlayer.DisplayName,
-				Game = isFreeEdition and "Calamity Free" or "Calamity",
+				Game = "Calamity",
 			})
 		end
 		pcall(function() Window:SetScriptStatus("Idle", "Calamity") end)
@@ -7437,7 +9519,7 @@ do (function()
 			end)
 		end
 
-		-- Stream Mode (Hide Username)
+		-- Hide My Name (Stream Privacy)
 		local origNameLabels = {}
 		local function applyHideName(on)
 			S.ui.hideName = on and true or false
@@ -7448,7 +9530,7 @@ do (function()
 				if type(Window.SetProfile) == "function" then
 					pcall(Window.SetProfile, Window, {
 						Name = S.ui.hideName and "Hidden" or LocalPlayer.DisplayName,
-						Game = isFreeEdition and "Calamity Free" or "Calamity",
+						Game = "Calamity",
 					})
 				end
 			end
@@ -7479,7 +9561,7 @@ do (function()
 			end
 		end
 
-		-- Minimized Top Pill visibility
+		-- Minimized Top Bar visibility
 		local islandBtnRef = nil
 		local islandGuardHooked = false
 		local function findIslandButton()
@@ -7554,37 +9636,61 @@ do (function()
 			return opt
 		end
 
+		-- Multi-select helper binding directly to a boolean key map (e.g. S.farm.activities / S.farm.skills)
+		local function bindBooleanMap(box, id, text, targetMap, orderedValues, tooltip)
+			local defaults = {}
+			for _, label in ipairs(orderedValues) do
+				if targetMap[label] == true then
+					defaults[#defaults + 1] = label
+				end
+			end
+			local ready = false
+			local opt = box:AddDropdown(id, {
+				Text = text, Values = orderedValues, Default = defaults, Multi = true, AllowNull = true, Tooltip = tooltip,
+				Callback = function(selected)
+					if not ready then return end
+					local sel = type(selected) == "table" and selected or {}
+					for _, label in ipairs(orderedValues) do
+						targetMap[label] = (sel[label] == true)
+					end
+				end,
+			})
+			ready = true
+			return opt
+		end
+
 		local ui = {}
 
 		-- ====================================================================
-		-- 4 CLEAN TOP-LEVEL TABS (COMBAT · MOVEMENT · VISUALS · SETTINGS)
+		-- 5 CLEAN TOP-LEVEL TABS (COMBAT · AUTOMATION · MOVEMENT · VISUALS · SETTINGS)
 		-- ====================================================================
-		local tabCombat   = Window:AddTab({ Name = "Combat",   Icon = "swords",     Description = "Smart Auto Parry, Dodge & Clash Minigames" })
-		local tabMovement = Window:AddTab({ Name = "Movement", Icon = "navigation", Description = "Speed-Capped Fly, Noclip & World/NPC Tween" })
-		local tabVisuals  = Window:AddTab({ Name = "Visuals",  Icon = "eye",        Description = "Quest Arrow, Tactical ESP & Lighting Boost" })
-		local modSettings = Window:AddTab({ Name = "Settings", Icon = "settings",   Description = "Safety, Interface, Themes & Configs" })
+		local tabCombat   = Window:AddTab({ Name = "Combat",     Icon = "swords",     Description = "Auto parry, unblockable rolls & clash helpers" })
+		local tabAuto     = Window:AddTab({ Name = "Automation", Icon = "bot",        Description = "Hands-free boss, job, raid & stat progression" })
+		local tabMovement = Window:AddTab({ Name = "Movement",   Icon = "navigation", Description = "Safe flight, noclip, speed boost & fast travel" })
+		local tabVisuals  = Window:AddTab({ Name = "Visuals",    Icon = "eye",        Description = "Quest arrow, player/enemy ESP & map brightness" })
+		local modSettings = Window:AddTab({ Name = "Settings",   Icon = "settings",   Description = "Safety, Discord alerts, themes & saved configs" })
 
 		-- ====================================================================
-		-- TAB 1: COMBAT (SINGLE-PAGE — LEFT: AUTO PARRY | RIGHT: AUTO MINIGAMES)
+		-- TAB 1: COMBAT (LEFT: AUTO PARRY | RIGHT: AUTO MINIGAMES & COMBAT LOG)
 		-- ====================================================================
 		do
 			local gbParry = tabCombat:AddGroupbox({
 				Side        = "Left",
 				Name        = "Auto Parry",
 				IconName    = "shield",
-				Description = "Automatic parry, unblockable roll, feint & projectile defense",
+				Description = "Automatic parry, unblockable roll, feint & ranged defense",
 			})
 			local gbQte = tabCombat:AddGroupbox({
 				Side        = "Right",
 				Name        = "Auto Minigames",
 				IconName    = "zap",
-				Description = "Automatic clash, chant & timed combo prompts",
+				Description = "Win clashes, barrier chants & timed skill prompts",
 			})
 
 			local tgParry = gbParry:AddToggle("ParryEnabled", {
 				Text    = "Auto Parry",
 				Default = S.parry.enabled,
-				Tooltip = "Automatically defends against melee combos, ranged shots, and skills.",
+				Tooltip = "Automatically blocks, parries, and dodges incoming swings, ranged shots, and skills.",
 				Callback = function(v)
 					S.parry.enabled = v
 					if not v then
@@ -7599,7 +9705,7 @@ do (function()
 				Text    = "Defense Style",
 				Default = S.parry.mode,
 				Values  = { "Smart (Parry+Dodge)", "Parry Only", "Dodge Only" },
-				Tooltip = "Smart parries normal attacks and rolls away from unblockable skills or grabs.",
+				Tooltip = "Smart parries normal swings and rolls away from unblockable skills or grabs.",
 				Callback = function(v) S.parry.mode = v end,
 			})
 
@@ -7615,27 +9721,27 @@ do (function()
 			})
 
 			gbParry:AddSlider("ParryLeadMs", {
-				Text     = "Timing Offset",
+				Text     = "Timing Adjustment",
 				Default  = S.parry.leadMs,
 				Min      = -25,
 				Max      = 60,
 				Rounding = 0,
 				Suffix   = "ms",
-				Tooltip  = "Fine-tune reaction timing (increase slightly on unstable ping).",
+				Tooltip  = "Fine-tune reaction timing (raise slightly if your ping fluctuates).",
 				Callback = function(v) S.parry.leadMs = v end,
 			})
 
-			bindGroupedFlags(gbParry, "ParryTargets", "Defend Against", S.parry, {
+			bindGroupedFlags(gbParry, "ParryTargets", "Block Attacks From", S.parry, {
 				{ "Players",              { "parryPlayers" } },
 				{ "Sorcerers & Bosses",   { "parryNpcs" } },
 				{ "Curses & Summons",     { "parryCurses", "parryShikigami" } },
 				{ "Projectiles & Skills", { "parryProjectiles", "parryAoE" } },
-			}, "Select which enemy types and attacks trigger automatic defense.")
+			}, "Choose which enemies and attack types trigger automatic defense.")
 
 			gbParry:AddToggle("ParryShowHitboxes", {
-				Text    = "Hitbox Visualizer",
+				Text    = "Show Attack Ranges",
 				Default = S.parry.showHitboxes,
-				Tooltip = "Renders 3D attack lanes, AoE rings, and projectile trajectories in real time.",
+				Tooltip = "Draws live 3D attack lanes, rings, and incoming shots around your character.",
 				Callback = function(v)
 					S.parry.showHitboxes = v
 					if not v and ClientCtx.HitboxMath then
@@ -7645,134 +9751,241 @@ do (function()
 			})
 
 			gbParry:AddToggle("ParryThreatHud", {
-				Text    = "On-Screen Status Card",
+				Text    = "On-Screen Status Bar",
 				Default = S.parry.threatHud,
-				Tooltip = "Displays a compact draggable status bar on screen.",
+				Tooltip = "Shows a compact draggable defense bar on screen.",
 				Callback = function(v) S.parry.threatHud = v end,
 			})
-
-			if not ClientCtx.AllowAutoQTE then
-				gbQte:AddLabel("Auto Minigames are available in Fluffy Premium.", true)
-			end
 
 			gbQte:AddToggle("QteAutoClash", {
 				Text    = "Auto Clash",
 				Default = S.qte.autoClash,
-				Tooltip = "Automatically wins sword, fist, and beam clashes.",
-				Callback = function(v)
-					if v and not ClientCtx.AllowAutoQTE then
-						S.qte.autoClash = false
-						notify("Premium Feature", "Auto Clash is available in Fluffy Premium.", 3)
-						return
-					end
-					S.qte.autoClash = v
-				end,
+				Tooltip = "Automatically presses the screen keys to win weapon and fist clashes.",
+				Callback = function(v) S.qte.autoClash = v end,
 			})
 
 			gbQte:AddToggle("QteAutoVeil", {
 				Text    = "Auto Barrier Chant",
 				Default = S.qte.autoVeilChant,
-				Tooltip = "Automatically completes barrier chants.",
-				Callback = function(v)
-					if v and not ClientCtx.AllowAutoQTE then
-						S.qte.autoVeilChant = false
-						notify("Premium Feature", "Auto Barrier Chant is available in Fluffy Premium.", 3)
-						return
-					end
-					S.qte.autoVeilChant = v
-				end,
+				Tooltip = "Automatically presses the chant keys when raising a barrier.",
+				Callback = function(v) S.qte.autoVeilChant = v end,
 			})
 
 			gbQte:AddToggle("QteAutoMomentum", {
 				Text    = "Auto Beat Combo",
 				Default = S.qte.autoMomentum,
-				Tooltip = "Automatically hits timed skill combo prompts.",
-				Callback = function(v)
-					if v and not ClientCtx.AllowAutoQTE then
-						S.qte.autoMomentum = false
-						notify("Premium Feature", "Auto Beat Combo is available in Fluffy Premium.", 3)
-						return
-					end
-					S.qte.autoMomentum = v
-				end,
+				Tooltip = "Automatically hits timed skill combo rings.",
+				Callback = function(v) S.qte.autoMomentum = v end,
 			})
 
-			local gbTelemetry = tabCombat:AddGroupbox({
+			local gbLog = tabCombat:AddGroupbox({
 				Side        = "Right",
-				Name        = "Combat Telemetry & Logger",
+				Name        = "Combat Log",
 				IconName    = "activity",
-				Description = "Live defense metrics & forensic JSON log export",
+				Description = "Session parry counter & combat log export",
 			})
 
-			ui.lblCombatStats = gbTelemetry:AddLabel("Parry: 0 · Dodge: 0 · Block: 0 · Hit: 0", true)
-			ui.lblLastEvent   = gbTelemetry:AddLabel("Last: Idle — Watching threats", true)
+			ui.lblCombatStats = gbLog:AddLabel("Parry: 0 · Dodge: 0 · Block: 0 · Hit: 0", true)
+			ui.lblLastEvent   = gbLog:AddLabel("Last: Idle — Ready", true)
 
-			gbTelemetry:AddButton({
-				Text    = "Copy Telemetry JSON",
-				Tooltip = "Copies your session combat log JSON to clipboard.",
+			gbLog:AddButton({
+				Text    = "Copy Combat Log",
+				Tooltip = "Copies your current session combat log to clipboard.",
 				Func    = function()
-					local jsonStr, meta = ParryEngine.exportTelemetryJson(false)
+					local jsonStr, meta = ParryEngine.exportCombatLog(false)
 					if jsonStr and meta and meta.copied then
-						notify("Telemetry Copied", ("Copied %d combat log entries to clipboard."):format(meta.count or 0), 3)
+						notify("Combat Log Copied", ("Copied %d log entries to clipboard."):format(meta.count or 0), 3)
 					elseif jsonStr then
-						notify("Clipboard Unavailable", "Executor does not expose setclipboard; use Save Telemetry File.", 3.5)
+						notify("Clipboard Unavailable", "Use Save Log to File on this executor.", 3.5)
 					else
-						notify("Export Failed", "Could not encode telemetry JSON.", 3)
+						notify("Copy Failed", "Could not export combat log.", 3)
 					end
 				end,
 			})
 
-			gbTelemetry:AddButton({
-				Text    = "Save Telemetry File",
-				Tooltip = "Saves calamity_ap_telemetry.json into your executor workspace folder.",
+			gbLog:AddButton({
+				Text    = "Save Log to File",
+				Tooltip = "Saves your combat log into your workspace folder.",
 				Func    = function()
-					local jsonStr, meta = ParryEngine.exportTelemetryJson(true)
+					local jsonStr, meta = ParryEngine.exportCombatLog(true)
 					if jsonStr and meta and meta.savedFile then
-						notify("Telemetry Saved", ("Saved %d entries to calamity_ap_telemetry.json"):format(meta.count or 0), 3.5)
+						notify("Combat Log Saved", ("Saved %d entries to file."):format(meta.count or 0), 3.5)
 					elseif jsonStr and meta and meta.copied then
-						notify("Telemetry Copied", "writefile unavailable — copied JSON to clipboard instead.", 3.5)
+						notify("Combat Log Copied", "File write unavailable — copied to clipboard instead.", 3.5)
 					else
-						notify("Save Failed", "Could not write calamity_ap_telemetry.json.", 3)
+						notify("Save Failed", "Could not write combat log file.", 3)
 					end
 				end,
 			})
 
-			gbTelemetry:AddButton({
-				Text    = "Reset Session Log",
-				Tooltip = "Clears current session counters and retained telemetry entries.",
+			gbLog:AddButton({
+				Text    = "Clear Log",
+				Tooltip = "Resets your session parry counter and log history.",
 				Func    = function()
-					ParryEngine.resetTelemetry()
-					ParryEngine.lastHudSummary = "Idle — Session log reset"
-					notify("Telemetry Reset", "Cleared combat counters and log buffer.", 2.5)
+					ParryEngine.resetCombatLog()
+					ParryEngine.lastHudSummary = "Idle — Log cleared"
+					notify("Log Cleared", "Session counters and combat log reset.", 2.5)
 				end,
 			})
 		end
 
 		-- ====================================================================
-		-- TAB 2: MOVEMENT (LEFT: FLIGHT & MOBILITY | RIGHT: WORLD & NPC TWEEN)
+		-- TAB 2: AUTOMATION (STRICTLY 2 TOGGLES — ZERO BLOAT)
+		-- ====================================================================
+		do
+			local gbFarm = tabAuto:AddGroupbox({
+				Side        = "Left",
+				Name        = "Auto Farm",
+				IconName    = "flame",
+				Description = "Fights, finishes, loots, heals & pauses for Auto Parry automatically",
+			})
+			local gbProg = tabAuto:AddGroupbox({
+				Side        = "Right",
+				Name        = "Raid & Stat Upgrades",
+				IconName    = "award",
+				Description = "Wave raid selection & automatic Shrine stat upgrades",
+			})
+
+			-- TOGGLE 1 OF 2 IN AUTOMATION
+			local tgFarm = gbFarm:AddToggle("FarmEnabled", {
+				Text    = "Auto Farm",
+				Default = S.farm.enabled,
+				Tooltip = "Runs your selected activities in priority order, including loot pickup, downed finishers, healing, and Cursed Energy charging.",
+				Callback = function(v)
+					S.farm.enabled = v
+					if not v then
+						Movement.setFarmDriving(false)
+						GameAdapter.setHoldAction("Charge", false)
+						if Automation then Automation.status = "Idle" end
+					end
+				end,
+			})
+			ClientCtx.Toggles.FarmEnabled = tgFarm
+			tgFarm:AddKeyPicker("FarmKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Farm" })
+
+			bindBooleanMap(gbFarm, "FarmActivities", "Priority Activities", S.farm.activities, {
+				"World & Mist Bosses",
+				"Phone & Career Jobs",
+				"Raids",
+				"Wanted Bounties",
+				"Cursed Ground & Veils",
+				"Current Quest & Finds",
+				"Nearby Enemies",
+			}, "Pick one or more activities. Ready bosses take top priority automatically, then resume your jobs or raids.")
+
+			gbFarm:AddDropdown("FarmCombatStyle", {
+				Text    = "Combat Style",
+				Default = S.farm.style,
+				Values  = { "Stay Behind", "Hover Above", "Circle Around" },
+				Tooltip = "How your character positions around enemies during fights.",
+				Callback = function(v) S.farm.style = v end,
+			})
+
+			gbFarm:AddSlider("FarmDistance", {
+				Text     = "Keep Distance",
+				Default  = S.farm.distance,
+				Min      = 3,
+				Max      = 14,
+				Rounding = 0,
+				Suffix   = "m",
+				Tooltip  = "Preferred fighting spacing from your target.",
+				Callback = function(v) S.farm.distance = v end,
+			})
+
+			bindBooleanMap(gbFarm, "FarmSkills", "Use Skills", S.farm.skills, {
+				"Slot 1",
+				"Slot 2",
+				"Slot 3",
+				"Slot 4",
+				"Slot 5",
+				"Slot 6",
+				"Slot 7",
+				"Slot 8",
+			}, "Choose which hotbar skill slots Auto Farm weaves between weapon combos.")
+
+			gbFarm:AddDivider("Live Progress")
+			ui.lblFarmStatus = gbFarm:AddLabel("Status: Idle", true)
+			ui.lblBossTimers = gbFarm:AddLabel("Bosses: Checking timers...", true)
+			ui.lblFarmStats  = gbFarm:AddLabel("Session: 0 Kills · 0 Jobs · 0 Loot", true)
+
+			gbProg:AddDropdown("FarmRaidArena", {
+				Text    = "Raid Location",
+				Default = S.farm.raidArena,
+				Values  = { "Disciplinary Pit (Endless)", "Cursed Warehouse", "Ton Room" },
+				Tooltip = "Which wave arena to run when Raids is selected (Ton Room requires Level 40+).",
+				Callback = function(v) S.farm.raidArena = v end,
+			})
+
+			gbProg:AddDropdown("FarmRaidGrade", {
+				Text    = "Raid Grade",
+				Default = S.farm.raidGrade,
+				Values  = {
+					"Auto Match My Power",
+					"Grade 4",
+					"Grade 3",
+					"Grade 2",
+					"Semi-Grade 1",
+					"Grade 1",
+					"Special Grade",
+				},
+				Tooltip = "Auto Match picks the safest difficulty for your current level and stats.",
+				Callback = function(v) S.farm.raidGrade = v end,
+			})
+
+			gbProg:AddDivider("Stat Upgrades")
+
+			-- TOGGLE 2 OF 2 IN AUTOMATION
+			local tgStats = gbProg:AddToggle("FarmAutoStats", {
+				Text    = "Auto Spend Stat Points",
+				Default = S.farm.autoStats,
+				Tooltip = "Visits the nearest Shrine out of combat, kneels, upgrades your chosen stat, and stands back up automatically.",
+				Callback = function(v) S.farm.autoStats = v end,
+			})
+			ClientCtx.Toggles.FarmAutoStats = tgStats
+
+			gbProg:AddDropdown("FarmFocusStat", {
+				Text    = "Focus Stat",
+				Default = S.farm.focusStat,
+				Values  = { "Strength", "Defense", "Agility", "Intelligence", "Barrier" },
+				Tooltip = "Primary stat to level up first (automatically rolls into backup stats when capped).",
+				Callback = function(v) S.farm.focusStat = v end,
+			})
+
+			gbProg:AddSlider("FarmStatBatch", {
+				Text     = "Visit Shrine At",
+				Default  = S.farm.statBatch,
+				Min      = 1,
+				Max      = 15,
+				Rounding = 0,
+				Suffix   = " pts",
+				Tooltip  = "Waits until you have at least this many unspent points before visiting a Shrine.",
+				Callback = function(v) S.farm.statBatch = v end,
+			})
+		end
+
+		-- ====================================================================
+		-- TAB 3: MOVEMENT (LEFT: FLIGHT & SPEED | RIGHT: FAST TRAVEL)
 		-- ====================================================================
 		do
 			local movLimits = AC_LIMITS.movement
 			local gbMove = tabMovement:AddGroupbox({
 				Side        = "Left",
-				Name        = "Flight & Mobility",
+				Name        = "Flight & Speed",
 				IconName    = "wind",
-				Description = "Speed-capped to verified game physics bounds",
+				Description = "Smooth flight, noclip & sprint boost within safe game speeds",
 			})
-			local gbTween = tabMovement:AddGroupbox({
+			local gbTravel = tabMovement:AddGroupbox({
 				Side        = "Right",
-				Name        = "World & NPC Tween",
+				Name        = "Fast Travel",
 				IconName    = "map-pin",
-				Description = "Smooth speed-limited travel to quests, shops & NPCs",
+				Description = "Smooth travel to quests, shops, story NPCs & shrines",
 			})
 
 			local tgFly = gbMove:AddToggle("MoveFly", {
 				Text    = "Fly",
 				Default = S.move.flyEnabled,
-				Tooltip = "Camera-guided flight (WASD + Space / LeftCtrl) with zero fall damage.",
-				Callback = function(v)
-					S.move.flyEnabled = v
-				end,
+				Tooltip = "Camera-guided flight (WASD + Space / LeftCtrl) with soft landing.",
+				Callback = function(v) S.move.flyEnabled = v end,
 			})
 			ClientCtx.Toggles.MoveFly = tgFly
 			tgFly:AddKeyPicker("MoveFlyKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Fly" })
@@ -7784,7 +9997,7 @@ do (function()
 				Max      = movLimits.safeFlyMaxSpeed,
 				Rounding = 0,
 				Suffix   = " st/s",
-				Tooltip  = "Capped within Calamity's legitimate Nue flight speed ceiling (95 st/s).",
+				Tooltip  = "Capped within safe in-game flight speed limits.",
 				Callback = function(v) S.move.flySpeed = v end,
 			})
 
@@ -7792,34 +10005,30 @@ do (function()
 				Text    = "Noclip",
 				Default = S.move.noclipEnabled,
 				Tooltip = "Walk or fly cleanly through walls, cliffs, and buildings.",
-				Callback = function(v)
-					S.move.noclipEnabled = v
-				end,
+				Callback = function(v) S.move.noclipEnabled = v end,
 			})
 			ClientCtx.Toggles.MoveNoclip = tgNoclip
 			tgNoclip:AddKeyPicker("MoveNoclipKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Noclip" })
 
-			gbMove:AddDivider("Ground Mobility")
+			gbMove:AddDivider("Ground Speed")
 
 			local tgSpeed = gbMove:AddToggle("MoveSpeedBoost", {
 				Text    = "Speed Boost",
 				Default = S.move.speedEnabled,
-				Tooltip = "Smooth ground speed boost compatible with Calamity's sprint controller.",
-				Callback = function(v)
-					S.move.speedEnabled = v
-				end,
+				Tooltip = "Smooth running speed boost while moving on foot.",
+				Callback = function(v) S.move.speedEnabled = v end,
 			})
 			ClientCtx.Toggles.MoveSpeedBoost = tgSpeed
 			tgSpeed:AddKeyPicker("MoveSpeedKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Speed Boost" })
 
 			gbMove:AddSlider("MoveWalkSpeed", {
-				Text     = "Walk / Sprint Speed",
+				Text     = "Run Speed",
 				Default  = S.move.walkSpeed,
 				Min      = 24,
 				Max      = movLimits.safeWalkBoostMax,
 				Rounding = 0,
 				Suffix   = " st/s",
-				Tooltip  = "Capped within legitimate FastRun / Agility sprint limits (65 st/s).",
+				Tooltip  = "Capped within safe sprint speed limits.",
 				Callback = function(v) S.move.walkSpeed = v end,
 			})
 
@@ -7827,53 +10036,53 @@ do (function()
 				and Movement.refreshDestinations()
 				or { "[Quest] Current Objective" }
 
-			local ddDest = gbTween:AddDropdown("MoveTweenTarget", {
+			local ddDest = gbTravel:AddDropdown("MoveTravelTarget", {
 				Text       = "Destination",
 				Values     = initDestList,
-				Default    = S.move.tweenTarget,
+				Default    = Movement.getTravelTarget(),
 				Searchable = true,
-				Tooltip    = "Select your active quest, Black Market broker, shopkeeper, story NPC, or shrine.",
+				Tooltip    = "Pick your current quest, Black Market broker, shopkeeper, story NPC, or shrine.",
 				Callback   = function(v)
 					if type(v) == "string" and v ~= "" then
-						S.move.tweenTarget = v
+						Movement.setTravelTarget(v)
 					end
 				end,
 			})
 
-			gbTween:AddSlider("MoveTweenSpeed", {
-				Text     = "Tween Speed",
-				Default  = S.move.tweenSpeed,
+			gbTravel:AddSlider("MoveTravelSpeed", {
+				Text     = "Travel Speed",
+				Default  = Movement.getTravelSpeed(),
 				Min      = 30,
-				Max      = movLimits.safeTweenMaxSpeed,
+				Max      = Movement.getTravelSpeedLimit(),
 				Rounding = 0,
 				Suffix   = " st/s",
-				Tooltip  = "Speed-limited interpolation (capped <= 92 st/s to stay inside flight bounds).",
-				Callback = function(v) S.move.tweenSpeed = v end,
+				Tooltip  = "Travel speed kept safely inside normal flight limits.",
+				Callback = function(v) Movement.setTravelSpeed(v) end,
 			})
 
-			gbTween:AddButton({
-				Text    = "Travel to Destination",
-				Tooltip = "Starts smooth speed-capped travel with automatic obstacle & Safe Zone checks.",
+			gbTravel:AddButton({
+				Text    = "Go There",
+				Tooltip = "Starts smooth automatic travel to your chosen destination.",
 				Func    = function()
-					if Movement and type(Movement.startTween) == "function" then
-						Movement.startTween(S.move.tweenTarget)
+					if Movement and type(Movement.startTravel) == "function" then
+						Movement.startTravel(Movement.getTravelTarget())
 					end
 				end,
 			})
 
-			gbTween:AddButton({
-				Text    = "Stop Travel",
-				Tooltip = "Immediately stops active travel and restores normal collision.",
+			gbTravel:AddButton({
+				Text    = "Stop",
+				Tooltip = "Stops travel immediately and restores normal movement.",
 				Func    = function()
-					if Movement and type(Movement.stopTween) == "function" then
-						Movement.stopTween("Stopped")
+					if Movement and type(Movement.stopTravel) == "function" then
+						Movement.stopTravel("Stopped")
 					end
 				end,
 			})
 
-			gbTween:AddButton({
-				Text    = "Refresh Destinations",
-				Tooltip = "Re-scans nearby story NPCs, townsfolk, shops, and shrines.",
+			gbTravel:AddButton({
+				Text    = "Refresh List",
+				Tooltip = "Rescans nearby story NPCs, shops, townsfolk, and shrines.",
 				Func    = function()
 					if Movement and type(Movement.refreshDestinations) == "function" then
 						local updated = Movement.refreshDestinations()
@@ -7883,43 +10092,53 @@ do (function()
 								pcall(ddDest.SetValue, ddDest, updated[1])
 							end
 						end
-						notify("Destinations Updated", ("Loaded %d world destinations."):format(#updated), 2.5)
+						notify("Destinations Updated", ("Found %d world destinations."):format(#updated), 2.5)
 					end
 				end,
 			})
 
-			gbTween:AddDivider("Travel Status")
-			ui.lblTweenStatus = gbTween:AddLabel("Status: Idle", true)
+			gbTravel:AddButton({
+				Text    = "Unlock All Shrines",
+				Tooltip = "Visits every undiscovered Shrine once out of combat to unlock in-game Shrine travel.",
+				Func    = function()
+					if Automation and type(Automation.unlockAllShrines) == "function" then
+						Automation.unlockAllShrines()
+					end
+				end,
+			})
+
+			gbTravel:AddDivider("Travel Status")
+			ui.lblTravelStatus = gbTravel:AddLabel("Status: Idle", true)
 		end
 
 		-- ====================================================================
-		-- TAB 3: VISUALS (LEFT: QUEST & LIGHTING | RIGHT: ESP OVERLAY)
+		-- TAB 4: VISUALS (LEFT: QUEST HELPER & BRIGHTNESS | RIGHT: ESP)
 		-- ====================================================================
 		do
 			local gbQuest = tabVisuals:AddGroupbox({
 				Side        = "Left",
-				Name        = "Quest Navigator",
+				Name        = "Quest Helper",
 				IconName    = "compass",
-				Description = "Directional quest arrow, footprint trails & destination beacon",
+				Description = "On-screen quest arrow, footprint trail & goal beacon",
 			})
 			local gbEsp = tabVisuals:AddGroupbox({
 				Side        = "Right",
-				Name        = "ESP Overlay",
+				Name        = "ESP",
 				IconName    = "eye",
-				Description = "Clean 2D boxes, health/posture bars, loot & counter warnings",
+				Description = "Clean player, boss, curse, shop & loot highlights",
 			})
 
 			local tgQuest = gbQuest:AddToggle("QuestArrowEnabled", {
 				Text    = "Quest Arrow",
 				Default = S.quest.enabled,
-				Tooltip = "Points directly to your active quest, clue trail, search spot, or mission target.",
+				Tooltip = "Points straight to your active quest, clue trail, search spot, or job target.",
 				Callback = function(v) S.quest.enabled = v end,
 			})
 			ClientCtx.Toggles.QuestArrowEnabled = tgQuest
 			tgQuest:AddKeyPicker("QuestArrowKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Quest Arrow" })
 
 			gbQuest:AddDropdown("QuestTrackMode", {
-				Text    = "Track Target",
+				Text    = "Track",
 				Default = S.quest.mode,
 				Values  = {
 					"Active Quest & Mission",
@@ -7927,21 +10146,21 @@ do (function()
 					"All Active Quests",
 					"Nearby Quest Givers",
 				},
-				Tooltip = "Choose whether the arrow tracks your current objective, all active quests, or nearby quest NPCs.",
+				Tooltip = "Choose whether the arrow guides you to your current objective, all active quests, or nearby quest givers.",
 				Callback = function(v) S.quest.mode = v end,
 			})
 
 			gbQuest:AddToggle("QuestShowTrail", {
-				Text    = "Show Trail Path",
+				Text    = "Show Footprint Trail",
 				Default = S.quest.showTrail,
-				Tooltip = "Lights up footprint and clue trails straight to the destination.",
+				Tooltip = "Highlights footprint and clue steps along the ground.",
 				Callback = function(v) S.quest.showTrail = v end,
 			})
 
 			gbQuest:AddToggle("QuestShowBeacon", {
-				Text    = "Show Destination Beacon",
+				Text    = "Show Goal Beacon",
 				Default = S.quest.showBeacon,
-				Tooltip = "Places a vertical light beam at your quest destination.",
+				Tooltip = "Places a clean light beam at your destination.",
 				Callback = function(v) S.quest.showBeacon = v end,
 			})
 
@@ -7950,60 +10169,60 @@ do (function()
 
 			local gbLight = tabVisuals:AddGroupbox({
 				Side        = "Left",
-				Name        = "Lighting & FPS Boost",
+				Name        = "Map Brightness & FPS",
 				IconName    = "sun",
-				Description = "Clear dark caves, snowstorms & heavy post-processing",
+				Description = "Brighten dark areas, clear fog & boost framerate",
 			})
 
 			gbLight:AddToggle("WorldFullbright", {
-				Text    = "Fullbright",
+				Text    = "Bright Map",
 				Default = S.world.fullbright,
-				Tooltip = "Brightens dark nights, caves, and indoor areas without flicker.",
+				Tooltip = "Makes dark nights, caves, and indoor rooms easy to see.",
 				Callback = function(v) S.world.fullbright = v end,
 			})
 
 			gbLight:AddToggle("WorldNoFog", {
-				Text    = "No Fog & Haze",
+				Text    = "Clear Fog & Snow",
 				Default = S.world.noFog,
-				Tooltip = "Clears snow haze, mist, and distance atmosphere fog.",
+				Tooltip = "Removes thick mist, snow haze, and distance fog.",
 				Callback = function(v) S.world.noFog = v end,
 			})
 
 			gbLight:AddToggle("WorldDisablePostFx", {
-				Text    = "Disable Shadows & Post-FX",
+				Text    = "Boost FPS (Low Effects)",
 				Default = S.world.disablePostFx,
-				Tooltip = "Turns off global shadows, bloom, blur, and depth-of-field to boost FPS.",
+				Tooltip = "Turns off heavy shadows, blur, and glare for smoother FPS.",
 				Callback = function(v) S.world.disablePostFx = v end,
 			})
 
 			local tgEsp = gbEsp:AddToggle("EspEnabled", {
-				Text    = "Enable ESP",
+				Text    = "Show ESP",
 				Default = S.esp.enabled,
-				Tooltip = "Highlights nearby players, bosses, curses, shops, story NPCs, shrines, and loot.",
+				Tooltip = "Highlights players, bosses, curses, shops, story NPCs, shrines, and loot.",
 				Callback = function(v) S.esp.enabled = v end,
 			})
 			ClientCtx.Toggles.EspEnabled = tgEsp
-			tgEsp:AddKeyPicker("EspKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "ESP" })
+			tgEsp:AddKeyPicker("EspKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Show ESP" })
 
-			bindGroupedFlags(gbEsp, "EspCategories", "Show Categories", S.esp, {
+			bindGroupedFlags(gbEsp, "EspCategories", "Show On Screen", S.esp, {
 				{ "Players",            { "showPlayers" } },
 				{ "Bosses & Sorcerers", { "showBosses" } },
 				{ "Curse Spirits",      { "showCurses" } },
 				{ "Shops & Story NPCs", { "showNpcs" } },
 				{ "Loot & Drops",       { "showLoot" } },
 				{ "Shrines",            { "showShrines" } },
-			}, "Choose which entities, NPCs, and world items appear on ESP.")
+			}, "Pick which characters, NPCs, and items show up on screen.")
 
-			bindGroupedFlags(gbEsp, "EspDetails", "Visual Elements", S.esp, {
-				{ "Bounding Box",            { "showBoxes" } },
+			bindGroupedFlags(gbEsp, "EspDetails", "Details", S.esp, {
+				{ "Corner Box",              { "showBoxes" } },
 				{ "Health & Posture Bars",   { "showBars" } },
 				{ "Weapon, Grade & Clan",    { "showWeapon" } },
-				{ "Counter & Stealth Alert", { "showAlerts" } },
-				{ "Character Highlight",     { "showChams" } },
-			}, "Customize how targets and their Grade/Technique/Clan details are displayed.")
+				{ "Counter & Hidden Alerts", { "showAlerts" } },
+				{ "Character Glow",          { "showChams" } },
+			}, "Customize boxes, bars, and player build info.")
 
 			gbEsp:AddSlider("EspMaxDist", {
-				Text     = "Max Distance",
+				Text     = "Max View Distance",
 				Default  = S.esp.maxDistance,
 				Min      = 100,
 				Max      = 1500,
@@ -8014,27 +10233,27 @@ do (function()
 		end
 
 		-- ====================================================================
-		-- TAB 3A: SETTINGS -> GENERAL
+		-- TAB 5A: SETTINGS -> GENERAL
 		-- ====================================================================
 		do
-			local tabGen = modSettings:AddSubTab("General", "sliders", "Moderator protection, stream privacy & performance")
+			local tabGen = modSettings:AddSubTab("General", "sliders", "Safety, perma-life guard, Discord alerts & FPS")
 			local gbSafe = tabGen:AddGroupbox({
 				Side        = "Left",
 				Name        = "Safety & Session",
 				IconName    = "shield-alert",
-				Description = "Moderator detection, Anti-AFK & automatic re-execute",
+				Description = "Mod protection, perma-life safety & Discord alerts",
 			})
 			local gbPerf = tabGen:AddGroupbox({
 				Side        = "Right",
-				Name        = "Interface & Performance",
+				Name        = "Menu & FPS",
 				IconName    = "cpu",
-				Description = "Stream privacy, FPS controls & clean unload",
+				Description = "Name privacy, FPS cap & clean close",
 			})
 
 			gbSafe:AddToggle("GuardStaff", {
-				Text    = "Staff Protection",
+				Text    = "Mod Protection",
 				Default = S.guard.staffGuard,
-				Tooltip = "Automatically reacts if a game moderator joins your server.",
+				Tooltip = "Automatically pauses or switches servers if a game moderator joins.",
 				Callback = function(v)
 					S.guard.staffGuard = v
 					Guards.refreshStaffAction()
@@ -8042,7 +10261,7 @@ do (function()
 			})
 
 			gbSafe:AddDropdown("GuardStaffAction", {
-				Text    = "When Staff Joins",
+				Text    = "If Mod Joins",
 				Default = S.guard.staffAction,
 				Values  = { "Pause", "Notify", "Hop" },
 				Callback = function(v)
@@ -8051,15 +10270,27 @@ do (function()
 				end,
 			})
 
+			gbSafe:AddToggle("GuardPermaProtect", {
+				Text    = "Protect Perma-Death Slot",
+				Default = S.guard.permaProtect,
+				Tooltip = "Evades high into the sky during combat when critically low on HP, waits for combat tag to clear, then switches servers safely.",
+				Callback = function(v)
+					S.guard.permaProtect = v
+					if not v and Movement then
+						Movement.permaEvading = false
+					end
+				end,
+			})
+
 			gbSafe:AddToggle("GuardAntiAfk", {
 				Text    = "Anti-AFK",
 				Default = S.guard.antiAfk,
-				Tooltip = "Prevents idle disconnection.",
+				Tooltip = "Keeps you from getting kicked while idle.",
 				Callback = function(v) S.guard.antiAfk = v end,
 			})
 
 			gbSafe:AddToggle("UiAutoReexec", {
-				Text    = "Auto Re-Execute on Teleport",
+				Text    = "Auto Reload on Teleport",
 				Default = S.ui.autoReexec,
 				Tooltip = "Reloads Fluffy automatically when switching servers or entering Ranked.",
 				Callback = function(v)
@@ -8075,25 +10306,63 @@ do (function()
 				Func = function() Guards.serverHop() end,
 			})
 
+			gbSafe:AddDivider("Discord Alerts")
+
+			gbSafe:AddToggle("WebhookEnabled", {
+				Text    = "Discord Alerts",
+				Default = S.webhook.enabled,
+				Tooltip = "Sends Discord updates on level ups, grade promotions, boss kills, job completions, and emergency saves.",
+				Callback = function(v) S.webhook.enabled = v end,
+			})
+
+			gbSafe:AddInput("WebhookUrl", {
+				Text        = "Discord Webhook URL",
+				Default     = S.webhook.url,
+				Placeholder = "https://discord.com/api/webhooks/...",
+				Finished    = false,
+				AllowEmpty  = true,
+				Tooltip     = "Paste your Discord channel webhook link.",
+				Callback    = function(v)
+					S.webhook.url = tostring(v or "")
+				end,
+			})
+
+			gbSafe:AddButton({
+				Text    = "Send Test Alert",
+				Tooltip = "Sends a quick test message to your Discord webhook.",
+				Func    = function()
+					local prevEn = S.webhook.enabled
+					S.webhook.enabled = true
+					local okSend = ClientCtx.sendWebhook("Webhook Connected", "Fluffy Calamity alerts are active for this session.", 0xA4D2B0)
+					S.webhook.enabled = prevEn
+					if okSend then
+						notify("Alert Sent", "Check your Discord channel for the test alert.", 3)
+					else
+						notify("Check Webhook URL", "Paste a valid https://discord.com/api/webhooks/... link first.", 3.5)
+					end
+				end,
+			})
+
 			gbSafe:AddDivider("Server Status")
-			ui.lblStaffStatus = gbSafe:AddLabel("Staff Protection: Clear", true)
+			ui.lblStaffStatus = gbSafe:AddLabel("Mod Protection: Clear", true)
 
 			ui.lblProfileInfo = gbPerf:AddLabel("Character: Loading...", true)
 
 			gbPerf:AddToggle("UiHideName", {
-				Text    = "Stream Mode (Hide Name)",
+				Text    = "Hide My Name",
 				Default = S.ui.hideName,
+				Tooltip = "Hides your Roblox username and display name on the menu.",
 				Callback = function(v) applyHideName(v) end,
 			})
 
 			gbPerf:AddToggle("UiShowIsland", {
-				Text    = "Show Minimized Top Pill",
+				Text    = "Show Top Bar When Minimized",
 				Default = S.ui.showIsland,
 				Callback = function(v) applyIslandVisibility(v) end,
 			})
 
 			gbPerf:AddToggle("PerfLowPower", {
-				Text    = "Low-Power Mode (25 FPS)",
+				Text    = "Background Saver (25 FPS)",
 				Default = S.perf.lowPower,
 				Callback = function(v)
 					S.perf.lowPower = v
@@ -8115,17 +10384,17 @@ do (function()
 			})
 
 			gbPerf:AddButton({
-				Text  = "Unload Script",
+				Text  = "Close Script",
 				Risky = true,
 				Func  = function() ClientCtx.Unload() end,
 			})
 		end
 
 		-- ====================================================================
-		-- TAB 3B: SETTINGS -> THEMES & CONFIGS
+		-- TAB 5B: SETTINGS -> THEMES & CONFIGS
 		-- ====================================================================
 		do
-			local subAppear = modSettings:AddSubTab("Themes & Configs", "palette", "Custom color themes & saved configurations")
+			local subAppear = modSettings:AddSubTab("Themes & Configs", "palette", "Custom color themes & saved configs")
 			if ThemeManager then
 				pcall(function()
 					ThemeManager:SetLibrary(Library)
@@ -8156,9 +10425,9 @@ do (function()
 		-- LIVE UI HEARTBEAT
 		-- ====================================================================
 		local lastFooterRight = ""
-		local lastPulseState = ""
+		local lastPulseState  = ""
 		local lastPulseDetail = ""
-		local lastBeatClock = 0
+		local lastBeatClock   = 0
 		local function setLbl(lbl, txt)
 			if lbl and lbl.Text ~= txt then
 				pcall(lbl.SetText, lbl, txt)
@@ -8173,15 +10442,28 @@ do (function()
 
 			pcall(function()
 				if uiOpen then
-					local st = ParryEngine.Telemetry.stats
+					local logTbl = ParryEngine.CombatLog
+					local st = logTbl.stats
 					local qteTotal = Minigames.stats.clashSolved + Minigames.stats.veilSolved + Minigames.stats.momentumSolved
-					setLbl(ui.lblCombatStats, ("Parry: %d · Dodge: %d · Block: %d · Hit: %d (Miss: %d) · QTE: %d"):format(
+					setLbl(ui.lblCombatStats, ("Parry: %d · Dodge: %d · Block: %d · Hit: %d (Miss: %d) · Clash: %d"):format(
 						st.parry, st.perfectDodge, st.block, st.hit + st.guardbreak, st.unhandledHit or 0, qteTotal
 					))
 					setLbl(ui.lblLastEvent, ("Last: %s (%d logs)"):format(
 						tostring(ParryEngine.lastHudSummary or "Idle"),
-						#(ParryEngine.Telemetry.logs or {})
+						#(logTbl.logs or {})
 					))
+
+					if Automation then
+						setLbl(ui.lblFarmStatus, "Status: " .. tostring(Automation.status or "Idle"))
+						local ast = Automation.stats
+						setLbl(ui.lblFarmStats, ("Session: %d Kills · %d Jobs · %d Loot · %d Pts"):format(
+							ast.kills or 0, ast.missions or 0, ast.loots or 0, ast.statsSpent or 0
+						))
+					end
+					if Movement and type(Movement.getBossStatuses) == "function" then
+						Movement.getBossStatuses(false)
+						setLbl(ui.lblBossTimers, tostring(Movement.bossSummary or "Bosses: Checking timers..."))
+					end
 
 					if S.quest.enabled then
 						setLbl(ui.lblQuestTarget, tostring(ClientCtx.QuestState and ClientCtx.QuestState.summary or "Scanning..."))
@@ -8189,8 +10471,8 @@ do (function()
 						setLbl(ui.lblQuestTarget, "Turn on Quest Arrow to track objectives")
 					end
 
-					if ui.lblTweenStatus then
-						setLbl(ui.lblTweenStatus, "Status: " .. tostring(Movement and Movement.tweenStatus or "Idle"))
+					if ui.lblTravelStatus and Movement and type(Movement.getTravelStatus) == "function" then
+						setLbl(ui.lblTravelStatus, "Status: " .. tostring(Movement.getTravelStatus()))
 					end
 
 					local staffNames = {}
@@ -8198,7 +10480,7 @@ do (function()
 						staffNames[#staffNames + 1] = label
 					end
 					if #staffNames == 0 then
-						setLbl(ui.lblStaffStatus, "Staff Protection: Clear")
+						setLbl(ui.lblStaffStatus, "Mod Protection: Clear")
 					else
 						setLbl(ui.lblStaffStatus, ("Moderator in Server: %s"):format(table.concat(staffNames, ", ")))
 					end
@@ -8210,7 +10492,7 @@ do (function()
 					local wpn = myChar and tostring(myChar:GetAttribute("Weapon") or "Fist") or "-"
 					setLbl(ui.lblProfileInfo, ("Lv.%s · %s · Grade %s · %s"):format(lv, clan, grade, wpn))
 
-					local footerStr = ("%s · %dfps · %dms"):format(editionBadge, fpsInt, pingMs)
+					local footerStr = ("%s · %dfps · %dms"):format(versionBadge, fpsInt, pingMs)
 					if footerStr ~= lastFooterRight then
 						lastFooterRight = footerStr
 						Window:SetFooterRight(footerStr)
@@ -8222,11 +10504,12 @@ do (function()
 					activeTags[#activeTags + 1] = "Paused"
 				else
 					if S.parry.enabled then activeTags[#activeTags + 1] = "Parry" end
-					if ClientCtx.AllowAutoQTE and (S.qte.autoClash or S.qte.autoVeilChant or S.qte.autoMomentum) then
+					if S.farm.enabled then activeTags[#activeTags + 1] = "Farm" end
+					if S.qte.autoClash or S.qte.autoVeilChant or S.qte.autoMomentum then
 						activeTags[#activeTags + 1] = "Clash"
 					end
-					if Movement and Movement.tweenActive then
-						activeTags[#activeTags + 1] = "Tween"
+					if Movement and Movement.isTraveling and Movement.isTraveling() then
+						activeTags[#activeTags + 1] = "Travel"
 					elseif S.move.flyEnabled then
 						activeTags[#activeTags + 1] = "Fly"
 					elseif S.move.speedEnabled then

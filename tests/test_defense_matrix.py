@@ -17,9 +17,9 @@ Verifies:
      - Block unavailable fallback -> Smart Dodge
      - ClashChant / VeilChant timing strictly >= 135ms (> 110ms server SwordClash.Least)
      - MomentumQTE trigger strictly inside [MomentumAt + 48ms, MomentumAt + MomentumFor * 0.65]
-  5. Bundle & Free-Edition Build Contract (main.lua vs main_free.lua):
+  5. Unified Bundle & Humanized UI Build Contract (main.lua & main_free.lua mirror):
      - Zero forbidden hooks (hookmetamethod, hookfunction, newcclosure, raw FireServer to guarded unused remotes)
-     - Edition = "Premium" / AllowAutoQTE = true in main.lua vs "Free" / false in main_free.lua.
+     - Unified v1.6 single edition (main.lua == main_free.lua, zero Free/Premium lockouts, humanized 11_ui_builder.lua).
 """
 from __future__ import annotations
 
@@ -379,13 +379,14 @@ def verify_bundles() -> None:
         if bad in code_only:
             fail(f"Forbidden hook/remote call found in main.lua executable code: {bad}")
 
-    if not re.search(r'Edition\s*=\s*"Premium"', main_txt) or not re.search(r"AllowAutoQTE\s*=\s*true", main_txt):
-        fail("main.lua missing Edition='Premium' / AllowAutoQTE=true")
-    if not re.search(r'Edition\s*=\s*"Free"', free_txt) or not re.search(r"AllowAutoQTE\s*=\s*false", free_txt):
-        fail("main_free.lua missing Edition='Free' / AllowAutoQTE=false")
+    if main_txt != free_txt:
+        fail("Unified v1.6 build contract violated: main.lua and main_free.lua must be identical mirrors")
+    for legacy_lock in ('Edition = "Free"', 'Edition = "Premium"', "AllowAutoQTE", "Calamity Free", "Fluffy Premium"):
+        if legacy_lock in main_txt:
+            fail(f"Legacy Free/Premium split identifier still present in unified v1.6 bundle: {legacy_lock}")
 
-    # Buyer-grade UI anti-reveal check: ensure 10_ui_builder.lua never leaks internal module/remote names
-    ui_txt = (SRC / "10_ui_builder.lua").read_text(encoding="utf-8")
+    # Buyer-grade UI anti-reveal & anti-jargon check on 11_ui_builder.lua
+    ui_txt = (SRC / "11_ui_builder.lua").read_text(encoding="utf-8")
     ui_code = strip_comments(ui_txt)
     leaked_terms = [
         "VisualPacket",
@@ -400,14 +401,24 @@ def verify_bundles() -> None:
         "HR/NO-CE",
         "Schema v5",
         "CoreGui",
+        "Telemetry",
+        "Tween",
+        "Heuristic",
+        "Trajectory",
+        "Sub-Readout",
+        "Post-FX",
+        "Interpolation",
+        "Calamity Free",
+        "Fluffy Premium",
+        "AllowAutoQTE",
     ]
     for term in leaked_terms:
         if term in ui_code:
-            fail(f"Technical/internal term leaked in buyer UI (10_ui_builder.lua): {term}")
+            fail(f"Technical/robotic term leaked in buyer UI (11_ui_builder.lua): {term}")
 
-    # Verify v1.5 UX, Re-Exec Leak Fix, Speed-Capped Movement & Visual contracts
-    if not re.search(r'Version\s*=\s*"1\.5"', main_txt):
-        fail("Bundle missing Version = 1.5")
+    # Verify v1.6 UX, Re-Exec Leak Fix, Speed-Capped Movement, Automation & Visual contracts
+    if not re.search(r'Version\s*=\s*"1\.6"', main_txt):
+        fail("Bundle missing Version = 1.6")
     core_code = strip_comments((SRC / "01_core_state.lua").read_text(encoding="utf-8"))
     viz_code = strip_comments((SRC / "05_hitbox_trajectory.lua").read_text(encoding="utf-8"))
     ov_code = strip_comments((SRC / "08_overlay_guards.lua").read_text(encoding="utf-8"))
@@ -449,12 +460,14 @@ def verify_bundles() -> None:
         fail("06_parry_engine.lua must run executeDefense BEFORE HitboxMath.renderThreats")
     if "CalamityCursorOverlay" not in ov_code or "Sarpanch.json" not in ov_code or "93830898841247" not in ov_code:
         fail("08_overlay_guards.lua missing CalamityCursorOverlay, Sarpanch font, or MissionMarkers.Art sprite sheet")
-    if "ParryShowHitboxes" not in ui_code or "Copy Telemetry JSON" not in ui_code or "MoveTweenTarget" not in ui_code:
-        fail("10_ui_builder.lua missing ParryShowHitboxes, Telemetry export, or Movement Tween controls")
+    if "ParryShowHitboxes" not in ui_code or "Copy Combat Log" not in ui_code or "MoveTravelTarget" not in ui_code:
+        fail("11_ui_builder.lua missing ParryShowHitboxes, Combat Log export, or Fast Travel controls")
+    if "FarmEnabled" not in ui_code or "FarmAutoStats" not in ui_code or "Unlock All Shrines" not in ui_code or "GuardPermaProtect" not in ui_code:
+        fail("11_ui_builder.lua missing v1.6 Auto Farm, Auto Spend Stat Points, Unlock All Shrines, or Perma-Slot Protection")
 
     ok(
-        f"Bundles verified: main.lua ({len(main_txt):,} B) & main_free.lua ({len(free_txt):,} B) — "
-        "v1.5, 0 hooks, re-exec leak fixed, speed-capped Fly/Tween, Rich ESP & Lighting intact"
+        f"Bundles verified: unified main.lua ({len(main_txt):,} B) == main_free.lua — "
+        "v1.6, 0 hooks, re-exec leak fixed, 2-toggle humanized Automation, Perma-Slot Guard & Rich ESP intact"
     )
 
 

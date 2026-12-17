@@ -131,6 +131,10 @@ do
 		return encoded, { copied = copied, savedFile = savedFile, count = #logs }
 	end
 
+	ParryEngine.CombatLog       = Telemetry
+	ParryEngine.resetCombatLog  = ParryEngine.resetTelemetry
+	ParryEngine.exportCombatLog = ParryEngine.exportTelemetryJson
+
 	-- ========================================================================
 	-- ENTITY CLASSIFICATION & COUNTER-STANCE TRACKING
 	-- ========================================================================

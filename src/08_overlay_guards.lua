@@ -9,8 +9,11 @@ ClientCtx.Guards = Guards
 
 local Movement = {
 	tweenActive      = false,
+	farmDriving      = false,
+	permaEvading     = false,
 	tweenLabel       = "",
 	tweenStatus      = "Idle",
+	bossSummary      = "Scanning bosses...",
 	destinationNames = { "[Quest] Current Objective" },
 	destinationMap   = {},
 }
@@ -21,7 +24,7 @@ ClientCtx.QuestState = {
 	count   = 0,
 }
 
-do
+do (function()
 	local Lighting    = game:GetService("Lighting")
 	local GameAdapter = ClientCtx.GameAdapter
 	local ParryEngine = ClientCtx.ParryEngine
@@ -32,6 +35,8 @@ do
 	local WallSweepMod = nil
 	local FoodMod = nil
 	local WeaponShopMod = nil
+	local JournalMod = nil
+	local BossWhereMod = nil
 	pcall(function()
 		local vis = ReplicatedStorage:FindFirstChild("Utilities")
 			and ReplicatedStorage.Utilities:FindFirstChild("Visuals")
@@ -52,6 +57,8 @@ do
 			if titan:FindFirstChild("Story") then StoryMod = require(titan.Story) end
 			if titan:FindFirstChild("Food") then FoodMod = require(titan.Food) end
 			if titan:FindFirstChild("WeaponShop") then WeaponShopMod = require(titan.WeaponShop) end
+			if titan:FindFirstChild("Journal") then JournalMod = require(titan.Journal) end
+			if titan:FindFirstChild("BossWhere") then BossWhereMod = require(titan.BossWhere) end
 		end
 	end)
 
@@ -280,6 +287,10 @@ do
 				if type(Movement.stopTween) == "function" then
 					Movement.stopTween("Paused (Staff in server)")
 				end
+				if ClientCtx.Automation and type(ClientCtx.Automation.onStaffPause) == "function" then
+					ClientCtx.Automation.onStaffPause()
+				end
+				ClientCtx.sendWebhook("Staff Alert", "Moderator joined server: " .. joinedList .. " — features paused.", 0xE26856)
 				ClientCtx.notify("Staff Protection", "Moderator in server (" .. joinedList .. ") — features paused.", 6)
 			end
 		elseif action == "Hop" then
@@ -288,6 +299,10 @@ do
 			if type(Movement.stopTween) == "function" then
 				Movement.stopTween("Switching servers")
 			end
+			if ClientCtx.Automation and type(ClientCtx.Automation.onStaffPause) == "function" then
+				ClientCtx.Automation.onStaffPause()
+			end
+			ClientCtx.sendWebhook("Staff Hop", "Moderator joined server: " .. joinedList .. " — switching servers.", 0xE26856)
 			ClientCtx.notify("Staff Protection", "Moderator detected (" .. joinedList .. ") — switching servers!", 6)
 			Guards.serverHop()
 		else
@@ -542,6 +557,8 @@ do
 	local cachedQuestBook = nil
 	local cachedGuideRaw = nil
 	local cachedGuide = nil
+	local cachedTrialRaw = nil
+	local cachedTrial = nil
 
 	local function getDecodedQuestBook()
 		local raw = LocalPlayer:GetAttribute("QuestBook")
@@ -569,6 +586,20 @@ do
 			cachedGuide = (ok and type(dec) == "table") and dec or nil
 		end
 		return cachedGuide
+	end
+
+	local function getDecodedGradeTrial()
+		local raw = LocalPlayer:GetAttribute("GradeTrial")
+		if type(raw) ~= "string" or raw == "" then
+			cachedTrialRaw, cachedTrial = nil, nil
+			return nil
+		end
+		if raw ~= cachedTrialRaw then
+			cachedTrialRaw = raw
+			local ok, dec = pcall(HttpService.JSONDecode, HttpService, raw)
+			cachedTrial = (ok and type(dec) == "table") and dec or nil
+		end
+		return cachedTrial
 	end
 
 	local activeQuestPins = {}   -- array of { pos, title, sub, kind, color, isPrimary }
@@ -817,8 +848,27 @@ do
 			return
 		end
 
-		-- 5. Fallback / Guide Objectives (GuideNext & MissionMarkers.Extra: Vouch, Gojo, Shrine, SensePlace)
+		-- 5. Fallback / Guide Objectives (GradeTrial, GuideNext & MissionMarkers.Extra: Vouch, Gojo, Shrine, SensePlace)
 		if mode ~= "Tracked Quest Only" then
+			local trial = (LocalPlayer:GetAttribute("MissionCover") ~= true) and getDecodedGradeTrial() or nil
+			if trial and type(trial.Pin) == "table" and #trial.Pin == 3 then
+				local tPos = vecFromArr(trial.Pin)
+				if tPos then
+					local kind = type(trial.PinKind) == "string" and trial.PinKind or "search"
+					activeQuestPins[#activeQuestPins + 1] = {
+						pos       = tPos,
+						title     = type(trial.PinName) == "string" and trial.PinName or "Grade Promotion Trial",
+						sub       = type(trial.PinSub) == "string" and trial.PinSub or "Complete your next Grade trial",
+						kind      = kind,
+						color     = KIND_COLORS[kind] or KIND_COLORS.onward,
+						isPrimary = (#activeQuestPins == 0),
+					}
+					if mode ~= "All Active Quests" then
+						return
+					end
+				end
+			end
+
 			local gn = getDecodedGuideNext()
 			for _, g in ipairs(gn or {}) do
 				if type(g) == "table" then
@@ -1360,7 +1410,15 @@ do
 			end
 		end
 
-		-- 6. Nearest Shrine (for Tween dropdown convenience; Shrine ESP has its own toggle)
+		-- 6. Boss Entrances & Nearest Shrine (for Fast Travel dropdown convenience)
+		if JournalMod and type(JournalMod.Bosses) == "table" then
+			for _, b in ipairs(JournalMod.Bosses) do
+				if typeof(b.Door) == "Vector3" then
+					local bName = tostring(b.Name or b.Key or "Boss")
+					addPoint(8, "[Boss] " .. bName, bName, "Boss Entrance", b.Door, nil, false)
+				end
+			end
+		end
 		do
 			local bestShrine, bestDist = nil, math.huge
 			for _, sh in ipairs(CollectionService:GetTagged("Shrine")) do
@@ -1457,18 +1515,18 @@ do
 			restoreCharacterCollision()
 		end
 		if wasActive and reason and reason:find("Arrived", 1, true) then
-			ClientCtx.notify("Tween Complete", reason, 3)
+			ClientCtx.notify("Arrived", reason, 3)
 		end
 	end
 
 	function Movement.startTween(targetKey)
 		if ClientCtx.StaffPaused then
-			ClientCtx.notify("Staff Protection", "Movement is paused while a moderator is in server.", 3.5)
+			ClientCtx.notify("Mod Protection", "Fast travel is paused while a moderator is in server.", 3.5)
 			return false
 		end
 		local myChar, myHrp = GameAdapter.getLocalCharacter()
 		if not myChar or not myHrp then
-			ClientCtx.notify("Tween Unavailable", "Spawn your character before starting tween.", 3)
+			ClientCtx.notify("Cannot Travel", "Spawn your character before starting fast travel.", 3)
 			return false
 		end
 
@@ -1515,6 +1573,16 @@ do
 		return true
 	end
 
+	Movement.startTravel         = Movement.startTween
+	Movement.stopTravel          = Movement.stopTween
+	Movement.isTraveling         = function() return Movement.tweenActive == true end
+	Movement.getTravelStatus     = function() return Movement.tweenStatus or "Idle" end
+	Movement.getTravelSpeedLimit = function() return AC_LIMITS.movement.safeTweenMaxSpeed end
+	Movement.getTravelSpeed      = function() return S.move.tweenSpeed end
+	Movement.setTravelSpeed      = function(v) S.move.tweenSpeed = v end
+	Movement.getTravelTarget     = function() return S.move.tweenTarget end
+	Movement.setTravelTarget     = function(v) S.move.tweenTarget = v end
+
 	local function isBlueFloatWindow(ch)
 		local blueAt = ch and ch:GetAttribute("BlueLetAt")
 		if type(blueAt) == "number" then
@@ -1526,10 +1594,187 @@ do
 		return false
 	end
 
+	Movement.isLocalInCombat = isLocalInCombat
+	Movement.isBlueFloatWindow = isBlueFloatWindow
+	Movement.getModelPos = getModelPos
+	Movement.findStoryPersonModel = findStoryPersonModel
+
+	function Movement.armSoftLanding(durationSec)
+		softLandUntil = math.max(softLandUntil, os.clock() + (tonumber(durationSec) or 0.45))
+	end
+
+	function Movement.setFarmDriving(active)
+		if Movement.farmDriving == (active == true) then return end
+		Movement.farmDriving = (active == true)
+		if not Movement.farmDriving then
+			softLandUntil = math.max(softLandUntil, os.clock() + 0.45)
+			if not S.move.noclipEnabled and not Movement.tweenActive and not Movement.permaEvading then
+				restoreCharacterCollision()
+			end
+		end
+	end
+
+	function Movement.isManualOverrideActive()
+		return (S.move.flyEnabled == true) or (Movement.tweenActive == true) or (Movement.permaEvading == true)
+	end
+
+	function Movement.resolvePrimaryQuestPin(myPos)
+		resolveQuestTargets(myPos or Vector3.zero)
+		return activeQuestPins[1], activeQuestPins, activeTrailNodes
+	end
+
+	-- Shared speed-clamped, void-floor-guarded CFrame stepper for Fast Travel & Auto Farm
+	function Movement.stepTowardPoint(ch, hrp, goalPos, reqSpeed, dt, liftClearance, lookTarget)
+		if not ch or not hrp or typeof(goalPos) ~= "Vector3" then return false, 999 end
+		if isBlueFloatWindow(ch) or ch:GetAttribute("HeldAt") ~= nil then return false, 999 end
+		local voidFloor = (AC_LIMITS.automation and AC_LIMITS.automation.voidFloorY) or -180
+		local safeGoal = Vector3.new(goalPos.X, math.max(goalPos.Y, voidFloor), goalPos.Z)
+
+		local speed = math.clamp(tonumber(reqSpeed) or 74, 25, AC_LIMITS.movement.safeTweenMaxSpeed)
+		local stepDt = math.clamp(tonumber(dt) or 0.016, 0.001, 0.05)
+		local curPos = hrp.Position
+		local flatVec = Vector3.new(safeGoal.X - curPos.X, 0, safeGoal.Z - curPos.Z)
+		local flatDist = flatVec.Magnitude
+		local totalDist = (safeGoal - curPos).Magnitude
+
+		local lift = tonumber(liftClearance) or 0
+		local waypoint = safeGoal
+		if lift > 0 and flatDist > 28 then
+			local cruiseY = math.max(curPos.Y, safeGoal.Y + lift)
+			if curPos.Y < safeGoal.Y + (lift - 4) then
+				waypoint = Vector3.new(curPos.X, safeGoal.Y + lift, curPos.Z) + (flatVec.Unit * math.min(flatDist, 10))
+			else
+				waypoint = Vector3.new(safeGoal.X, cruiseY, safeGoal.Z)
+			end
+		end
+
+		local toWay = waypoint - curPos
+		local maxStep = speed * stepDt
+		local nextPos = (toWay.Magnitude <= maxStep) and waypoint or (curPos + toWay.Unit * maxStep)
+		if typeof(lookTarget) == "Vector3" and (lookTarget - nextPos).Magnitude > 0.25 then
+			hrp.CFrame = CFrame.lookAt(nextPos, lookTarget)
+		else
+			local lookFlat = (flatDist > 0.5) and flatVec.Unit or Vector3.new(hrp.CFrame.LookVector.X, 0, hrp.CFrame.LookVector.Z)
+			if lookFlat.Magnitude > 0.01 then
+				hrp.CFrame = CFrame.lookAt(nextPos, nextPos + lookFlat.Unit)
+			else
+				hrp.CFrame = hrp.CFrame.Rotation + nextPos
+			end
+		end
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+		softLandUntil = math.max(softLandUntil, os.clock() + 0.45)
+		return (totalDist <= 3.4), totalDist
+	end
+
+	-- Global Boss Spawn & Reward Timer Resolver (BossTimers.luau without 150-stud line-of-sight hide)
+	local cachedBossList = {}
+	local lastBossScanAt = 0
+	function Movement.getBossStatuses(forceRefresh)
+		local now = os.clock()
+		if not forceRefresh and (now - lastBossScanAt) < 1.0 and #cachedBossList > 0 then
+			return cachedBossList
+		end
+		lastBossScanAt = now
+		table.clear(cachedBossList)
+
+		local okSrv, srvNow = pcall(Workspace.GetServerTimeNow, Workspace)
+		if not okSrv then srvNow = os.time() end
+
+		local bosses = (JournalMod and type(JournalMod.Bosses) == "table") and JournalMod.Bosses or {}
+		local readyNames = {}
+		local soonestText = nil
+		local soonestSec = math.huge
+
+		for _, b in ipairs(bosses) do
+			local key = string.lower(tostring(b.Key or ""))
+			if key ~= "" then
+				local gate = (type(b.Gate) == "table") and followWorkspacePath(b.Gate) or nil
+				local gateInst = nil
+				if type(b.Gate) == "table" then
+					local cur = Workspace
+					for _, seg in ipairs(b.Gate) do cur = cur and cur:FindFirstChild(seg) end
+					if cur and cur ~= Workspace then gateInst = cur end
+				end
+
+				local backAt = tonumber(ReplicatedStorage:GetAttribute("BossBack_" .. key))
+					or (gateInst and tonumber(gateInst:GetAttribute("BackAt")))
+				local openAt = gateInst and tonumber(gateInst:GetAttribute("OpenAt")) or nil
+				local sealed = (gateInst ~= nil) and (gateInst:GetAttribute("Sealed") ~= nil) and (b.Kind ~= "WorldBoss")
+
+				local payWait = 0
+				for attrName, attrVal in pairs(LocalPlayer:GetAttributes()) do
+					if attrName:sub(1, 9) == "BossPaid_"
+						and attrName:sub(10):lower():find(key, 1, true)
+						and type(attrVal) == "number"
+						and srvNow < attrVal
+					then
+						payWait = math.max(payWait, attrVal - srvNow)
+					end
+				end
+
+				local spot = nil
+				if gateInst and gateInst:IsA("PVInstance") and b.Kind ~= "WorldBoss" then
+					local okP, cf = pcall(gateInst.GetPivot, gateInst)
+					if okP and typeof(cf) == "CFrame" then spot = cf.Position end
+				end
+				if not spot and BossWhereMod then
+					local okW, res = pcall(BossWhereMod, b.Key)
+					if okW and typeof(res) == "Vector3" then spot = res end
+				end
+				if not spot and typeof(b.Door) == "Vector3" then spot = b.Door end
+				if not spot and typeof(gate) == "Vector3" then spot = gate end
+
+				local waitSec = 0
+				if backAt and srvNow < backAt then
+					waitSec = backAt - srvNow
+				elseif openAt and srvNow < openAt then
+					waitSec = openAt - srvNow
+				end
+
+				local isUp = (waitSec <= 0) and (not sealed)
+				local fullReward = (payWait <= 0)
+				local bName = tostring(b.Name or b.Key)
+
+				cachedBossList[#cachedBossList + 1] = {
+					key        = key,
+					rawKey     = b.Key,
+					name       = bName,
+					kind       = tostring(b.Kind or "Boss"),
+					pos        = spot,
+					gate       = gateInst,
+					isUp       = isUp,
+					sealed     = sealed,
+					waitSec    = waitSec,
+					payWaitSec = payWait,
+					fullReward = fullReward,
+				}
+
+				if isUp and fullReward then
+					readyNames[#readyNames + 1] = bName
+				elseif waitSec > 0 and waitSec < soonestSec then
+					soonestSec = waitSec
+					local s = math.ceil(waitSec)
+					soonestText = ("%s in %d:%02d"):format(bName, math.floor(s / 60), s % 60)
+				end
+			end
+		end
+
+		if #readyNames > 0 then
+			Movement.bossSummary = "Boss Ready: " .. table.concat(readyNames, ", ")
+		elseif soonestText then
+			Movement.bossSummary = "Next Boss: " .. soonestText
+		else
+			Movement.bossSummary = "Bosses: Checking timers..."
+		end
+		return cachedBossList
+	end
+
 	-- PreSimulation: enforce Noclip CanCollide=false before physics step & prevent downward velocity fall-arming
 	regConn(RunService.PreSimulation:Connect(function()
 		if not isAliveEpoch() then return end
-		local wantNoclip = (not ClientCtx.StaffPaused) and (S.move.noclipEnabled or Movement.tweenActive)
+		local wantNoclip = (not ClientCtx.StaffPaused)
+			and (S.move.noclipEnabled or Movement.tweenActive or Movement.farmDriving or Movement.permaEvading)
 		local ch, hrp = GameAdapter.getLocalCharacter()
 
 		if wantNoclip and ch then
@@ -1555,9 +1800,9 @@ do
 
 		local now = os.clock()
 		local activeAirControl = (not ClientCtx.StaffPaused)
-			and (S.move.flyEnabled or Movement.tweenActive or now < softLandUntil)
+			and (S.move.flyEnabled or Movement.tweenActive or Movement.farmDriving or Movement.permaEvading or now < softLandUntil)
 		if activeAirControl and ch and hrp and ch:GetAttribute("HeldAt") == nil and not isBlueFloatWindow(ch) then
-			if S.move.flyEnabled or Movement.tweenActive then
+			if S.move.flyEnabled or Movement.tweenActive or Movement.farmDriving or Movement.permaEvading then
 				hrp.AssemblyLinearVelocity = Vector3.zero
 				hrp.AssemblyAngularVelocity = Vector3.zero
 			elseif hrp.AssemblyLinearVelocity.Y < -18 then
@@ -1593,6 +1838,68 @@ do
 		local stepDt = math.clamp(dt, 0.001, 0.05)
 		local limits = AC_LIMITS.movement
 
+		-- 0. Perma-Death Slot Protection (Lives.luau + anti-combat-log Sky Evade -> safe Server Hop)
+		if S.guard.permaProtect and ClientCtx.PlaceRole == "gameplay" and not Guards.hopping then
+			local hpRatio = hum.Health / math.max(hum.MaxHealth, 1)
+			local isDownedRisk = (ch:GetAttribute("Limp") == true and hpRatio <= 0.30) or (hpRatio > 0 and hpRatio <= 0.16)
+			local inCombatNow = isLocalInCombat(ch)
+
+			if Movement.permaEvading then
+				if hpRatio >= 0.62 and not isDownedRisk then
+					Movement.permaEvading = false
+					softLandUntil = now + 0.5
+				elseif not inCombatNow then
+					Movement.permaEvading = false
+					ClientCtx.sendWebhook("Perma-Slot Saved", "Combat tag cleared during emergency evade — switching servers safely.", 0xE8C882)
+					ClientCtx.notify("Slot Protected", "Out of combat — switching servers safely!", 5)
+					Guards.serverHop()
+					return
+				else
+					-- Hold +62 studs above danger while keeping velocity 0 so nobody can Grip/Execute us
+					local safeSkyPos = Vector3.new(hrp.Position.X, math.max(hrp.Position.Y, 40) + math.min(78 * stepDt, 3.5), hrp.Position.Z)
+					if safeSkyPos.Y > 360 then
+						safeSkyPos = Vector3.new(hrp.Position.X, 360, hrp.Position.Z)
+					end
+					hrp.CFrame = hrp.CFrame.Rotation + safeSkyPos
+					hrp.AssemblyLinearVelocity = Vector3.zero
+					hrp.AssemblyAngularVelocity = Vector3.zero
+					softLandUntil = now + 0.5
+					return
+				end
+			elseif isDownedRisk and LocalPlayer:GetAttribute("InRaid") ~= true then
+				-- Confirm an active threat exists within 65 studs before triggering emergency escape
+				local nearThreat = inCombatNow
+				if not nearThreat then
+					local world = Workspace:FindFirstChild("World")
+					local ents = world and world:FindFirstChild("Entities")
+					for _, m in ipairs(ents and ents:GetChildren() or {}) do
+						if m ~= ch and m:IsA("Model") then
+							local r = GameAdapter.getModelRoot(m)
+							if r and (r.Position - hrp.Position).Magnitude <= 65 then
+								nearThreat = true
+								break
+							end
+						end
+					end
+				end
+				if nearThreat then
+					if Movement.tweenActive then Movement.stopTween("Emergency Slot Save") end
+					if not inCombatNow then
+						ClientCtx.sendWebhook("Perma-Slot Saved", ("Critical HP (%d%%) — instant safe server switch."):format(math.floor(hpRatio * 100)), 0xE26856)
+						ClientCtx.notify("Slot Protected", "Critical HP — switching servers immediately!", 5)
+						Guards.serverHop()
+						return
+					else
+						Movement.permaEvading = true
+						ClientCtx.notify("Slot Protection Active", "Critical HP in combat — evading into the sky until combat clears!", 5)
+						return
+					end
+				end
+			end
+		elseif Movement.permaEvading then
+			Movement.permaEvading = false
+		end
+
 		-- 1. World & NPC Speed-Capped Tween (<= 92 studs/s, Nue sustained flight envelope)
 		if Movement.tweenActive and tweenState then
 			if isBlueFloatWindow(ch) then return end
@@ -1606,7 +1913,7 @@ do
 				local okSz, inSz = pcall(GameAdapter.SafeZone.At, destPos)
 				if okSz and inSz == true then
 					Movement.stopTween("Blocked: Safe Zone in Combat")
-					ClientCtx.notify("Safe Zone Blocked", "Entered combat — stopped tween before Safe Zone barrier.", 3.5)
+					ClientCtx.notify("Safe Zone Blocked", "Entered combat — stopped travel before Safe Zone barrier.", 3.5)
 					return
 				end
 			end
@@ -2765,4 +3072,4 @@ do
 		-- C. Apply Fullbright / No Fog / Post-FX Booster cleanly after WorldSky's RenderPriority.First step
 		applyWorldVisualsFrame()
 	end))
-end
+end)() end

@@ -1,5 +1,5 @@
 -- ============================================================================
--- LOADER — Calamity / Fluffy (Premium)
+-- LOADER — Calamity / Fluffy
 -- Fetches main.lua from the repository and executes it.
 -- Usage: paste into executor and run. Nothing else required.
 -- ============================================================================

@@ -121,19 +121,23 @@ do
 	if pg then roots[#roots + 1] = pg end
 	for _, root in ipairs(roots) do
 		if root then
-			for _, ch in ipairs(root:GetChildren()) do
-				if names[ch.Name] then
-					pcall(function() ch:Destroy() end)
-				elseif (ch:IsA("ScreenGui") or ch:IsA("Folder")) and (
-					ch:GetAttribute("FluffyOwner") == "Calamity"
-					or ch.Name == "BeverlyLib"
-					or ch.Name == "Obsidian"
-					or ch.Name == "ObsidianOverlay"
-					or ch.Name == "ObsidianLoading"
-				) then
-					pcall(function() ch:Destroy() end)
+			pcall(function()
+				for _, ch in ipairs(root:GetChildren()) do
+					pcall(function()
+						if names[ch.Name] then
+							ch:Destroy()
+						elseif (ch:IsA("ScreenGui") or ch:IsA("Folder")) and (
+							ch:GetAttribute("FluffyOwner") == "Calamity"
+							or ch.Name == "BeverlyLib"
+							or ch.Name == "Obsidian"
+							or ch.Name == "ObsidianOverlay"
+							or ch.Name == "ObsidianLoading"
+						) then
+							ch:Destroy()
+						end
+					end)
 				end
-			end
+			end)
 		end
 	end
 end
@@ -143,7 +147,7 @@ end
 -- Provenance: CALAMITY Universe 10771959469 (2026-12-17, Composite Dump v1295)
 -- ============================================================================
 local SUPPORTED_PLACES = {
-	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, version = 1297, role = "gameplay" },
+	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, version = 1299, role = "gameplay" },
 	[106602008843053] = { name = "CALAMITY (Ranked)", gameId = 10771959469, version = nil,  role = "ranked" },
 	[113191753203169] = { name = "CALAMITY (Menu)",   gameId = 10771959469, version = 2404, role = "menu" },
 }
@@ -177,7 +181,7 @@ end
 local AC_LIMITS = {
 	gameId = 10771959469,
 	gameplayPlaceId = 92364864530407,
-	verifiedPlaceVersion = 1297,
+	verifiedPlaceVersion = 1299,
 	networker = {
 		maxFrameVirtualBytes = 8000,
 		minCallVirtualBytes  = 800, -- >10 raw FireServer calls/frame triggers "Flood"
@@ -240,6 +244,22 @@ local AC_LIMITS = {
 		wallSweepMaxStep     = 60.0,
 		fallDamageVelYFloor  = -40.0,
 		safeZoneBounceRange  = 300.0,
+	},
+	automation = {
+		maxPacketsPerFrame   = 2,
+		attackCadenceSec     = 0.16,
+		heavyCooldownSec     = 1.65,
+		skillGapSec          = 0.48,
+		promptCooldownSec    = 0.25,
+		phoneAnswerMinSec    = 0.45,
+		phoneAnswerMaxSec    = 0.75,
+		shrineReach          = 9.0,
+		stuckTimeoutSec      = 12.0,
+		blacklistDurationSec = 20.0,
+		postKillLootHoldSec  = 1.80,
+		parryYieldEtaSec     = 0.19,
+		dodgeYieldSec        = 0.36,
+		voidFloorY           = -180.0,
 	},
 }
 
@@ -326,9 +346,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "1.5",
-	Edition            = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
-	AllowAutoQTE       = true,      -- Automatically forced false in main_free.lua
+	Version            = "1.6",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -407,10 +425,35 @@ local S = {
 		tweenSpeed    = 74,                        -- Capped <= 92 (Nue sustained flight speed 74..96.2)
 		tweenTarget   = "[Quest] Current Objective",
 	},
+	farm = {
+		enabled    = false,
+		activities = {
+			["Phone & Career Jobs"] = true,
+			["World & Mist Bosses"] = true,
+		},
+		style      = "Stay Behind", -- "Stay Behind" | "Hover Above" | "Circle Around"
+		distance   = 6,             -- 3..14 studs
+		skills     = {
+			["Slot 1"] = true,
+			["Slot 2"] = true,
+			["Slot 3"] = true,
+			["Slot 4"] = true,
+		},
+		raidArena  = "Disciplinary Pit (Endless)", -- "Disciplinary Pit (Endless)" | "Cursed Warehouse" | "Ton Room"
+		raidGrade  = "Auto Match My Power",
+		autoStats  = false,
+		focusStat  = "Strength",                   -- "Strength" | "Defense" | "Agility" | "Intelligence" | "Barrier"
+		statBatch  = 3,                            -- 1..15 pts
+	},
 	guard = {
-		staffGuard  = true,
-		staffAction = "Pause", -- "Pause" | "Notify" | "Hop"
-		antiAfk     = true,
+		staffGuard   = true,
+		staffAction  = "Pause", -- "Pause" | "Notify" | "Hop"
+		permaProtect = true,    -- Emergency Sky-Evade while InCombat + safe hop for critical Perma-life protection
+		antiAfk      = true,
+	},
+	webhook = {
+		enabled = false,
+		url     = "",
 	},
 	esp = {
 		enabled      = false,
@@ -562,6 +605,44 @@ function ClientCtx.applyPerf()
 	end)
 end
 
+local lastWebhookAt = 0
+function ClientCtx.sendWebhook(title, description, colorInt)
+	if not S.webhook.enabled then return false end
+	local url = tostring(S.webhook.url or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if url == "" or not url:find("^https://discord", 1, false) then return false end
+	local reqFn = (type(request) == "function" and request)
+		or (type(http_request) == "function" and http_request)
+		or (syn and type(syn.request) == "function" and syn.request)
+		or (fluxus and type(fluxus.request) == "function" and fluxus.request)
+	if type(reqFn) ~= "function" then return false end
+	local now = os.clock()
+	if now - lastWebhookAt < 2.2 then return false end
+	lastWebhookAt = now
+
+	task.spawn(function()
+		pcall(function()
+			local payload = HttpService:JSONEncode({
+				username = "Fluffy · Calamity",
+				embeds = {
+					{
+						title = tostring(title or "Calamity Update"),
+						description = tostring(description or ""),
+						color = tonumber(colorInt) or 0xE8C882,
+						footer = { text = ("Fluffy v%s · %s"):format(tostring(ClientCtx.Version), os.date("%H:%M:%S")) },
+					},
+				},
+			})
+			reqFn({
+				Url = url,
+				Method = "POST",
+				Headers = { ["Content-Type"] = "application/json" },
+				Body = payload,
+			})
+		end)
+	end)
+	return true
+end
+
 local autoReexecQueued = false
 function ClientCtx.setupAutoReexec()
 	if autoReexecQueued then return end
@@ -571,8 +652,7 @@ function ClientCtx.setupAutoReexec()
 	regConn(LocalPlayer.OnTeleport:Connect(function()
 		if not S.ui.autoReexec then return end
 		pcall(function()
-			local targetFile = (ClientCtx.Edition == "Free") and "loader_free.lua" or "loader.lua"
-			local url = "https://raw.githubusercontent.com/bevankeren/calamity/main/" .. targetFile
+			local url = "https://raw.githubusercontent.com/bevankeren/calamity/main/loader.lua"
 			qot(('pcall(function() loadstring(game:HttpGet(%q .. "?t=" .. tostring(os.time()), true))() end)'):format(url))
 		end)
 	end))
@@ -585,6 +665,8 @@ function ClientCtx.Unload(opts)
 	S.qte.autoClash = false
 	S.qte.autoVeilChant = false
 	S.qte.autoMomentum = false
+	S.farm.enabled = false
+	S.farm.autoStats = false
 	S.quest.enabled = false
 	S.esp.enabled = false
 	S.move.flyEnabled = false

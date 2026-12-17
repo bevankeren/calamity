@@ -26,6 +26,9 @@ local GameAdapter = {
 	serverParryReadyAt = 0,
 	serverDodgeReadyAt = 0,
 	inputTimestamps = {},
+	heldActions = {},
+	frameSlotKey = 0,
+	frameSlotCount = 0,
 }
 ClientCtx.GameAdapter = GameAdapter
 
@@ -64,7 +67,7 @@ do
 
 	GameAdapter.init()
 
-	-- Clean release of any held virtual block on script unload
+	-- Clean release of any held virtual block / charge / actions on script unload
 	regCleanup(function()
 		if GameAdapter.ourBlockHeld then
 			GameAdapter.ourBlockHeld = false
@@ -76,11 +79,32 @@ do
 				end
 			end)
 		end
+		for actName, isHeld in pairs(GameAdapter.heldActions) do
+			if isHeld then
+				GameAdapter.heldActions[actName] = false
+				pcall(function()
+					if GameAdapter.VirtualKeys and type(GameAdapter.VirtualKeys.Press) == "function" then
+						GameAdapter.VirtualKeys.Press(actName, false)
+					elseif GameAdapter.EntityPacket and GameAdapter.EntityPacket.Input then
+						GameAdapter.EntityPacket.Input:Fire(actName, false, {})
+					end
+				end)
+			end
+		end
 	end)
 
-	-- Packet rate guard strictly below Networker "Flood" threshold (8000 virtual bytes/frame)
+	-- Packet rate guard strictly below Networker "Flood" threshold (8000 virtual bytes/frame & <= 28/sec)
 	local function allowPacketNow()
 		local now = os.clock()
+		local frameBucket = math.floor(now * 60)
+		if frameBucket ~= GameAdapter.frameSlotKey then
+			GameAdapter.frameSlotKey = frameBucket
+			GameAdapter.frameSlotCount = 0
+		end
+		local maxPerFrame = (AC_LIMITS.automation and AC_LIMITS.automation.maxPacketsPerFrame) or 2
+		if GameAdapter.frameSlotCount >= maxPerFrame then
+			return false
+		end
 		local ts = GameAdapter.inputTimestamps
 		for i = #ts, 1, -1 do
 			if now - ts[i] > 1.0 then
@@ -90,9 +114,11 @@ do
 		if #ts >= AC_LIMITS.networker.safeActionsPerSec then
 			return false
 		end
+		GameAdapter.frameSlotCount = GameAdapter.frameSlotCount + 1
 		ts[#ts + 1] = now
 		return true
 	end
+	GameAdapter.allowPacketNow = allowPacketNow
 
 	function GameAdapter.getLocalRig()
 		local er = GameAdapter.EntityReplicator
@@ -489,6 +515,83 @@ do
 		if ep and ep.HotbarAbility then
 			pcall(function() ep.HotbarAbility:Fire(slotNum) end)
 			return true, slotNum
+		end
+		return false
+	end
+
+	-- Rate-guarded direct hotbar slot trigger (1..10)
+	function GameAdapter.fireHotbarSlot(slotNum)
+		GameAdapter.init()
+		local s = tonumber(slotNum)
+		if not s or s < 1 or s > 10 then return false end
+		s = math.floor(s)
+		local barNow = LocalPlayer:GetAttribute("BarNow")
+		local attrName = (barNow == 3 and "HotbarSlot3") or (barNow == 2 and "HotbarSlot2") or "HotbarSlot"
+		local hasToolInSlot = false
+		for _, container in ipairs({ LocalPlayer:FindFirstChildOfClass("Backpack"), LocalPlayer.Character }) do
+			if container then
+				for _, ch in ipairs(container:GetChildren()) do
+					if ch:GetAttribute(attrName) == s then
+						hasToolInSlot = true
+						break
+					end
+				end
+			end
+			if hasToolInSlot then break end
+		end
+		if not hasToolInSlot then return false end
+		if not allowPacketNow() then return false end
+		local ep = GameAdapter.EntityPacket
+		if ep and ep.HotbarAbility then
+			pcall(function() ep.HotbarAbility:Fire(s) end)
+			return true, s
+		end
+		return false
+	end
+
+	-- Rate-guarded ClientInput action tap ("M1", "Critical", "Weapon", "Execute", "Carry", "CursedSense")
+	function GameAdapter.tapAction(actionName, fallbackDownArg, fallbackUpArg)
+		GameAdapter.init()
+		if type(actionName) ~= "string" or actionName == "" then return false end
+		if not allowPacketNow() then return false end
+		local vk = GameAdapter.VirtualKeys
+		if vk and type(vk.Tap) == "function" then
+			local ok = pcall(vk.Tap, actionName)
+			if ok then return true end
+		end
+		local ep = GameAdapter.EntityPacket
+		if ep and ep.Input then
+			local downArg = (fallbackDownArg ~= nil) and fallbackDownArg or {}
+			local upArg = (fallbackUpArg ~= nil) and fallbackUpArg or {}
+			pcall(function()
+				ep.Input:Fire(actionName, true, downArg)
+				task.delay(0.055, function()
+					if isAliveEpoch() then
+						pcall(function() ep.Input:Fire(actionName, false, upArg) end)
+					end
+				end)
+			end)
+			return true
+		end
+		return false
+	end
+
+	-- Rate-guarded continuous hold action (e.g. "Charge" Cursed Energy)
+	function GameAdapter.setHoldAction(actionName, wantDown)
+		GameAdapter.init()
+		local cur = GameAdapter.heldActions[actionName] == true
+		if cur == (wantDown == true) then return true end
+		if wantDown and not allowPacketNow() then return false end
+		GameAdapter.heldActions[actionName] = (wantDown == true)
+		local vk = GameAdapter.VirtualKeys
+		if vk and type(vk.Press) == "function" then
+			pcall(vk.Press, actionName, wantDown == true)
+			return true
+		end
+		local ep = GameAdapter.EntityPacket
+		if ep and ep.Input then
+			pcall(function() ep.Input:Fire(actionName, wantDown == true, {}) end)
+			return true
 		end
 		return false
 	end

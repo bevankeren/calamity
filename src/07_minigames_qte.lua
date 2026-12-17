@@ -7,6 +7,7 @@
 -- ============================================================================
 local Minigames = {
 	activeChantToken   = nil,
+	momentumPendingUntil = 0,
 	lastMomentumSolved = 0,
 	stats = {
 		clashSolved    = 0,
@@ -15,6 +16,11 @@ local Minigames = {
 	},
 }
 ClientCtx.Minigames = Minigames
+
+function Minigames.isBusy(now)
+	local t = now or os.clock()
+	return (Minigames.activeChantToken ~= nil) or (t < (Minigames.momentumPendingUntil or 0))
+end
 
 do
 	local GameAdapter = ClientCtx.GameAdapter
@@ -127,7 +133,7 @@ do
 		end
 
 		if type(keys) ~= "table" or #keys == 0 then return end
-		if not ClientCtx.AllowAutoQTE or ClientCtx.StaffPaused then return end
+		if ClientCtx.StaffPaused then return end
 
 		local enabled = isClash and (S.qte.autoClash == true) or (S.qte.autoVeilChant == true)
 		if not enabled then return end
@@ -141,7 +147,7 @@ do
 				local delaySec = Minigames.computeChantDelaySec(isClash, windowSec, S.qte)
 				task.wait(delaySec)
 
-				if not isAliveEpoch() or ClientCtx.StaffPaused or not ClientCtx.AllowAutoQTE then
+				if not isAliveEpoch() or ClientCtx.StaffPaused then
 					return
 				end
 				if Minigames.activeChantToken ~= token then
@@ -207,7 +213,7 @@ do
 		if not char then return end
 
 		local function checkMomentum()
-			if not isAliveEpoch() or not ClientCtx.AllowAutoQTE or ClientCtx.StaffPaused then return end
+			if not isAliveEpoch() or ClientCtx.StaffPaused then return end
 			if not S.qte.autoMomentum then return end
 
 			local atTime = tonumber(char:GetAttribute("MomentumAt"))
@@ -225,7 +231,8 @@ do
 
 			Minigames.lastMomentumSolved = atTime
 			local jitterMs = rng:NextNumber(-8, 12)
-			local targetSrv = Minigames.computeMomentumTriggerAt(atTime, dur, S.qte.momentumOffsetMs, jitterMs)
+			local targetSrv, clampedOff = Minigames.computeMomentumTriggerAt(atTime, dur, S.qte.momentumOffsetMs, jitterMs)
+			Minigames.momentumPendingUntil = os.clock() + math.max(0.15, (targetSrv - nowSrv) + 0.08)
 
 			regTask(task.spawn(function()
 				while isAliveEpoch() do
@@ -234,7 +241,8 @@ do
 					if rem <= 0 then break end
 					task.wait(math.min(rem, 0.015))
 				end
-				if not isAliveEpoch() or ClientCtx.StaffPaused or not ClientCtx.AllowAutoQTE or not S.qte.autoMomentum then
+				Minigames.momentumPendingUntil = 0
+				if not isAliveEpoch() or ClientCtx.StaffPaused or not S.qte.autoMomentum then
 					return
 				end
 				if LocalPlayer.Character ~= char or char:GetAttribute("MomentumAt") ~= atTime then

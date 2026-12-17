@@ -268,13 +268,13 @@ if ($BundleRes -ne "OK") {
     throw "Syntax/block error in bundled main.lua: $BundleRes"
 }
 
-$UiPath = Join-Path $SrcDir "10_ui_builder.lua"
+$UiFileObj = Get-ChildItem -Path $SrcDir -Filter "*_ui_builder.lua" | Sort-Object Name | Select-Object -Last 1
 $ModuleCount = 0
 $TabCount = 0
 $ToggleCount = 0
 $DepBoxCount = 0
-if (Test-Path $UiPath) {
-    $UiText = [System.IO.File]::ReadAllText($UiPath, $Utf8NoBom)
+if ($UiFileObj -and (Test-Path $UiFileObj.FullName)) {
+    $UiText = [System.IO.File]::ReadAllText($UiFileObj.FullName, $Utf8NoBom)
     $ModuleCount = ([regex]::Matches($UiText, 'Window:AddTab\(')).Count
     $TabCount = ([regex]::Matches($UiText, ':AddSubTab\(|\bcat\w+:AddTab\(')).Count
     $ToggleCount = ([regex]::Matches($UiText, ':AddToggle\(|:AddCheckbox\(')).Count
@@ -296,32 +296,21 @@ try {
     }
 }
 
+# Unified single edition: mirror main_free.lua directly to main.lua so all loaders deliver the full unified build.
 $BuiltFree = $false
-$FreeBundle = $null
-    if ($Bundle -match 'Edition\s*=\s*"Premium"') {
-    $FreeBundle = $Bundle `
-        -replace 'Edition\s*=\s*"Premium"', 'Edition        = "Free"' `
-        -replace 'AllowAutoQTE\s*=\s*true', 'AllowAutoQTE   = false'
-    if ($FreeBundle -eq $Bundle -or $FreeBundle -notmatch 'Edition\s*=\s*"Free"' -or $FreeBundle -notmatch 'AllowAutoQTE\s*=\s*false') {
-        throw "Failed to generate Free edition flags for main_free.lua"
+$FreeBundle = $Bundle
+$FreeTempPath = Join-Path $Root (".main-free-" + [guid]::NewGuid().ToString("N") + ".tmp")
+try {
+    [System.IO.File]::WriteAllText($FreeTempPath, $FreeBundle, $Utf8NoBom)
+    if ([System.IO.File]::Exists($FreeOutPath)) {
+        [System.IO.File]::Replace($FreeTempPath, $FreeOutPath, [NullString]::Value)
+    } else {
+        [System.IO.File]::Move($FreeTempPath, $FreeOutPath)
     }
-    $FreeRes = [LuauBlockVerifier]::Check($FreeBundle)
-    if ($FreeRes -ne "OK") {
-        throw "Syntax/block error in bundled main_free.lua: $FreeRes"
-    }
-    $FreeTempPath = Join-Path $Root (".main-free-" + [guid]::NewGuid().ToString("N") + ".tmp")
-    try {
-        [System.IO.File]::WriteAllText($FreeTempPath, $FreeBundle, $Utf8NoBom)
-        if ([System.IO.File]::Exists($FreeOutPath)) {
-            [System.IO.File]::Replace($FreeTempPath, $FreeOutPath, [NullString]::Value)
-        } else {
-            [System.IO.File]::Move($FreeTempPath, $FreeOutPath)
-        }
-        $BuiltFree = $true
-    } finally {
-        if ([System.IO.File]::Exists($FreeTempPath)) {
-            [System.IO.File]::Delete($FreeTempPath)
-        }
+    $BuiltFree = $true
+} finally {
+    if ([System.IO.File]::Exists($FreeTempPath)) {
+        [System.IO.File]::Delete($FreeTempPath)
     }
 }
 

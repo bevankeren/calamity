@@ -1,5 +1,5 @@
 -- ============================================================================
--- FLUFFY (CALAMITY) — 10 BUYER-GRADE CLEAN UI BUILDER (4 TABS, ZERO BLOAT)
+-- FLUFFY (CALAMITY) — 11 HUMANIZED MINIMALIST UI BUILDER (5 TABS, ZERO BLOAT)
 -- ============================================================================
 do (function()
 	_G.__ClientPreUIId = type(getthreadidentity) == "function" and getthreadidentity() or -1
@@ -17,9 +17,10 @@ do (function()
 		local Minigames    = ClientCtx.Minigames
 		local Guards       = ClientCtx.Guards
 		local Movement     = ClientCtx.Movement
+		local Automation   = ClientCtx.Automation
 		local notify       = ClientCtx.notify
 
-		-- Always enforce built-in smart combat engine rules (no clutter toggles needed)
+		-- Always enforce built-in smart combat rules (no clutter toggles needed)
 		S.parry.aimPerfectParry   = true
 		S.parry.cancelOnFeint     = true
 		S.parry.feintOwnSwing     = true
@@ -45,15 +46,14 @@ do (function()
 			end
 		end))
 
-		local isFreeEdition = (ClientCtx.Edition == "Free")
-		local editionBadge  = isFreeEdition and ("v" .. S.version .. " Free") or ("v" .. S.version)
-		local brandLogo     = type(ClientCtx.resolveBrandLogo) == "function" and ClientCtx.resolveBrandLogo(false) or nil
+		local versionBadge = "v" .. tostring(S.version)
+		local brandLogo    = type(ClientCtx.resolveBrandLogo) == "function" and ClientCtx.resolveBrandLogo(false) or nil
 
 		local Window = Library:CreateWindow({
 			Title                  = "Fluffy",
 			Icon                   = brandLogo,
 			IconSize               = UDim2.fromOffset(22, 22),
-			Version                = isFreeEdition and "Calamity Free" or "Calamity",
+			Version                = "Calamity",
 			TabLayout              = "Top",
 			IconRail               = true,
 			ExpandIconRail         = true,
@@ -61,14 +61,14 @@ do (function()
 			AdaptiveColumns        = true,
 			ShowProfile            = true,
 			Username               = true,
-			Badge                  = editionBadge,
+			Badge                  = versionBadge,
 			ScriptStatus           = true,
 			ScriptHeartbeatTimeout = 12,
 			GlobalSearch           = true,
 			Footer                 = "",
-			FooterLeft             = isFreeEdition and "Fluffy · Calamity Free" or "Fluffy · Calamity",
-			FooterRight            = editionBadge,
-			Size                   = UDim2.fromOffset(850, 495),
+			FooterLeft             = "Fluffy · Calamity",
+			FooterRight            = versionBadge,
+			Size                   = UDim2.fromOffset(860, 505),
 			SideTabsWidth          = 175,
 			Center                 = true,
 			AutoShow               = true,
@@ -108,7 +108,7 @@ do (function()
 		if type(Window.SetProfile) == "function" then
 			pcall(Window.SetProfile, Window, {
 				Name = S.ui.hideName and "Hidden" or LocalPlayer.DisplayName,
-				Game = isFreeEdition and "Calamity Free" or "Calamity",
+				Game = "Calamity",
 			})
 		end
 		pcall(function() Window:SetScriptStatus("Idle", "Calamity") end)
@@ -121,7 +121,7 @@ do (function()
 			end)
 		end
 
-		-- Stream Mode (Hide Username)
+		-- Hide My Name (Stream Privacy)
 		local origNameLabels = {}
 		local function applyHideName(on)
 			S.ui.hideName = on and true or false
@@ -132,7 +132,7 @@ do (function()
 				if type(Window.SetProfile) == "function" then
 					pcall(Window.SetProfile, Window, {
 						Name = S.ui.hideName and "Hidden" or LocalPlayer.DisplayName,
-						Game = isFreeEdition and "Calamity Free" or "Calamity",
+						Game = "Calamity",
 					})
 				end
 			end
@@ -163,7 +163,7 @@ do (function()
 			end
 		end
 
-		-- Minimized Top Pill visibility
+		-- Minimized Top Bar visibility
 		local islandBtnRef = nil
 		local islandGuardHooked = false
 		local function findIslandButton()
@@ -238,37 +238,61 @@ do (function()
 			return opt
 		end
 
+		-- Multi-select helper binding directly to a boolean key map (e.g. S.farm.activities / S.farm.skills)
+		local function bindBooleanMap(box, id, text, targetMap, orderedValues, tooltip)
+			local defaults = {}
+			for _, label in ipairs(orderedValues) do
+				if targetMap[label] == true then
+					defaults[#defaults + 1] = label
+				end
+			end
+			local ready = false
+			local opt = box:AddDropdown(id, {
+				Text = text, Values = orderedValues, Default = defaults, Multi = true, AllowNull = true, Tooltip = tooltip,
+				Callback = function(selected)
+					if not ready then return end
+					local sel = type(selected) == "table" and selected or {}
+					for _, label in ipairs(orderedValues) do
+						targetMap[label] = (sel[label] == true)
+					end
+				end,
+			})
+			ready = true
+			return opt
+		end
+
 		local ui = {}
 
 		-- ====================================================================
-		-- 4 CLEAN TOP-LEVEL TABS (COMBAT · MOVEMENT · VISUALS · SETTINGS)
+		-- 5 CLEAN TOP-LEVEL TABS (COMBAT · AUTOMATION · MOVEMENT · VISUALS · SETTINGS)
 		-- ====================================================================
-		local tabCombat   = Window:AddTab({ Name = "Combat",   Icon = "swords",     Description = "Smart Auto Parry, Dodge & Clash Minigames" })
-		local tabMovement = Window:AddTab({ Name = "Movement", Icon = "navigation", Description = "Speed-Capped Fly, Noclip & World/NPC Tween" })
-		local tabVisuals  = Window:AddTab({ Name = "Visuals",  Icon = "eye",        Description = "Quest Arrow, Tactical ESP & Lighting Boost" })
-		local modSettings = Window:AddTab({ Name = "Settings", Icon = "settings",   Description = "Safety, Interface, Themes & Configs" })
+		local tabCombat   = Window:AddTab({ Name = "Combat",     Icon = "swords",     Description = "Auto parry, unblockable rolls & clash helpers" })
+		local tabAuto     = Window:AddTab({ Name = "Automation", Icon = "bot",        Description = "Hands-free boss, job, raid & stat progression" })
+		local tabMovement = Window:AddTab({ Name = "Movement",   Icon = "navigation", Description = "Safe flight, noclip, speed boost & fast travel" })
+		local tabVisuals  = Window:AddTab({ Name = "Visuals",    Icon = "eye",        Description = "Quest arrow, player/enemy ESP & map brightness" })
+		local modSettings = Window:AddTab({ Name = "Settings",   Icon = "settings",   Description = "Safety, Discord alerts, themes & saved configs" })
 
 		-- ====================================================================
-		-- TAB 1: COMBAT (SINGLE-PAGE — LEFT: AUTO PARRY | RIGHT: AUTO MINIGAMES)
+		-- TAB 1: COMBAT (LEFT: AUTO PARRY | RIGHT: AUTO MINIGAMES & COMBAT LOG)
 		-- ====================================================================
 		do
 			local gbParry = tabCombat:AddGroupbox({
 				Side        = "Left",
 				Name        = "Auto Parry",
 				IconName    = "shield",
-				Description = "Automatic parry, unblockable roll, feint & projectile defense",
+				Description = "Automatic parry, unblockable roll, feint & ranged defense",
 			})
 			local gbQte = tabCombat:AddGroupbox({
 				Side        = "Right",
 				Name        = "Auto Minigames",
 				IconName    = "zap",
-				Description = "Automatic clash, chant & timed combo prompts",
+				Description = "Win clashes, barrier chants & timed skill prompts",
 			})
 
 			local tgParry = gbParry:AddToggle("ParryEnabled", {
 				Text    = "Auto Parry",
 				Default = S.parry.enabled,
-				Tooltip = "Automatically defends against melee combos, ranged shots, and skills.",
+				Tooltip = "Automatically blocks, parries, and dodges incoming swings, ranged shots, and skills.",
 				Callback = function(v)
 					S.parry.enabled = v
 					if not v then
@@ -283,7 +307,7 @@ do (function()
 				Text    = "Defense Style",
 				Default = S.parry.mode,
 				Values  = { "Smart (Parry+Dodge)", "Parry Only", "Dodge Only" },
-				Tooltip = "Smart parries normal attacks and rolls away from unblockable skills or grabs.",
+				Tooltip = "Smart parries normal swings and rolls away from unblockable skills or grabs.",
 				Callback = function(v) S.parry.mode = v end,
 			})
 
@@ -299,27 +323,27 @@ do (function()
 			})
 
 			gbParry:AddSlider("ParryLeadMs", {
-				Text     = "Timing Offset",
+				Text     = "Timing Adjustment",
 				Default  = S.parry.leadMs,
 				Min      = -25,
 				Max      = 60,
 				Rounding = 0,
 				Suffix   = "ms",
-				Tooltip  = "Fine-tune reaction timing (increase slightly on unstable ping).",
+				Tooltip  = "Fine-tune reaction timing (raise slightly if your ping fluctuates).",
 				Callback = function(v) S.parry.leadMs = v end,
 			})
 
-			bindGroupedFlags(gbParry, "ParryTargets", "Defend Against", S.parry, {
+			bindGroupedFlags(gbParry, "ParryTargets", "Block Attacks From", S.parry, {
 				{ "Players",              { "parryPlayers" } },
 				{ "Sorcerers & Bosses",   { "parryNpcs" } },
 				{ "Curses & Summons",     { "parryCurses", "parryShikigami" } },
 				{ "Projectiles & Skills", { "parryProjectiles", "parryAoE" } },
-			}, "Select which enemy types and attacks trigger automatic defense.")
+			}, "Choose which enemies and attack types trigger automatic defense.")
 
 			gbParry:AddToggle("ParryShowHitboxes", {
-				Text    = "Hitbox Visualizer",
+				Text    = "Show Attack Ranges",
 				Default = S.parry.showHitboxes,
-				Tooltip = "Renders 3D attack lanes, AoE rings, and projectile trajectories in real time.",
+				Tooltip = "Draws live 3D attack lanes, rings, and incoming shots around your character.",
 				Callback = function(v)
 					S.parry.showHitboxes = v
 					if not v and ClientCtx.HitboxMath then
@@ -329,134 +353,241 @@ do (function()
 			})
 
 			gbParry:AddToggle("ParryThreatHud", {
-				Text    = "On-Screen Status Card",
+				Text    = "On-Screen Status Bar",
 				Default = S.parry.threatHud,
-				Tooltip = "Displays a compact draggable status bar on screen.",
+				Tooltip = "Shows a compact draggable defense bar on screen.",
 				Callback = function(v) S.parry.threatHud = v end,
 			})
-
-			if not ClientCtx.AllowAutoQTE then
-				gbQte:AddLabel("Auto Minigames are available in Fluffy Premium.", true)
-			end
 
 			gbQte:AddToggle("QteAutoClash", {
 				Text    = "Auto Clash",
 				Default = S.qte.autoClash,
-				Tooltip = "Automatically wins sword, fist, and beam clashes.",
-				Callback = function(v)
-					if v and not ClientCtx.AllowAutoQTE then
-						S.qte.autoClash = false
-						notify("Premium Feature", "Auto Clash is available in Fluffy Premium.", 3)
-						return
-					end
-					S.qte.autoClash = v
-				end,
+				Tooltip = "Automatically presses the screen keys to win weapon and fist clashes.",
+				Callback = function(v) S.qte.autoClash = v end,
 			})
 
 			gbQte:AddToggle("QteAutoVeil", {
 				Text    = "Auto Barrier Chant",
 				Default = S.qte.autoVeilChant,
-				Tooltip = "Automatically completes barrier chants.",
-				Callback = function(v)
-					if v and not ClientCtx.AllowAutoQTE then
-						S.qte.autoVeilChant = false
-						notify("Premium Feature", "Auto Barrier Chant is available in Fluffy Premium.", 3)
-						return
-					end
-					S.qte.autoVeilChant = v
-				end,
+				Tooltip = "Automatically presses the chant keys when raising a barrier.",
+				Callback = function(v) S.qte.autoVeilChant = v end,
 			})
 
 			gbQte:AddToggle("QteAutoMomentum", {
 				Text    = "Auto Beat Combo",
 				Default = S.qte.autoMomentum,
-				Tooltip = "Automatically hits timed skill combo prompts.",
-				Callback = function(v)
-					if v and not ClientCtx.AllowAutoQTE then
-						S.qte.autoMomentum = false
-						notify("Premium Feature", "Auto Beat Combo is available in Fluffy Premium.", 3)
-						return
-					end
-					S.qte.autoMomentum = v
-				end,
+				Tooltip = "Automatically hits timed skill combo rings.",
+				Callback = function(v) S.qte.autoMomentum = v end,
 			})
 
-			local gbTelemetry = tabCombat:AddGroupbox({
+			local gbLog = tabCombat:AddGroupbox({
 				Side        = "Right",
-				Name        = "Combat Telemetry & Logger",
+				Name        = "Combat Log",
 				IconName    = "activity",
-				Description = "Live defense metrics & forensic JSON log export",
+				Description = "Session parry counter & combat log export",
 			})
 
-			ui.lblCombatStats = gbTelemetry:AddLabel("Parry: 0 · Dodge: 0 · Block: 0 · Hit: 0", true)
-			ui.lblLastEvent   = gbTelemetry:AddLabel("Last: Idle — Watching threats", true)
+			ui.lblCombatStats = gbLog:AddLabel("Parry: 0 · Dodge: 0 · Block: 0 · Hit: 0", true)
+			ui.lblLastEvent   = gbLog:AddLabel("Last: Idle — Ready", true)
 
-			gbTelemetry:AddButton({
-				Text    = "Copy Telemetry JSON",
-				Tooltip = "Copies your session combat log JSON to clipboard.",
+			gbLog:AddButton({
+				Text    = "Copy Combat Log",
+				Tooltip = "Copies your current session combat log to clipboard.",
 				Func    = function()
-					local jsonStr, meta = ParryEngine.exportTelemetryJson(false)
+					local jsonStr, meta = ParryEngine.exportCombatLog(false)
 					if jsonStr and meta and meta.copied then
-						notify("Telemetry Copied", ("Copied %d combat log entries to clipboard."):format(meta.count or 0), 3)
+						notify("Combat Log Copied", ("Copied %d log entries to clipboard."):format(meta.count or 0), 3)
 					elseif jsonStr then
-						notify("Clipboard Unavailable", "Executor does not expose setclipboard; use Save Telemetry File.", 3.5)
+						notify("Clipboard Unavailable", "Use Save Log to File on this executor.", 3.5)
 					else
-						notify("Export Failed", "Could not encode telemetry JSON.", 3)
+						notify("Copy Failed", "Could not export combat log.", 3)
 					end
 				end,
 			})
 
-			gbTelemetry:AddButton({
-				Text    = "Save Telemetry File",
-				Tooltip = "Saves calamity_ap_telemetry.json into your executor workspace folder.",
+			gbLog:AddButton({
+				Text    = "Save Log to File",
+				Tooltip = "Saves your combat log into your workspace folder.",
 				Func    = function()
-					local jsonStr, meta = ParryEngine.exportTelemetryJson(true)
+					local jsonStr, meta = ParryEngine.exportCombatLog(true)
 					if jsonStr and meta and meta.savedFile then
-						notify("Telemetry Saved", ("Saved %d entries to calamity_ap_telemetry.json"):format(meta.count or 0), 3.5)
+						notify("Combat Log Saved", ("Saved %d entries to file."):format(meta.count or 0), 3.5)
 					elseif jsonStr and meta and meta.copied then
-						notify("Telemetry Copied", "writefile unavailable — copied JSON to clipboard instead.", 3.5)
+						notify("Combat Log Copied", "File write unavailable — copied to clipboard instead.", 3.5)
 					else
-						notify("Save Failed", "Could not write calamity_ap_telemetry.json.", 3)
+						notify("Save Failed", "Could not write combat log file.", 3)
 					end
 				end,
 			})
 
-			gbTelemetry:AddButton({
-				Text    = "Reset Session Log",
-				Tooltip = "Clears current session counters and retained telemetry entries.",
+			gbLog:AddButton({
+				Text    = "Clear Log",
+				Tooltip = "Resets your session parry counter and log history.",
 				Func    = function()
-					ParryEngine.resetTelemetry()
-					ParryEngine.lastHudSummary = "Idle — Session log reset"
-					notify("Telemetry Reset", "Cleared combat counters and log buffer.", 2.5)
+					ParryEngine.resetCombatLog()
+					ParryEngine.lastHudSummary = "Idle — Log cleared"
+					notify("Log Cleared", "Session counters and combat log reset.", 2.5)
 				end,
 			})
 		end
 
 		-- ====================================================================
-		-- TAB 2: MOVEMENT (LEFT: FLIGHT & MOBILITY | RIGHT: WORLD & NPC TWEEN)
+		-- TAB 2: AUTOMATION (STRICTLY 2 TOGGLES — ZERO BLOAT)
+		-- ====================================================================
+		do
+			local gbFarm = tabAuto:AddGroupbox({
+				Side        = "Left",
+				Name        = "Auto Farm",
+				IconName    = "flame",
+				Description = "Fights, finishes, loots, heals & pauses for Auto Parry automatically",
+			})
+			local gbProg = tabAuto:AddGroupbox({
+				Side        = "Right",
+				Name        = "Raid & Stat Upgrades",
+				IconName    = "award",
+				Description = "Wave raid selection & automatic Shrine stat upgrades",
+			})
+
+			-- TOGGLE 1 OF 2 IN AUTOMATION
+			local tgFarm = gbFarm:AddToggle("FarmEnabled", {
+				Text    = "Auto Farm",
+				Default = S.farm.enabled,
+				Tooltip = "Runs your selected activities in priority order, including loot pickup, downed finishers, healing, and Cursed Energy charging.",
+				Callback = function(v)
+					S.farm.enabled = v
+					if not v then
+						Movement.setFarmDriving(false)
+						GameAdapter.setHoldAction("Charge", false)
+						if Automation then Automation.status = "Idle" end
+					end
+				end,
+			})
+			ClientCtx.Toggles.FarmEnabled = tgFarm
+			tgFarm:AddKeyPicker("FarmKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Farm" })
+
+			bindBooleanMap(gbFarm, "FarmActivities", "Priority Activities", S.farm.activities, {
+				"World & Mist Bosses",
+				"Phone & Career Jobs",
+				"Raids",
+				"Wanted Bounties",
+				"Cursed Ground & Veils",
+				"Current Quest & Finds",
+				"Nearby Enemies",
+			}, "Pick one or more activities. Ready bosses take top priority automatically, then resume your jobs or raids.")
+
+			gbFarm:AddDropdown("FarmCombatStyle", {
+				Text    = "Combat Style",
+				Default = S.farm.style,
+				Values  = { "Stay Behind", "Hover Above", "Circle Around" },
+				Tooltip = "How your character positions around enemies during fights.",
+				Callback = function(v) S.farm.style = v end,
+			})
+
+			gbFarm:AddSlider("FarmDistance", {
+				Text     = "Keep Distance",
+				Default  = S.farm.distance,
+				Min      = 3,
+				Max      = 14,
+				Rounding = 0,
+				Suffix   = "m",
+				Tooltip  = "Preferred fighting spacing from your target.",
+				Callback = function(v) S.farm.distance = v end,
+			})
+
+			bindBooleanMap(gbFarm, "FarmSkills", "Use Skills", S.farm.skills, {
+				"Slot 1",
+				"Slot 2",
+				"Slot 3",
+				"Slot 4",
+				"Slot 5",
+				"Slot 6",
+				"Slot 7",
+				"Slot 8",
+			}, "Choose which hotbar skill slots Auto Farm weaves between weapon combos.")
+
+			gbFarm:AddDivider("Live Progress")
+			ui.lblFarmStatus = gbFarm:AddLabel("Status: Idle", true)
+			ui.lblBossTimers = gbFarm:AddLabel("Bosses: Checking timers...", true)
+			ui.lblFarmStats  = gbFarm:AddLabel("Session: 0 Kills · 0 Jobs · 0 Loot", true)
+
+			gbProg:AddDropdown("FarmRaidArena", {
+				Text    = "Raid Location",
+				Default = S.farm.raidArena,
+				Values  = { "Disciplinary Pit (Endless)", "Cursed Warehouse", "Ton Room" },
+				Tooltip = "Which wave arena to run when Raids is selected (Ton Room requires Level 40+).",
+				Callback = function(v) S.farm.raidArena = v end,
+			})
+
+			gbProg:AddDropdown("FarmRaidGrade", {
+				Text    = "Raid Grade",
+				Default = S.farm.raidGrade,
+				Values  = {
+					"Auto Match My Power",
+					"Grade 4",
+					"Grade 3",
+					"Grade 2",
+					"Semi-Grade 1",
+					"Grade 1",
+					"Special Grade",
+				},
+				Tooltip = "Auto Match picks the safest difficulty for your current level and stats.",
+				Callback = function(v) S.farm.raidGrade = v end,
+			})
+
+			gbProg:AddDivider("Stat Upgrades")
+
+			-- TOGGLE 2 OF 2 IN AUTOMATION
+			local tgStats = gbProg:AddToggle("FarmAutoStats", {
+				Text    = "Auto Spend Stat Points",
+				Default = S.farm.autoStats,
+				Tooltip = "Visits the nearest Shrine out of combat, kneels, upgrades your chosen stat, and stands back up automatically.",
+				Callback = function(v) S.farm.autoStats = v end,
+			})
+			ClientCtx.Toggles.FarmAutoStats = tgStats
+
+			gbProg:AddDropdown("FarmFocusStat", {
+				Text    = "Focus Stat",
+				Default = S.farm.focusStat,
+				Values  = { "Strength", "Defense", "Agility", "Intelligence", "Barrier" },
+				Tooltip = "Primary stat to level up first (automatically rolls into backup stats when capped).",
+				Callback = function(v) S.farm.focusStat = v end,
+			})
+
+			gbProg:AddSlider("FarmStatBatch", {
+				Text     = "Visit Shrine At",
+				Default  = S.farm.statBatch,
+				Min      = 1,
+				Max      = 15,
+				Rounding = 0,
+				Suffix   = " pts",
+				Tooltip  = "Waits until you have at least this many unspent points before visiting a Shrine.",
+				Callback = function(v) S.farm.statBatch = v end,
+			})
+		end
+
+		-- ====================================================================
+		-- TAB 3: MOVEMENT (LEFT: FLIGHT & SPEED | RIGHT: FAST TRAVEL)
 		-- ====================================================================
 		do
 			local movLimits = AC_LIMITS.movement
 			local gbMove = tabMovement:AddGroupbox({
 				Side        = "Left",
-				Name        = "Flight & Mobility",
+				Name        = "Flight & Speed",
 				IconName    = "wind",
-				Description = "Speed-capped to verified game physics bounds",
+				Description = "Smooth flight, noclip & sprint boost within safe game speeds",
 			})
-			local gbTween = tabMovement:AddGroupbox({
+			local gbTravel = tabMovement:AddGroupbox({
 				Side        = "Right",
-				Name        = "World & NPC Tween",
+				Name        = "Fast Travel",
 				IconName    = "map-pin",
-				Description = "Smooth speed-limited travel to quests, shops & NPCs",
+				Description = "Smooth travel to quests, shops, story NPCs & shrines",
 			})
 
 			local tgFly = gbMove:AddToggle("MoveFly", {
 				Text    = "Fly",
 				Default = S.move.flyEnabled,
-				Tooltip = "Camera-guided flight (WASD + Space / LeftCtrl) with zero fall damage.",
-				Callback = function(v)
-					S.move.flyEnabled = v
-				end,
+				Tooltip = "Camera-guided flight (WASD + Space / LeftCtrl) with soft landing.",
+				Callback = function(v) S.move.flyEnabled = v end,
 			})
 			ClientCtx.Toggles.MoveFly = tgFly
 			tgFly:AddKeyPicker("MoveFlyKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Fly" })
@@ -468,7 +599,7 @@ do (function()
 				Max      = movLimits.safeFlyMaxSpeed,
 				Rounding = 0,
 				Suffix   = " st/s",
-				Tooltip  = "Capped within Calamity's legitimate Nue flight speed ceiling (95 st/s).",
+				Tooltip  = "Capped within safe in-game flight speed limits.",
 				Callback = function(v) S.move.flySpeed = v end,
 			})
 
@@ -476,34 +607,30 @@ do (function()
 				Text    = "Noclip",
 				Default = S.move.noclipEnabled,
 				Tooltip = "Walk or fly cleanly through walls, cliffs, and buildings.",
-				Callback = function(v)
-					S.move.noclipEnabled = v
-				end,
+				Callback = function(v) S.move.noclipEnabled = v end,
 			})
 			ClientCtx.Toggles.MoveNoclip = tgNoclip
 			tgNoclip:AddKeyPicker("MoveNoclipKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Noclip" })
 
-			gbMove:AddDivider("Ground Mobility")
+			gbMove:AddDivider("Ground Speed")
 
 			local tgSpeed = gbMove:AddToggle("MoveSpeedBoost", {
 				Text    = "Speed Boost",
 				Default = S.move.speedEnabled,
-				Tooltip = "Smooth ground speed boost compatible with Calamity's sprint controller.",
-				Callback = function(v)
-					S.move.speedEnabled = v
-				end,
+				Tooltip = "Smooth running speed boost while moving on foot.",
+				Callback = function(v) S.move.speedEnabled = v end,
 			})
 			ClientCtx.Toggles.MoveSpeedBoost = tgSpeed
 			tgSpeed:AddKeyPicker("MoveSpeedKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Speed Boost" })
 
 			gbMove:AddSlider("MoveWalkSpeed", {
-				Text     = "Walk / Sprint Speed",
+				Text     = "Run Speed",
 				Default  = S.move.walkSpeed,
 				Min      = 24,
 				Max      = movLimits.safeWalkBoostMax,
 				Rounding = 0,
 				Suffix   = " st/s",
-				Tooltip  = "Capped within legitimate FastRun / Agility sprint limits (65 st/s).",
+				Tooltip  = "Capped within safe sprint speed limits.",
 				Callback = function(v) S.move.walkSpeed = v end,
 			})
 
@@ -511,53 +638,53 @@ do (function()
 				and Movement.refreshDestinations()
 				or { "[Quest] Current Objective" }
 
-			local ddDest = gbTween:AddDropdown("MoveTweenTarget", {
+			local ddDest = gbTravel:AddDropdown("MoveTravelTarget", {
 				Text       = "Destination",
 				Values     = initDestList,
-				Default    = S.move.tweenTarget,
+				Default    = Movement.getTravelTarget(),
 				Searchable = true,
-				Tooltip    = "Select your active quest, Black Market broker, shopkeeper, story NPC, or shrine.",
+				Tooltip    = "Pick your current quest, Black Market broker, shopkeeper, story NPC, or shrine.",
 				Callback   = function(v)
 					if type(v) == "string" and v ~= "" then
-						S.move.tweenTarget = v
+						Movement.setTravelTarget(v)
 					end
 				end,
 			})
 
-			gbTween:AddSlider("MoveTweenSpeed", {
-				Text     = "Tween Speed",
-				Default  = S.move.tweenSpeed,
+			gbTravel:AddSlider("MoveTravelSpeed", {
+				Text     = "Travel Speed",
+				Default  = Movement.getTravelSpeed(),
 				Min      = 30,
-				Max      = movLimits.safeTweenMaxSpeed,
+				Max      = Movement.getTravelSpeedLimit(),
 				Rounding = 0,
 				Suffix   = " st/s",
-				Tooltip  = "Speed-limited interpolation (capped <= 92 st/s to stay inside flight bounds).",
-				Callback = function(v) S.move.tweenSpeed = v end,
+				Tooltip  = "Travel speed kept safely inside normal flight limits.",
+				Callback = function(v) Movement.setTravelSpeed(v) end,
 			})
 
-			gbTween:AddButton({
-				Text    = "Travel to Destination",
-				Tooltip = "Starts smooth speed-capped travel with automatic obstacle & Safe Zone checks.",
+			gbTravel:AddButton({
+				Text    = "Go There",
+				Tooltip = "Starts smooth automatic travel to your chosen destination.",
 				Func    = function()
-					if Movement and type(Movement.startTween) == "function" then
-						Movement.startTween(S.move.tweenTarget)
+					if Movement and type(Movement.startTravel) == "function" then
+						Movement.startTravel(Movement.getTravelTarget())
 					end
 				end,
 			})
 
-			gbTween:AddButton({
-				Text    = "Stop Travel",
-				Tooltip = "Immediately stops active travel and restores normal collision.",
+			gbTravel:AddButton({
+				Text    = "Stop",
+				Tooltip = "Stops travel immediately and restores normal movement.",
 				Func    = function()
-					if Movement and type(Movement.stopTween) == "function" then
-						Movement.stopTween("Stopped")
+					if Movement and type(Movement.stopTravel) == "function" then
+						Movement.stopTravel("Stopped")
 					end
 				end,
 			})
 
-			gbTween:AddButton({
-				Text    = "Refresh Destinations",
-				Tooltip = "Re-scans nearby story NPCs, townsfolk, shops, and shrines.",
+			gbTravel:AddButton({
+				Text    = "Refresh List",
+				Tooltip = "Rescans nearby story NPCs, shops, townsfolk, and shrines.",
 				Func    = function()
 					if Movement and type(Movement.refreshDestinations) == "function" then
 						local updated = Movement.refreshDestinations()
@@ -567,43 +694,53 @@ do (function()
 								pcall(ddDest.SetValue, ddDest, updated[1])
 							end
 						end
-						notify("Destinations Updated", ("Loaded %d world destinations."):format(#updated), 2.5)
+						notify("Destinations Updated", ("Found %d world destinations."):format(#updated), 2.5)
 					end
 				end,
 			})
 
-			gbTween:AddDivider("Travel Status")
-			ui.lblTweenStatus = gbTween:AddLabel("Status: Idle", true)
+			gbTravel:AddButton({
+				Text    = "Unlock All Shrines",
+				Tooltip = "Visits every undiscovered Shrine once out of combat to unlock in-game Shrine travel.",
+				Func    = function()
+					if Automation and type(Automation.unlockAllShrines) == "function" then
+						Automation.unlockAllShrines()
+					end
+				end,
+			})
+
+			gbTravel:AddDivider("Travel Status")
+			ui.lblTravelStatus = gbTravel:AddLabel("Status: Idle", true)
 		end
 
 		-- ====================================================================
-		-- TAB 3: VISUALS (LEFT: QUEST & LIGHTING | RIGHT: ESP OVERLAY)
+		-- TAB 4: VISUALS (LEFT: QUEST HELPER & BRIGHTNESS | RIGHT: ESP)
 		-- ====================================================================
 		do
 			local gbQuest = tabVisuals:AddGroupbox({
 				Side        = "Left",
-				Name        = "Quest Navigator",
+				Name        = "Quest Helper",
 				IconName    = "compass",
-				Description = "Directional quest arrow, footprint trails & destination beacon",
+				Description = "On-screen quest arrow, footprint trail & goal beacon",
 			})
 			local gbEsp = tabVisuals:AddGroupbox({
 				Side        = "Right",
-				Name        = "ESP Overlay",
+				Name        = "ESP",
 				IconName    = "eye",
-				Description = "Clean 2D boxes, health/posture bars, loot & counter warnings",
+				Description = "Clean player, boss, curse, shop & loot highlights",
 			})
 
 			local tgQuest = gbQuest:AddToggle("QuestArrowEnabled", {
 				Text    = "Quest Arrow",
 				Default = S.quest.enabled,
-				Tooltip = "Points directly to your active quest, clue trail, search spot, or mission target.",
+				Tooltip = "Points straight to your active quest, clue trail, search spot, or job target.",
 				Callback = function(v) S.quest.enabled = v end,
 			})
 			ClientCtx.Toggles.QuestArrowEnabled = tgQuest
 			tgQuest:AddKeyPicker("QuestArrowKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Quest Arrow" })
 
 			gbQuest:AddDropdown("QuestTrackMode", {
-				Text    = "Track Target",
+				Text    = "Track",
 				Default = S.quest.mode,
 				Values  = {
 					"Active Quest & Mission",
@@ -611,21 +748,21 @@ do (function()
 					"All Active Quests",
 					"Nearby Quest Givers",
 				},
-				Tooltip = "Choose whether the arrow tracks your current objective, all active quests, or nearby quest NPCs.",
+				Tooltip = "Choose whether the arrow guides you to your current objective, all active quests, or nearby quest givers.",
 				Callback = function(v) S.quest.mode = v end,
 			})
 
 			gbQuest:AddToggle("QuestShowTrail", {
-				Text    = "Show Trail Path",
+				Text    = "Show Footprint Trail",
 				Default = S.quest.showTrail,
-				Tooltip = "Lights up footprint and clue trails straight to the destination.",
+				Tooltip = "Highlights footprint and clue steps along the ground.",
 				Callback = function(v) S.quest.showTrail = v end,
 			})
 
 			gbQuest:AddToggle("QuestShowBeacon", {
-				Text    = "Show Destination Beacon",
+				Text    = "Show Goal Beacon",
 				Default = S.quest.showBeacon,
-				Tooltip = "Places a vertical light beam at your quest destination.",
+				Tooltip = "Places a clean light beam at your destination.",
 				Callback = function(v) S.quest.showBeacon = v end,
 			})
 
@@ -634,60 +771,60 @@ do (function()
 
 			local gbLight = tabVisuals:AddGroupbox({
 				Side        = "Left",
-				Name        = "Lighting & FPS Boost",
+				Name        = "Map Brightness & FPS",
 				IconName    = "sun",
-				Description = "Clear dark caves, snowstorms & heavy post-processing",
+				Description = "Brighten dark areas, clear fog & boost framerate",
 			})
 
 			gbLight:AddToggle("WorldFullbright", {
-				Text    = "Fullbright",
+				Text    = "Bright Map",
 				Default = S.world.fullbright,
-				Tooltip = "Brightens dark nights, caves, and indoor areas without flicker.",
+				Tooltip = "Makes dark nights, caves, and indoor rooms easy to see.",
 				Callback = function(v) S.world.fullbright = v end,
 			})
 
 			gbLight:AddToggle("WorldNoFog", {
-				Text    = "No Fog & Haze",
+				Text    = "Clear Fog & Snow",
 				Default = S.world.noFog,
-				Tooltip = "Clears snow haze, mist, and distance atmosphere fog.",
+				Tooltip = "Removes thick mist, snow haze, and distance fog.",
 				Callback = function(v) S.world.noFog = v end,
 			})
 
 			gbLight:AddToggle("WorldDisablePostFx", {
-				Text    = "Disable Shadows & Post-FX",
+				Text    = "Boost FPS (Low Effects)",
 				Default = S.world.disablePostFx,
-				Tooltip = "Turns off global shadows, bloom, blur, and depth-of-field to boost FPS.",
+				Tooltip = "Turns off heavy shadows, blur, and glare for smoother FPS.",
 				Callback = function(v) S.world.disablePostFx = v end,
 			})
 
 			local tgEsp = gbEsp:AddToggle("EspEnabled", {
-				Text    = "Enable ESP",
+				Text    = "Show ESP",
 				Default = S.esp.enabled,
-				Tooltip = "Highlights nearby players, bosses, curses, shops, story NPCs, shrines, and loot.",
+				Tooltip = "Highlights players, bosses, curses, shops, story NPCs, shrines, and loot.",
 				Callback = function(v) S.esp.enabled = v end,
 			})
 			ClientCtx.Toggles.EspEnabled = tgEsp
-			tgEsp:AddKeyPicker("EspKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "ESP" })
+			tgEsp:AddKeyPicker("EspKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Show ESP" })
 
-			bindGroupedFlags(gbEsp, "EspCategories", "Show Categories", S.esp, {
+			bindGroupedFlags(gbEsp, "EspCategories", "Show On Screen", S.esp, {
 				{ "Players",            { "showPlayers" } },
 				{ "Bosses & Sorcerers", { "showBosses" } },
 				{ "Curse Spirits",      { "showCurses" } },
 				{ "Shops & Story NPCs", { "showNpcs" } },
 				{ "Loot & Drops",       { "showLoot" } },
 				{ "Shrines",            { "showShrines" } },
-			}, "Choose which entities, NPCs, and world items appear on ESP.")
+			}, "Pick which characters, NPCs, and items show up on screen.")
 
-			bindGroupedFlags(gbEsp, "EspDetails", "Visual Elements", S.esp, {
-				{ "Bounding Box",            { "showBoxes" } },
+			bindGroupedFlags(gbEsp, "EspDetails", "Details", S.esp, {
+				{ "Corner Box",              { "showBoxes" } },
 				{ "Health & Posture Bars",   { "showBars" } },
 				{ "Weapon, Grade & Clan",    { "showWeapon" } },
-				{ "Counter & Stealth Alert", { "showAlerts" } },
-				{ "Character Highlight",     { "showChams" } },
-			}, "Customize how targets and their Grade/Technique/Clan details are displayed.")
+				{ "Counter & Hidden Alerts", { "showAlerts" } },
+				{ "Character Glow",          { "showChams" } },
+			}, "Customize boxes, bars, and player build info.")
 
 			gbEsp:AddSlider("EspMaxDist", {
-				Text     = "Max Distance",
+				Text     = "Max View Distance",
 				Default  = S.esp.maxDistance,
 				Min      = 100,
 				Max      = 1500,
@@ -698,27 +835,27 @@ do (function()
 		end
 
 		-- ====================================================================
-		-- TAB 3A: SETTINGS -> GENERAL
+		-- TAB 5A: SETTINGS -> GENERAL
 		-- ====================================================================
 		do
-			local tabGen = modSettings:AddSubTab("General", "sliders", "Moderator protection, stream privacy & performance")
+			local tabGen = modSettings:AddSubTab("General", "sliders", "Safety, perma-life guard, Discord alerts & FPS")
 			local gbSafe = tabGen:AddGroupbox({
 				Side        = "Left",
 				Name        = "Safety & Session",
 				IconName    = "shield-alert",
-				Description = "Moderator detection, Anti-AFK & automatic re-execute",
+				Description = "Mod protection, perma-life safety & Discord alerts",
 			})
 			local gbPerf = tabGen:AddGroupbox({
 				Side        = "Right",
-				Name        = "Interface & Performance",
+				Name        = "Menu & FPS",
 				IconName    = "cpu",
-				Description = "Stream privacy, FPS controls & clean unload",
+				Description = "Name privacy, FPS cap & clean close",
 			})
 
 			gbSafe:AddToggle("GuardStaff", {
-				Text    = "Staff Protection",
+				Text    = "Mod Protection",
 				Default = S.guard.staffGuard,
-				Tooltip = "Automatically reacts if a game moderator joins your server.",
+				Tooltip = "Automatically pauses or switches servers if a game moderator joins.",
 				Callback = function(v)
 					S.guard.staffGuard = v
 					Guards.refreshStaffAction()
@@ -726,7 +863,7 @@ do (function()
 			})
 
 			gbSafe:AddDropdown("GuardStaffAction", {
-				Text    = "When Staff Joins",
+				Text    = "If Mod Joins",
 				Default = S.guard.staffAction,
 				Values  = { "Pause", "Notify", "Hop" },
 				Callback = function(v)
@@ -735,15 +872,27 @@ do (function()
 				end,
 			})
 
+			gbSafe:AddToggle("GuardPermaProtect", {
+				Text    = "Protect Perma-Death Slot",
+				Default = S.guard.permaProtect,
+				Tooltip = "Evades high into the sky during combat when critically low on HP, waits for combat tag to clear, then switches servers safely.",
+				Callback = function(v)
+					S.guard.permaProtect = v
+					if not v and Movement then
+						Movement.permaEvading = false
+					end
+				end,
+			})
+
 			gbSafe:AddToggle("GuardAntiAfk", {
 				Text    = "Anti-AFK",
 				Default = S.guard.antiAfk,
-				Tooltip = "Prevents idle disconnection.",
+				Tooltip = "Keeps you from getting kicked while idle.",
 				Callback = function(v) S.guard.antiAfk = v end,
 			})
 
 			gbSafe:AddToggle("UiAutoReexec", {
-				Text    = "Auto Re-Execute on Teleport",
+				Text    = "Auto Reload on Teleport",
 				Default = S.ui.autoReexec,
 				Tooltip = "Reloads Fluffy automatically when switching servers or entering Ranked.",
 				Callback = function(v)
@@ -759,25 +908,63 @@ do (function()
 				Func = function() Guards.serverHop() end,
 			})
 
+			gbSafe:AddDivider("Discord Alerts")
+
+			gbSafe:AddToggle("WebhookEnabled", {
+				Text    = "Discord Alerts",
+				Default = S.webhook.enabled,
+				Tooltip = "Sends Discord updates on level ups, grade promotions, boss kills, job completions, and emergency saves.",
+				Callback = function(v) S.webhook.enabled = v end,
+			})
+
+			gbSafe:AddInput("WebhookUrl", {
+				Text        = "Discord Webhook URL",
+				Default     = S.webhook.url,
+				Placeholder = "https://discord.com/api/webhooks/...",
+				Finished    = false,
+				AllowEmpty  = true,
+				Tooltip     = "Paste your Discord channel webhook link.",
+				Callback    = function(v)
+					S.webhook.url = tostring(v or "")
+				end,
+			})
+
+			gbSafe:AddButton({
+				Text    = "Send Test Alert",
+				Tooltip = "Sends a quick test message to your Discord webhook.",
+				Func    = function()
+					local prevEn = S.webhook.enabled
+					S.webhook.enabled = true
+					local okSend = ClientCtx.sendWebhook("Webhook Connected", "Fluffy Calamity alerts are active for this session.", 0xA4D2B0)
+					S.webhook.enabled = prevEn
+					if okSend then
+						notify("Alert Sent", "Check your Discord channel for the test alert.", 3)
+					else
+						notify("Check Webhook URL", "Paste a valid https://discord.com/api/webhooks/... link first.", 3.5)
+					end
+				end,
+			})
+
 			gbSafe:AddDivider("Server Status")
-			ui.lblStaffStatus = gbSafe:AddLabel("Staff Protection: Clear", true)
+			ui.lblStaffStatus = gbSafe:AddLabel("Mod Protection: Clear", true)
 
 			ui.lblProfileInfo = gbPerf:AddLabel("Character: Loading...", true)
 
 			gbPerf:AddToggle("UiHideName", {
-				Text    = "Stream Mode (Hide Name)",
+				Text    = "Hide My Name",
 				Default = S.ui.hideName,
+				Tooltip = "Hides your Roblox username and display name on the menu.",
 				Callback = function(v) applyHideName(v) end,
 			})
 
 			gbPerf:AddToggle("UiShowIsland", {
-				Text    = "Show Minimized Top Pill",
+				Text    = "Show Top Bar When Minimized",
 				Default = S.ui.showIsland,
 				Callback = function(v) applyIslandVisibility(v) end,
 			})
 
 			gbPerf:AddToggle("PerfLowPower", {
-				Text    = "Low-Power Mode (25 FPS)",
+				Text    = "Background Saver (25 FPS)",
 				Default = S.perf.lowPower,
 				Callback = function(v)
 					S.perf.lowPower = v
@@ -799,17 +986,17 @@ do (function()
 			})
 
 			gbPerf:AddButton({
-				Text  = "Unload Script",
+				Text  = "Close Script",
 				Risky = true,
 				Func  = function() ClientCtx.Unload() end,
 			})
 		end
 
 		-- ====================================================================
-		-- TAB 3B: SETTINGS -> THEMES & CONFIGS
+		-- TAB 5B: SETTINGS -> THEMES & CONFIGS
 		-- ====================================================================
 		do
-			local subAppear = modSettings:AddSubTab("Themes & Configs", "palette", "Custom color themes & saved configurations")
+			local subAppear = modSettings:AddSubTab("Themes & Configs", "palette", "Custom color themes & saved configs")
 			if ThemeManager then
 				pcall(function()
 					ThemeManager:SetLibrary(Library)
@@ -840,9 +1027,9 @@ do (function()
 		-- LIVE UI HEARTBEAT
 		-- ====================================================================
 		local lastFooterRight = ""
-		local lastPulseState = ""
+		local lastPulseState  = ""
 		local lastPulseDetail = ""
-		local lastBeatClock = 0
+		local lastBeatClock   = 0
 		local function setLbl(lbl, txt)
 			if lbl and lbl.Text ~= txt then
 				pcall(lbl.SetText, lbl, txt)
@@ -857,15 +1044,28 @@ do (function()
 
 			pcall(function()
 				if uiOpen then
-					local st = ParryEngine.Telemetry.stats
+					local logTbl = ParryEngine.CombatLog
+					local st = logTbl.stats
 					local qteTotal = Minigames.stats.clashSolved + Minigames.stats.veilSolved + Minigames.stats.momentumSolved
-					setLbl(ui.lblCombatStats, ("Parry: %d · Dodge: %d · Block: %d · Hit: %d (Miss: %d) · QTE: %d"):format(
+					setLbl(ui.lblCombatStats, ("Parry: %d · Dodge: %d · Block: %d · Hit: %d (Miss: %d) · Clash: %d"):format(
 						st.parry, st.perfectDodge, st.block, st.hit + st.guardbreak, st.unhandledHit or 0, qteTotal
 					))
 					setLbl(ui.lblLastEvent, ("Last: %s (%d logs)"):format(
 						tostring(ParryEngine.lastHudSummary or "Idle"),
-						#(ParryEngine.Telemetry.logs or {})
+						#(logTbl.logs or {})
 					))
+
+					if Automation then
+						setLbl(ui.lblFarmStatus, "Status: " .. tostring(Automation.status or "Idle"))
+						local ast = Automation.stats
+						setLbl(ui.lblFarmStats, ("Session: %d Kills · %d Jobs · %d Loot · %d Pts"):format(
+							ast.kills or 0, ast.missions or 0, ast.loots or 0, ast.statsSpent or 0
+						))
+					end
+					if Movement and type(Movement.getBossStatuses) == "function" then
+						Movement.getBossStatuses(false)
+						setLbl(ui.lblBossTimers, tostring(Movement.bossSummary or "Bosses: Checking timers..."))
+					end
 
 					if S.quest.enabled then
 						setLbl(ui.lblQuestTarget, tostring(ClientCtx.QuestState and ClientCtx.QuestState.summary or "Scanning..."))
@@ -873,8 +1073,8 @@ do (function()
 						setLbl(ui.lblQuestTarget, "Turn on Quest Arrow to track objectives")
 					end
 
-					if ui.lblTweenStatus then
-						setLbl(ui.lblTweenStatus, "Status: " .. tostring(Movement and Movement.tweenStatus or "Idle"))
+					if ui.lblTravelStatus and Movement and type(Movement.getTravelStatus) == "function" then
+						setLbl(ui.lblTravelStatus, "Status: " .. tostring(Movement.getTravelStatus()))
 					end
 
 					local staffNames = {}
@@ -882,7 +1082,7 @@ do (function()
 						staffNames[#staffNames + 1] = label
 					end
 					if #staffNames == 0 then
-						setLbl(ui.lblStaffStatus, "Staff Protection: Clear")
+						setLbl(ui.lblStaffStatus, "Mod Protection: Clear")
 					else
 						setLbl(ui.lblStaffStatus, ("Moderator in Server: %s"):format(table.concat(staffNames, ", ")))
 					end
@@ -894,7 +1094,7 @@ do (function()
 					local wpn = myChar and tostring(myChar:GetAttribute("Weapon") or "Fist") or "-"
 					setLbl(ui.lblProfileInfo, ("Lv.%s · %s · Grade %s · %s"):format(lv, clan, grade, wpn))
 
-					local footerStr = ("%s · %dfps · %dms"):format(editionBadge, fpsInt, pingMs)
+					local footerStr = ("%s · %dfps · %dms"):format(versionBadge, fpsInt, pingMs)
 					if footerStr ~= lastFooterRight then
 						lastFooterRight = footerStr
 						Window:SetFooterRight(footerStr)
@@ -906,11 +1106,12 @@ do (function()
 					activeTags[#activeTags + 1] = "Paused"
 				else
 					if S.parry.enabled then activeTags[#activeTags + 1] = "Parry" end
-					if ClientCtx.AllowAutoQTE and (S.qte.autoClash or S.qte.autoVeilChant or S.qte.autoMomentum) then
+					if S.farm.enabled then activeTags[#activeTags + 1] = "Farm" end
+					if S.qte.autoClash or S.qte.autoVeilChant or S.qte.autoMomentum then
 						activeTags[#activeTags + 1] = "Clash"
 					end
-					if Movement and Movement.tweenActive then
-						activeTags[#activeTags + 1] = "Tween"
+					if Movement and Movement.isTraveling and Movement.isTraveling() then
+						activeTags[#activeTags + 1] = "Travel"
 					elseif S.move.flyEnabled then
 						activeTags[#activeTags + 1] = "Fly"
 					elseif S.move.speedEnabled then
