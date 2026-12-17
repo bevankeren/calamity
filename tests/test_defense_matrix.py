@@ -94,7 +94,7 @@ def verify_anim_catalog() -> None:
         shape = m_shape.group(1)
         resp = m_resp.group(1)
 
-        if not (0.04 <= hit_at <= 3.5):
+        if not (0.01 <= hit_at <= 3.5):
             fail(f"Attack ID {aid} implausible hitAt={hit_at}")
         if not (clip_len >= hit_at * 0.85):
             fail(f"Attack ID {aid} len={clip_len} < hitAt={hit_at}")
@@ -140,13 +140,16 @@ def verify_anim_catalog() -> None:
         if missing:
             fail(f"Live DataModel animation IDs missing from AnimCatalog: {sorted(missing)[:10]}")
 
-    # Verify critical authored boss/weapon/skill event timings (v1.3 audit)
+    # Verify critical authored boss/weapon/skill event timings (v1.1 50-worker audit)
     expected_hit_at = {
         "120213390088274": 1.25,   # TenShadows_Nue:Discharge
         "122816426994403": 1.12,   # TenShadows_Nue:Dive
         "85640313470286":  0.42,   # Rika:Bite
         "86563523273790":  0.58,   # Rika:Crush
         "85179806198173":  0.817,  # Axe:Critical
+        "123140303330874": 0.81,   # Axe:ClawSlam (audited Whip->Impact)
+        "85365041191524":  0.99,   # Tanto:Critical (Weapons/Tanto/Heavy.luau:467)
+        "94006091041374":  0.017,  # Glock:DoubleShot (v1295_anim_notes.txt:288)
         "115817949566917": 0.90,   # Kamutoke:Critical
         "81177407930567":  0.90,   # PlayfulCloud:Critical
         "136263104302095": 0.615,  # PlayfulCloud:Cloudburst
@@ -158,6 +161,10 @@ def verify_anim_catalog() -> None:
         "81091404480589":  0.145,  # BloodManipulation:BloodEdge
         "93560530128633":  0.95,   # Curse_Centipede:Rear
         "110801630580031": 0.78,   # Curse_Mantis:Reap
+        "106802717844798": 0.86,   # Curse_Spider:Pounce (Land=0.86, not Leap=0.42)
+        "89780506142823":  0.48,   # TenShadows_Toad:Grab (Catch=0.48)
+        "74491875660286":  0.80,   # TenShadows_GreatSerpent:Grab (Bite=0.80)
+        "71690179335431":  0.80,   # TenShadows_GreatSerpent:Strike (Bite=0.80)
         "129269403838253": 0.45,   # Strength:TripleKick (live measured 0.45, 0.70, 1.24)
         "97654122824200":  0.46,   # Strength:BulletBarrage (live measured 0.46..1.00 5-hit)
         "79483357195706":  0.35,   # Skill:Strength:Upkick:Attempt (live measured 0.35)
@@ -169,6 +176,30 @@ def verify_anim_catalog() -> None:
         got_t = float(mh.group(1)) if mh else -1.0
         if abs(got_t - exp_t) > 0.005:
             fail(f"Attack ID {req_id} expected hitAt={exp_t}, got {got_t}")
+
+    # Verify audited false-parry / hold / post-grab clips stay in NON_THREATS
+    must_be_non_threats = (
+        "87445390975509",   # BoogieWoogie:Slap
+        "75243844544764",   # Extinguishment:Break (Unseal)
+        "109615688372875",  # JudgementThrow Sound ID
+        "97798826567533",   # Trumpet hold
+        "81577373761077",   # Shrine:Fuga 10.58s draw
+        "95145679768681",   # MeteorCharge
+        "128761621812687",  # Supernova:Start
+        "119912045619505",  # Kusakabe:KneeSlide
+        "130370472974966",  # ClawSlam:Rise
+        "134424916727567",  # RainLightning hold
+        "78143091779610",   # BowRain_Cast
+        "123955995385106",  # PiercingOx:Paw
+        "97024067286271",   # Rika:Catch
+        "78808100073041",   # Rika:Deflect
+        "101501543709383",  # Rika:PureLoveIn
+        "81693464884944",   # Tanto Idle.Moving
+        "114828947784491",  # Bow Idle.Moving
+    )
+    for nt_id in must_be_non_threats:
+        if nt_id in attack_ids or nt_id not in non_threat_ids:
+            fail(f"Audited non-threat ID {nt_id} must be in NON_THREATS and absent from ATTACKS")
 
     ok(
         f"AnimCatalog verified: {len(attack_ids)} ATTACKS ({multi_hit_count} multi-hit, "
@@ -199,6 +230,7 @@ def verify_replicator_catalog() -> None:
     must_have = {
         "Combat/Feint": "feint",
         "Combat/Parry": "outcome",
+        "Combat/GuardFX": "outcome",
         "Combat/PerfectDodge": "outcome",
         "Combat/Hits": "outcome",
         "Combat/Indicator": "indicator",
@@ -206,6 +238,10 @@ def verify_replicator_catalog() -> None:
         "Weapons/Glock/Target": "lockon",
         "Weapons/Bow/Arrow": "projectile",
         "Weapons/ThrownTool": "projectile",
+        "Weapons/Fist/FistRun": "melee_tele",
+        "Weapons/Feral/FistRun": "melee_tele",
+        "World/Trees": "projectile",
+        "Abilities/Boogie-Woogie/Swap": "ignore",
         "Abilities/Blood-Manipulation/PiercingBlood": None,
         "Abilities/Shrine/Dismantle": "projectile",
         "Abilities/Shrine/WorldCuttingSlash": None,
@@ -214,6 +250,8 @@ def verify_replicator_catalog() -> None:
         "Abilities/Rika/PureLove": None,
         "Abilities/Ten-Shadows/ShadowGarden": None,
         "Abilities/Axe/ClawSlam": None,
+        "Abilities/Katana/MoonGuard": "counter",
+        "Abilities/Strength/CounterKick": "counter",
     }
     found_map = {}
     for key, body in specs:
@@ -241,6 +279,20 @@ def verify_replicator_catalog() -> None:
         if "unparryable = true" not in body or 'resp = "dodge"' not in body:
             fail(f"Unparryable replicator '{unp_key}' missing unparryable=true / resp='dodge'")
 
+    # Confirm dead/false-parry replicators were removed or ignored
+    for removed_key in (
+        "CurseUsers/Tear",
+        "CurseUsers/Tell",
+        "Curses/Vengeful/Pillar",
+        "Abilities/Rika/Rika/Tree1126",
+        "Abilities/Technique-Extinguishment/Angel/Unseal",
+    ):
+        if removed_key in found_map:
+            fail(f"Non-attack/broken replicator '{removed_key}' must not exist in ReplicatorCatalog.SPECS")
+    if '"Caster", "Attacker", "Owner", "Character"' not in text:
+        fail("ReplicatorCatalog.attackerOf must prioritize Caster/Attacker before Character")
+    if "props.Fizzle == true" not in text:
+        fail("ReplicatorCatalog.isUniversalCancel must handle props.Fizzle == true")
     if 'sub:gsub("%s+", "-")' not in text or "function ReplicatorCatalog.isSelfAuthored" not in text:
         fail("ReplicatorCatalog missing space-to-hyphen folder normalization or isSelfAuthored guard")
     m_uc = re.search(r"UNIVERSAL_CANCEL_IDX\s*=\s*\{(.*?)\}", text, re.S)
@@ -281,35 +333,59 @@ def v_unit(a: Vec3) -> Vec3:
     return (a[0] / m, a[1] / m, a[2] / m) if m > 1e-6 else (0.0, 0.0, -1.0)
 
 
+def get_proj_pos(origin: Vec3, d: Vec3, speed: float, elapsed: float, gravity: float = 0.0,
+                 accel: float = 0.0, accel_start: float = 0.35) -> tuple[Vec3, float, float]:
+    t = max(0.0, elapsed)
+    d = v_unit(d)
+    inst_spd = speed
+    if accel > 0.0:
+        if t <= accel:
+            traveled = speed * (accel_start * t + 0.5 * (1.0 - accel_start) * (t * t / accel))
+            inst_spd = speed * (accel_start + (1.0 - accel_start) * (t / accel))
+        else:
+            traveled = speed * (0.5 * (1.0 + accel_start) * accel + (t - accel))
+    else:
+        traveled = t * speed
+    pos = v_add(origin, v_mul(d, traveled))
+    if gravity > 0.0:
+        pos = (pos[0], pos[1] - 0.5 * gravity * t * t, pos[2])
+    return pos, traveled, inst_spd
+
+
 def solve_projectile(origin: Vec3, d: Vec3, speed: float, max_range: float, radius: float, born_at: float,
-                     my_pos: Vec3, my_vel: Vec3, now: float, extra_pad: float = 1.5):
+                     my_pos: Vec3, my_vel: Vec3, now: float, extra_pad: float = 1.5,
+                     gravity: float = 0.0, accel: float = 0.0, accel_start: float = 0.35):
     elapsed = max(0.0, now - born_at)
     d = v_unit(d)
-    traveled = elapsed * speed
+    cur_pos, traveled, inst_spd = get_proj_pos(origin, d, speed, elapsed, gravity, accel, accel_start)
     if traveled > max_range + 8.0:
         return False, -1.0, 999.0
-    cur_pos = v_add(origin, v_mul(d, traveled))
-    rel_vel = v_sub(v_mul(d, speed), v_mul(my_vel, 0.65))
+    proj_vel = v_add(v_mul(d, inst_spd), (0.0, -gravity * elapsed, 0.0) if gravity > 0.0 else (0.0, 0.0, 0.0))
+    rel_vel = v_sub(proj_vel, v_mul(my_vel, 0.65))
     rel_sq = v_dot(rel_vel, rel_vel)
     to_me = v_sub(my_pos, cur_pos)
     eff_r = radius + 2.2 + extra_pad
     cur_dist = v_mag(to_me)
     if cur_dist <= eff_r:
         return True, 0.0, cur_dist
+    world_along = v_dot(to_me, d)
+    if world_along < -eff_r:
+        return False, -1.0, cur_dist
     if rel_sq < 1.0:
         return False, 999.0, cur_dist
     t_closest = v_dot(to_me, rel_vel) / rel_sq
     if t_closest < -0.04:
-        return False, -1.0, cur_dist
-    t_clamped = max(0.0, t_closest)
-    if traveled + t_clamped * speed > max_range + eff_r:
         return False, 999.0, cur_dist
+    t_clamped = max(0.0, t_closest)
     closest_sep = v_mag(v_sub(to_me, v_mul(rel_vel, t_clamped)))
     if closest_sep > eff_r:
         return False, t_clamped, closest_sep
     half_chord_sq = max(0.0, eff_r * eff_r - closest_sep * closest_sep)
     dt_back = math.sqrt(half_chord_sq / rel_sq)
-    return True, max(0.0, t_closest - dt_back), closest_sep
+    t_enter = max(0.0, t_closest - dt_back)
+    if traveled + t_enter * speed > max_range + eff_r:
+        return False, 999.0, cur_dist
+    return True, t_enter, closest_sep
 
 
 def verify_geometry_and_timing() -> None:
@@ -323,7 +399,7 @@ def verify_geometry_and_timing() -> None:
     if hit:
         fail(f"Off-axis projectile false-positive! sep={sep}")
 
-    # C. Already-passed projectile moving away -> MUST NOT false-parry
+    # C. Already-passed projectile moving away -> MUST NOT false-parry (returns -1 = deletable)
     hit, eta, sep = solve_projectile((0, 5, 20), (0, 0, 1), 165.0, 95.0, 5.5, 10.0, (0, 5, 0), (0, 0, 0), 10.0)
     if hit or eta >= 0:
         fail(f"Already-passed projectile false-positive! hit={hit} eta={eta}")
@@ -333,7 +409,32 @@ def verify_geometry_and_timing() -> None:
     if hit:
         fail("Out-of-range projectile false-positive!")
 
-    # E. QTE Server Safety Floor check (07_minigames_qte.lua)
+    # E. Slow PiercingOx (speed 78) while player dashes away at 160 st/s -> MUST NOT return -1 (must NOT delete!)
+    hit, eta, _ = solve_projectile((0, 5, 0), (0, 0, 1), 78.0, 90.0, 6.5, 10.0, (0, 5, 30), (0, 0, 160), 10.0)
+    if hit or eta < 0:
+        fail(f"Slow projectile prematurely deleted while player dashed away! hit={hit} eta={eta}")
+
+    # F. PiercingOx accel ramp trails constant speed by 0.08125 * speed (~6.34 st) at t >= 0.25s
+    pos_acc, tr_acc, _ = get_proj_pos((0, 5, 0), (0, 0, 1), 78.0, 0.5, 0.0, 0.25, 0.35)
+    expected_lag = 0.5 * (1.0 - 0.35) * 0.25 * 78.0
+    if abs((78.0 * 0.5 - tr_acc) - expected_lag) > 0.01:
+        fail(f"PiercingOx accel lag mismatch: got {78.0 * 0.5 - tr_acc:.3f}, expected {expected_lag:.3f}")
+
+    # G. Parabolic gravity drop on Bow Arrow (g=14 at t=0.737s -> ~3.80 st vertical drop)
+    pos_bow, _, _ = get_proj_pos((0, 10, 0), (0, 0, 1), 190.0, 0.737, 14.0)
+    if abs((10.0 - pos_bow[1]) - (0.5 * 14.0 * 0.737 * 0.737)) > 0.01:
+        fail(f"Bow ballistic gravity drop mismatch: pos_y={pos_bow[1]:.3f}")
+
+    # H. Perfect Parry core + lead lands strictly inside 100ms PerfectWindow (0.068 + 0.018 = 0.086s < 0.100s)
+    pe_src = (SRC / "06_parry_engine.lua").read_text(encoding="utf-8")
+    if "math.min(0.068, pWin * 0.68)" not in pe_src:
+        fail("06_parry_engine.lua missing calibrated 0.068s PerfectWindow target")
+    if "threat.blockBypass == true" in pe_src.split("function ParryEngine.chooseAction")[1].split("end")[0]:
+        fail("ParryEngine.chooseAction must NOT put blockBypass into mustDodge")
+    if "HollowNukeFX" not in pe_src or "getLiveDomainRadius" not in pe_src:
+        fail("06_parry_engine.lua missing HollowNukeFX listener or Workspace.World.Domains radius reader")
+
+    # I. QTE Server Safety Floor check (07_minigames_qte.lua)
     qte_src = (SRC / "07_minigames_qte.lua").read_text(encoding="utf-8")
     if "clashSafeMinMs" not in qte_src:
         fail("07_minigames_qte.lua missing clashSafeMinMs clamp")
@@ -342,8 +443,10 @@ def verify_geometry_and_timing() -> None:
     m_floor = re.search(r"clashSafeMinMs\s*=\s*(\d+)", core_src)
     if not m_floor or int(m_floor.group(1)) < 125:
         fail("clashSafeMinMs must be >= 125ms (above server Least = 110ms)")
+    if "wireRttMs = v * 2000" not in core_src:
+        fail("01_core_state.lua missing GetNetworkPing() * 2000 RTT conversion")
 
-    ok("3D Projectile TTC math (direct, off-axis miss, passed-by, max-range) & QTE >=135ms floor verified")
+    ok("3D Projectile TTC (direct, off-axis, passed, max-range, dash-away, accel, gravity) & PerfectWindow/T0 timing verified")
 
 
 # ---------------------------------------------------------------------------
@@ -416,9 +519,9 @@ def verify_bundles() -> None:
         if term in ui_code:
             fail(f"Technical/robotic term leaked in buyer UI (11_ui_builder.lua): {term}")
 
-    # Verify v1.0 release reset, clean cursor, zero em-dashes, no autoload, all toggles default OFF
-    if not re.search(r'Version\s*=\s*"1\.0"', main_txt):
-        fail("Bundle missing Version = 1.0")
+    # Verify v1.1 release, clean cursor, zero em-dashes, no autoload, all toggles default OFF
+    if not re.search(r'Version\s*=\s*"1\.1"', main_txt):
+        fail("Bundle missing Version = 1.1")
     if "—" in ui_code or "–" in ui_code:
         fail("11_ui_builder.lua must not contain em-dashes or en-dashes in UI copy")
     if "LoadAutoloadConfig" in ui_code:
@@ -502,7 +605,7 @@ def verify_bundles() -> None:
 
     ok(
         f"Bundles verified: unified main.lua ({len(main_txt):,} B) == main_free.lua — "
-        "v1.0 release, 0 hooks, ArrowFarCursor, 0 em-dashes, no autoload, all toggles OFF by default"
+        "v1.1 release, 0 hooks, ArrowFarCursor, 0 em-dashes, no autoload, all toggles OFF by default"
     )
 
 

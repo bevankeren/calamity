@@ -23,6 +23,8 @@ local GameAdapter = {
 	lastDashFireAt = 0,
 	lastFeintFireAt = 0,
 	lastPerfectParryAt = 0,
+	lastPerfectParryConsumed = true,
+	lastHitOutcomeAt = 0,
 	serverParryReadyAt = 0,
 	serverDodgeReadyAt = 0,
 	inputTimestamps = {},
@@ -168,8 +170,30 @@ do
 	local INCAP_BEHAVIORS = {
 		"Dead", "Knocked", "Ragdolled", "Ragdoll",
 		"Gripped", "AssassinationGrabbed", "HookShotGrabbed", "RepressGrabbed",
+		"LapseBlueHeld", "VoidStruck", "RikaBitten", "HeatedBurstHeld", "Spiked", "RitualHeld",
+		"PlayingDead",
 		"TrueStun", "Stun", "Guardbreak",
 	}
+
+	local cachedOwnedNodes = nil
+	local cachedOwnedAt = 0
+	local function getOwnedSkillNodes()
+		local now = os.clock()
+		if cachedOwnedNodes and (now - cachedOwnedAt) < 0.75 then
+			return cachedOwnedNodes
+		end
+		cachedOwnedAt = now
+		local st = GameAdapter.SkillTree
+		if st and type(st.OwnedOf) == "function" then
+			local ok, owned = pcall(st.OwnedOf, LocalPlayer)
+			if ok and type(owned) == "table" then
+				cachedOwnedNodes = owned
+				return owned
+			end
+		end
+		return cachedOwnedNodes or {}
+	end
+	GameAdapter.getOwnedSkillNodes = getOwnedSkillNodes
 
 	function GameAdapter.getDefenseState()
 		local now = os.clock()
@@ -183,12 +207,25 @@ do
 		if GameAdapter.isMenuBlocked() then
 			return { ok = false, reason = "in_menu" }
 		end
-		if ch:GetAttribute("Died") or ch:GetAttribute("Limp") == true or ch:GetAttribute("HeldAt") ~= nil or ch:GetAttribute("Kneeling") then
+		if ch:GetAttribute("Died")
+			or ch:GetAttribute("Limp") == true
+			or ch:GetAttribute("HeldAt") ~= nil
+			or ch:GetAttribute("Kneeling")
+			or LocalPlayer:GetAttribute("Kneeling") ~= nil
+			or ch:GetAttribute("KnockedDown") == true
+			or ch:GetAttribute("St_Frozen") == true
+			or hum:GetAttribute("Held") ~= nil
+		then
 			return { ok = false, reason = "char_incapacitated" }
 		end
 		if ch:GetAttribute("SpawnProtected") == true then
 			return { ok = false, reason = "spawn_protected" }
 		end
+
+		local owned = getOwnedSkillNodes()
+		local hasGhostDash = owned["def_ghost"] == true
+		local hasAirSlip   = owned["def_slip.air"] == true
+		local exhausted    = (ch:GetAttribute("Exhausted") == true) or (ch:GetAttribute("St_TraitWinded") == true)
 
 		local beh = GameAdapter.getLocalBehavior()
 		local stunned = false
@@ -198,6 +235,7 @@ do
 		local blockCd = false
 		local parryCd = false
 		local dashCd = false
+		local dashing = false
 		local inAction = false
 
 		if beh then
@@ -213,6 +251,9 @@ do
 			if beh:HasTag("Stun") or beh:HasTag("TrueStun") or beh:HasTag("Ragdoll") then
 				stunned = true
 			end
+			if beh:GetBehavior("Dashing") ~= nil or beh:GetBehavior("PerfectDodge") ~= nil then
+				dashing = true
+			end
 			if beh:GetBehavior("Block") ~= nil or beh:GetBehavior("Blocking") ~= nil or beh:GetBehavior("Parry") ~= nil then
 				blocking = true
 			end
@@ -224,7 +265,18 @@ do
 			end
 			blockCd = beh:HasCooldown("Block")
 			parryCd = beh:HasCooldown("Parry")
-			dashCd  = beh:HasCooldown("Dash")
+			local cdDashMain = beh:HasCooldown("Dash")
+			local cdDash1    = beh:HasCooldown("Dash1")
+			local cdDash2    = beh:HasCooldown("Dash2")
+			local cdDashBack = beh:HasCooldown("DashBack")
+			if hasGhostDash then
+				dashCd = (cdDash1 and cdDash2) or (cdDashMain and not cdDash1 and not cdDash2)
+			else
+				dashCd = cdDashMain or cdDash1 or cdDashBack
+			end
+			if (not dashCd) and hum.FloorMaterial == Enum.Material.Air and (not hasAirSlip) and beh:HasCooldown("AirDash") then
+				dashCd = true
+			end
 		end
 
 		local stateAttr = tostring(ch:GetAttribute("state") or "")
@@ -234,9 +286,9 @@ do
 			blocking = true
 		end
 
-		local canParry = (not stunned) and (not guardbroken) and (not blockCd) and (not parryCd)
+		local canParry = (not stunned) and (not guardbroken) and (not dashing) and (not blockCd) and (not parryCd)
 			and (now >= GameAdapter.serverParryReadyAt)
-		local canDodge = (not stunned) and (not guardbroken) and (not dashCd)
+		local canDodge = (not stunned) and (not guardbroken) and (not dashing) and (not exhausted) and (not dashCd)
 			and (now >= GameAdapter.serverDodgeReadyAt)
 
 		return {
@@ -245,6 +297,8 @@ do
 			canDodge    = canDodge,
 			blocking    = blocking,
 			swinging    = swinging,
+			dashing     = dashing,
+			exhausted   = exhausted,
 			inAction    = inAction,
 			stunned     = stunned,
 			guardbroken = guardbroken,
@@ -255,38 +309,75 @@ do
 		}
 	end
 
-	-- Compute effective Parry & Perfect Parry window for LocalPlayer based on owned SkillTree nodes
+	-- Compute effective Parry & Perfect Parry window for LocalPlayer based on owned SkillTree nodes & Heavenly Restriction
 	function GameAdapter.getEffectiveParryWindows()
 		local now = os.clock()
 		local baseWin = AC_LIMITS.guard.baseParryWindowSec
 		local perfWin = AC_LIMITS.guard.perfectParryWindowSec
-		local st = GameAdapter.SkillTree
-		if st and type(st.OwnedOf) == "function" then
-			local ok, owned = pcall(st.OwnedOf, LocalPlayer)
-			if ok and type(owned) == "table" then
-				if owned["def_read"] == true then
-					baseWin = baseWin * AC_LIMITS.guard.defReadScale
-				end
-				if owned["def_perfect.chain"] == true and (now - GameAdapter.lastPerfectParryAt) <= 10.0 then
-					baseWin = baseWin * AC_LIMITS.guard.chainReadScale
-				end
+		local owned = getOwnedSkillNodes()
+		local hasPerfectParry = (owned["def_perfect"] == true)
+
+		if owned["def_read"] == true then
+			baseWin = baseWin * AC_LIMITS.guard.defReadScale
+		else
+			local treeParry = tonumber(LocalPlayer:GetAttribute("TreeParry"))
+			if treeParry and treeParry > 0 then
+				baseWin = baseWin * (1 + treeParry)
 			end
+		end
+		-- Heavenly Restriction passive: +25% parry window (Config.Heavenly.Passives.Parry = 0.25)
+		if LocalPlayer:GetAttribute("Energy") == "none" then
+			baseWin = baseWin * (1 + (AC_LIMITS.guard.heavenlyParryBonus or 0.25))
+		end
+		-- Chain Read: 2.0x on NEXT single parry within 10s after a true Perfect Parry (Combat/GuardFX Index=="Perfect")
+		if owned["def_perfect.chain"] == true
+			and (not GameAdapter.lastPerfectParryConsumed)
+			and (now - GameAdapter.lastPerfectParryAt) <= 10.0
+		then
+			baseWin = baseWin * AC_LIMITS.guard.chainReadScale
 		end
 		if LocalPlayer:GetAttribute("FlowClarity") == true then
 			baseWin = baseWin * 2.0
 		end
-		return baseWin, perfWin
+		return baseWin, perfWin, hasPerfectParry
+	end
+
+	function GameAdapter.markPerfectParry(now)
+		local t = now or os.clock()
+		GameAdapter.lastPerfectParryAt = t
+		GameAdapter.lastPerfectParryConsumed = false
+		GameAdapter.serverParryReadyAt = 0
+		local owned = getOwnedSkillNodes()
+		if owned["def_read.flow"] == true or owned["ks_counter"] == true then
+			GameAdapter.serverDodgeReadyAt = 0
+		end
+	end
+
+	function GameAdapter.onParryOutcome(now)
+		GameAdapter.serverParryReadyAt = 0
+		GameAdapter.lastPerfectParryConsumed = true
+		local owned = getOwnedSkillNodes()
+		if owned["def_read.flow"] == true or owned["ks_counter"] == true then
+			GameAdapter.serverDodgeReadyAt = 0
+		end
+	end
+
+	function GameAdapter.onPerfectDodgeOutcome(now)
+		local owned = getOwnedSkillNodes()
+		if owned["def_slip.rebound"] == true or owned["def_ghost"] == true then
+			GameAdapter.serverDodgeReadyAt = 0
+		end
+	end
+
+	function GameAdapter.onHitOutcome(now)
+		GameAdapter.ourBlockHeld = false
+		GameAdapter.ourBlockReleaseAt = 0
+		GameAdapter.lastHitOutcomeAt = now or os.clock()
 	end
 
 	function GameAdapter.hasRiposteKeystone()
-		local st = GameAdapter.SkillTree
-		if st and type(st.OwnedOf) == "function" then
-			local ok, owned = pcall(st.OwnedOf, LocalPlayer)
-			if ok and type(owned) == "table" then
-				return owned["ks_counter"] == true
-			end
-		end
-		return false
+		local owned = getOwnedSkillNodes()
+		return owned["ks_counter"] == true
 	end
 
 	-- Feint own M1/Critical windup (M2) right before defensive action
@@ -314,29 +405,41 @@ do
 	end
 
 	-- Edge-triggered Block Raise (Parry)
-	function GameAdapter.pressBlock(holdSec, needFeintFirst)
+	function GameAdapter.pressBlock(holdSec, needFeintFirst, opts)
 		GameAdapter.init()
 		local now = os.clock()
+		local effWin = (type(opts) == "table" and tonumber(opts.effParryWin)) or AC_LIMITS.guard.baseParryWindowSec
+		local maxHoldCap = math.clamp(effWin + 0.08, 0.34, 0.52)
+		local targetHold = math.clamp(tonumber(holdSec) or 0.20, 0.14, maxHoldCap)
+		local isBlockBypass = (type(opts) == "table" and opts.blockBypass == true)
+		local nextHitEta = (type(opts) == "table" and tonumber(opts.hitEta)) or 0.08
+
+		-- If our own block is still active and next hit lands strictly INSIDE our existing parry window
+		-- (and threat is NOT blockBypass), extend smoothly without burning another packet!
+		if GameAdapter.ourBlockHeld then
+			local heldAge = now - GameAdapter.ourBlockDownAt
+			if (not isBlockBypass) and (heldAge + math.max(nextHitEta, 0)) < (effWin - 0.045) then
+				GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, now + targetHold)
+				return true, "extended_fresh"
+			end
+			-- Drop stale guard first; if we have > 25ms margin, let the next frame raise Block(true)
+			-- in a distinct Networker flush so server clearly sees the falling + rising edge!
+			GameAdapter.releaseBlock("refresh_parry")
+			if nextHitEta > 0.025 then
+				return false, "refresh_drop"
+			end
+		end
+
 		if now - GameAdapter.lastBlockFireAt < AC_LIMITS.networker.minToggleGapSec then
 			return false, "rate_gap"
-		end
-		if not allowPacketNow() then
-			return false, "flood_guard"
 		end
 
 		if needFeintFirst and S.parry.feintOwnSwing then
 			GameAdapter.tapFeint()
 		end
 
-		-- If our own block is still fresh (< 220ms old, inside server's 300ms parry window / multi-hit barrage),
-		-- extend hold smoothly instead of dropping guard mid-flurry!
-		local targetHold = math.clamp(tonumber(holdSec) or 0.22, 0.15, 0.45)
-		if GameAdapter.ourBlockHeld then
-			if (now - GameAdapter.ourBlockDownAt) <= 0.22 then
-				GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, now + targetHold)
-				return true, "extended_fresh"
-			end
-			GameAdapter.releaseBlock("refresh_parry")
+		if not allowPacketNow() then
+			return false, "flood_guard"
 		end
 
 		GameAdapter.lastBlockFireAt = now
@@ -381,31 +484,38 @@ do
 	end
 
 	-- Wall-checked Directional Roll Solver ("A" | "D" | "S" | "W")
-	-- Uses PerfectDodge.Solid exclusion filter so we never roll into solid walls!
+	-- Uses hrp.CollisionGroup + PerfectDodge exclusion filter so we never roll into solid walls or beams!
 	function GameAdapter.solveRollDirection(threatOrigin, threatDir, preferLateral)
 		local ch, hrp = GameAdapter.getLocalCharacter()
 		if not ch or not hrp then return "S" end
 		if not S.parry.directionalRoll then
+			-- Mirror ClientInput/Dash.luau held WASD direction instead of dropping player intent
+			if UserInputService:IsKeyDown(Enum.KeyCode.S) then return "S" end
+			if UserInputService:IsKeyDown(Enum.KeyCode.A) then return "A" end
+			if UserInputService:IsKeyDown(Enum.KeyCode.D) then return "D" end
+			if UserInputService:IsKeyDown(Enum.KeyCode.W) then return "W" end
 			return nil
 		end
 
-		-- If player is actively holding a movement key, respect their natural roll direction
-		-- UNLESS an unparryable linear beam requires a lateral dodge and they're walking straight into it!
 		local cf = hrp.CFrame
 		local look = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
 		local right = Vector3.new(cf.RightVector.X, 0, cf.RightVector.Z)
 		if look.Magnitude < 0.01 then look = Vector3.new(0, 0, -1) else look = look.Unit end
 		if right.Magnitude < 0.01 then right = Vector3.new(1, 0, 0) else right = right.Unit end
 
-		local candidates = {}
-		local attackVec = nil
-		if typeof(threatDir) == "Vector3" and Vector3.new(threatDir.X, 0, threatDir.Z).Magnitude > 0.05 then
-			attackVec = Vector3.new(threatDir.X, 0, threatDir.Z).Unit
-		elseif typeof(threatOrigin) == "Vector3" then
+		local lineVec = nil
+		if typeof(threatDir) == "Vector3" then
+			local flatDir = Vector3.new(threatDir.X, 0, threatDir.Z)
+			if flatDir.Magnitude > 0.05 then lineVec = flatDir.Unit end
+		end
+		local awayVec = nil
+		if typeof(threatOrigin) == "Vector3" then
 			local d = hrp.Position - threatOrigin
 			local flat = Vector3.new(d.X, 0, d.Z)
-			if flat.Magnitude > 0.05 then attackVec = flat.Unit end
+			if flat.Magnitude > 0.05 then awayVec = flat.Unit end
 		end
+		if not lineVec then lineVec = awayVec end
+		if not awayVec then awayVec = lineVec end
 
 		local dirMap = {
 			{ key = "D", vec = right },
@@ -417,6 +527,7 @@ do
 		local rayParams = RaycastParams.new()
 		rayParams.FilterType = Enum.RaycastFilterType.Exclude
 		rayParams.RespectCanCollide = true
+		pcall(function() rayParams.CollisionGroup = hrp.CollisionGroup end)
 		local world = Workspace:FindFirstChild("World")
 		local excl = { ch }
 		if world then
@@ -425,28 +536,34 @@ do
 		end
 		rayParams.FilterDescendantsInstances = excl
 
+		local hum = ch:FindFirstChildOfClass("Humanoid")
+		local moveUnit = (hum and hum.MoveDirection.Magnitude > 0.2) and hum.MoveDirection.Unit or nil
+
 		local bestKey = "D"
 		local bestScore = -1e9
 		for _, cand in ipairs(dirMap) do
 			local hit = Workspace:Raycast(hrp.Position, cand.vec * 11, rayParams)
 			local clearance = hit and (hit.Position - hrp.Position).Magnitude or 11
 			local score = clearance * 2.0
+			-- Hard-penalize tight walls (< 6 studs) so lateral bonus never forces rolling into solid geometry
+			if clearance < 6.0 then
+				score = score - (6.0 - clearance) * 8.0
+			end
 
-			if attackVec then
-				-- Perpendicularity = 1 - |dot(cand.vec, attackVec)|
-				local absDot = math.abs(cand.vec:Dot(attackVec))
+			if lineVec then
+				local absDotLine = math.abs(cand.vec:Dot(lineVec))
+				local dotAway = awayVec and cand.vec:Dot(awayVec) or 0
 				if preferLateral then
-					score = score + (1.0 - absDot) * 14.0
+					-- Beams / charges: get strictly perpendicular to line of fire first
+					score = score + (1.0 - absDotLine) * 14.0 + dotAway * 3.0
 				else
-					-- Away from origin prefers positive dot with (me - origin)
-					score = score + cand.vec:Dot(attackVec) * 8.0 + (1.0 - absDot) * 5.0
+					-- Melee / AoE: favor moving away from origin + off-axis from lunge vector (never into beam line)
+					score = score + dotAway * 8.0 + (1.0 - absDotLine) * 6.0
 				end
 			end
 
-			-- Slight tie-breaker toward user's current MoveDirection if safe
-			local hum = ch:FindFirstChildOfClass("Humanoid")
-			if hum and hum.MoveDirection.Magnitude > 0.2 then
-				score = score + cand.vec:Dot(hum.MoveDirection.Unit) * 2.5
+			if moveUnit then
+				score = score + cand.vec:Dot(moveUnit) * 2.5
 			end
 
 			if score > bestScore then
@@ -460,11 +577,8 @@ do
 	function GameAdapter.fireDodge(dirKey, needFeintFirst)
 		GameAdapter.init()
 		local now = os.clock()
-		if now - GameAdapter.lastDashFireAt < 0.20 then
+		if now - GameAdapter.lastDashFireAt < 0.18 then
 			return false, "dash_rate_gap"
-		end
-		if not allowPacketNow() then
-			return false, "flood_guard"
 		end
 
 		if GameAdapter.ourBlockHeld then
@@ -473,9 +587,13 @@ do
 		if needFeintFirst and S.parry.feintOwnSwing then
 			GameAdapter.tapFeint()
 		end
+		if not allowPacketNow() then
+			return false, "flood_guard"
+		end
 
+		local owned = getOwnedSkillNodes()
 		GameAdapter.lastDashFireAt = now
-		GameAdapter.serverDodgeReadyAt = now + 0.65 -- conservative re-fire lock; Behavior DashCooldown governs actual CD
+		GameAdapter.serverDodgeReadyAt = now + ((owned["def_ghost"] == true) and 0.22 or 0.55)
 
 		local ep = GameAdapter.EntityPacket
 		if ep and ep.Input then

@@ -1,6 +1,6 @@
 -- ============================================================================
 -- FLUFFY (CALAMITY) — 01 CORE STATE, VERSION GUARD, LIMITS & LIFECYCLE
--- Verified live on GameId = 10771959469, PlaceId = 92364864530407 (PlaceVersion 1295)
+-- Verified live on GameId = 10771959469, PlaceId = 92364864530407 (PlaceVersion 1305)
 -- ============================================================================
 if not game:IsLoaded() then
 	pcall(function() game.Loaded:Wait() end)
@@ -150,11 +150,11 @@ do
 end
 
 -- ============================================================================
--- VERSION & UNIVERSE GUARD (VERIFIED BUILD PlaceVersion 1301)
--- Provenance: CALAMITY Universe 10771959469 (2026-12-17, Composite Dump v1301)
+-- VERSION & UNIVERSE GUARD (VERIFIED BUILD PlaceVersion 1305)
+-- Provenance: CALAMITY Universe 10771959469 (2026-12-17, Live MCP Verified v1305)
 -- ============================================================================
 local SUPPORTED_PLACES = {
-	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, version = 1301, role = "gameplay" },
+	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, minVersion = 1295, version = 1305, role = "gameplay" },
 	[106602008843053] = { name = "CALAMITY (Ranked)", gameId = 10771959469, version = nil,  role = "ranked" },
 	[113191753203169] = { name = "CALAMITY (Menu)",   gameId = 10771959469, version = 2404, role = "menu" },
 }
@@ -164,7 +164,13 @@ local UNIVERSE_VERIFIED = (game.GameId == 10771959469)
 local BUILD_VERIFIED = false
 do
 	if PLACE_ENTRY then
-		BUILD_VERIFIED = (PLACE_ENTRY.version == nil) or (game.PlaceVersion == PLACE_ENTRY.version)
+		if PLACE_ENTRY.version == nil then
+			BUILD_VERIFIED = true
+		elseif PLACE_ENTRY.minVersion then
+			BUILD_VERIFIED = (game.PlaceVersion >= PLACE_ENTRY.minVersion) and (game.PlaceVersion <= PLACE_ENTRY.version)
+		else
+			BUILD_VERIFIED = (game.PlaceVersion == PLACE_ENTRY.version)
+		end
 	end
 	if not UNIVERSE_VERIFIED then
 		warn(("[Fluffy Calamity] Universe mismatch: GameId=%s PlaceId=%s (expected GameId=10771959469)"):format(
@@ -188,7 +194,7 @@ end
 local AC_LIMITS = {
 	gameId = 10771959469,
 	gameplayPlaceId = 92364864530407,
-	verifiedPlaceVersion = 1301,
+	verifiedPlaceVersion = 1305,
 	networker = {
 		maxFrameVirtualBytes = 8000,
 		minCallVirtualBytes  = 800, -- >10 raw FireServer calls/frame triggers "Flood"
@@ -199,7 +205,8 @@ local AC_LIMITS = {
 		baseParryWindowSec    = 0.30,  -- Base raise-guard parry window
 		perfectParryWindowSec = 0.10,  -- Guard.Knobs.PerfectWindow (first 100ms = guardbreak)
 		defReadScale          = 1.40,  -- SkillTree def_read (+40% parry window)
-		chainReadScale        = 2.00,  -- Guard.Knobs.Chain (10s after Perfect Parry)
+		heavenlyParryBonus    = 0.25,  -- Config.Heavenly.Passives.Parry (+25% when Energy == "none")
+		chainReadScale        = 2.00,  -- Guard.Knobs.Chain (next parry within 10s after Perfect Parry)
 		riposteMissScale      = 1.50,  -- Keystones ks_counter (50% longer miss lockout)
 		parryMissCooldownSec  = 0.55,  -- Conservative post-drop/miss guard cooldown estimate
 		minHoldSec            = 0.14,  -- Minimum block hold to cover server tick + HitLength (0.08s)
@@ -353,7 +360,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "1.0",
+	Version            = "1.1",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -394,7 +401,7 @@ local S = {
 		pingComp          = true,
 		pingWeight        = 0.92,
 		holdMs            = 195,
-		extraRange        = 4.2,
+		extraRange        = 2.2,
 		range             = 52,
 		-- Clean buyer-friendly target groups
 		parryPlayers      = true,
@@ -568,7 +575,23 @@ end
 ClientCtx.regConn = regConn
 
 local function regTask(th)
-	if th then table.insert(ClientCtx.Threads, th) end
+	if th then
+		local list = ClientCtx.Threads
+		if #list >= 128 then
+			local writeIdx = 0
+			for i = 1, #list do
+				local cur = list[i]
+				if cur and coroutine.status(cur) ~= "dead" then
+					writeIdx = writeIdx + 1
+					list[writeIdx] = cur
+				end
+			end
+			for i = #list, writeIdx + 1, -1 do
+				list[i] = nil
+			end
+		end
+		list[#list + 1] = th
+	end
 	return th
 end
 ClientCtx.regTask = regTask
@@ -605,36 +628,77 @@ end
 ClientCtx.notify = notify
 
 local smoothPingMs = 55
+local smoothWireRttMs = 55
+local pingInitialized = false
 local lastPingRead = 0
-local function getPingMs()
+local function refreshPingSamples()
 	local t = os.clock()
-	if t - lastPingRead >= 0.25 then
-		lastPingRead = t
-		local rawMs = nil
-		pcall(function()
-			local net = Stats:FindFirstChild("Network")
-			local srv = net and net:FindFirstChild("ServerStatsItem")
-			local dp = srv and srv:FindFirstChild("Data Ping")
-			if dp and type(dp.GetValue) == "function" then
-				local v = tonumber(dp:GetValue())
-				if v and v > 0 and v < 2000 then rawMs = v end
-			end
-		end)
-		if not rawMs then
-			pcall(function()
-				local v = LocalPlayer:GetNetworkPing()
-				if type(v) == "number" and v > 0 and v < 2 then
-					rawMs = v * 1000
-				end
-			end)
+	if (t - lastPingRead) < 0.25 and pingInitialized then
+		return
+	end
+	lastPingRead = t
+	local dataPingMs = nil
+	local wireRttMs = nil
+	pcall(function()
+		local net = Stats:FindFirstChild("Network")
+		local srv = net and net:FindFirstChild("ServerStatsItem")
+		local dp = srv and srv:FindFirstChild("Data Ping")
+		if dp and type(dp.GetValue) == "function" then
+			local v = tonumber(dp:GetValue())
+			if v and v > 0 and v < 2000 then dataPingMs = v end
 		end
-		if rawMs then
-			smoothPingMs = smoothPingMs * 0.7 + rawMs * 0.3
+	end)
+	pcall(function()
+		-- LocalPlayer:GetNetworkPing() returns one-way latency in seconds -> RTT ms = v * 2000
+		local v = LocalPlayer:GetNetworkPing()
+		if type(v) == "number" and v > 0 and v < 2 then
+			wireRttMs = v * 2000
+		end
+	end)
+
+	local effectiveMs = nil
+	if wireRttMs and dataPingMs then
+		-- Clamp Data Ping replication-queue inflation against true wire RTT (+25% + 12ms server tick margin)
+		effectiveMs = math.min(dataPingMs, wireRttMs * 1.25 + 12)
+	elseif wireRttMs then
+		effectiveMs = wireRttMs
+	elseif dataPingMs then
+		effectiveMs = dataPingMs
+	end
+
+	if effectiveMs then
+		if not pingInitialized then
+			smoothPingMs = effectiveMs
+			smoothWireRttMs = wireRttMs or effectiveMs
+			pingInitialized = true
+		else
+			smoothPingMs = smoothPingMs * 0.65 + effectiveMs * 0.35
+			if wireRttMs then
+				smoothWireRttMs = smoothWireRttMs * 0.65 + wireRttMs * 0.35
+			else
+				smoothWireRttMs = smoothPingMs
+			end
 		end
 	end
+end
+
+local function getPingMs()
+	refreshPingSamples()
 	return math.clamp(math.floor(smoothPingMs + 0.5), 10, 800)
 end
 ClientCtx.getPingMs = getPingMs
+
+local function getWireRttMs()
+	refreshPingSamples()
+	return math.clamp(math.floor(smoothWireRttMs + 0.5), 10, 800)
+end
+ClientCtx.getWireRttMs = getWireRttMs
+
+local function getOneWayPingSec()
+	refreshPingSamples()
+	return math.clamp(smoothWireRttMs * 0.0005, 0.005, 0.40)
+end
+ClientCtx.getOneWayPingSec = getOneWayPingSec
 
 function ClientCtx.applyPerf()
 	pcall(function()
@@ -797,6 +861,8 @@ local GameAdapter = {
 	lastDashFireAt = 0,
 	lastFeintFireAt = 0,
 	lastPerfectParryAt = 0,
+	lastPerfectParryConsumed = true,
+	lastHitOutcomeAt = 0,
 	serverParryReadyAt = 0,
 	serverDodgeReadyAt = 0,
 	inputTimestamps = {},
@@ -942,8 +1008,30 @@ do
 	local INCAP_BEHAVIORS = {
 		"Dead", "Knocked", "Ragdolled", "Ragdoll",
 		"Gripped", "AssassinationGrabbed", "HookShotGrabbed", "RepressGrabbed",
+		"LapseBlueHeld", "VoidStruck", "RikaBitten", "HeatedBurstHeld", "Spiked", "RitualHeld",
+		"PlayingDead",
 		"TrueStun", "Stun", "Guardbreak",
 	}
+
+	local cachedOwnedNodes = nil
+	local cachedOwnedAt = 0
+	local function getOwnedSkillNodes()
+		local now = os.clock()
+		if cachedOwnedNodes and (now - cachedOwnedAt) < 0.75 then
+			return cachedOwnedNodes
+		end
+		cachedOwnedAt = now
+		local st = GameAdapter.SkillTree
+		if st and type(st.OwnedOf) == "function" then
+			local ok, owned = pcall(st.OwnedOf, LocalPlayer)
+			if ok and type(owned) == "table" then
+				cachedOwnedNodes = owned
+				return owned
+			end
+		end
+		return cachedOwnedNodes or {}
+	end
+	GameAdapter.getOwnedSkillNodes = getOwnedSkillNodes
 
 	function GameAdapter.getDefenseState()
 		local now = os.clock()
@@ -957,12 +1045,25 @@ do
 		if GameAdapter.isMenuBlocked() then
 			return { ok = false, reason = "in_menu" }
 		end
-		if ch:GetAttribute("Died") or ch:GetAttribute("Limp") == true or ch:GetAttribute("HeldAt") ~= nil or ch:GetAttribute("Kneeling") then
+		if ch:GetAttribute("Died")
+			or ch:GetAttribute("Limp") == true
+			or ch:GetAttribute("HeldAt") ~= nil
+			or ch:GetAttribute("Kneeling")
+			or LocalPlayer:GetAttribute("Kneeling") ~= nil
+			or ch:GetAttribute("KnockedDown") == true
+			or ch:GetAttribute("St_Frozen") == true
+			or hum:GetAttribute("Held") ~= nil
+		then
 			return { ok = false, reason = "char_incapacitated" }
 		end
 		if ch:GetAttribute("SpawnProtected") == true then
 			return { ok = false, reason = "spawn_protected" }
 		end
+
+		local owned = getOwnedSkillNodes()
+		local hasGhostDash = owned["def_ghost"] == true
+		local hasAirSlip   = owned["def_slip.air"] == true
+		local exhausted    = (ch:GetAttribute("Exhausted") == true) or (ch:GetAttribute("St_TraitWinded") == true)
 
 		local beh = GameAdapter.getLocalBehavior()
 		local stunned = false
@@ -972,6 +1073,7 @@ do
 		local blockCd = false
 		local parryCd = false
 		local dashCd = false
+		local dashing = false
 		local inAction = false
 
 		if beh then
@@ -987,6 +1089,9 @@ do
 			if beh:HasTag("Stun") or beh:HasTag("TrueStun") or beh:HasTag("Ragdoll") then
 				stunned = true
 			end
+			if beh:GetBehavior("Dashing") ~= nil or beh:GetBehavior("PerfectDodge") ~= nil then
+				dashing = true
+			end
 			if beh:GetBehavior("Block") ~= nil or beh:GetBehavior("Blocking") ~= nil or beh:GetBehavior("Parry") ~= nil then
 				blocking = true
 			end
@@ -998,7 +1103,18 @@ do
 			end
 			blockCd = beh:HasCooldown("Block")
 			parryCd = beh:HasCooldown("Parry")
-			dashCd  = beh:HasCooldown("Dash")
+			local cdDashMain = beh:HasCooldown("Dash")
+			local cdDash1    = beh:HasCooldown("Dash1")
+			local cdDash2    = beh:HasCooldown("Dash2")
+			local cdDashBack = beh:HasCooldown("DashBack")
+			if hasGhostDash then
+				dashCd = (cdDash1 and cdDash2) or (cdDashMain and not cdDash1 and not cdDash2)
+			else
+				dashCd = cdDashMain or cdDash1 or cdDashBack
+			end
+			if (not dashCd) and hum.FloorMaterial == Enum.Material.Air and (not hasAirSlip) and beh:HasCooldown("AirDash") then
+				dashCd = true
+			end
 		end
 
 		local stateAttr = tostring(ch:GetAttribute("state") or "")
@@ -1008,9 +1124,9 @@ do
 			blocking = true
 		end
 
-		local canParry = (not stunned) and (not guardbroken) and (not blockCd) and (not parryCd)
+		local canParry = (not stunned) and (not guardbroken) and (not dashing) and (not blockCd) and (not parryCd)
 			and (now >= GameAdapter.serverParryReadyAt)
-		local canDodge = (not stunned) and (not guardbroken) and (not dashCd)
+		local canDodge = (not stunned) and (not guardbroken) and (not dashing) and (not exhausted) and (not dashCd)
 			and (now >= GameAdapter.serverDodgeReadyAt)
 
 		return {
@@ -1019,6 +1135,8 @@ do
 			canDodge    = canDodge,
 			blocking    = blocking,
 			swinging    = swinging,
+			dashing     = dashing,
+			exhausted   = exhausted,
 			inAction    = inAction,
 			stunned     = stunned,
 			guardbroken = guardbroken,
@@ -1029,38 +1147,75 @@ do
 		}
 	end
 
-	-- Compute effective Parry & Perfect Parry window for LocalPlayer based on owned SkillTree nodes
+	-- Compute effective Parry & Perfect Parry window for LocalPlayer based on owned SkillTree nodes & Heavenly Restriction
 	function GameAdapter.getEffectiveParryWindows()
 		local now = os.clock()
 		local baseWin = AC_LIMITS.guard.baseParryWindowSec
 		local perfWin = AC_LIMITS.guard.perfectParryWindowSec
-		local st = GameAdapter.SkillTree
-		if st and type(st.OwnedOf) == "function" then
-			local ok, owned = pcall(st.OwnedOf, LocalPlayer)
-			if ok and type(owned) == "table" then
-				if owned["def_read"] == true then
-					baseWin = baseWin * AC_LIMITS.guard.defReadScale
-				end
-				if owned["def_perfect.chain"] == true and (now - GameAdapter.lastPerfectParryAt) <= 10.0 then
-					baseWin = baseWin * AC_LIMITS.guard.chainReadScale
-				end
+		local owned = getOwnedSkillNodes()
+		local hasPerfectParry = (owned["def_perfect"] == true)
+
+		if owned["def_read"] == true then
+			baseWin = baseWin * AC_LIMITS.guard.defReadScale
+		else
+			local treeParry = tonumber(LocalPlayer:GetAttribute("TreeParry"))
+			if treeParry and treeParry > 0 then
+				baseWin = baseWin * (1 + treeParry)
 			end
+		end
+		-- Heavenly Restriction passive: +25% parry window (Config.Heavenly.Passives.Parry = 0.25)
+		if LocalPlayer:GetAttribute("Energy") == "none" then
+			baseWin = baseWin * (1 + (AC_LIMITS.guard.heavenlyParryBonus or 0.25))
+		end
+		-- Chain Read: 2.0x on NEXT single parry within 10s after a true Perfect Parry (Combat/GuardFX Index=="Perfect")
+		if owned["def_perfect.chain"] == true
+			and (not GameAdapter.lastPerfectParryConsumed)
+			and (now - GameAdapter.lastPerfectParryAt) <= 10.0
+		then
+			baseWin = baseWin * AC_LIMITS.guard.chainReadScale
 		end
 		if LocalPlayer:GetAttribute("FlowClarity") == true then
 			baseWin = baseWin * 2.0
 		end
-		return baseWin, perfWin
+		return baseWin, perfWin, hasPerfectParry
+	end
+
+	function GameAdapter.markPerfectParry(now)
+		local t = now or os.clock()
+		GameAdapter.lastPerfectParryAt = t
+		GameAdapter.lastPerfectParryConsumed = false
+		GameAdapter.serverParryReadyAt = 0
+		local owned = getOwnedSkillNodes()
+		if owned["def_read.flow"] == true or owned["ks_counter"] == true then
+			GameAdapter.serverDodgeReadyAt = 0
+		end
+	end
+
+	function GameAdapter.onParryOutcome(now)
+		GameAdapter.serverParryReadyAt = 0
+		GameAdapter.lastPerfectParryConsumed = true
+		local owned = getOwnedSkillNodes()
+		if owned["def_read.flow"] == true or owned["ks_counter"] == true then
+			GameAdapter.serverDodgeReadyAt = 0
+		end
+	end
+
+	function GameAdapter.onPerfectDodgeOutcome(now)
+		local owned = getOwnedSkillNodes()
+		if owned["def_slip.rebound"] == true or owned["def_ghost"] == true then
+			GameAdapter.serverDodgeReadyAt = 0
+		end
+	end
+
+	function GameAdapter.onHitOutcome(now)
+		GameAdapter.ourBlockHeld = false
+		GameAdapter.ourBlockReleaseAt = 0
+		GameAdapter.lastHitOutcomeAt = now or os.clock()
 	end
 
 	function GameAdapter.hasRiposteKeystone()
-		local st = GameAdapter.SkillTree
-		if st and type(st.OwnedOf) == "function" then
-			local ok, owned = pcall(st.OwnedOf, LocalPlayer)
-			if ok and type(owned) == "table" then
-				return owned["ks_counter"] == true
-			end
-		end
-		return false
+		local owned = getOwnedSkillNodes()
+		return owned["ks_counter"] == true
 	end
 
 	-- Feint own M1/Critical windup (M2) right before defensive action
@@ -1088,29 +1243,41 @@ do
 	end
 
 	-- Edge-triggered Block Raise (Parry)
-	function GameAdapter.pressBlock(holdSec, needFeintFirst)
+	function GameAdapter.pressBlock(holdSec, needFeintFirst, opts)
 		GameAdapter.init()
 		local now = os.clock()
+		local effWin = (type(opts) == "table" and tonumber(opts.effParryWin)) or AC_LIMITS.guard.baseParryWindowSec
+		local maxHoldCap = math.clamp(effWin + 0.08, 0.34, 0.52)
+		local targetHold = math.clamp(tonumber(holdSec) or 0.20, 0.14, maxHoldCap)
+		local isBlockBypass = (type(opts) == "table" and opts.blockBypass == true)
+		local nextHitEta = (type(opts) == "table" and tonumber(opts.hitEta)) or 0.08
+
+		-- If our own block is still active and next hit lands strictly INSIDE our existing parry window
+		-- (and threat is NOT blockBypass), extend smoothly without burning another packet!
+		if GameAdapter.ourBlockHeld then
+			local heldAge = now - GameAdapter.ourBlockDownAt
+			if (not isBlockBypass) and (heldAge + math.max(nextHitEta, 0)) < (effWin - 0.045) then
+				GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, now + targetHold)
+				return true, "extended_fresh"
+			end
+			-- Drop stale guard first; if we have > 25ms margin, let the next frame raise Block(true)
+			-- in a distinct Networker flush so server clearly sees the falling + rising edge!
+			GameAdapter.releaseBlock("refresh_parry")
+			if nextHitEta > 0.025 then
+				return false, "refresh_drop"
+			end
+		end
+
 		if now - GameAdapter.lastBlockFireAt < AC_LIMITS.networker.minToggleGapSec then
 			return false, "rate_gap"
-		end
-		if not allowPacketNow() then
-			return false, "flood_guard"
 		end
 
 		if needFeintFirst and S.parry.feintOwnSwing then
 			GameAdapter.tapFeint()
 		end
 
-		-- If our own block is still fresh (< 220ms old, inside server's 300ms parry window / multi-hit barrage),
-		-- extend hold smoothly instead of dropping guard mid-flurry!
-		local targetHold = math.clamp(tonumber(holdSec) or 0.22, 0.15, 0.45)
-		if GameAdapter.ourBlockHeld then
-			if (now - GameAdapter.ourBlockDownAt) <= 0.22 then
-				GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, now + targetHold)
-				return true, "extended_fresh"
-			end
-			GameAdapter.releaseBlock("refresh_parry")
+		if not allowPacketNow() then
+			return false, "flood_guard"
 		end
 
 		GameAdapter.lastBlockFireAt = now
@@ -1155,31 +1322,38 @@ do
 	end
 
 	-- Wall-checked Directional Roll Solver ("A" | "D" | "S" | "W")
-	-- Uses PerfectDodge.Solid exclusion filter so we never roll into solid walls!
+	-- Uses hrp.CollisionGroup + PerfectDodge exclusion filter so we never roll into solid walls or beams!
 	function GameAdapter.solveRollDirection(threatOrigin, threatDir, preferLateral)
 		local ch, hrp = GameAdapter.getLocalCharacter()
 		if not ch or not hrp then return "S" end
 		if not S.parry.directionalRoll then
+			-- Mirror ClientInput/Dash.luau held WASD direction instead of dropping player intent
+			if UserInputService:IsKeyDown(Enum.KeyCode.S) then return "S" end
+			if UserInputService:IsKeyDown(Enum.KeyCode.A) then return "A" end
+			if UserInputService:IsKeyDown(Enum.KeyCode.D) then return "D" end
+			if UserInputService:IsKeyDown(Enum.KeyCode.W) then return "W" end
 			return nil
 		end
 
-		-- If player is actively holding a movement key, respect their natural roll direction
-		-- UNLESS an unparryable linear beam requires a lateral dodge and they're walking straight into it!
 		local cf = hrp.CFrame
 		local look = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
 		local right = Vector3.new(cf.RightVector.X, 0, cf.RightVector.Z)
 		if look.Magnitude < 0.01 then look = Vector3.new(0, 0, -1) else look = look.Unit end
 		if right.Magnitude < 0.01 then right = Vector3.new(1, 0, 0) else right = right.Unit end
 
-		local candidates = {}
-		local attackVec = nil
-		if typeof(threatDir) == "Vector3" and Vector3.new(threatDir.X, 0, threatDir.Z).Magnitude > 0.05 then
-			attackVec = Vector3.new(threatDir.X, 0, threatDir.Z).Unit
-		elseif typeof(threatOrigin) == "Vector3" then
+		local lineVec = nil
+		if typeof(threatDir) == "Vector3" then
+			local flatDir = Vector3.new(threatDir.X, 0, threatDir.Z)
+			if flatDir.Magnitude > 0.05 then lineVec = flatDir.Unit end
+		end
+		local awayVec = nil
+		if typeof(threatOrigin) == "Vector3" then
 			local d = hrp.Position - threatOrigin
 			local flat = Vector3.new(d.X, 0, d.Z)
-			if flat.Magnitude > 0.05 then attackVec = flat.Unit end
+			if flat.Magnitude > 0.05 then awayVec = flat.Unit end
 		end
+		if not lineVec then lineVec = awayVec end
+		if not awayVec then awayVec = lineVec end
 
 		local dirMap = {
 			{ key = "D", vec = right },
@@ -1191,6 +1365,7 @@ do
 		local rayParams = RaycastParams.new()
 		rayParams.FilterType = Enum.RaycastFilterType.Exclude
 		rayParams.RespectCanCollide = true
+		pcall(function() rayParams.CollisionGroup = hrp.CollisionGroup end)
 		local world = Workspace:FindFirstChild("World")
 		local excl = { ch }
 		if world then
@@ -1199,28 +1374,34 @@ do
 		end
 		rayParams.FilterDescendantsInstances = excl
 
+		local hum = ch:FindFirstChildOfClass("Humanoid")
+		local moveUnit = (hum and hum.MoveDirection.Magnitude > 0.2) and hum.MoveDirection.Unit or nil
+
 		local bestKey = "D"
 		local bestScore = -1e9
 		for _, cand in ipairs(dirMap) do
 			local hit = Workspace:Raycast(hrp.Position, cand.vec * 11, rayParams)
 			local clearance = hit and (hit.Position - hrp.Position).Magnitude or 11
 			local score = clearance * 2.0
+			-- Hard-penalize tight walls (< 6 studs) so lateral bonus never forces rolling into solid geometry
+			if clearance < 6.0 then
+				score = score - (6.0 - clearance) * 8.0
+			end
 
-			if attackVec then
-				-- Perpendicularity = 1 - |dot(cand.vec, attackVec)|
-				local absDot = math.abs(cand.vec:Dot(attackVec))
+			if lineVec then
+				local absDotLine = math.abs(cand.vec:Dot(lineVec))
+				local dotAway = awayVec and cand.vec:Dot(awayVec) or 0
 				if preferLateral then
-					score = score + (1.0 - absDot) * 14.0
+					-- Beams / charges: get strictly perpendicular to line of fire first
+					score = score + (1.0 - absDotLine) * 14.0 + dotAway * 3.0
 				else
-					-- Away from origin prefers positive dot with (me - origin)
-					score = score + cand.vec:Dot(attackVec) * 8.0 + (1.0 - absDot) * 5.0
+					-- Melee / AoE: favor moving away from origin + off-axis from lunge vector (never into beam line)
+					score = score + dotAway * 8.0 + (1.0 - absDotLine) * 6.0
 				end
 			end
 
-			-- Slight tie-breaker toward user's current MoveDirection if safe
-			local hum = ch:FindFirstChildOfClass("Humanoid")
-			if hum and hum.MoveDirection.Magnitude > 0.2 then
-				score = score + cand.vec:Dot(hum.MoveDirection.Unit) * 2.5
+			if moveUnit then
+				score = score + cand.vec:Dot(moveUnit) * 2.5
 			end
 
 			if score > bestScore then
@@ -1234,11 +1415,8 @@ do
 	function GameAdapter.fireDodge(dirKey, needFeintFirst)
 		GameAdapter.init()
 		local now = os.clock()
-		if now - GameAdapter.lastDashFireAt < 0.20 then
+		if now - GameAdapter.lastDashFireAt < 0.18 then
 			return false, "dash_rate_gap"
-		end
-		if not allowPacketNow() then
-			return false, "flood_guard"
 		end
 
 		if GameAdapter.ourBlockHeld then
@@ -1247,9 +1425,13 @@ do
 		if needFeintFirst and S.parry.feintOwnSwing then
 			GameAdapter.tapFeint()
 		end
+		if not allowPacketNow() then
+			return false, "flood_guard"
+		end
 
+		local owned = getOwnedSkillNodes()
 		GameAdapter.lastDashFireAt = now
-		GameAdapter.serverDodgeReadyAt = now + 0.65 -- conservative re-fire lock; Behavior DashCooldown governs actual CD
+		GameAdapter.serverDodgeReadyAt = now + ((owned["def_ghost"] == true) and 0.22 or 0.55)
 
 		local ep = GameAdapter.EntityPacket
 		if ep and ep.Input then
@@ -1466,26 +1648,27 @@ do
 end
 
 -- ============================================================================
--- FLUFFY (CALAMITY) — 03 VERIFIED ANIMATION CATALOG (PlaceVersion 1295)
--- Auto-compiled from live DataModel (721 instances / 631 unique IDs + WeaponStats.K.HitAt)
--- Coverage: 251 Attack IDs | 4 Counter Stances | 382 Non-Threat IDs (100% Event-Synced)
+-- FLUFFY (CALAMITY) — 03 VERIFIED ANIMATION CATALOG (PlaceVersion 1305)
+-- Verified against live v1305 DataModel (721 instances / 631 unique IDs + WeaponStats.K.HitAt)
+-- Coverage: 205 Attack IDs | 4 Counter Stances | 439 Non-Threat IDs (0 overlaps)
 -- ============================================================================
 local AnimCatalog = {}
 ClientCtx.AnimCatalog = AnimCatalog
 
+-- Aligned to ReplicatedStorage.Titan.WeaponStats.Baked.Reach
 AnimCatalog.WEAPON_REACH = {
-	["Axe"] = 9.8,
-	["Feral"] = 8.2,
-	["Fist"] = 8.2,
-	["InvertedSpear"] = 8.4,
-	["Kamutoke"] = 9.2,
-	["Katana"] = 9.0,
-	["PlayfulCloud"] = 9.8,
-	["Rapier"] = 9.2,
-	["SplitSoul"] = 9.6,
-	["Staff"] = 9.0,
-	["Tanto"] = 8.2,
-	["ThousandMiles"] = 10.6,
+	["Axe"] = 9.0,
+	["Feral"] = 7.0,
+	["Fist"] = 7.0,
+	["InvertedSpear"] = 7.0,
+	["Kamutoke"] = 8.5,
+	["Katana"] = 8.0,
+	["PlayfulCloud"] = 9.0,
+	["Rapier"] = 8.5,
+	["SplitSoul"] = 9.0,
+	["Staff"] = 8.0,
+	["Tanto"] = 7.0,
+	["ThousandMiles"] = 9.8,
 }
 
 AnimCatalog.WEAPON_RANGE = {
@@ -1496,105 +1679,101 @@ AnimCatalog.WEAPON_RANGE = {
 
 AnimCatalog.COUNTER_STANCES = {
 	["113368956609338"] = { src = "Strength:CounterKick_Stance", duration = 1.05 },
-	["125443144372937"] = { src = "Mantis:Guard_Stance", duration = 0.9 },
-	["138275599181329"] = { src = "Mahoraga:Brace_Stance", duration = 0.6 },
+	["125443144372937"] = { src = "Mantis:Guard_Stance", duration = 1.60 },
+	["138275599181329"] = { src = "Mahoraga:Brace_Stance", duration = 0.5833 },
 	["73194086690704"] = { src = "Katana:MoonGuard_Pose", duration = 0.85 },
 }
 
 AnimCatalog.ATTACKS = {
-	["123140303330874"] = { src = "Axe:ClawSlam", cat = "weapon_skill", hitAt = 0.46, len = 1.7, reach = 12.0, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+	["123140303330874"] = { src = "Axe:ClawSlam", cat = "weapon_skill", hitAt = 0.81, len = 1.7, reach = 12.0, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["85179806198173"] = { src = "Axe:Critical", cat = "weapon_heavy", hitAt = 0.817, len = 1.3715, reach = 11.5, width = 9.0, shape = "lane", resp = "parry", guardbreak = true },
 	["116313779610588"] = { src = "Axe:M1_1", cat = "weapon_m1", hitAt = 0.3833, len = 0.6667, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
 	["133885005498321"] = { src = "Axe:M1_2", cat = "weapon_m1", hitAt = 0.3667, len = 0.6667, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
 	["85837361060590"] = { src = "Axe:M1_3", cat = "weapon_m1", hitAt = 0.4167, len = 0.6667, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
 	["79203493319419"] = { src = "Axe:M1_4", cat = "weapon_m1", hitAt = 0.4167, len = 0.6667, reach = 9.0, width = 6.5, shape = "lane", resp = "parry", guardbreak = true },
 	["81091404480589"] = { src = "BloodManipulation:BloodEdge", cat = "skill_melee", hitAt = 0.145, len = 1.4333, reach = 12.0, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.488, 0.905 } },
-	["97306678859152"] = { src = "BloodManipulation:CrimsonBinding_Squeeze", cat = "skill_ranged", hitAt = 0.45, len = 2.0667, reach = 22.0, width = 7.0, shape = "ray", resp = "dodge", blockBypass = true, isGrab = true, multiHits = { 1.7 } },
-	["124525089567846"] = { src = "BloodManipulation:CrimsonBinding_Throw", cat = "skill_ranged", hitAt = 0.3, len = 1.7333, reach = 24.0, width = 7.0, shape = "ray", resp = "parry" },
-	["85167536180124"] = { src = "BloodManipulation:PiercingBlood", cat = "skill_beam", hitAt = 0.96, len = 1.4667, reach = 95.0, width = 6.5, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true },
-	["87843886115166"] = { src = "BloodManipulation:TwinStreams", cat = "skill_ranged", hitAt = 0.367, len = 0.9667, reach = 18.0, width = 9.0, shape = "cone", resp = "parry" },
-	["78143091779610"] = { src = "Bow:BowRain_Cast", cat = "weapon_ranged", hitAt = 0.5667, len = 1.2333, reach = 20.0, width = 14.0, shape = "circle", resp = "parry", deferProjectile = true },
+	["97306678859152"] = { src = "BloodManipulation:CrimsonBinding_Squeeze", cat = "skill_ranged", hitAt = 0.45, len = 2.0667, reach = 22.0, width = 7.0, shape = "ray", resp = "parry", deferProjectile = true },
+	["124525089567846"] = { src = "BloodManipulation:CrimsonBinding_Throw", cat = "skill_ranged", hitAt = 0.3, len = 1.7333, reach = 24.0, width = 7.0, shape = "ray", resp = "parry", deferProjectile = true },
+	["85167536180124"] = { src = "BloodManipulation:PiercingBlood", cat = "skill_beam", hitAt = 0.96, len = 1.4667, reach = 200.0, width = 6.5, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true },
+	["87843886115166"] = { src = "BloodManipulation:TwinStreams", cat = "skill_ranged", hitAt = 0.367, len = 0.9667, reach = 18.0, width = 9.0, shape = "cone", resp = "parry", deferFarProjectile = true },
 	["93580845880082"] = { src = "Bow:Shot", cat = "weapon_ranged", hitAt = 0.2333, len = 0.4833, reach = 18.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
-	["90620047760829"] = { src = "Combat:AirKick", cat = "weapon_aerial", hitAt = 0.667, len = 1.8333, reach = 11.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
+	["90620047760829"] = { src = "Combat:AirKick", cat = "weapon_aerial", hitAt = 0.667, len = 1.8333, reach = 26.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true, aerialDive = true },
 	["97166322724397"] = { src = "Combat:AssassinateAttacker", cat = "skill_grab", hitAt = 0.3, len = 1.4333, reach = 9.5, width = 7.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["118869594622349"] = { src = "Combat:ChokeGrab", cat = "skill_grab", hitAt = 0.28, len = 0.8333, reach = 8.5, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
-	["96976454821893"] = { src = "Curse_Centipede:Bite", cat = "curse", hitAt = 0.4, len = 1, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
-	["93560530128633"] = { src = "Curse_Centipede:Rear", cat = "curse", hitAt = 0.95, len = 1.55, reach = 13.5, width = 12.0, shape = "circle", resp = "parry", guardbreak = true },
-	["131402032639334"] = { src = "Curse_Centipede:Thrash", cat = "curse", hitAt = 0.36, len = 1.4, reach = 13.5, width = 12.0, shape = "circle", resp = "parry", multiHits = { 0.7, 1.04 } },
+	["96976454821893"] = { src = "Curse_Centipede:Bite", cat = "curse", hitAt = 0.4, len = 1, reach = 9.5, width = 6.5, shape = "lane", resp = "parry" },
+	["93560530128633"] = { src = "Curse_Centipede:Rear", cat = "curse", hitAt = 0.95, len = 1.55, reach = 8.5, width = 8.5, shape = "circle", resp = "parry", guardbreak = true },
+	["131402032639334"] = { src = "Curse_Centipede:Thrash", cat = "curse", hitAt = 0.36, len = 1.4, reach = 8.0, width = 8.0, shape = "circle", resp = "parry", multiHits = { 0.7, 1.04 } },
 	["135198146086115"] = { src = "Curse_FlyHead:Bite", cat = "curse", hitAt = 0.44, len = 1, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
 	["97236356899841"] = { src = "Curse_Mantis:Combo", cat = "curse", hitAt = 0.36, len = 1.7, reach = 11.5, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.76, 1.18 } },
-	["104715325565871"] = { src = "Curse_Mantis:Hurl", cat = "curse", hitAt = 0.4, len = 2.2, reach = 26.0, width = 7.5, shape = "ray", resp = "dodge", blockBypass = true, isGrab = true, multiHits = { 1.35 } },
-	["95708904260365"] = { src = "Curse_Mantis:Lunge", cat = "curse", hitAt = 0.72, len = 1.35, reach = 18.0, width = 7.5, shape = "lane", resp = "parry" },
-	["110801630580031"] = { src = "Curse_Mantis:Reap", cat = "curse", hitAt = 0.78, len = 1.7, reach = 16.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+	["104715325565871"] = { src = "Curse_Mantis:Hurl", cat = "curse", hitAt = 0.4, len = 2.2, reach = 14.0, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+	["95708904260365"] = { src = "Curse_Mantis:Lunge", cat = "curse", hitAt = 0.72, len = 1.35, reach = 21.0, width = 7.5, shape = "lane", resp = "parry" },
+	["110801630580031"] = { src = "Curse_Mantis:Reap", cat = "curse", hitAt = 0.78, len = 1.7, reach = 18.0, width = 14.0, shape = "cone", resp = "parry", guardbreak = true },
 	["105010360915094"] = { src = "Curse_Mantis:Slash", cat = "curse", hitAt = 0.5, len = 1.1, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
 	["76088161360647"] = { src = "Curse_Serpent:Bite", cat = "curse", hitAt = 0.49, len = 1.15, reach = 15.0, width = 7.5, shape = "lane", resp = "parry" },
-	["72335489310804"] = { src = "Curse_Serpent:Coil", cat = "curse", hitAt = 0.36, len = 2.24, reach = 13.5, width = 12.0, shape = "circle", resp = "dodge", blockBypass = true, isGrab = true, multiHits = { 0.96, 1.26 } },
-	["121866472311028"] = { src = "Curse_Serpent:Spit", cat = "curse", hitAt = 0.5, len = 1.1, reach = 26.0, width = 7.5, shape = "ray", resp = "parry" },
-	["80158729694011"] = { src = "Curse_Serpent:Whip", cat = "curse", hitAt = 0.64, len = 1.35, reach = 18.0, width = 10.0, shape = "cone", resp = "parry" },
+	["72335489310804"] = { src = "Curse_Serpent:Coil", cat = "curse", hitAt = 0.36, len = 2.24, reach = 11.5, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+	["121866472311028"] = { src = "Curse_Serpent:Spit", cat = "skill_ranged", hitAt = 0.5, len = 1.1, reach = 26.0, width = 6.0, shape = "ray", resp = "parry", deferProjectile = true },
+	["80158729694011"] = { src = "Curse_Serpent:Whip", cat = "curse", hitAt = 0.64, len = 1.35, reach = 18.0, width = 7.0, shape = "lane", resp = "parry" },
 	["74769367821449"] = { src = "Curse_Spider:Bite", cat = "curse", hitAt = 0.5, len = 1.05, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
-	["106802717844798"] = { src = "Curse_Spider:Pounce", cat = "curse", hitAt = 0.42, len = 1.35, reach = 20.0, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.86 } },
+	["106802717844798"] = { src = "Curse_Spider:Pounce", cat = "curse", hitAt = 0.86, len = 1.35, reach = 8.5, width = 8.5, shape = "circle", resp = "parry" },
 	["118900049975677"] = { src = "Curse_Spider:Slam", cat = "curse", hitAt = 0.72, len = 1.6, reach = 15.0, width = 12.0, shape = "circle", resp = "parry", guardbreak = true },
-	["80726661054920"] = { src = "Curse_Spider:Spray", cat = "curse", hitAt = 0.6, len = 2, reach = 26.0, width = 7.5, shape = "ray", resp = "parry", multiHits = { 1, 1.4 } },
-	["79639527463299"] = { src = "Curse_Spider:Web", cat = "curse", hitAt = 0.62, len = 1.3, reach = 26.0, width = 7.5, shape = "ray", resp = "parry" },
+	["80726661054920"] = { src = "Curse_Spider:Spray", cat = "skill_ranged", hitAt = 0.6, len = 2, reach = 26.0, width = 7.5, shape = "ray", resp = "parry", deferProjectile = true, multiHits = { 1, 1.4 } },
+	["79639527463299"] = { src = "Curse_Spider:Web", cat = "skill_ranged", hitAt = 0.62, len = 1.3, reach = 34.0, width = 7.5, shape = "ray", resp = "parry", deferProjectile = true },
 	["70670447622331"] = { src = "DisasterFlames:FireBlast_Cast", cat = "skill_ranged", hitAt = 0.84, len = 1.5, reach = 12.0, width = 8.5, shape = "cone", resp = "parry", deferProjectile = true },
 	["105885520781405"] = { src = "DisasterFlames:HeatedBurst", cat = "skill_melee", hitAt = 0.36, len = 1.2333, reach = 14.0, width = 9.0, shape = "lane", resp = "parry" },
-	["114956798738306"] = { src = "Domain:Disaster Flames:CoffinoftheIronMountain", cat = "domain", hitAt = 0.45, len = 0.8333, reach = 38.0, width = 38.0, shape = "circle", resp = "dodge", unparryable = true },
-	["89124265115072"] = { src = "Domain:Limitless:UnlimitedVoid", cat = "domain", hitAt = 0.3667, len = 0.6667, reach = 38.0, width = 38.0, shape = "circle", resp = "dodge", unparryable = true },
-	["88534068157670"] = { src = "Domain:Projection Sorcery:TimeCellMoonPalace", cat = "domain", hitAt = 0.1833, len = 0.3333, reach = 38.0, width = 38.0, shape = "circle", resp = "dodge", unparryable = true },
-	["92331929606114"] = { src = "Domain:Rika:AuthenticMutualLove", cat = "domain", hitAt = 0.45, len = 1.6667, reach = 38.0, width = 38.0, shape = "circle", resp = "dodge", unparryable = true },
-	["139865248758004"] = { src = "DualPistols:Critical", cat = "weapon_ranged", hitAt = 0.6, len = 1.25, reach = 78.0, width = 5.0, shape = "ray", resp = "parry", guardbreak = true },
-	["109897397573410"] = { src = "DualPistols:M1_1", cat = "weapon_ranged", hitAt = 0.2, len = 0.85, reach = 78.0, width = 4.5, shape = "ray", resp = "parry" },
-	["123941658087022"] = { src = "DualPistols:M1_2", cat = "weapon_ranged", hitAt = 0.2, len = 0.85, reach = 78.0, width = 4.5, shape = "ray", resp = "parry" },
-	["132525400882417"] = { src = "DualPistols:M1_3", cat = "weapon_ranged", hitAt = 0.1, len = 0.7333, reach = 78.0, width = 4.5, shape = "ray", resp = "parry" },
-	["95443048065332"] = { src = "DualPistols:M1_4", cat = "weapon_ranged", hitAt = 0.1, len = 0.7333, reach = 78.0, width = 4.5, shape = "ray", resp = "parry" },
-	["97798826567533"] = { src = "Extinguishment:JacobsLadder", cat = "skill_aoe", hitAt = 0.84, len = 0.8833, reach = 22.0, width = 22.0, shape = "circle", resp = "dodge", unparryable = true },
-	["98637520413602"] = { src = "Extinguishment:JudgementCross", cat = "skill_ranged", hitAt = 0.983, len = 1.4, reach = 22.0, width = 6.5, shape = "ray", resp = "parry", deferFarProjectile = true },
-	["109615688372875"] = { src = "Extinguishment:JudgementThrow", cat = "skill_ranged", hitAt = 0.22, len = 0.7, reach = 24.0, width = 6.5, shape = "ray", resp = "parry", guardbreak = true, deferFarProjectile = true },
-	["76738655875828"] = { src = "Feral:M1_1", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 8.2, width = 6.8, shape = "lane", resp = "parry" },
-	["131264225104702"] = { src = "Feral:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 8.2, width = 6.8, shape = "lane", resp = "parry" },
-	["117263180337470"] = { src = "Feral:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 8.2, width = 6.8, shape = "lane", resp = "parry" },
-	["79149957583697"] = { src = "Feral:M1_4", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 8.2, width = 6.8, shape = "lane", resp = "parry" },
+	["114956798738306"] = { src = "Domain:Disaster Flames:CoffinoftheIronMountain", cat = "domain", hitAt = 0.45, len = 0.8333, reach = 65.0, width = 65.0, shape = "circle", resp = "dodge", unparryable = true },
+	["89124265115072"] = { src = "Domain:Limitless:UnlimitedVoid", cat = "domain", hitAt = 0.3667, len = 0.6667, reach = 70.0, width = 70.0, shape = "circle", resp = "dodge", unparryable = true },
+	["88534068157670"] = { src = "Domain:Projection Sorcery:TimeCellMoonPalace", cat = "domain", hitAt = 0.1833, len = 0.3333, reach = 65.0, width = 65.0, shape = "circle", resp = "dodge", unparryable = true },
+	["92331929606114"] = { src = "Domain:Rika:AuthenticMutualLove", cat = "domain", hitAt = 0.45, len = 1.6667, reach = 65.0, width = 65.0, shape = "circle", resp = "dodge", unparryable = true },
+	["139865248758004"] = { src = "DualPistols:Critical", cat = "weapon_ranged", hitAt = 0.6, len = 1.25, reach = 78.0, width = 5.0, shape = "ray", resp = "parry", guardbreak = true, deferFarProjectile = true },
+	["109897397573410"] = { src = "DualPistols:M1_1", cat = "weapon_ranged", hitAt = 0.2, len = 0.85, reach = 78.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
+	["123941658087022"] = { src = "DualPistols:M1_2", cat = "weapon_ranged", hitAt = 0.2, len = 0.85, reach = 78.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
+	["132525400882417"] = { src = "DualPistols:M1_3", cat = "weapon_ranged", hitAt = 0.1, len = 0.7333, reach = 78.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
+	["95443048065332"] = { src = "DualPistols:M1_4", cat = "weapon_ranged", hitAt = 0.1, len = 0.7333, reach = 78.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
+	["98637520413602"] = { src = "Extinguishment:JudgementCross", cat = "skill_ranged", hitAt = 0.983, len = 1.4, reach = 22.0, width = 6.5, shape = "ray", resp = "parry", guardbreak = true, deferFarProjectile = true },
+	["76738655875828"] = { src = "Feral:M1_1", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
+	["131264225104702"] = { src = "Feral:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
+	["117263180337470"] = { src = "Feral:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
+	["79149957583697"] = { src = "Feral:M1_4", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
 	["124516460444724"] = { src = "Fist:Critical", cat = "weapon_heavy", hitAt = 0.35, len = 0.8, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
-	["122448811740656"] = { src = "Fist:M1_1", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 8.2, width = 6.8, shape = "lane", resp = "parry" },
-	["90904254724634"] = { src = "Fist:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 8.2, width = 6.8, shape = "lane", resp = "parry" },
-	["134802543745542"] = { src = "Fist:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 8.2, width = 6.8, shape = "lane", resp = "parry" },
-	["84480899035485"] = { src = "Fist:M1_4", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 8.2, width = 6.8, shape = "lane", resp = "parry" },
+	["122448811740656"] = { src = "Fist:M1_1", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
+	["90904254724634"] = { src = "Fist:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
+	["134802543745542"] = { src = "Fist:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
+	["84480899035485"] = { src = "Fist:M1_4", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
 	["76378206596976"] = { src = "General:Burst", cat = "skill_aoe", hitAt = 0.22, len = 1, reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
 	["110223524557044"] = { src = "General:Rush", cat = "skill_melee", hitAt = 0.3, len = 1.2667, reach = 14.0, width = 7.5, shape = "lane", resp = "parry" },
-	["98602345043730"] = { src = "General:TreeThrow", cat = "skill_ranged", hitAt = 1.25, len = 2.0833, reach = 30.0, width = 9.0, shape = "ray", resp = "parry" },
-	["94006091041374"] = { src = "Glock:DoubleShot", cat = "weapon_ranged", hitAt = 0.05, len = 1.1667, reach = 72.0, width = 4.5, shape = "ray", resp = "parry", multiHits = { 0.167 } },
-	["108196071946094"] = { src = "Glock:M1_1", cat = "weapon_ranged", hitAt = 0.2667, len = 0.4167, reach = 72.0, width = 4.5, shape = "ray", resp = "parry" },
-	["99091954901506"] = { src = "Glock:M1_2", cat = "weapon_ranged", hitAt = 0.3167, len = 0.5, reach = 72.0, width = 4.5, shape = "ray", resp = "parry" },
-	["72353314044400"] = { src = "Glock:M1_3", cat = "weapon_ranged", hitAt = 0.2167, len = 0.4667, reach = 72.0, width = 4.5, shape = "ray", resp = "parry" },
-	["113098899713813"] = { src = "Glock:M1_4", cat = "weapon_ranged", hitAt = 0.35, len = 1.3167, reach = 72.0, width = 4.5, shape = "ray", resp = "parry" },
-	["120771316739288"] = { src = "InvertedSpear:M1_1", cat = "weapon_m1", hitAt = 0.4, len = 0.7, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
-	["135179130211230"] = { src = "InvertedSpear:M1_2", cat = "weapon_m1", hitAt = 0.4, len = 0.7, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
-	["86316413570798"] = { src = "InvertedSpear:M1_3", cat = "weapon_m1", hitAt = 0.4167, len = 0.7, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
-	["80946242063844"] = { src = "InvertedSpear:M1_4", cat = "weapon_m1", hitAt = 0.3167, len = 0.7, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
+	["98602345043730"] = { src = "General:TreeThrow", cat = "skill_ranged", hitAt = 1.25, len = 2.0833, reach = 18.0, width = 9.0, shape = "ray", resp = "parry", deferFarProjectile = true },
+	["94006091041374"] = { src = "Glock:DoubleShot", cat = "weapon_ranged", hitAt = 0.017, len = 1.1667, reach = 72.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true, multiHits = { 0.167 } },
+	["108196071946094"] = { src = "Glock:M1_1", cat = "weapon_ranged", hitAt = 0.2667, len = 0.4167, reach = 72.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
+	["99091954901506"] = { src = "Glock:M1_2", cat = "weapon_ranged", hitAt = 0.3167, len = 0.5, reach = 72.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
+	["72353314044400"] = { src = "Glock:M1_3", cat = "weapon_ranged", hitAt = 0.2167, len = 0.4667, reach = 72.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
+	["113098899713813"] = { src = "Glock:M1_4", cat = "weapon_ranged", hitAt = 0.35, len = 1.3167, reach = 72.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
+	["120771316739288"] = { src = "InvertedSpear:M1_1", cat = "weapon_m1", hitAt = 0.4, len = 0.7, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
+	["135179130211230"] = { src = "InvertedSpear:M1_2", cat = "weapon_m1", hitAt = 0.4, len = 0.7, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
+	["86316413570798"] = { src = "InvertedSpear:M1_3", cat = "weapon_m1", hitAt = 0.4167, len = 0.7, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
+	["80946242063844"] = { src = "InvertedSpear:M1_4", cat = "weapon_m1", hitAt = 0.3167, len = 0.7, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
 	["115817949566917"] = { src = "Kamutoke:Critical", cat = "weapon_heavy", hitAt = 0.9, len = 1.3333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
 	["87976492209737"] = { src = "Kamutoke:M1_1", cat = "weapon_m1", hitAt = 0.4, len = 0.6333, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["73468041872357"] = { src = "Kamutoke:M1_2", cat = "weapon_m1", hitAt = 0.4, len = 0.6667, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["113674790364890"] = { src = "Kamutoke:M1_3", cat = "weapon_m1", hitAt = 0.4167, len = 0.7333, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["87054292547448"] = { src = "Kamutoke:M1_4", cat = "weapon_m1", hitAt = 0.3167, len = 0.6667, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
-	["134424916727567"] = { src = "Kamutoke:RainLightning", cat = "weapon_skill", hitAt = 0.25, len = 0.3333, reach = 18.0, width = 10.0, shape = "circle", resp = "parry", deferProjectile = true },
-	["81261803191208"] = { src = "Katana:Aerial", cat = "weapon_aerial", hitAt = 0.42, len = 1.2333, reach = 9.5, width = 7.0, shape = "lane", resp = "parry" },
-	["127944602337005"] = { src = "Katana:BattoDraw", cat = "skill_melee", hitAt = 0.34, len = 1.3, reach = 18.0, width = 8.0, shape = "lane", resp = "parry", multiHits = { 0.68 } },
-	["140262195802098"] = { src = "Katana:Critical_Classic", cat = "weapon_heavy", hitAt = 0.417, len = 0.9, reach = 11.5, width = 9.0, shape = "lane", resp = "parry", guardbreak = true },
-	["123960549713219"] = { src = "Katana:Critical_Iai", cat = "weapon_heavy", hitAt = 0.617, len = 0.9333, reach = 13.0, width = 10.0, shape = "lane", resp = "parry", guardbreak = true },
-	["120284508523689"] = { src = "Katana:EveningMoon", cat = "skill_melee", hitAt = 0.32, len = 0.7667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["97698435476800"] = { src = "Katana:FullMoon", cat = "skill_melee", hitAt = 0.4, len = 2.7833, reach = 12.0, width = 9.0, shape = "cone", resp = "parry", multiHits = { 0.85, 1.3, 1.75 } },
-	["133980024879316"] = { src = "Katana:M1_1", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 9.0, width = 6.8, shape = "lane", resp = "parry" },
-	["138402579012853"] = { src = "Katana:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 9.0, width = 6.8, shape = "lane", resp = "parry" },
-	["106699847175089"] = { src = "Katana:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 9.0, width = 6.8, shape = "lane", resp = "parry" },
-	["114885965628069"] = { src = "Katana:M1_4", cat = "weapon_m1", hitAt = 0.3333, len = 0.75, reach = 9.0, width = 6.8, shape = "lane", resp = "parry" },
+	["81261803191208"] = { src = "Katana/Fist/Feral:Aerial", cat = "weapon_aerial", hitAt = 0.42, len = 1.2333, reach = 9.5, width = 7.0, shape = "lane", resp = "parry", aerialDive = true },
+	["127944602337005"] = { src = "Katana:BattoDraw", cat = "skill_melee", hitAt = 0.34, len = 1.3, reach = 18.0, width = 8.0, shape = "lane", resp = "parry", ignorePaused = true, multiHits = { 0.68 } },
+	["140262195802098"] = { src = "Katana:Critical_Classic", cat = "weapon_heavy", hitAt = 0.417, len = 0.9, reach = 11.5, width = 11.0, shape = "lane", resp = "parry", guardbreak = true, slowFrom = 0.1, slowTo = 0.317, slowRate = 0.7 },
+	["123960549713219"] = { src = "Katana:Critical_Iai", cat = "weapon_heavy", hitAt = 0.617, len = 0.9333, reach = 13.0, width = 13.0, shape = "lane", resp = "parry", guardbreak = true },
+	["120284508523689"] = { src = "Katana:EveningMoon", cat = "skill_ranged", hitAt = 0.32, len = 0.7667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry", deferProjectile = true },
+	["97698435476800"] = { src = "Katana:FullMoon", cat = "skill_melee", hitAt = 0.4, len = 2.7833, reach = 12.0, width = 9.0, shape = "cone", resp = "parry", multiHits = { 0.78, 1.15, 1.52, 1.88, 2.22, 2.52, 2.74 } },
+	["133980024879316"] = { src = "Katana:M1_1", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 8.2, width = 6.5, shape = "lane", resp = "parry" },
+	["138402579012853"] = { src = "Katana:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 8.2, width = 6.5, shape = "lane", resp = "parry" },
+	["106699847175089"] = { src = "Katana:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 8.2, width = 6.5, shape = "lane", resp = "parry" },
+	["114885965628069"] = { src = "Katana:M1_4", cat = "weapon_m1", hitAt = 0.3333, len = 0.75, reach = 8.2, width = 6.5, shape = "lane", resp = "parry" },
 	["122844540249568"] = { src = "Katana:MoonGuard_Cut", cat = "skill_melee", hitAt = 0.24, len = 1.0167, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
-	["105859478049882"] = { src = "Katana:RendingMoon", cat = "skill_melee", hitAt = 0.45, len = 1.69, reach = 13.0, width = 8.5, shape = "lane", resp = "parry", guardbreak = true },
+	["105859478049882"] = { src = "Katana:RendingMoon", cat = "skill_melee", hitAt = 0.45, len = 1.69, reach = 13.0, width = 13.0, shape = "circle", resp = "parry", guardbreak = true },
 	["75988948523640"] = { src = "Katana:RisingCut_Down", cat = "skill_melee", hitAt = 0.3, len = 0.7833, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
 	["92985618493313"] = { src = "Katana:RisingCut_Up", cat = "skill_melee", hitAt = 0.35, len = 1.4833, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
 	["95374094678404"] = { src = "Katana:RunAttack", cat = "weapon_skill", hitAt = 0.26, len = 0.6667, reach = 12.5, width = 7.5, shape = "lane", resp = "parry" },
-	["139248688742108"] = { src = "Katana:ThreeStroke", cat = "skill_melee", hitAt = 0.38, len = 2.2167, reach = 12.5, width = 8.0, shape = "lane", resp = "parry", guardbreak = true, multiHits = { 0.92, 1.48 } },
+	["139248688742108"] = { src = "Katana:ThreeStroke", cat = "skill_melee", hitAt = 0.38, len = 2.2167, reach = 12.5, width = 8.0, shape = "lane", resp = "parry", gbHitIndex = 3, multiHits = { 0.92, 1.48 } },
 	["73294739111751"] = { src = "Katana:WhirlingCut", cat = "skill_aoe", hitAt = 0.38, len = 1.5333, reach = 11.5, width = 11.5, shape = "circle", resp = "parry" },
-	["106425921163108"] = { src = "Limitless:LapseBlue_Cast", cat = "skill_ranged", hitAt = 0.38, len = 0.8333, reach = 22.0, width = 15.0, shape = "circle", resp = "parry", blockBypass = true },
+	["106425921163108"] = { src = "Limitless:LapseBlue_Cast", cat = "skill_ranged", hitAt = 0.38, len = 0.8333, reach = 22.0, width = 15.0, shape = "circle", resp = "parry", blockBypass = true, deferProjectile = true },
 	["109342123260986"] = { src = "Limitless:ReversalRed_Cast", cat = "skill_ranged", hitAt = 0.45, len = 1.1667, reach = 14.0, width = 8.0, shape = "lane", resp = "parry", deferFarProjectile = true },
 	["130756703515500"] = { src = "Limitless:ReversalRed_PointBlank", cat = "skill_melee", hitAt = 0.767, len = 1.1667, reach = 11.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
 	["71781271565367"] = { src = "Limitless:VoidSnatch", cat = "skill_grab", hitAt = 0.12, len = 0.2, reach = 9.5, width = 7.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
@@ -1609,88 +1788,49 @@ AnimCatalog.ATTACKS = {
 	["102827930558795"] = { src = "MahoragaBoss:MahoPummel3", cat = "boss", hitAt = 0.27, len = 0.6, reach = 12.5, width = 10.0, shape = "lane", resp = "parry" },
 	["121507358005351"] = { src = "MahoragaBoss:MahoStraight", cat = "boss", hitAt = 0.48, len = 1.2, reach = 15.0, width = 10.0, shape = "cone", resp = "parry", guardbreak = true },
 	["76853936056137"] = { src = "MahoragaBoss:MahoTwoStrike", cat = "boss", hitAt = 0.48, len = 1.3333, reach = 15.0, width = 10.0, shape = "cone", resp = "parry", guardbreak = true },
-	["136263104302095"] = { src = "PlayfulCloud:Cloudburst", cat = "weapon_skill", hitAt = 0.615, len = 0.997, reach = 14.0, width = 8.5, shape = "lane", resp = "parry", guardbreak = true },
+	["136263104302095"] = { src = "PlayfulCloud:Cloudburst", cat = "weapon_skill", hitAt = 0.615, len = 0.997, reach = 14.0, width = 8.5, shape = "lane", resp = "parry" },
 	["81177407930567"] = { src = "PlayfulCloud:Critical", cat = "weapon_heavy", hitAt = 0.9, len = 1.3333, reach = 11.5, width = 8.5, shape = "lane", resp = "parry", guardbreak = true },
 	["77614346729916"] = { src = "PlayfulCloud:M1_1", cat = "weapon_m1", hitAt = 0.4, len = 0.6333, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
 	["92432336078269"] = { src = "PlayfulCloud:M1_2", cat = "weapon_m1", hitAt = 0.4, len = 0.6667, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
 	["100221521555535"] = { src = "PlayfulCloud:M1_3", cat = "weapon_m1", hitAt = 0.4167, len = 0.7333, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
-	["113083274222386"] = { src = "PlayfulCloud:M1_4", cat = "weapon_m1", hitAt = 0.3167, len = 0.6667, reach = 9.0, width = 6.5, shape = "lane", resp = "parry", guardbreak = true },
-	["87888222994154"] = { src = "Projection:AfterimageRing_Barrage", cat = "skill_aoe", hitAt = 0.09, len = 0.5, reach = 10.5, width = 9.5, shape = "circle", resp = "parry", blockBypass = true, multiHits = { 0.26, 0.35 } },
-	["110713960309043"] = { src = "Projection:FrameBarrage", cat = "skill_melee", hitAt = 0.26, len = 3.7667, reach = 10.0, width = 7.0, shape = "lane", resp = "parry", blockBypass = true },
+	["113083274222386"] = { src = "PlayfulCloud:M1_4", cat = "weapon_m1", hitAt = 0.3167, len = 0.6667, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
 	["92492392140504"] = { src = "Projection:FrameRush_Punch", cat = "skill_melee", hitAt = 0.28, len = 1.0167, reach = 10.5, width = 7.0, shape = "lane", resp = "parry", blockBypass = true },
-	["128468810193450"] = { src = "Projection:FrameRush_Slide", cat = "skill_melee", hitAt = 0.26, len = 1, reach = 12.0, width = 7.0, shape = "lane", resp = "parry", blockBypass = true },
-	["102943775686484"] = { src = "Rapier:Barrage", cat = "weapon_skill", hitAt = 0.25, len = 1.5, reach = 11.0, width = 6.0, shape = "lane", resp = "parry", multiHits = { 0.367, 0.58, 0.8, 1.017 } },
-	["75398465664293"] = { src = "Rapier:Critical", cat = "weapon_heavy", hitAt = 0.383, len = 0.8333, reach = 11.0, width = 5.5, shape = "lane", resp = "parry", guardbreak = true },
+	["102943775686484"] = { src = "Rapier:Barrage", cat = "weapon_skill", hitAt = 0.25, len = 1.5, reach = 11.0, width = 8.0, shape = "lane", resp = "parry", multiHits = { 0.35, 0.45, 0.55, 0.65, 0.783, 0.883, 0.983, 1.017 } },
+	["75398465664293"] = { src = "Rapier:Critical", cat = "weapon_heavy", hitAt = 0.383, len = 0.8333, reach = 11.0, width = 9.0, shape = "lane", resp = "parry", guardbreak = true },
 	["116036214859348"] = { src = "Rapier:M1_1", cat = "weapon_m1", hitAt = 0.3667, len = 0.5833, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["123212570763147"] = { src = "Rapier:M1_2", cat = "weapon_m1", hitAt = 0.3667, len = 0.5833, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["113221060146609"] = { src = "Rapier:M1_3", cat = "weapon_m1", hitAt = 0.3833, len = 0.5833, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["72079164539979"] = { src = "Rapier:M1_4", cat = "weapon_m1", hitAt = 0.3833, len = 0.5833, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["85640313470286"] = { src = "Rika:Bite", cat = "shikigami", hitAt = 0.42, len = 1.7, reach = 14.5, width = 10.5, shape = "cone", resp = "parry" },
-	["97024067286271"] = { src = "Rika:Catch", cat = "shikigami", hitAt = 0.36, len = 1.3, reach = 14.0, width = 10.0, shape = "cone", resp = "dodge", blockBypass = true, isGrab = true },
-	["86563523273790"] = { src = "Rika:Crush", cat = "shikigami_grab", hitAt = 0.58, len = 4, reach = 13.5, width = 13.5, shape = "circle", resp = "dodge", unparryable = true, isGrab = true },
-	["78808100073041"] = { src = "Rika:Deflect", cat = "shikigami", hitAt = 0.378, len = 0.9, reach = 14.0, width = 9.5, shape = "cone", resp = "parry" },
+	["86563523273790"] = { src = "Rika:Crush", cat = "shikigami_grab", hitAt = 0.58, len = 4, reach = 11.5, width = 11.5, shape = "circle", resp = "dodge", blockBypass = true, isGrab = true },
 	["77659350431887"] = { src = "Rika:Punch", cat = "shikigami", hitAt = 0.46, len = 1.5, reach = 15.0, width = 10.5, shape = "cone", resp = "parry", guardbreak = true },
-	["116169272159352"] = { src = "Rika:PureLoveBlast", cat = "shikigami", hitAt = 0.48, len = 1.2, reach = 150.0, width = 14.0, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true },
-	["103825188715510"] = { src = "Rika:PureLoveFire", cat = "shikigami", hitAt = 0.2, len = 0.5, reach = 150.0, width = 14.0, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true },
-	["101501543709383"] = { src = "Rika:PureLoveIn", cat = "shikigami", hitAt = 0.336, len = 0.8, reach = 14.0, width = 9.5, shape = "cone", resp = "parry" },
+	["103825188715510"] = { src = "Rika:PureLoveFire", cat = "shikigami", hitAt = 0.2, len = 0.5, reach = 150.0, width = 14.0, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true, deferProjectile = true },
 	["122809440545627"] = { src = "Shrine:Cleave", cat = "skill_melee", hitAt = 0.26, len = 0.6667, reach = 12.0, width = 9.0, shape = "cone", resp = "parry" },
-	["96562267312965"] = { src = "Shrine:WorldCuttingSlash_Cut", cat = "skill_beam", hitAt = 0.11, len = 0.9333, reach = 110.0, width = 9.0, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true },
-	["81370721796051"] = { src = "Shrine:WorldCuttingSlash_Palm", cat = "skill_beam", hitAt = 0.18, len = 0.3667, reach = 110.0, width = 9.0, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true },
-	["128163394794005"] = { src = "Skill:Blood Manipulation:BloodMeteorite:Air", cat = "skill_melee", hitAt = 0.5, len = 1.2, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["126746562259797"] = { src = "Skill:Blood Manipulation:BloodMeteorite:Ground", cat = "skill_melee", hitAt = 0.5, len = 2.1333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["91082787959647"] = { src = "Skill:Blood Manipulation:SlicingExorcism:Left", cat = "skill_melee", hitAt = 0.4253, len = 0.9667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["112181677768985"] = { src = "Skill:Blood Manipulation:SlicingExorcism:Right", cat = "skill_melee", hitAt = 0.4253, len = 0.9667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["100503354532529"] = { src = "Skill:Blood Manipulation:Supernova:Release", cat = "skill_melee", hitAt = 0.308, len = 0.7, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["128761621812687"] = { src = "Skill:Blood Manipulation:Supernova:Start", cat = "skill_melee", hitAt = 0.242, len = 0.55, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["101621385074622"] = { src = "Skill:Blood:Clench", cat = "skill_melee", hitAt = 0.09, len = 0.8333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["87445390975509"] = { src = "Skill:BoogieWoogie:Slap", cat = "skill_melee", hitAt = 0.067, len = 0.6, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["99740522706102"] = { src = "Skill:BoogieWoogie:SlapMoving", cat = "skill_melee", hitAt = 0.067, len = 0.6, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["122318016378103"] = { src = "Skill:BoogieWoogie:Strike", cat = "skill_melee", hitAt = 0.2, len = 0.7333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["117344502741754"] = { src = "Skill:BoogieWoogie:StrikeMoving", cat = "skill_melee", hitAt = 0.2, len = 0.7333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["140243150264077"] = { src = "Skill:BoogieWoogie:Tap", cat = "skill_melee", hitAt = 0.13, len = 0.4, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["101033327997463"] = { src = "Skill:Cursed Energy Discharge:Forehead", cat = "skill_melee", hitAt = 0.1467, len = 0.3333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["82320422270247"] = { src = "Skill:Cursed Energy Discharge:Point", cat = "skill_melee", hitAt = 0.1833, len = 0.4167, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["98544795997236"] = { src = "Skill:Discharge:ChargeCatch", cat = "skill_melee", hitAt = 0.2493, len = 0.5667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
+	["96562267312965"] = { src = "Shrine:WorldCuttingSlash_Cut", cat = "skill_beam", hitAt = 0.11, len = 0.9333, reach = 250.0, width = 9.0, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true },
+	["81370721796051"] = { src = "Shrine:WorldCuttingSlash_Palm", cat = "skill_beam", hitAt = 0.18, len = 0.3667, reach = 250.0, width = 9.0, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true },
+	["128163394794005"] = { src = "Skill:Blood Manipulation:BloodMeteorite:Air", cat = "skill_ranged", hitAt = 0.5, len = 1.2, reach = 12.0, width = 8.0, shape = "ray", resp = "parry", deferProjectile = true },
+	["126746562259797"] = { src = "Skill:Blood Manipulation:BloodMeteorite:Ground", cat = "skill_ranged", hitAt = 0.5, len = 2.1333, reach = 12.0, width = 8.0, shape = "ray", resp = "parry", deferProjectile = true },
+	["91082787959647"] = { src = "Skill:Blood Manipulation:SlicingExorcism:Left", cat = "skill_ranged", hitAt = 0.4253, len = 0.9667, reach = 12.0, width = 8.0, shape = "cone", resp = "parry", deferProjectile = true },
+	["112181677768985"] = { src = "Skill:Blood Manipulation:SlicingExorcism:Right", cat = "skill_ranged", hitAt = 0.4253, len = 0.9667, reach = 12.0, width = 8.0, shape = "cone", resp = "parry", deferProjectile = true },
+	["100503354532529"] = { src = "Skill:Blood Manipulation:Supernova:Release", cat = "skill_aoe", hitAt = 0.308, len = 0.7, reach = 54.0, width = 54.0, shape = "circle", resp = "parry", deferProjectile = true },
+	["101621385074622"] = { src = "Skill:Blood:Clench", cat = "skill_aoe", hitAt = 0.09, len = 0.8333, reach = 14.0, width = 14.0, shape = "circle", resp = "parry", deferProjectile = true },
 	["127539627394801"] = { src = "Skill:Discharge:ChargeGo", cat = "skill_melee", hitAt = 0.5, len = 1.3333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["129748702049155"] = { src = "Skill:Discharge:ChargePunch", cat = "skill_melee", hitAt = 0.352, len = 0.8, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["85788109353002"] = { src = "Skill:Discharge:RecoilAir", cat = "skill_melee", hitAt = 0.264, len = 0.6, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["96224085020011"] = { src = "Skill:Discharge:RecoilKick", cat = "skill_melee", hitAt = 0.2347, len = 0.5333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["84915786353783"] = { src = "Skill:Discharge:RecoilLand", cat = "skill_melee", hitAt = 0.3813, len = 0.8667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["98618656145856"] = { src = "Skill:Discharge:SweepFire", cat = "skill_melee", hitAt = 0.352, len = 0.8, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["111465124584626"] = { src = "Skill:Discharge:SweepGather", cat = "skill_melee", hitAt = 0.5, len = 2.4333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["75243844544764"] = { src = "Skill:Extinguishment:Break", cat = "skill_melee", hitAt = 0.06, len = 0.8667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["81923692725296"] = { src = "Skill:Extinguishment:Light", cat = "skill_melee", hitAt = 0.22, len = 0.9, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["126939571479375"] = { src = "Skill:Extinguishment:Palm", cat = "skill_melee", hitAt = 0.12, len = 0.6, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["129688440262110"] = { src = "Skill:Extinguishment:PalmMoving", cat = "skill_melee", hitAt = 0.12, len = 0.6, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["70407922858251"] = { src = "Skill:Extinguishment:Strike", cat = "skill_melee", hitAt = 0.18, len = 0.3333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["74746847024017"] = { src = "Skill:Extinguishment:Touch", cat = "skill_melee", hitAt = 0.15, len = 0.5, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["84415753100361"] = { src = "Skill:FistStorm:Storm", cat = "skill_melee", hitAt = 0.08, len = 0.5, reach = 12.0, width = 8.0, shape = "lane", resp = "parry", multiHits = { 0.2, 0.32, 0.44 } },
-	["123508955708537"] = { src = "Skill:General:Rush:Hit", cat = "skill_melee", hitAt = 0.11, len = 0.25, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["118318963404802"] = { src = "Skill:HeavenlyForks:Throw", cat = "skill_melee", hitAt = 0.4033, len = 0.9167, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["119912045619505"] = { src = "Skill:Kusakabe:KneeSlide", cat = "skill_melee", hitAt = 0.3813, len = 0.8667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["95145679768681"] = { src = "Skill:Meteor:MeteorCharge", cat = "skill_melee", hitAt = 0.3667, len = 0.8333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["123771255221900"] = { src = "Skill:Meteor:MeteorStartup", cat = "skill_melee", hitAt = 0.3667, len = 0.8333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["93198963426429"] = { src = "Skill:Meteor:MeteorThrow", cat = "skill_melee", hitAt = 0.374, len = 0.85, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["119348422363657"] = { src = "Skill:PureLove:Start", cat = "skill_melee", hitAt = 0.2713, len = 0.6167, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
+	["129748702049155"] = { src = "Skill:Discharge:ChargePunch", cat = "skill_melee", hitAt = 0.352, len = 0.8, reach = 10.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+	["98618656145856"] = { src = "Skill:Discharge:SweepFire", cat = "skill_ranged", hitAt = 0.352, len = 0.8, reach = 12.0, width = 8.0, shape = "cone", resp = "parry", deferProjectile = true },
+	["84415753100361"] = { src = "Skill:FistStorm:Storm", cat = "skill_melee", hitAt = 0.08, len = 0.5, reach = 12.0, width = 8.0, shape = "lane", resp = "parry", looped = true, multiHits = { 0.2, 0.32, 0.44 } },
+	["118318963404802"] = { src = "Skill:HeavenlyForks:Throw", cat = "skill_ranged", hitAt = 0.4, len = 0.9167, reach = 18.0, width = 5.2, shape = "ray", resp = "parry", deferFarProjectile = true },
 	["77986657990940"] = { src = "Skill:Rush:RushDrive", cat = "skill_melee", hitAt = 0.1613, len = 0.3667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["70410213927914"] = { src = "Skill:Rush:RushSkid", cat = "skill_melee", hitAt = 0.264, len = 0.6, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["76522996093114"] = { src = "Skill:Rush:RushSlam", cat = "skill_melee", hitAt = 0.2933, len = 0.6667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["138490788522311"] = { src = "Skill:Rush:RushStart", cat = "skill_melee", hitAt = 0.1027, len = 0.2333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["81577373761077"] = { src = "Skill:Shrine:Fuga", cat = "skill_melee", hitAt = 0.5, len = 10.5833, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["80406198356392"] = { src = "Skill:Strength:BarrageSlam:AirReach", cat = "skill_melee", hitAt = 0.33, len = 0.75, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["94878328909543"] = { src = "Skill:Strength:DropKick:End", cat = "skill_melee", hitAt = 0.1833, len = 0.4167, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
+	["80406198356392"] = { src = "Skill:Strength:BarrageSlam:AirReach", cat = "skill_grab", hitAt = 0.33, len = 0.75, reach = 12.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["136128444001420"] = { src = "Skill:Strength:Flurry:Attempt", cat = "skill_melee", hitAt = 0.3887, len = 0.8833, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["109986516526267"] = { src = "Skill:Strength:Piledriver:User", cat = "skill_melee", hitAt = 0.5, len = 1.7333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["90932812706545"] = { src = "Skill:Strength:Skyfall:Cast", cat = "skill_melee", hitAt = 0.5, len = 1.3167, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
+	["90932812706545"] = { src = "Skill:Strength:Skyfall:Cast", cat = "skill_grab", hitAt = 0.5, len = 1.3167, reach = 14.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["89078348819435"] = { src = "Skill:Strength:Snapback:Down", cat = "skill_melee", hitAt = 0.3007, len = 0.6833, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["77923759256198"] = { src = "Skill:Strength:Snapback:Up", cat = "skill_melee", hitAt = 0.5, len = 1.8833, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["120430629126992"] = { src = "Skill:Strength:StoneThrow:Air", cat = "skill_melee", hitAt = 0.4253, len = 0.9667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["106543684004018"] = { src = "Skill:Strength:StoneThrow:Ground", cat = "skill_melee", hitAt = 0.5, len = 1.5167, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["79812812099470"] = { src = "Skill:Strength:Suplex:Slam", cat = "skill_melee", hitAt = 0.5, len = 2, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
+	["120430629126992"] = { src = "Skill:Strength:StoneThrow:Air", cat = "skill_ranged", hitAt = 0.4253, len = 0.9667, reach = 14.0, width = 8.0, shape = "ray", resp = "parry", deferFarProjectile = true },
+	["106543684004018"] = { src = "Skill:Strength:StoneThrow:Ground", cat = "skill_ranged", hitAt = 0.5, len = 1.5167, reach = 14.0, width = 8.0, shape = "ray", resp = "parry", deferFarProjectile = true },
 	["79483357195706"] = { src = "Skill:Strength:Upkick:Attempt", cat = "skill_melee", hitAt = 0.35, len = 0.6667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["111428852379781"] = { src = "Skill:Technique Extinguishment:Flight", cat = "skill_melee", hitAt = 0.17, len = 1.2167, reach = 14.0, width = 8.0, shape = "lane", resp = "parry" },
-	["130370472974966"] = { src = "Skill:Weapons:Axe:ClawSlam:Rise", cat = "skill_melee", hitAt = 0.4547, len = 1.0333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["122677797309770"] = { src = "SplitSoul:Critical", cat = "weapon_heavy", hitAt = 0.5, len = 1.6833, reach = 11.5, width = 9.0, shape = "lane", resp = "parry", guardbreak = true, multiHits = { 1.25 } },
+	["122677797309770"] = { src = "SplitSoul:Critical", cat = "weapon_heavy", hitAt = 0.5, len = 1.6833, reach = 11.5, width = 9.0, shape = "lane", resp = "parry", gbHitIndex = 2, multiHits = { 1.25 } },
 	["79550318979253"] = { src = "SplitSoul:M1_1", cat = "weapon_m1", hitAt = 0.3833, len = 0.5833, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
 	["95544096191559"] = { src = "SplitSoul:M1_2", cat = "weapon_m1", hitAt = 0.3833, len = 0.5833, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
 	["115384582499378"] = { src = "SplitSoul:M1_3", cat = "weapon_m1", hitAt = 0.3833, len = 0.5833, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
@@ -1703,16 +1843,14 @@ AnimCatalog.ATTACKS = {
 	["83079488772165"] = { src = "Staff:M1_4", cat = "weapon_m1", hitAt = 0.3667, len = 0.8333, reach = 8.0, width = 6.5, shape = "lane", resp = "parry" },
 	["98239683829908"] = { src = "Strength:Aftershock", cat = "skill_aoe", hitAt = 0.42, len = 1.1, reach = 13.0, width = 13.0, shape = "circle", resp = "parry", blockBypass = true, guardbreak = true },
 	["76277202144858"] = { src = "Strength:AxeKick", cat = "skill_melee", hitAt = 0.44, len = 1.1833, reach = 10.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
-	["137618445661686"] = { src = "Strength:BarrageSlam_Air", cat = "skill_melee", hitAt = 0.3, len = 1.05, reach = 11.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
 	["137317973840654"] = { src = "Strength:BarrageSlam_Ground", cat = "skill_melee", hitAt = 0.32, len = 1.3167, reach = 11.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true, multiHits = { 0.78 } },
 	["97654122824200"] = { src = "Strength:BulletBarrage", cat = "skill_melee", hitAt = 0.46, len = 1.4667, reach = 11.0, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.62, 0.75, 0.86, 1.0 } },
 	["119462565345744"] = { src = "Strength:CounterKick_Strike", cat = "skill_melee", hitAt = 0.25, len = 1.2667, reach = 10.0, width = 7.5, shape = "lane", resp = "parry" },
 	["109360387499163"] = { src = "Strength:CycloneSweep", cat = "skill_aoe", hitAt = 0.36, len = 4.9333, reach = 11.0, width = 11.0, shape = "circle", resp = "parry", multiHits = { 0.85, 1.35, 1.85 } },
-	["99551051517442"] = { src = "Strength:DivergentFist", cat = "skill_melee", hitAt = 0.36, len = 1.7833, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", guardbreak = true, multiHits = { 0.78 } },
-	["107106125342968"] = { src = "Strength:DropDownKick", cat = "skill_melee", hitAt = 0.3, len = 0.7333, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", blockBypass = true },
-	["121789281576826"] = { src = "Strength:DropDownKick_Reach", cat = "skill_melee", hitAt = 0.25, len = 0.5167, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", blockBypass = true },
+	["99551051517442"] = { src = "Strength:DivergentFist", cat = "skill_melee", hitAt = 0.36, len = 1.7833, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", gbHitIndex = 2, condFollowup = true, multiHits = { 0.78 } },
+	["121789281576826"] = { src = "Strength:DropDownKick_Reach", cat = "skill_grab", hitAt = 0.25, len = 0.5167, reach = 10.5, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["98255353956174"] = { src = "Strength:DropKick_Start", cat = "skill_melee", hitAt = 0.28, len = 0.3167, reach = 16.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
-	["106690391433275"] = { src = "Strength:HookShot", cat = "skill_grab", hitAt = 0.38, len = 1.3713, reach = 26.0, width = 5.5, shape = "ray", resp = "parry", blockBypass = true, isGrab = true },
+	["106690391433275"] = { src = "Strength:HookShot", cat = "skill_grab", hitAt = 0.38, len = 1.3713, reach = 26.0, width = 5.5, shape = "ray", resp = "dodge", blockBypass = true, isGrab = true },
 	["71587061894286"] = { src = "Strength:Piledriver_Grab", cat = "skill_grab", hitAt = 0.3, len = 0.7667, reach = 9.0, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["120959111144107"] = { src = "Strength:RendingPalm", cat = "skill_melee", hitAt = 0.48, len = 1.4, reach = 13.0, width = 10.0, shape = "cone", resp = "parry", guardbreak = true },
 	["129561981541982"] = { src = "Strength:Repress_Grab", cat = "skill_grab", hitAt = 0.26, len = 0.65, reach = 9.0, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
@@ -1720,35 +1858,34 @@ AnimCatalog.ATTACKS = {
 	["129269403838253"] = { src = "Strength:TripleKick", cat = "skill_melee", hitAt = 0.45, len = 1.5833, reach = 11.0, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.7, 1.24 } },
 	["118770947216425"] = { src = "Strength:TurboCombo_Grab", cat = "skill_grab", hitAt = 0.34, len = 0.95, reach = 9.5, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["121027865171941"] = { src = "Tanto:Aerial", cat = "weapon_aerial", hitAt = 0.2493, len = 0.5667, reach = 8.5, width = 7.0, shape = "lane", resp = "parry" },
-	["72773342431545"] = { src = "Tanto:BladeFlurry", cat = "skill_melee", hitAt = 0.28, len = 1.4833, reach = 9.5, width = 6.5, shape = "lane", resp = "parry", multiHits = { 0.56, 0.84, 1.12 } },
-	["85365041191524"] = { src = "Tanto:Critical", cat = "weapon_heavy", hitAt = 0.45, len = 1.3833, reach = 9.5, width = 6.5, shape = "lane", resp = "parry", guardbreak = true },
+	["72773342431545"] = { src = "Tanto:BladeFlurry", cat = "skill_melee", hitAt = 0.3, len = 1.4833, reach = 9.5, width = 6.5, shape = "lane", resp = "parry", multiHits = { 0.45, 0.566, 0.681, 0.797, 0.915, 1.031, 1.145, 1.26 } },
+	["85365041191524"] = { src = "Tanto:Critical", cat = "weapon_heavy", hitAt = 0.99, len = 1.3833, reach = 9.5, width = 6.5, shape = "lane", resp = "parry", guardbreak = true },
 	["88092119912221"] = { src = "Tanto:M1_1", cat = "weapon_m1", hitAt = 0.3333, len = 0.75, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
 	["97159266591450"] = { src = "Tanto:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
 	["129219825970806"] = { src = "Tanto:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
 	["97871419492813"] = { src = "Tanto:M1_4", cat = "weapon_m1", hitAt = 0.3667, len = 0.75, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
 	["91054245077721"] = { src = "Tanto:RunAttack", cat = "weapon_skill", hitAt = 0.3, len = 0.9, reach = 11.5, width = 7.0, shape = "lane", resp = "parry" },
-	["111715596474174"] = { src = "Tanto:ShadeStep", cat = "skill_melee", hitAt = 0.38, len = 1.1667, reach = 13.0, width = 7.0, shape = "lane", resp = "parry" },
-	["87354563021450"] = { src = "Tanto:ViperFang", cat = "skill_melee", hitAt = 0.34, len = 0.9167, reach = 11.5, width = 6.5, shape = "lane", resp = "parry" },
+	["111715596474174"] = { src = "Tanto:ShadeStep", cat = "skill_melee", hitAt = 0.38, len = 1.1667, reach = 13.0, width = 13.0, shape = "circle", resp = "parry", blockBypass = true },
+	["87354563021450"] = { src = "Tanto:ViperFang", cat = "skill_melee", hitAt = 0.34, len = 0.9167, reach = 15.0, width = 6.5, shape = "lane", resp = "parry" },
 	["135819443788604"] = { src = "TenShadows_DivineDogWhite:Bite", cat = "shikigami", hitAt = 0.4, len = 1.45, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
 	["73108512174860"] = { src = "TenShadows_DivineDogWhite:Claw", cat = "shikigami", hitAt = 0.38, len = 1.15, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
 	["79138643787628"] = { src = "TenShadows_GreatSerpent:Emerge", cat = "shikigami", hitAt = 0.42, len = 1.8, reach = 12.0, width = 12.0, shape = "circle", resp = "parry" },
-	["74491875660286"] = { src = "TenShadows_GreatSerpent:Grab", cat = "shikigami", hitAt = 0.64, len = 3.06, reach = 12.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true, multiHits = { 0.8, 2.24 } },
-	["71690179335431"] = { src = "TenShadows_GreatSerpent:Strike", cat = "shikigami", hitAt = 0.64, len = 1.56, reach = 22.0, width = 9.0, shape = "lane", resp = "parry", multiHits = { 0.8 } },
+	["74491875660286"] = { src = "TenShadows_GreatSerpent:Grab", cat = "shikigami", hitAt = 0.8, len = 3.06, reach = 12.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+	["71690179335431"] = { src = "TenShadows_GreatSerpent:Strike", cat = "shikigami", hitAt = 0.8, len = 1.56, reach = 22.0, width = 9.0, shape = "lane", resp = "parry" },
 	["124266843606231"] = { src = "TenShadows_Mahoraga:Combo", cat = "shikigami", hitAt = 0.47, len = 2.5, reach = 14.5, width = 10.0, shape = "lane", resp = "parry", multiHits = { 1.07, 1.73 } },
 	["99880351401811"] = { src = "TenShadows_Mahoraga:Punch", cat = "shikigami", hitAt = 0.67, len = 1.5, reach = 14.5, width = 10.0, shape = "lane", resp = "parry", guardbreak = true },
 	["111246535512635"] = { src = "TenShadows_Mahoraga:Slash", cat = "shikigami", hitAt = 0.63, len = 1.7, reach = 15.0, width = 10.0, shape = "lane", resp = "parry" },
-	["73748227483477"] = { src = "TenShadows_MaxElephant:Spray", cat = "shikigami", hitAt = 0.85, len = 3.3, reach = 42.0, width = 12.0, shape = "cone", resp = "parry" },
-	["71947828970155"] = { src = "TenShadows_MaxElephant:Stomp", cat = "shikigami", hitAt = 1.3, len = 2.75, reach = 16.0, width = 16.0, shape = "circle", resp = "parry", guardbreak = true },
+	["73748227483477"] = { src = "TenShadows_MaxElephant:Spray", cat = "shikigami", hitAt = 0.85, len = 3.3, reach = 46.0, width = 16.0, shape = "cone", resp = "parry", multiHits = { 1.1, 1.35, 1.6, 1.85, 2.1, 2.35 } },
+	["71947828970155"] = { src = "TenShadows_MaxElephant:Stomp", cat = "shikigami", hitAt = 1.3, len = 2.75, reach = 13.5, width = 13.5, shape = "circle", resp = "parry", guardbreak = true },
 	["120213390088274"] = { src = "TenShadows_Nue:Discharge", cat = "shikigami", hitAt = 1.25, len = 2.3, reach = 17.5, width = 17.5, shape = "circle", resp = "parry" },
-	["122816426994403"] = { src = "TenShadows_Nue:Dive", cat = "shikigami", hitAt = 1.12, len = 2.1, reach = 20.0, width = 11.0, shape = "cone", resp = "parry" },
-	["123955995385106"] = { src = "TenShadows_PiercingOx:Paw", cat = "shikigami", hitAt = 0.56, len = 2, reach = 11.0, width = 8.0, shape = "lane", resp = "parry", multiHits = { 1.08 } },
-	["70565915183174"] = { src = "TenShadows_PiercingOx:Ram", cat = "shikigami", hitAt = 0.34, len = 1.45, reach = 18.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true, multiHits = { 0.66 } },
-	["96309154337605"] = { src = "TenShadows_Rabbit:Kick", cat = "shikigami", hitAt = 0.2, len = 0.55, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
+	["122816426994403"] = { src = "TenShadows_Nue:Dive", cat = "shikigami", hitAt = 1.12, len = 2.1, reach = 20.0, width = 11.0, shape = "cone", resp = "parry", aerialDive = true },
+	["70565915183174"] = { src = "TenShadows_PiercingOx:Ram", cat = "shikigami", hitAt = 0.34, len = 1.45, reach = 18.0, width = 8.0, shape = "lane", resp = "dodge", guardbreak = true, preferLateral = true },
+	["96309154337605"] = { src = "TenShadows_Rabbit:Kick", cat = "shikigami", hitAt = 0.2, len = 0.55, reach = 6.5, width = 5.5, shape = "lane", resp = "parry" },
 	["82525914579892"] = { src = "TenShadows_RoundDeer:Repel", cat = "shikigami", hitAt = 1.14, len = 2.2, reach = 15.0, width = 14.0, shape = "circle", resp = "parry" },
-	["89780506142823"] = { src = "TenShadows_Toad:Grab", cat = "shikigami", hitAt = 0.24, len = 1.35, reach = 20.0, width = 6.5, shape = "ray", resp = "dodge", blockBypass = true, isGrab = true, multiHits = { 0.48 } },
+	["89780506142823"] = { src = "TenShadows_Toad:Grab", cat = "shikigami", hitAt = 0.48, len = 1.35, reach = 20.0, width = 6.5, shape = "ray", resp = "dodge", blockBypass = true, isGrab = true },
 	["92322175447312"] = { src = "TenShadows_Toad:Lash", cat = "shikigami", hitAt = 0.36, len = 1.05, reach = 20.0, width = 8.0, shape = "lane", resp = "parry" },
 	["77951591304368"] = { src = "TenShadows_Toad:Spit", cat = "shikigami", hitAt = 0.4, len = 1.15, reach = 22.0, width = 8.0, shape = "lane", resp = "parry" },
-	["81118066680964"] = { src = "ThousandMiles:Critical", cat = "weapon_heavy", hitAt = 0.383, len = 1.0833, reach = 14.5, width = 9.0, shape = "cone", resp = "parry", guardbreak = true, multiHits = { 0.817 } },
+	["81118066680964"] = { src = "ThousandMiles:Critical", cat = "weapon_heavy", hitAt = 0.383, len = 1.0833, reach = 21.0, width = 7.5, shape = "ray", resp = "parry", guardbreak = true, condFollowup = true, multiHits = { 0.817 } },
 	["91689246956989"] = { src = "ThousandMiles:M1_1", cat = "weapon_m1", hitAt = 0.3167, len = 0.5833, reach = 9.8, width = 6.5, shape = "lane", resp = "parry" },
 	["125533154447488"] = { src = "ThousandMiles:M1_2", cat = "weapon_m1", hitAt = 0.3, len = 0.5833, reach = 9.8, width = 6.5, shape = "lane", resp = "parry" },
 	["101881527397162"] = { src = "ThousandMiles:M1_3", cat = "weapon_m1", hitAt = 0.3167, len = 0.5833, reach = 9.8, width = 6.5, shape = "lane", resp = "parry" },
@@ -1756,70 +1893,80 @@ AnimCatalog.ATTACKS = {
 }
 
 AnimCatalog.NON_THREATS = {
-	["100269004539194"] = true, ["100530369380229"] = true, ["100545601744408"] = true, ["100612258077180"] = true, ["100717120906707"] = true, ["101431236295481"] = true,
-	["101444907136166"] = true, ["101569656826584"] = true, ["101663743397002"] = true, ["101693337994491"] = true, ["102010880857797"] = true, ["102119050246024"] = true,
-	["102153179924415"] = true, ["102381642349287"] = true, ["102486710112035"] = true, ["102761340251984"] = true, ["102858563366739"] = true, ["102885835145242"] = true,
-	["103074731014569"] = true, ["103143836644784"] = true, ["103285661828663"] = true, ["103469325590665"] = true, ["103982517703822"] = true, ["104004929153300"] = true,
-	["104728673857087"] = true, ["104825492151517"] = true, ["104827472901816"] = true, ["104974811399101"] = true, ["105356269938209"] = true, ["105672449793024"] = true,
-	["105686687194041"] = true, ["105813829547459"] = true, ["105813934856903"] = true, ["106471716716626"] = true, ["106479636881492"] = true, ["106487120876757"] = true,
-	["107191670783845"] = true, ["107478671298702"] = true, ["107501987671688"] = true, ["107530416764102"] = true, ["107673700241387"] = true, ["107705219331338"] = true,
-	["107896533100855"] = true, ["107903817321448"] = true, ["107981609647343"] = true, ["108484082608609"] = true, ["108530289106945"] = true, ["109331073666215"] = true,
-	["109761146920747"] = true, ["109926577898680"] = true, ["110089357436898"] = true, ["110216964535412"] = true, ["110752709489911"] = true, ["111026474913779"] = true,
-	["111413179977913"] = true, ["112136198938450"] = true, ["112266621778968"] = true, ["112304446454886"] = true, ["112407883408215"] = true, ["112485258107228"] = true,
-	["112962909160983"] = true, ["112973293622044"] = true, ["113097940919176"] = true, ["113345083247298"] = true, ["113500459167898"] = true, ["113596712607663"] = true,
-	["113710741620518"] = true, ["114112922531206"] = true, ["114324525096011"] = true, ["114325805006744"] = true, ["114336529450363"] = true, ["114658676516813"] = true,
-	["114703275072884"] = true, ["114777601636615"] = true, ["114890595019337"] = true, ["115222539355944"] = true, ["115249161379118"] = true, ["115405946141092"] = true,
-	["115571350561409"] = true, ["116041758743250"] = true, ["116292581611588"] = true, ["116370420502282"] = true, ["116503661136017"] = true, ["116606079459552"] = true,
-	["117192478466832"] = true, ["117337659451272"] = true, ["117417354064594"] = true, ["117455428109461"] = true, ["117653543856042"] = true, ["118028966790288"] = true,
-	["118711501248639"] = true, ["118791030740049"] = true, ["118829269047388"] = true, ["118867591671225"] = true, ["119105382919692"] = true, ["119122498149106"] = true,
-	["119220356228137"] = true, ["119258021549712"] = true, ["119663791507656"] = true, ["120071070452239"] = true, ["120241677694880"] = true, ["120525568312195"] = true,
-	["120671512402143"] = true, ["120926619536009"] = true, ["121259932574169"] = true, ["121457605202280"] = true, ["122077815750244"] = true, ["122246199639572"] = true,
-	["122383869873409"] = true, ["122429883811000"] = true, ["122953822358350"] = true, ["123137085530179"] = true, ["123234862157544"] = true, ["123670188744693"] = true,
-	["123794488233872"] = true, ["124153387411425"] = true, ["124238685578112"] = true, ["124238820736527"] = true, ["124671988741370"] = true, ["124859002196023"] = true,
+	["100269004539194"] = true, ["100530369380229"] = true, ["100545601744408"] = true, ["100612258077180"] = true, ["100717120906707"] = true, ["101033327997463"] = true,
+	["101243434433511"] = true, ["101431236295481"] = true, ["101444907136166"] = true, ["101501543709383"] = true, ["101569656826584"] = true, ["101663743397002"] = true,
+	["101693337994491"] = true, ["102010880857797"] = true, ["102119050246024"] = true, ["102153179924415"] = true, ["102381642349287"] = true, ["102486710112035"] = true,
+	["102761340251984"] = true, ["102858563366739"] = true, ["102885835145242"] = true, ["103074731014569"] = true, ["103143836644784"] = true, ["103285661828663"] = true,
+	["103469325590665"] = true, ["103982517703822"] = true, ["104004929153300"] = true, ["104728673857087"] = true, ["104825492151517"] = true, ["104827472901816"] = true,
+	["104974811399101"] = true, ["105356269938209"] = true, ["105672449793024"] = true, ["105686687194041"] = true, ["105813829547459"] = true, ["105813934856903"] = true,
+	["106471716716626"] = true, ["106479636881492"] = true, ["106487120876757"] = true, ["107106125342968"] = true, ["107191670783845"] = true, ["107478671298702"] = true,
+	["107501987671688"] = true, ["107530416764102"] = true, ["107673700241387"] = true, ["107705219331338"] = true, ["107896533100855"] = true, ["107903817321448"] = true,
+	["107981609647343"] = true, ["108484082608609"] = true, ["108530289106945"] = true, ["109331073666215"] = true, ["109615688372875"] = true, ["109761146920747"] = true,
+	["109926577898680"] = true, ["109986516526267"] = true, ["110089357436898"] = true, ["110216964535412"] = true, ["110713960309043"] = true, ["110752709489911"] = true,
+	["111026474913779"] = true, ["111413179977913"] = true, ["111465124584626"] = true, ["112136198938450"] = true, ["112266621778968"] = true, ["112304446454886"] = true,
+	["112407883408215"] = true, ["112485258107228"] = true, ["112962909160983"] = true, ["112973293622044"] = true, ["113097940919176"] = true, ["113345083247298"] = true,
+	["113500459167898"] = true, ["113596712607663"] = true, ["113710741620518"] = true, ["114112922531206"] = true, ["114324525096011"] = true, ["114325805006744"] = true,
+	["114336529450363"] = true, ["114658676516813"] = true, ["114703275072884"] = true, ["114777601636615"] = true, ["114828947784491"] = true, ["114890595019337"] = true,
+	["115222539355944"] = true, ["115249161379118"] = true, ["115405946141092"] = true, ["115571350561409"] = true, ["116041758743250"] = true, ["116169272159352"] = true,
+	["116292581611588"] = true, ["116370420502282"] = true, ["116503661136017"] = true, ["116606079459552"] = true, ["117192478466832"] = true, ["117337659451272"] = true,
+	["117344502741754"] = true, ["117417354064594"] = true, ["117455428109461"] = true, ["117653543856042"] = true, ["118028966790288"] = true, ["118711501248639"] = true,
+	["118791030740049"] = true, ["118829269047388"] = true, ["118867591671225"] = true, ["119105382919692"] = true, ["119122498149106"] = true, ["119220356228137"] = true,
+	["119258021549712"] = true, ["119348422363657"] = true, ["119663791507656"] = true, ["119912045619505"] = true, ["120071070452239"] = true, ["120241677694880"] = true,
+	["120525568312195"] = true, ["120671512402143"] = true, ["120926619536009"] = true, ["121259932574169"] = true, ["121457605202280"] = true, ["122077815750244"] = true,
+	["122246199639572"] = true, ["122318016378103"] = true, ["122383869873409"] = true, ["122429883811000"] = true, ["122953822358350"] = true, ["123137085530179"] = true,
+	["123234862157544"] = true, ["123508955708537"] = true, ["123670188744693"] = true, ["123771255221900"] = true, ["123794488233872"] = true, ["123955995385106"] = true,
+	["124153387411425"] = true, ["124238685578112"] = true, ["124238820736527"] = true, ["124671988741370"] = true, ["124859002196023"] = true, ["124924534617148"] = true,
 	["125188794974665"] = true, ["125285908187042"] = true, ["125373647306263"] = true, ["125448510015738"] = true, ["125558079661990"] = true, ["125750702"] = true,
-	["126433267428965"] = true, ["126531895016242"] = true, ["126676868661234"] = true, ["126683632716299"] = true, ["126929719970131"] = true, ["127168349488891"] = true,
-	["127182424544565"] = true, ["127237560761562"] = true, ["127511284728416"] = true, ["127608154735511"] = true, ["127667565817701"] = true, ["128335826941842"] = true,
-	["128446270571514"] = true, ["128651791660563"] = true, ["128735067433307"] = true, ["128837933928838"] = true, ["128863971810497"] = true, ["128951628905364"] = true,
-	["129000457197925"] = true, ["129342698787460"] = true, ["129835446332642"] = true, ["130008976858836"] = true, ["130385706162698"] = true, ["130436045740704"] = true,
+	["126433267428965"] = true, ["126531895016242"] = true, ["126676868661234"] = true, ["126683632716299"] = true, ["126929719970131"] = true, ["126939571479375"] = true,
+	["127168349488891"] = true, ["127182424544565"] = true, ["127237560761562"] = true, ["127511284728416"] = true, ["127608154735511"] = true, ["127667565817701"] = true,
+	["128008968483950"] = true, ["128335826941842"] = true, ["128446270571514"] = true, ["128468810193450"] = true, ["128651791660563"] = true, ["128735067433307"] = true,
+	["128761621812687"] = true, ["128837933928838"] = true, ["128863971810497"] = true, ["128951628905364"] = true, ["129000457197925"] = true, ["129342698787460"] = true,
+	["129688440262110"] = true, ["129835446332642"] = true, ["130008976858836"] = true, ["130370472974966"] = true, ["130385706162698"] = true, ["130436045740704"] = true,
 	["130554425206747"] = true, ["130740901213258"] = true, ["131352859485424"] = true, ["131633233316490"] = true, ["131695487651885"] = true, ["131719995866421"] = true,
 	["131763981073730"] = true, ["131830779061263"] = true, ["132002833779057"] = true, ["132104409803780"] = true, ["132374813082023"] = true, ["132410199485006"] = true,
-	["133187200749674"] = true, ["133479605733989"] = true, ["133812012308513"] = true, ["134348674008087"] = true, ["134799690411107"] = true, ["134920144347293"] = true,
-	["135232962322373"] = true, ["135375169525786"] = true, ["135499808834326"] = true, ["135544960723629"] = true, ["135679017108326"] = true, ["135732303674929"] = true,
-	["136054454188333"] = true, ["136237015170785"] = true, ["136439712286133"] = true, ["136447817346949"] = true, ["136675542359254"] = true, ["136965506967755"] = true,
-	["137063077112136"] = true, ["137549113244819"] = true, ["137788053448623"] = true, ["137906063282057"] = true, ["137921134947301"] = true, ["138100703653625"] = true,
-	["138118622688747"] = true, ["138454587869751"] = true, ["138638362222561"] = true, ["138692959809212"] = true, ["138794555133769"] = true, ["138958340369198"] = true,
-	["139272583632242"] = true, ["139503710086460"] = true, ["139532254568755"] = true, ["139700320235631"] = true, ["140082182252230"] = true, ["140419329377074"] = true,
-	["140613693876129"] = true, ["178130996"] = true, ["180435571"] = true, ["180435792"] = true, ["180436334"] = true, ["182393478"] = true,
-	["70426971874495"] = true, ["70757391216916"] = true, ["71253351202388"] = true, ["71471008090973"] = true, ["71597558449829"] = true, ["71658344728201"] = true, ["71920311799966"] = true,
-	["72127080749532"] = true, ["72130815124433"] = true, ["72414414771613"] = true, ["72451567385152"] = true, ["72567858413968"] = true, ["72652054530555"] = true,
-	["72658989817106"] = true, ["72679704918800"] = true, ["72884106332819"] = true, ["73327517881347"] = true, ["73391271493495"] = true, ["73408097308194"] = true,
-	["73556261803582"] = true, ["73723561001670"] = true, ["73801069401066"] = true, ["73850143904115"] = true, ["73907750769680"] = true, ["74219597315786"] = true,
-	["74766512385588"] = true, ["75216135481712"] = true, ["75225935296436"] = true, ["75274311223418"] = true, ["75331713361605"] = true, ["75876393616546"] = true,
-	["76143040746420"] = true, ["76237752167611"] = true, ["76486070865896"] = true, ["77166948730993"] = true, ["77199095980086"] = true, ["77247280381848"] = true,
-	["77311107577518"] = true, ["77396126484638"] = true, ["77752578653392"] = true, ["78060339431733"] = true, ["78077552217835"] = true, ["78321845578481"] = true,
+	["133187200749674"] = true, ["133479605733989"] = true, ["133812012308513"] = true, ["134348674008087"] = true, ["134424916727567"] = true, ["134799690411107"] = true,
+	["134920144347293"] = true, ["135232962322373"] = true, ["135375169525786"] = true, ["135499808834326"] = true, ["135544960723629"] = true, ["135679017108326"] = true,
+	["135732303674929"] = true, ["136054454188333"] = true, ["136237015170785"] = true, ["136439712286133"] = true, ["136447817346949"] = true, ["136675542359254"] = true,
+	["136965506967755"] = true, ["137063077112136"] = true, ["137549113244819"] = true, ["137559699371065"] = true, ["137618445661686"] = true, ["137788053448623"] = true,
+	["137906063282057"] = true, ["137921134947301"] = true, ["138100703653625"] = true, ["138118622688747"] = true, ["138454587869751"] = true, ["138638362222561"] = true,
+	["138692959809212"] = true, ["138794555133769"] = true, ["138958340369198"] = true, ["139272583632242"] = true, ["139503710086460"] = true, ["139532254568755"] = true,
+	["139700320235631"] = true, ["140082182252230"] = true, ["140243150264077"] = true, ["140292877905561"] = true, ["140419329377074"] = true, ["140613693876129"] = true,
+	["178130996"] = true, ["180435571"] = true, ["180435792"] = true, ["180436334"] = true, ["182393478"] = true, ["70407922858251"] = true,
+	["70410213927914"] = true, ["70426971874495"] = true, ["70757391216916"] = true, ["71253351202388"] = true, ["71471008090973"] = true, ["71597558449829"] = true,
+	["71658344728201"] = true, ["71920311799966"] = true, ["72127080749532"] = true, ["72130815124433"] = true, ["72414414771613"] = true, ["72451567385152"] = true,
+	["72567858413968"] = true, ["72652054530555"] = true, ["72658989817106"] = true, ["72679704918800"] = true, ["72884106332819"] = true, ["73327517881347"] = true,
+	["73391271493495"] = true, ["73408097308194"] = true, ["73556261803582"] = true, ["73723561001670"] = true, ["73801069401066"] = true, ["73850143904115"] = true,
+	["73907750769680"] = true, ["74219597315786"] = true, ["74746847024017"] = true, ["74766512385588"] = true, ["75216135481712"] = true, ["75225935296436"] = true,
+	["75243844544764"] = true, ["75274311223418"] = true, ["75331713361605"] = true, ["75876393616546"] = true, ["76143040746420"] = true, ["76237752167611"] = true,
+	["76486070865896"] = true, ["76522996093114"] = true, ["77166948730993"] = true, ["77199095980086"] = true, ["77247280381848"] = true, ["77311107577518"] = true,
+	["77396126484638"] = true, ["77752578653392"] = true, ["78060339431733"] = true, ["78077552217835"] = true, ["78143091779610"] = true, ["78321845578481"] = true,
 	["78438174384512"] = true, ["78500234289424"] = true, ["78542892554104"] = true, ["78545768859673"] = true, ["78658936538268"] = true, ["78779296338944"] = true,
-	["78789755698468"] = true, ["78992265832806"] = true, ["79047253754946"] = true, ["79247633024566"] = true, ["79256709188535"] = true, ["79635741886060"] = true,
-	["79697924337517"] = true, ["80022839770862"] = true, ["80038282231457"] = true, ["80094788158867"] = true, ["80452368756792"] = true, ["80567499086562"] = true,
-	["80711178094164"] = true, ["80837918324341"] = true, ["80867825335132"] = true, ["82051671325992"] = true, ["82258550948777"] = true, ["82294863521911"] = true,
-	["82316516945211"] = true, ["82320347569738"] = true, ["82415332624459"] = true, ["82416919218535"] = true, ["82954847495000"] = true, ["82976539199649"] = true,
-	["83056247231203"] = true, ["83209451666259"] = true, ["83231657657097"] = true, ["83345429457978"] = true, ["83353006459813"] = true, ["83357116295868"] = true,
-	["83405281911211"] = true, ["83504401287283"] = true, ["83608383353481"] = true, ["83636799883997"] = true, ["84018839832389"] = true, ["84021366917658"] = true,
-	["84057834271944"] = true, ["84560647004307"] = true, ["84670561623019"] = true, ["84795287566677"] = true, ["85370473295003"] = true, ["85392798504124"] = true,
-	["85465448669222"] = true, ["85508361090568"] = true, ["85645665047200"] = true, ["85848388989248"] = true, ["86128271270418"] = true, ["86167128700257"] = true,
-	["86658178559568"] = true, ["86768044063096"] = true, ["87018022141338"] = true, ["87038462737423"] = true, ["87181873073057"] = true, ["87207182509972"] = true,
-	["87259159251266"] = true, ["87509608990378"] = true, ["87520473906888"] = true, ["87530198701970"] = true, ["87663477397524"] = true, ["87805866001437"] = true,
-	["87854309430673"] = true, ["87995152547345"] = true, ["88096542524116"] = true, ["88116609123540"] = true, ["88219957745868"] = true, ["88329405016931"] = true,
-	["88396214391803"] = true, ["88562662108424"] = true, ["88957272031510"] = true, ["89220896737959"] = true, ["89280642693589"] = true, ["89531245786112"] = true,
-	["89561803045470"] = true, ["89671969982463"] = true, ["89684382666790"] = true, ["89989105577386"] = true, ["89996450440907"] = true, ["90534581707621"] = true,
-	["90558356296323"] = true, ["90727788904801"] = true, ["90835234425225"] = true, ["90860672242410"] = true, ["91042732977904"] = true, ["91122606180297"] = true,
-	["91190600675220"] = true, ["91811454074427"] = true, ["91901887583151"] = true, ["92030556390567"] = true, ["92193341192402"] = true, ["92430818587899"] = true,
-	["92536123997056"] = true, ["92587040819267"] = true, ["92725747927087"] = true, ["93182199592574"] = true, ["93195892213126"] = true, ["93267439774789"] = true,
-	["93387942142722"] = true, ["93677277462544"] = true, ["94049653739502"] = true, ["94124478577365"] = true, ["94142665155859"] = true, ["94152850543407"] = true,
-	["94493950038319"] = true, ["94714333204722"] = true, ["94728672887478"] = true, ["95533173964177"] = true, ["95808532067360"] = true, ["95812051825153"] = true,
-	["96327272806796"] = true, ["96370851696401"] = true, ["96633256762545"] = true, ["97067259303164"] = true, ["97142409473056"] = true, ["97210036475701"] = true,
-	["97412861307652"] = true, ["97735399890563"] = true, ["97915014095554"] = true, ["97945566647681"] = true, ["98121277123313"] = true, ["98148120499526"] = true,
-	["98331428617514"] = true, ["98489548837779"] = true, ["98561405445607"] = true, ["98708007021294"] = true, ["98834975462297"] = true, ["98854823656789"] = true,
-	["99250154253323"] = true, ["99338593010325"] = true, ["99457644625425"] = true, ["99512108767369"] = true,
+	["78789755698468"] = true, ["78808100073041"] = true, ["78992265832806"] = true, ["79047253754946"] = true, ["79247633024566"] = true, ["79256709188535"] = true,
+	["79614112750589"] = true, ["79635741886060"] = true, ["79697924337517"] = true, ["79812812099470"] = true, ["80022839770862"] = true, ["80038282231457"] = true,
+	["80094788158867"] = true, ["80452368756792"] = true, ["80567499086562"] = true, ["80711178094164"] = true, ["80837918324341"] = true, ["80867825335132"] = true,
+	["81577373761077"] = true, ["81693464884944"] = true, ["81923692725296"] = true, ["82051671325992"] = true, ["82234268300392"] = true, ["82258550948777"] = true,
+	["82294863521911"] = true, ["82316516945211"] = true, ["82320347569738"] = true, ["82320422270247"] = true, ["82415332624459"] = true, ["82416919218535"] = true,
+	["82954847495000"] = true, ["82976539199649"] = true, ["83056247231203"] = true, ["83209451666259"] = true, ["83231657657097"] = true, ["83345429457978"] = true,
+	["83353006459813"] = true, ["83357116295868"] = true, ["83405281911211"] = true, ["83504401287283"] = true, ["83608383353481"] = true, ["83636799883997"] = true,
+	["84018839832389"] = true, ["84021366917658"] = true, ["84057834271944"] = true, ["84560647004307"] = true, ["84670561623019"] = true, ["84795287566677"] = true,
+	["84915786353783"] = true, ["85370473295003"] = true, ["85392798504124"] = true, ["85428185901097"] = true, ["85465448669222"] = true, ["85508361090568"] = true,
+	["85645665047200"] = true, ["85788109353002"] = true, ["85848388989248"] = true, ["86128271270418"] = true, ["86167128700257"] = true, ["86658178559568"] = true,
+	["86768044063096"] = true, ["87018022141338"] = true, ["87038462737423"] = true, ["87181873073057"] = true, ["87207182509972"] = true, ["87259159251266"] = true,
+	["87445390975509"] = true, ["87509608990378"] = true, ["87520473906888"] = true, ["87530198701970"] = true, ["87663477397524"] = true, ["87805866001437"] = true,
+	["87854309430673"] = true, ["87888222994154"] = true, ["87995152547345"] = true, ["88096542524116"] = true, ["88116609123540"] = true, ["88219957745868"] = true,
+	["88329405016931"] = true, ["88396214391803"] = true, ["88562662108424"] = true, ["88957272031510"] = true, ["89220896737959"] = true, ["89280642693589"] = true,
+	["89531245786112"] = true, ["89561803045470"] = true, ["89671969982463"] = true, ["89684382666790"] = true, ["89989105577386"] = true, ["89996450440907"] = true,
+	["90534581707621"] = true, ["90558356296323"] = true, ["90727788904801"] = true, ["90835234425225"] = true, ["90860672242410"] = true, ["91042732977904"] = true,
+	["91122606180297"] = true, ["91190600675220"] = true, ["91811454074427"] = true, ["91901887583151"] = true, ["92030556390567"] = true, ["92193341192402"] = true,
+	["92430818587899"] = true, ["92536123997056"] = true, ["92587040819267"] = true, ["92725747927087"] = true, ["93182199592574"] = true, ["93195892213126"] = true,
+	["93198963426429"] = true, ["93267439774789"] = true, ["93387942142722"] = true, ["93677277462544"] = true, ["94049653739502"] = true, ["94124478577365"] = true,
+	["94142665155859"] = true, ["94152850543407"] = true, ["94493950038319"] = true, ["94714333204722"] = true, ["94728672887478"] = true, ["94878328909543"] = true,
+	["95145679768681"] = true, ["95533173964177"] = true, ["95808532067360"] = true, ["95812051825153"] = true, ["96224085020011"] = true, ["96327272806796"] = true,
+	["96370851696401"] = true, ["96633256762545"] = true, ["97024067286271"] = true, ["97067259303164"] = true, ["97142409473056"] = true, ["97210036475701"] = true,
+	["97412861307652"] = true, ["97735399890563"] = true, ["97798826567533"] = true, ["97915014095554"] = true, ["97945566647681"] = true, ["98121277123313"] = true,
+	["98148120499526"] = true, ["98331428617514"] = true, ["98489548837779"] = true, ["98544795997236"] = true, ["98561405445607"] = true, ["98708007021294"] = true,
+	["98834975462297"] = true, ["98854823656789"] = true, ["99250154253323"] = true, ["99338593010325"] = true, ["99457644625425"] = true, ["99512108767369"] = true,
+	["99740522706102"] = true,
 }
 
 function AnimCatalog.extractId(animIdStr)
@@ -1840,15 +1987,16 @@ function AnimCatalog.isNonThreat(numId)
 end
 
 -- ============================================================================
--- FLUFFY (CALAMITY) — 04 VISUALPACKET REPLICATOR & PROJECTILE CATALOG (v1295)
+-- FLUFFY (CALAMITY) — 04 VISUALPACKET REPLICATOR & PROJECTILE CATALOG (v1305)
 -- Maps ReplicatedStorage.Utilities.Visuals.Replicator.* modules & Props phases
--- to deterministic windups, 3D projectile trajectories, AoEs, and cancel signals.
+-- to deterministic windups, 3D projectile trajectories, AoEs, counters & cancels.
+-- Supports per-Index `branches` & `byKind` dispatch so multi-mechanic modules
+-- never spawn phantom threats on non-attack/post-hit VFX indices.
 -- ============================================================================
 local ReplicatorCatalog = {}
 ClientCtx.ReplicatorCatalog = ReplicatorCatalog
 
 do
-	-- Extract normalized key after "Replicator." (e.g. "Abilities/Shrine/Dismantle" or "Weapons/Bow/Arrow")
 	local pathCache = setmetatable({}, { __mode = "k" })
 
 	function ReplicatorCatalog.keyOf(visualModule)
@@ -1860,8 +2008,6 @@ do
 		if not sub then return nil end
 		sub = sub:gsub("%.", "/")
 		sub = sub:gsub("/init$", "")
-		-- Normalize Roblox Instance folder spaces (e.g. "Ten Shadows" -> "Ten-Shadows",
-		-- "Blood Manipulation" -> "Blood-Manipulation") to match canonical SPECS keys.
 		if not ReplicatorCatalog.SPECS[sub] then
 			local hyph = sub:gsub("%s+", "-")
 			if ReplicatorCatalog.SPECS[hyph] then
@@ -1872,11 +2018,12 @@ do
 		return sub
 	end
 
-	-- Extract true attacker/caster Model from Silhouette.ByRoles fields.
-	-- IMPORTANT: Never treat Props.Victim / Props.Target / Props.Model as attacker when targeting us!
+	-- Extract true attacker/caster Model from Props.
+	-- IMPORTANT: Check Caster & Attacker BEFORE Character because Shadows.luau
+	-- (Erupt/Clamp/Devour/Crush), SpearPierce.luau & Combat/Hits.luau pass the VICTIM in Character!
 	function ReplicatorCatalog.attackerOf(props)
 		if type(props) ~= "table" then return nil end
-		for _, k in ipairs({ "Character", "Caster", "Attacker", "Owner" }) do
+		for _, k in ipairs({ "Caster", "Attacker", "Owner", "Character" }) do
 			local v = props[k]
 			if typeof(v) == "Instance" and v:IsA("Model") then
 				return v
@@ -1891,10 +2038,22 @@ do
 				return plr.Character
 			end
 		end
-		-- Summon body fallback ONLY when no Victim/Target override collides with Body
-		local body = props.Body
-		if typeof(body) == "Instance" and body:IsA("Model") and body ~= props.Victim and body ~= props.Target then
-			return body
+		for _, k in ipairs({ "Body", "Model" }) do
+			local v = props[k]
+			if typeof(v) == "Instance" and v:IsA("Model") and v ~= props.Victim and v ~= props.Target then
+				return v
+			end
+		end
+		return nil
+	end
+
+	function ReplicatorCatalog.bodyOf(props)
+		if type(props) ~= "table" then return nil end
+		for _, k in ipairs({ "Body", "Model" }) do
+			local v = props[k]
+			if typeof(v) == "Instance" and v:IsA("Model") and v ~= props.Victim and v ~= props.Target then
+				return v
+			end
 		end
 		return nil
 	end
@@ -1907,6 +2066,12 @@ do
 				return v
 			end
 		end
+		-- When Caster/Attacker is explicitly set alongside Character, Character is often the victim
+		if (props.Caster ~= nil or props.Attacker ~= nil) and typeof(props.Character) == "Instance" and props.Character:IsA("Model") then
+			if props.Character ~= props.Caster and props.Character ~= props.Attacker then
+				return props.Character
+			end
+		end
 		return nil
 	end
 
@@ -1915,9 +2080,25 @@ do
 		if type(props.By) == "number" and myUserId and props.By == myUserId then
 			return true
 		end
-		for _, k in ipairs({ "Character", "Caster", "Attacker", "Owner" }) do
-			if props[k] ~= nil and myChar and props[k] == myChar then
-				return true
+		-- If explicit Caster/Attacker/Owner exists, judge authorship ONLY from those fields
+		-- (so Shadows Erupt/Clamp/Devour with Caster=Enemy, Character=LocalPlayer is NOT dropped!)
+		if props.Caster ~= nil or props.Attacker ~= nil or props.Owner ~= nil then
+			for _, k in ipairs({ "Caster", "Attacker", "Owner" }) do
+				if props[k] ~= nil and myChar and props[k] == myChar then
+					return true
+				end
+			end
+			return false
+		end
+		if props.Character ~= nil and myChar and props.Character == myChar then
+			return true
+		end
+		for _, k in ipairs({ "Body", "Model" }) do
+			local m = props[k]
+			if typeof(m) == "Instance" and m:IsA("Model") and myUserId then
+				if m:GetAttribute("SummonOf") == myUserId or m:GetAttribute("FullOf") == myUserId then
+					return true
+				end
 			end
 		end
 		return false
@@ -1925,7 +2106,6 @@ do
 
 	-- Universal cancel/fizzle/end check on Props
 	-- NOTE: Do NOT put [0] here because skills like BulletBarrage & Upkick use Index=0 as startup!
-	-- Skills that use Index=0 as cancel explicitly declare [0] = true in their spec.endIdx.
 	local UNIVERSAL_CANCEL_IDX = {
 		["Off"]     = true,
 		["Cancel"]  = true,
@@ -1939,7 +2119,7 @@ do
 
 	function ReplicatorCatalog.isUniversalCancel(props)
 		if type(props) ~= "table" then return false end
-		if props.Cancel == true or props.Fizzled == true then return true end
+		if props.Cancel == true or props.Fizzled == true or props.Fizzle == true then return true end
 		local idx = props.Index
 		if idx ~= nil and UNIVERSAL_CANCEL_IDX[idx] == true then
 			return true
@@ -1947,149 +2127,329 @@ do
 		return false
 	end
 
-	-- Verified Replicator Specifications (100% aligned with PlaceVersion 1295 Composite dump)
-	-- kind:
-	--   "feint"       -> cancels all active melee/windup threats from attacker
-	--   "outcome"     -> server combat outcome signal (Parry, PerfectDodge, Hits)
-	--   "lockon"      -> ranged target lock telegraph (Props.Victim, Props.Time)
-	--   "indicator"   -> generic server glint / red critical flash
-	--   "projectile"  -> 3D moving projectile / wave / beam with speed & radius
-	--   "beam"        -> instant/delayed linear beam from Origin/From along Direction/To
-	--   "aoe"         -> spherical / cylindrical burst around Center/At/To or Attacker
-	--   "melee_tele"  -> phased melee/heavy/grab skill telegraph
+	-- Verified Replicator Specifications (100% audited against PlaceVersion 1295/1305)
 	ReplicatorCatalog.SPECS = {
-		-- Core Combat Signals
+		-- ====================================================================
+		-- CORE COMBAT SIGNALS & OUTCOMES
+		-- ====================================================================
 		["Combat/Feint"]        = { kind = "feint" },
 		["Combat/Parry"]        = { kind = "outcome", outcome = "PARRY" },
+		["Combat/GuardFX"]      = { kind = "outcome", outcome = "GUARD_FX" },
 		["Combat/PerfectDodge"] = { kind = "outcome", outcome = "PERFECT_DODGE" },
 		["Combat/Hits"]         = { kind = "outcome", outcome = "HIT" },
+		["Combat/SpearPierce"]  = { kind = "ignore" },
+		["Combat/BeamClash"]    = { kind = "ignore" },
 		["Combat/Indicator"]    = { kind = "indicator", critDelay = 0.36, normalDelay = 0.27, critReach = 12.0, normalReach = 9.0 },
 		["Combat/ChargedPunch"] = {
 			kind = "melee_tele", src = "Combat:ChargedPunch",
-			windupIdx = { Charge = 0.44 }, strikeIdx = { Release = 0.08 }, endIdx = { End = true, Hit = true },
-			reach = 10.0, radius = 8.0, shape = "lane", resp = "parry", guardbreak = true,
+			-- Do NOT pre-parry Index="Charge" (held up to 5s); trigger on Ready/Release only
+			branches = {
+				Charge  = { kind = "ignore" },
+				Ready   = { kind = "melee_tele", delay = 0.22, reach = 10.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				Release = { kind = "melee_tele", delay = 0.08, reach = 10.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				End     = { kind = "cancel" },
+				Hit     = { kind = "cancel" },
+			},
+		},
+		["Combat/AirCombo"] = {
+			kind = "melee_tele", src = "Combat:AirCombo",
+			branches = {
+				Kick   = { kind = "melee_tele", delay = 0.24, reach = 14.0, width = 7.5, shape = "lane", resp = "parry", aerialDive = true },
+				Spike  = { kind = "melee_tele", delay = 0.22, reach = 16.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true, aerialDive = true },
+				Launch = { kind = "ignore" },
+				Follow = { kind = "ignore" },
+				Dash   = { kind = "ignore" },
+				Land   = { kind = "cancel" },
+				End    = { kind = "cancel" },
+			},
 		},
 
-		-- Ranged Weapon Lock-Ons & Projectiles
+		-- ====================================================================
+		-- WEAPONS (LOCK-ONS, PROJECTILES, HEAVIES & RUN ATTACKS)
+		-- ====================================================================
 		["Weapons/Bow/Target"] = {
-			kind = "lockon", src = "Bow:AimLock", defaultTime = 0.25, range = 140, radius = 4.5, resp = "parry",
+			kind = "lockon", src = "Bow:AimLock", defaultTime = 0.25, range = 210, radius = 4.5, resp = "parry",
+			flightSpeed = 190,
 		},
 		["Weapons/Glock/Target"] = {
 			kind = "lockon", src = "Gun:AimLock", defaultTime = 0.25, range = 78, radius = 4.5, resp = "parry",
 		},
 		["Weapons/Glock/Shot"] = {
-			kind = "beam", src = "Glock:Shot", defaultStrike = 0.06, range = 72, radius = 3.8, resp = "parry",
+			kind = "beam", src = "Glock:Shot", defaultStrike = 0.05, range = 72, width = 4.5, resp = "parry",
+			snapLockon = "Weapons/Glock/Target", ignoreWallHit = true, useToRange = true,
 		},
 		["Weapons/DualPistols/Shot"] = {
-			kind = "beam", src = "DualPistols:Shot", defaultStrike = 0.06, range = 78, radius = 3.8, resp = "parry",
+			kind = "beam", src = "DualPistols:Shot", defaultStrike = 0.05, range = 78, width = 4.5, resp = "parry",
+			snapLockon = "Weapons/Glock/Target", ignoreWallHit = true, useToRange = true,
 		},
 		["Weapons/Bow/Arrow"] = {
 			kind = "projectile", src = "Bow:Arrow",
 			windupIdx = { Draw = 0.72 }, launchIdx = { Loose = true },
-			endIdx = { Stick = true, Pierce = true, Glance = true, Cancel = true },
-			speed = 190, range = 145, radius = 3.2, resp = "parry",
+			-- Never cancel on Pierce (Shot3/Power pierce victims!); Stick/Glance cancel by Props.Id; Cancel cancels Draw only
+			endIdx = { Stick = true, Glance = true },
+			windupCancelIdx = { Cancel = true },
+			snapLockon = "Weapons/Bow/Target",
+			speed = 190, range = 145, radius = 3.2, gravity = 14, resp = "parry",
 		},
 		["Weapons/ThrownTool"] = {
 			kind = "projectile", src = "Weapon:ThrownTool",
-			endIdx = { Caught = true },
-			speed = 150, range = 95, radius = 3.6, resp = "parry",
+			launchIdx = { Out = true, Back = true },
+			endIdx = { Caught = true, Off = true },
+			speed = 150, range = 46, radius = 2.6, resp = "parry",
+			special = "thrown_tool",
 		},
 		["Weapons/Kamutoke/Heavy"] = {
 			kind = "beam", src = "Kamutoke:HeavyLightning",
-			windupIdx = { Start = 0.32 }, strikeIdx = { Flash = 0.13, Strike = 0.06 }, endIdx = { Cancel = true },
-			range = 42, radius = 5.5, resp = "parry", guardbreak = true,
+			branches = {
+				Start   = { kind = "beam", delay = 0.48, timeField = "FlashAt", usePropsTime = true, range = 42, width = 6.5, resp = "parry", guardbreak = true },
+				Flash   = { kind = "beam", delay = 0.13, usePropsTime = true, useToRange = true, range = 42, width = 6.5, resp = "parry", guardbreak = true },
+				Strike  = { kind = "ignore" },
+				Pass    = { kind = "ignore" },
+				Parried = { kind = "cancel" },
+				Whiff   = { kind = "cancel" },
+				Cancel  = { kind = "cancel" },
+			},
 		},
 		["Weapons/Kamutoke/Rain"] = {
 			kind = "aoe", src = "Kamutoke:RainBolt",
-			windupIdx = { Raise = 0.30 }, strikeIdx = { Bolt = 0.14 },
-			radius = 7.5, resp = "parry",
+			-- Raise is variable hold up to 8s -> ignore; Bolt is unblockable strike at Props.At
+			branches = {
+				Raise = { kind = "ignore" },
+				Bolt  = { kind = "aoe", delay = 0.12, usePropsToAsCenter = true, radius = 7.5, resp = "dodge", blockBypass = true },
+			},
 		},
 		["Weapons/Axe/Heavy"] = {
 			kind = "melee_tele", src = "Axe:Heavy",
-			windupIdx = { Start = 0.48, Glint = 0.22 }, strikeIdx = { Step = 0.14 }, endIdx = { Impact = true, Struck = true },
-			reach = 11.5, radius = 8.5, shape = "lane", resp = "parry", guardbreak = true,
+			branches = {
+				Start  = { kind = "melee_tele", delay = 0.817, reach = 11.5, width = 9.0, shape = "lane", resp = "parry", guardbreak = true },
+				Glint  = { kind = "melee_tele", delay = 0.117, reach = 11.5, width = 9.0, shape = "lane", resp = "parry", guardbreak = true },
+				Step   = { kind = "melee_tele", delay = 0.14,  reach = 11.5, width = 9.0, shape = "lane", resp = "parry", guardbreak = true },
+				Impact = { kind = "ignore" },
+				Struck = { kind = "ignore" },
+			},
 		},
 		["Weapons/Katana/Heavy"] = {
 			kind = "melee_tele", src = "Katana:Heavy",
-			windupIdx = { Start = 0.45 }, strikeIdx = { Step = 0.15 }, endIdx = { Struck = true },
-			reach = 13.0, radius = 9.0, shape = "lane", resp = "parry", guardbreak = true,
+			branches = {
+				Start  = { kind = "melee_tele", delay = 0.510, special = "katana_heavy", reach = 12.5, width = 11.0, shape = "lane", resp = "parry", guardbreak = true },
+				Step   = { kind = "melee_tele", delay = 0.12,  reach = 12.5, width = 11.0, shape = "lane", resp = "parry", guardbreak = true },
+				Struck = { kind = "ignore" },
+			},
 		},
 		["Weapons/PlayfulCloud/Cloudburst"] = {
 			kind = "melee_tele", src = "PlayfulCloud:Cloudburst",
-			windupIdx = { Start = 0.36 }, strikeIdx = { Flash = 0.12 }, endIdx = { Smack = true, Struck = true, Off = true },
-			reach = 15.0, radius = 8.5, shape = "lane", resp = "parry", guardbreak = true,
+			branches = {
+				Start  = { kind = "melee_tele", delay = 0.60, timeField = "Hit", usePropsTime = true, reach = 14.5, width = 8.5, shape = "lane", resp = "parry" },
+				Flash  = { kind = "melee_tele", delay = 0.14, usePropsTime = true, usePropsToAsCenter = true, reach = 14.5, width = 8.5, shape = "lane", resp = "parry" },
+				Smack  = { kind = "ignore" },
+				Struck = { kind = "ignore" },
+				Off    = { kind = "cancel" },
+			},
 		},
 		["Weapons/PlayfulCloud/Heavy"] = {
 			kind = "melee_tele", src = "PlayfulCloud:Heavy",
-			windupIdx = { Start = 0.42 }, strikeIdx = { Crack = 0.14 }, endIdx = { Struck = true },
-			reach = 13.5, radius = 8.5, shape = "lane", resp = "parry", guardbreak = true,
+			branches = {
+				Start  = { kind = "melee_tele", delay = 0.90, paceBase = 0.90, reach = 12.5, width = 8.5, shape = "lane", resp = "parry", guardbreak = true },
+				Crack  = { kind = "ignore" },
+				Struck = { kind = "ignore" },
+			},
 		},
 		["Weapons/ThousandMiles/Heavy"] = {
 			kind = "melee_tele", src = "ThousandMiles:Heavy",
-			endIdx = { Miss = true }, defaultStrike = 0.38,
-			reach = 22.0, radius = 8.5, shape = "ray", resp = "parry", guardbreak = true,
-		},
-		["Weapons/SplitSoul/Tear"] = {
-			kind = "projectile", src = "SplitSoul:Tear",
-			defaultLaunch = true, speed = 160, range = 65, radius = 5.5, resp = "parry", blockBypass = true,
+			branches = {
+				Start   = { kind = "melee_tele", delay = 0.383, reach = 21.5, width = 7.5, shape = "ray", resp = "parry", guardbreak = true },
+				Lash    = { kind = "melee_tele", delay = 0.12, timeField = "T", usePropsTime = true, reach = 21.5, width = 7.5, shape = "ray", resp = "parry", guardbreak = true },
+				Caught  = { kind = "ignore" },
+				Cut     = { kind = "ignore" },
+				Struck  = { kind = "ignore" },
+				Miss    = { kind = "cancel", cancelTrackFollowups = true },
+				Release = { kind = "cancel", cancelTrackFollowups = true },
+			},
 		},
 		["Weapons/Rapier/Heavy"] = {
 			kind = "melee_tele", src = "Rapier:Heavy",
-			windupIdx = { Start = 0.32 }, strikeIdx = { Step = 0.12 }, endIdx = { Struck = true },
-			reach = 11.5, radius = 6.0, shape = "lane", resp = "parry", guardbreak = true,
+			branches = {
+				Start  = { kind = "melee_tele", delay = 0.484, paceBase = 0.383, reach = 11.5, width = 9.0, shape = "lane", resp = "parry", guardbreak = true },
+				Step   = { kind = "melee_tele", delay = 0.083, reach = 11.5, width = 9.0, shape = "lane", resp = "parry", guardbreak = true },
+				Struck = { kind = "ignore" },
+			},
 		},
 		["Weapons/Rapier/Barrage"] = {
 			kind = "melee_tele", src = "Rapier:Barrage",
-			windupIdx = { Start = 0.24 }, strikeIdx = { Step = 0.12 }, endIdx = { Struck = true },
-			reach = 11.0, radius = 6.0, shape = "lane", resp = "parry",
+			branches = {
+				Start  = { kind = "melee_tele", delay = 0.25, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
+				Step   = { kind = "melee_tele", delay = 0.12, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
+				Struck = { kind = "ignore" },
+			},
 		},
 		["Weapons/SplitSoul/Heavy"] = {
 			kind = "melee_tele", src = "SplitSoul:Heavy",
-			windupIdx = { Start = 0.48 }, strikeIdx = { Step = 0.15, Cut = 0.08 }, endIdx = { Struck = true },
-			reach = 12.0, radius = 8.5, shape = "lane", resp = "parry", guardbreak = true,
+			branches = {
+				Start  = { kind = "melee_tele", delay = 0.625, paceBase = 0.50, reach = 12.0, width = 9.0, shape = "lane", resp = "parry" },
+				Step   = { kind = "melee_tele", delay = 0.15,  reach = 12.0, width = 9.0, shape = "lane", resp = "parry" },
+				Cut    = { kind = "ignore" },
+				Struck = { kind = "ignore" },
+			},
 		},
 		["Weapons/Tanto/Heavy"] = {
 			kind = "melee_tele", src = "Tanto:Heavy",
-			windupIdx = { Start = 0.38 }, strikeIdx = { Step = 0.14 }, endIdx = { Struck = true },
-			reach = 10.5, radius = 6.5, shape = "lane", resp = "parry", guardbreak = true,
+			branches = {
+				Start  = { kind = "melee_tele", delay = 0.825, paceBase = 0.99, defaultPace = 1.2, reach = 10.5, width = 6.5, shape = "lane", resp = "parry", guardbreak = true },
+				Step   = { kind = "melee_tele", delay = 0.14,  reach = 10.5, width = 6.5, shape = "lane", resp = "parry", guardbreak = true },
+				Struck = { kind = "ignore" },
+			},
 		},
 		["Weapons/RunAttack"] = {
 			kind = "melee_tele", src = "Weapon:RunAttack",
-			windupIdx = { [1] = 0.22 }, endIdx = { [2] = true },
-			reach = 13.5, radius = 7.5, shape = "lane", resp = "parry",
+			branches = {
+				[1]      = { kind = "melee_tele", delay = 0.25, timeField = "Arrive", usePropsTime = true, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
+				_default = { kind = "melee_tele", delay = 0.25, timeField = "Arrive", usePropsTime = true, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
+				[2]      = { kind = "ignore" },
+			},
+		},
+		["Weapons/Fist/FistRun"] = {
+			kind = "melee_tele", src = "Fist:RunAttack",
+			branches = {
+				[1]      = { kind = "melee_tele", delay = 0.25, timeField = "Arrive", usePropsTime = true, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
+				_default = { kind = "melee_tele", delay = 0.25, timeField = "Arrive", usePropsTime = true, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
+				[2]      = { kind = "ignore" },
+			},
+		},
+		["Weapons/Feral/FistRun"] = {
+			kind = "melee_tele", src = "Feral:RunAttack",
+			branches = {
+				[1]      = { kind = "melee_tele", delay = 0.25, timeField = "Arrive", usePropsTime = true, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
+				_default = { kind = "melee_tele", delay = 0.25, timeField = "Arrive", usePropsTime = true, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
+				[2]      = { kind = "ignore" },
+			},
+		},
+		["Weapons/Fist/FistAerial"] = {
+			kind = "melee_tele", src = "Fist:Aerial",
+			branches = {
+				Start    = { kind = "melee_tele", delay = 0.45, timeField = "Hang", usePropsTime = true, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				Spin     = { kind = "melee_tele", delay = 0.28, timeField = "Flight", usePropsTime = true, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				_default = { kind = "melee_tele", delay = 0.28, timeField = "Flight", usePropsTime = true, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				Hit      = { kind = "cancel" },
+				Whiff    = { kind = "cancel" },
+			},
+		},
+		["Weapons/Fist/FistAerialDown"] = {
+			kind = "melee_tele", src = "Fist:AerialDown",
+			branches = {
+				Start    = { kind = "melee_tele", delay = 0.45, timeField = "Hang", usePropsTime = true, reach = 24.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				Spin2    = { kind = "melee_tele", delay = 0.26, timeField = "Fly", usePropsTime = true, reach = 24.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				_default = { kind = "melee_tele", delay = 0.26, timeField = "Fly", usePropsTime = true, reach = 24.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				Hit      = { kind = "cancel" },
+				Whiff    = { kind = "cancel" },
+			},
+		},
+		["Weapons/Feral/FistAerial"] = {
+			kind = "melee_tele", src = "Feral:Aerial",
+			branches = {
+				Start    = { kind = "melee_tele", delay = 0.45, timeField = "Hang", usePropsTime = true, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				Spin     = { kind = "melee_tele", delay = 0.28, timeField = "Flight", usePropsTime = true, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				_default = { kind = "melee_tele", delay = 0.28, timeField = "Flight", usePropsTime = true, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				Hit      = { kind = "cancel" },
+				Whiff    = { kind = "cancel" },
+			},
+		},
+		["Weapons/Feral/FistAerialDown"] = {
+			kind = "melee_tele", src = "Feral:AerialDown",
+			branches = {
+				Start    = { kind = "melee_tele", delay = 0.45, timeField = "Hang", usePropsTime = true, reach = 24.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				Spin2    = { kind = "melee_tele", delay = 0.26, timeField = "Fly", usePropsTime = true, reach = 24.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				_default = { kind = "melee_tele", delay = 0.26, timeField = "Fly", usePropsTime = true, reach = 24.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				Hit      = { kind = "cancel" },
+				Whiff    = { kind = "cancel" },
+			},
+		},
+		["Weapons/Fist/FistCritical"]  = { kind = "ignore" },
+		["Weapons/Feral/FistCritical"] = { kind = "ignore" },
+		["Weapons/SplitSoul/Tear"]     = { kind = "ignore" },
+		["World/Trees"] = {
+			kind = "projectile", src = "World:TreeThrow",
+			branches = {
+				Hold           = { kind = "ignore" },
+				Throw          = { kind = "projectile", speed = 120, range = 140, radius = 6.5, gravity = 55, resp = "parry" },
+				Fling          = { kind = "projectile", speed = 120, range = 160, radius = 6.5, gravity = 62, resp = "parry" },
+				Hit            = { kind = "ignore" },
+				Fall           = { kind = "ignore" },
+				Break          = { kind = "ignore" },
+				Shatter        = { kind = "ignore" },
+				ContainerBreak = { kind = "ignore" },
+			},
 		},
 
-		-- Limitless
+		-- ====================================================================
+		-- LIMITLESS
+		-- ====================================================================
 		["Abilities/Limitless/ReversalRed"] = {
 			kind = "projectile", src = "Limitless:ReversalRed",
-			windupIdx = { [1] = 0.45 }, launchIdx = { [2] = true }, steerIdx = { [4] = true, [5] = true },
-			endIdx = { [0] = true, [3] = true },
+			-- Index=1 uses Props.Charge (0.77s), Index=2 may be Blast=true instant line or flying orb,
+			-- Index=4 is Turn (Origin/Direction/Range), Index=5 is HomingRed Shift (S/V only — NEVER teleport to caster!),
+			-- Index=3 is Burst (Through=true -> ~0.52s delayed HollowPurple pop)
+			windupIdx = { [1] = 0.77 }, launchIdx = { [2] = true }, steerIdx = { [4] = true },
+			endIdx = { [0] = true },
+			special = "reversal_red",
 			speed = 190, range = 240, radius = 5.8, resp = "parry", guardbreak = true,
 		},
 		["Abilities/Limitless/HollowPurple"] = {
 			kind = "projectile", src = "Limitless:HollowPurple",
-			windupIdx = { [1] = 0.80 }, launchIdx = { [2] = true }, steerIdx = { [4] = true },
-			endIdx = { [0] = true, [3] = true },
+			windupIdx = { [1] = 1.00 }, launchIdx = { [2] = true }, steerIdx = { [4] = true },
+			endIdx = { [0] = true },
+			special = "hollow_purple",
 			speed = 120, range = 205, radius = 10.5, resp = "dodge", unparryable = true, preferLateral = true,
 		},
 		["Abilities/Limitless/LapseBlue"] = {
 			kind = "aoe", src = "Limitless:LapseBlue",
-			windupIdx = { [1] = 0.34, [8] = 0.55 }, strikeIdx = { [2] = 0.12, [5] = 0.08 },
-			endIdx = { [0] = true, [3] = true },
-			radius = 15.0, resp = "parry", blockBypass = true,
+			branches = {
+				[0]  = { kind = "cancel" },
+				[1]  = { kind = "ignore" }, -- gather has no Position
+				[2]  = { kind = "aoe", delay = 0.14, radius = 15.0, resp = "parry", blockBypass = true },
+				[3]  = { kind = "aoe", delay = 0.08, radius = 15.0, resp = "parry", blockBypass = true, guardbreak = true }, -- collapse!
+				[4]  = { kind = "ignore" }, -- move update handled via special if needed
+				[5]  = { kind = "ignore" }, -- pulled has no Position
+				[6]  = { kind = "aoe", delay = 0.34, timeField = "Pull", usePropsTime = true, radius = 15.0, resp = "parry", blockBypass = true },
+				[7]  = { kind = "ignore" },
+				[8]  = { kind = "aoe", delay = 0.60, usePropsTime = true, radius = 15.0, resp = "parry", blockBypass = true },
+				[9]  = { kind = "aoe", delay = 0.30, usePropsTime = true, radius = 10.0, onlyIfVictim = true, resp = "parry" },
+				[10] = { kind = "cancel" }, -- slip fizzle
+			},
 		},
 		["Abilities/Limitless/UnlimitedVoid"] = {
 			kind = "aoe", src = "Domain:UnlimitedVoid",
-			windupIdx = { [1] = 0.38 }, strikeIdx = { [3] = 0.08 },
-			radius = 40.0, resp = "dodge", unparryable = true,
+			branches = {
+				[0] = { kind = "cancel" },
+				[1] = { kind = "aoe", delay = 0.40, timeField = "Expand", usePropsTime = true, radius = 70.0, resp = "dodge", unparryable = true, isDomain = true },
+				[2] = { kind = "ignore" },
+				[3] = { kind = "aoe", delay = 0.08, radius = 40.0, resp = "dodge", unparryable = true },
+			},
 		},
 		["Abilities/Limitless/VoidRun"] = {
 			kind = "melee_tele", src = "Limitless:VoidRun",
-			windupIdx = { Run = 0.22 }, strikeIdx = { Snatch = 0.10 }, endIdx = { End = true },
-			reach = 14.0, radius = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true,
+			-- Never dodge off Index="Run" (5s sprint with no attack); Snatch is blink strike
+			branches = {
+				Run    = { kind = "ignore" },
+				Snatch = { kind = "melee_tele", delay = 0.09, timeField = "Blink", usePropsTime = true, reach = 14.0, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+				End    = { kind = "cancel" },
+			},
 		},
+		["Abilities/Limitless/Infinity"] = {
+			kind = "aoe", src = "Limitless:InfinityPush",
+			branches = {
+				[0] = { kind = "cancel" },
+				[1] = { kind = "aoe", delay = 0.16, radius = 14.0, requirePropTrue = "Wide", resp = "dodge" },
+				[2] = { kind = "ignore" },
+				[3] = { kind = "ignore" },
+				[4] = { kind = "ignore" },
+			},
+		},
+		["Abilities/Limitless/Teleport"]  = { kind = "ignore" },
+		["Abilities/Limitless/RedBubble"] = { kind = "ignore" },
 
-		-- Shrine (Dismantle flies at Speed=900 near-hitscan — parry off Index=1 windup + dist/900!)
+		-- ====================================================================
+		-- SHRINE & SUKUNA
+		-- ====================================================================
 		["Abilities/Shrine/Dismantle"] = {
 			kind = "projectile", src = "Shrine:Dismantle",
 			windupIdx = { [1] = 0.26 }, windupReach = 92, launchIdx = { [2] = true },
@@ -2098,424 +2458,1208 @@ do
 		},
 		["Abilities/Shrine/WebDismantle"] = {
 			kind = "projectile", src = "Shrine:WebDismantle",
-			windupIdx = { [1] = 0.30 }, windupReach = 92, launchIdx = { [2] = true, [5] = true },
-			endIdx = { [0] = true },
-			speed = 650, range = 120, radius = 11.0, resp = "parry",
+			branches = {
+				[0] = { kind = "cancel" },
+				[1] = { kind = "projectile", isWindup = true, delay = 0.63, timeField = "Launch", windupReach = 92, speed = 175, range = 120, radius = 9.0, resp = "parry" },
+				[2] = { kind = "projectile", isLaunch = true, special = "web_strands", speed = 175, range = 120, radius = 9.0, resp = "parry" },
+				[3] = { kind = "cancel" },
+				[4] = { kind = "ignore" },
+				[5] = { kind = "aoe", delay = 0.16, radius = 10.0, resp = "parry" }, -- cage stationary AoE at Center!
+			},
 		},
 		["Abilities/Shrine/Cleave"] = {
 			kind = "aoe", src = "Shrine:Cleave",
-			windupIdx = { [1] = 0.24 }, strikeIdx = { [2] = 0.10, [3] = 0.10, [5] = 0.12, [7] = 0.12, [8] = 0.16 },
-			endIdx = { [0] = true },
-			radius = 16.0, resp = "parry",
+			branches = {
+				[0] = { kind = "cancel" },
+				[1] = { kind = "aoe", delay = 0.24, radius = 12.0, resp = "parry" },
+				[2] = { kind = "melee_tele", delay = 0.15, usePropsTime = true, usePropsToAsCenter = true, reach = 14.0, width = 8.0, shape = "lane", resp = "parry" },
+				[3] = { kind = "aoe", delay = 0.2667, timeField = "Final", usePropsTime = true, radius = 12.0, onlyIfVictim = true, resp = "parry", guardbreak = true },
+				[5] = { kind = "ignore" }, -- killingBlow cosmetic
+				[6] = { kind = "cancel" }, -- parried cancel
+				[7] = { kind = "aoe", delay = 0.2667, radius = 12.0, onlyIfVictim = true, resp = "parry", guardbreak = true },
+				[8] = { kind = "aoe", delay = 0.36, timeField = "At", radius = 24.0, resp = "parry", groundOnly = true }, -- Spiderweb (airborne safe)
+				[9] = { kind = "ignore" },
+			},
 		},
 		["Abilities/Shrine/Fuga"] = {
 			kind = "projectile", src = "Shrine:Fuga",
-			windupIdx = { [1] = 0.65 }, launchIdx = { [2] = true },
-			endIdx = { [0] = true, [3] = true },
-			speed = 185, range = 180, radius = 12.0, resp = "dodge", guardbreak = true, preferLateral = true,
+			-- Index=1 draw takes up to 9.4s -> NEVER false-dodge during draw; fire on Index=2 launch or 9/10/11/12 bursts
+			branches = {
+				[0]  = { kind = "cancel" },
+				[1]  = { kind = "ignore" },
+				[2]  = { kind = "projectile", isLaunch = true, speed = 170, range = 280, radius = 12.0, resp = "dodge", guardbreak = true, preferLateral = true },
+				[3]  = { kind = "cancel" },
+				[6]  = { kind = "ignore" },
+				[8]  = { kind = "ignore" },
+				[9]  = { kind = "aoe", special = "fuga_rain", delay = 0.35, radius = 14.0, resp = "dodge", guardbreak = true },
+				[10] = { kind = "aoe", delay = 0.14, radius = 12.0, resp = "dodge", guardbreak = true },
+				[11] = { kind = "aoe", delay = 0.14, radius = 20.0, resp = "dodge", guardbreak = true },
+				[12] = { kind = "aoe", delay = 0.12, radius = 16.0, resp = "dodge", guardbreak = true },
+			},
 		},
 		["Abilities/Shrine/WorldCuttingSlash"] = {
 			kind = "beam", src = "Shrine:WorldCuttingSlash",
-			windupIdx = { [1] = 0.45 }, strikeIdx = { [3] = 0.30 }, endIdx = { [0] = true },
-			range = 135, radius = 7.0, resp = "dodge", unparryable = true, preferLateral = true,
+			-- Index=1 is 2.2s chant, Index=3 is live aiming thread -> trigger on Index=2 cut (plus Channel A 96562267312965/81370721796051)
+			branches = {
+				[0] = { kind = "cancel" },
+				[1] = { kind = "ignore" },
+				[2] = { kind = "beam", delay = 0.05, useToRange = true, range = 250, width = 12.0, resp = "dodge", unparryable = true, preferLateral = true },
+				[3] = { kind = "ignore" },
+			},
 		},
 		["Abilities/Shrine/MalevolentShrine"] = {
 			kind = "aoe", src = "Domain:MalevolentShrine",
-			windupIdx = { [1] = 0.45 },
-			radius = 45.0, resp = "dodge", unparryable = true,
+			branches = {
+				[0] = { kind = "cancel" },
+				[1] = { kind = "aoe", delay = 0.50, timeField = "Expand", usePropsTime = true, radius = 132.0, resp = "dodge", unparryable = true, isDomain = true },
+				[2] = { kind = "ignore" },
+			},
 		},
 
-		-- Blood Manipulation
+		-- ====================================================================
+		-- BLOOD MANIPULATION (CHOSO)
+		-- ====================================================================
 		["Abilities/Blood-Manipulation/PiercingBlood"] = {
 			kind = "beam", src = "BloodManipulation:PiercingBlood",
-			windupIdx = { Gather = 0.95, Converge = 0.95 }, strikeIdx = { Fire = 0.08, Sweep = 0.10 },
-			endIdx = { Off = true, Release = true },
-			range = 105, radius = 4.8, resp = "dodge", unparryable = true, preferLateral = true,
+			branches = {
+				Gather  = { kind = "beam", delay = 0.97, usePropsTime = true, range = 200, width = 8.0, resp = "dodge", unparryable = true, preferLateral = true },
+				Fire    = { kind = "beam", delay = 0.04, range = 200, width = 8.0, resp = "dodge", unparryable = true, preferLateral = true },
+				Bend    = { kind = "beam", delay = 0.04, range = 200, width = 8.0, resp = "dodge", unparryable = true, preferLateral = true },
+				Cross   = { kind = "ignore" },
+				Off     = { kind = "cancel" },
+				Release = { kind = "cancel" },
+			},
 		},
 		["Abilities/Blood-Manipulation/SlicingExorcism"] = {
 			kind = "projectile", src = "BloodManipulation:SlicingExorcism",
-			endIdx = { Parried = true, Spent = true, Stop = true },
-			defaultLaunch = true, speed = 175, range = 100, radius = 5.2, resp = "parry",
+			branches = {
+				Wind    = { kind = "ignore" },
+				Whip    = { kind = "projectile", isWindup = true, delay = 0.067, windupReach = 18, speed = 175, range = 100, radius = 5.2, resp = "parry" },
+				Blade   = { kind = "projectile", isLaunch = true, speed = 175, range = 100, radius = 5.2, resp = "parry" },
+				Turn    = { kind = "projectile", isSteer = true,  speed = 175, range = 100, radius = 5.2, resp = "parry" },
+				Cut     = { kind = "ignore" },
+				Stop    = { kind = "cancel", cancelByIdOnly = true },
+				Parried = { kind = "cancel", cancelByIdOnly = true },
+				Spent   = { kind = "cancel", cancelByIdOnly = true },
+			},
 		},
 		["Abilities/Blood-Manipulation/BloodMeteorite"] = {
 			kind = "projectile", src = "BloodManipulation:BloodMeteorite",
-			endIdx = { Land = true, Unorbit = true },
-			defaultLaunch = true, speed = 135, range = 90, radius = 4.8, resp = "parry",
+			branches = {
+				Start   = { kind = "ignore" },
+				Orbit   = { kind = "ignore" },
+				Unorbit = { kind = "ignore" },
+				Shot    = { kind = "projectile", isLaunch = true, speed = 135, range = 90, radius = 4.8, resp = "parry" },
+				Steer   = { kind = "projectile", isSteer = true,  speed = 135, range = 90, radius = 4.8, resp = "parry" },
+				Land    = { kind = "cancel", cancelByIdOnly = true },
+				End     = { kind = "cancel" },
+			},
 		},
 		["Abilities/Blood-Manipulation/Supernova"] = {
 			kind = "aoe", src = "BloodManipulation:Supernova",
-			windupIdx = { Gather = 0.36 }, endIdx = { Off = true },
-			defaultStrike = 0.16, radius = 16.0, resp = "parry", blockBypass = true,
+			branches = {
+				Gather = { kind = "ignore" }, -- 1.7s..5s variable hold
+				King   = { kind = "aoe", delay = 0.38, usePropsToAsCenter = true, radius = 54.0, resp = "parry", blockBypass = true },
+				Burst  = { kind = "aoe", delay = 0.06, radius = 54.0, resp = "parry", special = "supernova_burst" },
+				Off    = { kind = "cancel" },
+			},
 		},
 		["Abilities/Blood-Manipulation/CrimsonBinding"] = {
 			kind = "aoe", src = "BloodManipulation:CrimsonBinding",
-			defaultStrike = 0.36, radius = 7.5, resp = "dodge", blockBypass = true, isGrab = true,
+			branches = {
+				Wind    = { kind = "ignore" },
+				Throw   = { kind = "projectile", isLaunch = true, special = "pack_throw", speed = 95, range = 60, radius = 5.5, resp = "parry" },
+				Land    = { kind = "ignore", special = "pack_land" },
+				Clench  = { kind = "aoe", delay = 0.09, usePropsTime = true, special = "pack_clench", radius = 9.0, resp = "parry" },
+				Burst   = { kind = "aoe", delay = 0.05, radius = 9.0, resp = "parry" },
+				Parried = { kind = "cancel", cancelByIdOnly = true },
+				Held    = { kind = "ignore" },
+				Torn    = { kind = "ignore" },
+				Barb    = { kind = "ignore" },
+				Free    = { kind = "ignore" },
+				Off     = { kind = "cancel" },
+			},
 		},
 		["Abilities/Blood-Manipulation/BloodEdge"] = {
 			kind = "melee_tele", src = "BloodManipulation:BloodEdge",
-			strikeIdx = { Cut = 0.14 }, endIdx = { Stop = true },
-			reach = 12.0, radius = 7.5, shape = "lane", resp = "parry",
+			branches = {
+				Start = { kind = "melee_tele", delay = 0.145, paceBase = 0.145, defaultPace = 1.1, reach = 12.0, width = 7.5, shape = "lane", resp = "parry" },
+				Cut   = { kind = "ignore" }, -- post-hit outcome VFX
+				Stop  = { kind = "cancel" },
+				End   = { kind = "cancel" },
+			},
 		},
 
-		-- Disaster Flames & Disaster Plants (FireBlast: Index=1 is 0.84s windup, Index=2 is projectile launch!)
+		-- ====================================================================
+		-- DISASTER FLAMES (JOGO) & DISASTER PLANTS (HANAMI)
+		-- ====================================================================
 		["Abilities/Disaster-Flames/FireBlast"] = {
 			kind = "projectile", src = "DisasterFlames:FireBlast",
 			windupIdx = { [1] = 0.84 }, windupReach = 24, launchIdx = { [2] = true },
-			endIdx = { [0] = true, [3] = true, [8] = true },
-			speed = 145, range = 125, radius = 8.5, resp = "parry",
+			-- Never cancel live projectiles on [8] (lodged linger) or [7] (ignite)
+			endIdx = { [0] = true, [3] = true },
+			speed = 135, range = 110, radius = 8.5, resp = "parry",
 		},
 		["Abilities/Disaster-Flames/EmberInsects"] = {
 			kind = "projectile", src = "DisasterFlames:EmberInsects",
-			windupIdx = { Cast = 0.34 }, launchIdx = { Loose = true },
-			endIdx = { Fizzle = true, Dud = true, Boom = true },
-			speed = 95, range = 90, radius = 5.5, resp = "parry",
+			branches = {
+				Cast   = { kind = "ignore" }, -- 0.72s hold
+				Loose  = { kind = "projectile", isLaunch = true, speed = 95, range = 90, radius = 5.5, resp = "dodge", homing = true },
+				Step   = { kind = "ignore", special = "insects_step" },
+				Scream = { kind = "aoe", delay = 0.18, radius = 10.0, resp = "dodge" },
+				Boom   = { kind = "aoe", delay = 0.06, radius = 10.0, resp = "dodge" },
+				Sting  = { kind = "ignore" },
+				Fizzle = { kind = "cancel", cancelByIdOnly = true },
+				Dud    = { kind = "cancel", cancelByIdOnly = true },
+			},
 		},
 		["Abilities/Disaster-Flames/HeatedBurst"] = {
 			kind = "melee_tele", src = "DisasterFlames:HeatedBurst",
-			windupIdx = { [1] = 0.30, [2] = 0.18 }, strikeIdx = { [4] = 0.08 },
-			reach = 15.0, radius = 9.0, shape = "lane", resp = "parry",
+			branches = {
+				[0] = { kind = "cancel" },
+				[1] = { kind = "melee_tele", delay = 0.30, reach = 15.0, width = 9.0, shape = "lane", resp = "parry" },
+				[2] = { kind = "melee_tele", delay = 0.13, usePropsTime = true, useToRange = true, reach = 18.0, width = 9.0, shape = "lane", resp = "parry" },
+				[3] = { kind = "ignore" }, -- hold on caught victim
+				[4] = { kind = "ignore" }, -- bam fires at detonation
+				[5] = { kind = "cancel" },
+				[6] = { kind = "cancel" },
+			},
 		},
 		["Abilities/Disaster-Flames/VolcanicHail"] = {
 			kind = "aoe", src = "DisasterFlames:VolcanicHail",
-			windupIdx = { [1] = 0.45, [2] = 0.32 }, strikeIdx = { [3] = 0.18, [6] = 0.14 }, endIdx = { [0] = true, [5] = true },
-			radius = 11.5, resp = "dodge",
+			branches = {
+				[0] = { kind = "cancel", cancelByIdOnly = true },
+				[1] = { kind = "ignore" }, -- cone rise
+				[2] = { kind = "aoe", delay = 0.42, usePropsTime = true, radius = 11.5, resp = "dodge" },
+				[3] = { kind = "aoe", special = "volcanic_bombs", delay = 1.20, radius = 9.0, resp = "dodge" },
+				[5] = { kind = "ignore" }, -- cone cool (do NOT cancel airborne bombs!)
+				[6] = { kind = "aoe", delay = 0.04, radius = 8.0, resp = "dodge" },
+				[7] = { kind = "beam", delay = 0.12, useToRange = true, range = 40, width = 8.0, resp = "dodge" },
+			},
 		},
 		["Abilities/Disaster-Flames/MeteorRide"] = {
 			kind = "projectile", src = "DisasterFlames:MaximumMeteor",
-			windupIdx = { [1] = 0.80 }, launchIdx = { [4] = true }, endIdx = { [0] = true },
-			speed = 85, range = 160, radius = 22.0, resp = "dodge", guardbreak = true,
+			branches = {
+				[0] = { kind = "cancel", cancelByIdOnly = true },
+				[1] = { kind = "ignore" }, -- airborne invuln form (1.7s)
+				[2] = { kind = "aoe", delay = 1.0, usePropsTime = true, usePropsToAsCenter = true, special = "meteor_ride", radius = 18.0, resp = "dodge", guardbreak = true },
+				[3] = { kind = "ignore" }, -- swing windup
+				[4] = { kind = "aoe", delay = 0.8, usePropsTime = true, usePropsToAsCenter = true, special = "meteor_ride", radius = 18.0, resp = "dodge", guardbreak = true },
+			},
 		},
 		["Abilities/Disaster-Flames/CoffinoftheIronMountain"] = {
 			kind = "aoe", src = "Domain:CoffinoftheIronMountain",
-			windupIdx = { [1] = 0.45 }, strikeIdx = { [2] = 0.12 }, endIdx = { [0] = true },
-			radius = 38.0, resp = "dodge", unparryable = true,
+			branches = {
+				[0] = { kind = "cancel" },
+				[1] = { kind = "aoe", delay = 0.40, timeField = "Expand", usePropsTime = true, radius = 65.0, resp = "dodge", unparryable = true, isDomain = true },
+				[2] = { kind = "ignore" },
+			},
 		},
 		["Abilities/Disaster-Plants/Plants"] = {
-			kind = "projectile", src = "DisasterPlants:Attack",
-			windupIdx = { SeaCharge = 0.50 }, launchIdx = { Buds = true, Roots = true, SeaFire = true },
-			endIdx = { BudsOff = true, FieldEnd = true, GuardEnd = true },
-			speed = 90, range = 75, radius = 7.5, resp = "parry",
+			kind = "aoe", src = "DisasterPlants:Attack",
+			branches = {
+				Preload   = { kind = "ignore" },
+				Roots     = { kind = "aoe", special = "plants_roots", delay = 0.40, radius = 8.5, resp = "parry" },
+				Buds      = { kind = "projectile", special = "plants_buds", speed = 90, range = 70, radius = 5.5, resp = "parry" },
+				BudHit    = { kind = "cancel", cancelByIdOnly = true },
+				Latch     = { kind = "ignore" },
+				BudOff    = { kind = "ignore" },
+				BudsOff   = { kind = "ignore" },
+				Field     = { kind = "ignore" },
+				FieldEnd  = { kind = "ignore" },
+				Seed      = { kind = "aoe", delay = 0.50, usePropsTime = true, usePropsToAsCenter = true, radius = 8.0, resp = "parry" },
+				Guard     = { kind = "counter", duration = 1.4 },
+				GuardEnd  = { kind = "counter", clear = true },
+				Answer    = { kind = "aoe", delay = 0.15, radius = 9.0, resp = "parry" },
+				SeaCharge = { kind = "ignore" }, -- 1.9s charge before SeaLock/SeaFire
+				SeaLock   = { kind = "beam", delay = 0.60, range = 100, width = 7.5, resp = "dodge", preferLateral = true },
+				SeaFire   = { kind = "beam", delay = 0.05, range = 100, width = 7.2, resp = "dodge", preferLateral = true },
+				Tear      = { kind = "ignore" },
+				Flare     = { kind = "ignore" },
+				Awaken    = { kind = "ignore" },
+			},
 		},
 
-		-- Cursed Energy Discharge
+		-- ====================================================================
+		-- CURSED ENERGY DISCHARGE
+		-- ====================================================================
 		["Abilities/Cursed-Energy-Discharge/Discharge"] = {
 			kind = "projectile", src = "CEDischarge:Blast",
-			windupIdx = { Gather = 0.44, SplitReady = 0.32 },
-			launchIdx = { Fire = true, Shot = true, Split = true, SplitBarrage = true, SplitRain = true },
-			endIdx = { Off = true, ShotHit = true, SplitOff = true },
-			speed = 175, range = 130, radius = 6.0, resp = "parry", guardbreak = true,
+			branches = {
+				Gather         = { kind = "ignore" },
+				SplitReady     = { kind = "ignore" },
+				SplitHold      = { kind = "ignore" },
+				Press          = { kind = "ignore" },
+				Stored         = { kind = "ignore" },
+				Unpressed      = { kind = "ignore" },
+				Spent          = { kind = "ignore" },
+				PunchReady     = { kind = "ignore" },
+				Pressure       = { kind = "ignore" },
+				PunchSpent     = { kind = "ignore" },
+				Struck         = { kind = "ignore" },
+				SplitHit       = { kind = "ignore" },
+				SplitAim       = { kind = "ignore" },
+				SplitBend      = { kind = "ignore" },
+				Shot           = { kind = "projectile", isLaunch = true, speed = 175, range = 130, radius = 5.5, resp = "parry", homing = true },
+				Fire           = { kind = "beam", delay = 0.05, useToRange = true, range = 140, width = 7.0, resp = "parry", guardbreak = true },
+				Split          = { kind = "projectile", isLaunch = true, speed = 190, range = 120, radius = 4.5, resp = "parry" },
+				SplitBarrage   = { kind = "projectile", special = "ced_ways", speed = 230, range = 34, radius = 3.5, resp = "parry" },
+				SplitRain      = { kind = "aoe", special = "ced_rain", delay = 0.36, radius = 7.0, resp = "parry" },
+				SplitRainSweep = { kind = "aoe", special = "ced_rain", delay = 0.30, radius = 7.0, resp = "parry" },
+				Cluster        = { kind = "aoe", special = "ced_cluster", delay = 0.15, radius = 4.0, resp = "parry" },
+				ShotHit        = { kind = "cancel", cancelByIdOnly = true },
+				BeamEnd        = { kind = "cancel", cancelByIdOnly = true },
+				SplitBeamEnd   = { kind = "cancel", cancelByIdOnly = true },
+				SplitCut       = { kind = "cancel" },
+				SplitOff       = { kind = "cancel" },
+				Off            = { kind = "cancel" },
+			},
 		},
 		["Abilities/Cursed-Energy-Discharge/Sweep"] = {
 			kind = "projectile", src = "CEDischarge:GraniteSweep",
-			windupIdx = { Gather = 0.44 }, launchIdx = { Wave = true }, endIdx = { Off = true },
-			speed = 150, range = 95, radius = 9.5, resp = "parry", guardbreak = true,
+			branches = {
+				Gather = { kind = "ignore" }, -- 0.6..1.5s hold
+				Wave   = { kind = "projectile", isLaunch = true, speed = 150, range = 70, radius = 10.5, resp = "parry" },
+				Struck = { kind = "ignore" },
+				Off    = { kind = "cancel" },
+			},
 		},
-		["Abilities/Cursed-Energy-Discharge/Recoil"] = {
-			kind = "projectile", src = "CEDischarge:Recoil",
-			launchIdx = { Recoil = true },
-			speed = 72, range = 48, radius = 5.5, resp = "parry",
-		},
+		["Abilities/Cursed-Energy-Discharge/Recoil"] = { kind = "ignore" },
 		["Abilities/Cursed-Energy-Discharge/Charge"] = {
 			kind = "melee_tele", src = "CEDischarge:ShoulderCharge",
-			windupIdx = { Go = 0.25 }, strikeIdx = { Punch = 0.10, Blow = 0.10 },
-			reach = 16.0, radius = 8.0, shape = "lane", resp = "parry",
+			branches = {
+				Go    = { kind = "melee_tele", delay = 0.25, usePropsTime = true, reach = 16.0, width = 8.0, shape = "lane", resp = "parry" },
+				Punch = { kind = "melee_tele", delay = 0.12, usePropsTime = true, reach = 11.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				Blow  = { kind = "ignore" },
+				Catch = { kind = "ignore" },
+				Clash = { kind = "ignore" },
+				Hit   = { kind = "cancel" },
+				End   = { kind = "cancel" },
+			},
 		},
 
-		-- Cursed Spirit Manipulation
+		-- ====================================================================
+		-- CURSED SPIRIT MANIPULATION & BOOGIE WOOGIE
+		-- ====================================================================
 		["Abilities/Cursed-Spirit-Manipulation/Curses"] = {
-			kind = "projectile", src = "CSM:SummonCurse",
-			windupIdx = { Form = 0.40 }, launchIdx = { Portal = true, Uzumaki = true },
-			endIdx = { Fade = true, Return = true },
-			speed = 70, range = 160, radius = 8.0, resp = "parry",
+			kind = "projectile", src = "CSM:MiniUzumaki",
+			-- Only Index="Uzumaki" launches a projectile (with 0.45s delay); Form/Portal/etc. are non-attacks!
+			branches = {
+				Uzumaki      = { kind = "projectile", isLaunch = true, delayOffset = 0.45, speed = 70, range = 160, radius = 8.0, ignorePropSize = true, resp = "parry" },
+				UzumakiBurst = { kind = "cancel", cancelByIdOnly = true },
+				Form         = { kind = "ignore" },
+				Portal       = { kind = "ignore" },
+				Fade         = { kind = "ignore" },
+				Return       = { kind = "ignore" },
+				Swallow      = { kind = "ignore" },
+				Drop         = { kind = "ignore" },
+				Burst        = { kind = "ignore" },
+				Land         = { kind = "ignore" },
+				Dust         = { kind = "ignore" },
+			},
 		},
 		["Abilities/Cursed-Spirit-Manipulation/Uzumaki"] = {
 			kind = "projectile", src = "CSM:MaximumUzumaki",
-			endIdx = { Fizzle = true },
-			defaultLaunch = true, speed = 170, range = 120, radius = 13.0, resp = "dodge", guardbreak = true, preferLateral = true,
+			branches = {
+				Form   = { kind = "ignore" }, -- 1.8s gather
+				Loose  = { kind = "projectile", isLaunch = true, speed = 170, range = 120, radius = 9.0, resp = "dodge", guardbreak = true, preferLateral = true },
+				Burst  = { kind = "cancel", cancelByIdOnly = true },
+				Fizzle = { kind = "cancel" },
+			},
 		},
+		["Abilities/Boogie-Woogie/Swap"]    = { kind = "ignore" },
+		["Abilities/Boogie-Woogie/Revised"] = { kind = "ignore" },
 
-		-- Technique Extinguishment (Angel: Crosses spawns 5 staggered crosses +5st Y; never cancel whole volley on Stick/End!)
+		-- ====================================================================
+		-- TECHNIQUE EXTINGUISHMENT (ANGEL)
+		-- ====================================================================
 		["Abilities/Technique-Extinguishment/Angel/Crosses"] = {
 			kind = "projectile", src = "Extinguishment:CrossesOfLight",
-			windupIdx = { Cast = 0.44 }, windupReach = 46, launchIdx = { Cross = true, Rain = true },
-			endIdx = { Cancel = true },
-			speed = 165, range = 76, radius = 9.5, tallCylinder = true, resp = "parry",
+			branches = {
+				Cast   = { kind = "projectile", isWindup = true, delay = 0.44, windupReach = 46, speed = 165, range = 74, radius = 3.5, tallCylinder = true, resp = "parry" },
+				Cross  = { kind = "projectile", isLaunch = true, speed = 165, range = 74, radius = 3.5, tallCylinder = true, resp = "parry" },
+				Rain   = { kind = "aoe", special = "crosses_rain", delay = 0.46, radius = 16.0, resp = "dodge", unparryable = true },
+				RainAt = { kind = "ignore", special = "crosses_rain_steer" },
+				Stick  = { kind = "cancel", cancelByIdOnly = true },
+				End    = { kind = "cancel", cancelByIdOnly = true },
+				Cancel = { kind = "cancel", cancelWindupOnly = true },
+			},
 		},
 		["Abilities/Technique-Extinguishment/Angel/Judgement"] = {
 			kind = "projectile", src = "Extinguishment:JudgementCross",
 			windupIdx = { Build = 0.80, Seize = 0.18 }, launchIdx = { Loose = true },
-			endIdx = { End = true },
-			speed = 150, range = 94, radius = 5.0, resp = "parry", guardbreak = true,
+			endIdx = { Cancel = true },
+			windupCancelIdx = { Release = true },
+			speed = 150, range = 95, radius = 4.2, resp = "parry", guardbreak = true,
 		},
 		["Abilities/Technique-Extinguishment/Angel"] = {
 			kind = "aoe", src = "Extinguishment:JacobsLadder",
-			windupIdx = { Charge = 0.42 }, strikeIdx = { Unleash = 0.14, Flight = 0.18 },
-			endIdx = { Cancel = true, Reset = true },
-			radius = 12.0, resp = "dodge", unparryable = true,
-		},
-		["Abilities/Technique-Extinguishment/Angel/Unseal"] = {
-			kind = "aoe", src = "Extinguishment:Unseal",
-			windupIdx = { Light = 0.22 }, strikeIdx = { Palm = 0.14, Strike = 0.16 },
-			radius = 9.0, resp = "parry",
+			branches = {
+				Charge    = { kind = "ignore" }, -- up to 20..30s trumpet hold
+				Unleash   = { kind = "aoe", special = "jacobs_ladder", delay = 1.00, usePropsToAsCenter = true, radius = 16.0, resp = "dodge", unparryable = true },
+				Steer     = { kind = "ignore", special = "jacobs_ladder_steer" },
+				Flight    = { kind = "melee_tele", delay = 0.20, usePropsTime = true, reach = 16.0, width = 7.5, shape = "lane", resp = "parry", ignoreIfPropTrue = "Quiet" },
+				Cruise    = { kind = "ignore" },
+				Ready     = { kind = "ignore" },
+				Feathers  = { kind = "ignore" },
+				Erase     = { kind = "ignore" },
+				Lock      = { kind = "ignore" },
+				FlightHit = { kind = "ignore" },
+				Cancel    = { kind = "cancel" },
+				Reset     = { kind = "cancel" },
+			},
 		},
 
-		-- Rika (includes RikaCrush [10] unparryable grab, Tree1126 & AuthenticMutualLove)
+		-- ====================================================================
+		-- RIKA (YUTA OKKOTSU)
+		-- ====================================================================
 		["Abilities/Rika/PureLove"] = {
-			kind = "projectile", src = "Rika:PureLoveBeam",
-			windupIdx = { Gather = 0.58 }, launchIdx = { Fire = true },
-			endIdx = { Off = true, BeamEnd = true },
-			speed = 210, range = 155, radius = 9.0, resp = "dodge", unparryable = true, guardbreak = true, preferLateral = true,
+			kind = "beam", src = "Rika:PureLoveBeam",
+			branches = {
+				Gather  = { kind = "ignore" }, -- 2.0..3.6s hold with no direction
+				Fire    = { kind = "beam", delay = 0.08, useToRange = true, range = 160, width = 9.0, resp = "dodge", unparryable = true, guardbreak = true, preferLateral = true },
+				Dust    = { kind = "ignore" },
+				Struck  = { kind = "ignore" },
+				Off     = { kind = "cancel", cancelByIdOnly = true },
+				BeamEnd = { kind = "cancel", cancelByIdOnly = true },
+			},
 		},
 		["Abilities/Rika/Rika"] = {
 			kind = "aoe", src = "Rika:Strike",
-			strikeIdx = { [2] = 0.28, [3] = 0.42, [4] = 0.40, [10] = 0.54, [23] = 0.36, [24] = 0.36, [25] = 0.40, [26] = 0.42 },
-			unparryIdx = { [10] = true, [23] = true, [24] = true, [25] = true, [26] = true },
-			endIdx = { [0] = true, [15] = true },
-			radius = 15.0, resp = "dodge", unparryable = true, blockBypass = true, isGrab = true,
-		},
-		["Abilities/Rika/Rika/Tree1126"] = {
-			kind = "aoe", src = "Rika:ManifestArsenal",
-			strikeIdx = { [23] = 0.35, [24] = 0.35, [25] = 0.42, [26] = 0.45 },
-			radius = 24.0, resp = "dodge", unparryable = true,
+			branches = {
+				[0]  = { kind = "cancel" },
+				[2]  = { kind = "aoe", delay = 0.28, special = "rika_roar", radius = 12.0, resp = "parry" },
+				[3]  = { kind = "melee_tele", delay = 0.42, reach = 15.0, width = 10.5, shape = "cone", resp = "parry", guardbreak = true },
+				[4]  = { kind = "melee_tele", delay = 0.42, reach = 12.5, width = 9.5, shape = "cone", resp = "parry" },
+				[10] = { kind = "aoe", delay = 0.58, radius = 11.0, resp = "dodge", blockBypass = true, isGrab = true },
+				[11] = { kind = "cancel" },
+				[13] = { kind = "cancel" },
+				[14] = { kind = "cancel" },
+				[15] = { kind = "cancel" },
+				[25] = { kind = "melee_tele", special = "rika_megaphone", delay = 0.55, reach = 42.0, width = 16.0, shape = "cone", resp = "dodge", unparryable = true },
+			},
 		},
 		["Abilities/Rika/AuthenticMutualLove"] = {
 			kind = "aoe", src = "Domain:AuthenticMutualLove",
-			windupIdx = { [1] = 0.45 }, strikeIdx = { [2] = 0.14 }, endIdx = { [0] = true },
-			radius = 38.0, resp = "dodge", unparryable = true,
+			branches = {
+				[0] = { kind = "cancel" },
+				[1] = { kind = "aoe", delay = 0.40, timeField = "Expand", usePropsTime = true, radius = 65.0, resp = "dodge", unparryable = true, isDomain = true },
+				[2] = { kind = "ignore" },
+			},
 		},
 
-		-- Ten Shadows
+		-- ====================================================================
+		-- TEN SHADOWS
+		-- ====================================================================
 		["Abilities/Ten-Shadows/Flood"] = {
 			kind = "projectile", src = "TenShadows:PiercingWater",
-			windupIdx = { Charge = 0.42 }, launchIdx = { Fire = true }, endIdx = { Hit = true },
+			windupIdx = { Charge = 0.58 }, windupReach = 70, launchIdx = { Fire = true },
+			-- Never cancel on Hit (piercing jet hits multiple targets); Cut/Off cancel
+			endIdx = { Cut = true, Off = true },
 			speed = 380, range = 110, radius = 4.8, resp = "parry",
 		},
 		["Abilities/Ten-Shadows/PiercingOx"] = {
 			kind = "projectile", src = "TenShadows:PiercingOx",
-			windupIdx = { Paw = 0.42, Lane = 0.38 }, launchIdx = { Charge = true },
-			endIdx = { End = true, Wall = true, Hit = true },
-			speed = 70, range = 95, radius = 6.5, resp = "dodge", guardbreak = true, preferLateral = true,
+			branches = {
+				Paw    = { kind = "ignore" },
+				Lane   = { kind = "melee_tele", delay = 0.80, usePropsTime = true, reach = 90.0, width = 12.0, shape = "lane", resp = "dodge", guardbreak = true, preferLateral = true },
+				Charge = { kind = "projectile", isLaunch = true, speed = 78, range = 90, radius = 6.5, accel = 0.25, accelStart = 0.35, resp = "dodge", guardbreak = true, preferLateral = true },
+				Hit    = { kind = "ignore" },
+				Wall   = { kind = "ignore" },
+				End    = { kind = "cancel", cancelByIdOnly = true },
+				Dazed  = { kind = "cancel", cancelByIdOnly = true },
+			},
 		},
 		["Abilities/Ten-Shadows/Nue"] = {
 			kind = "aoe", src = "TenShadows:Nue",
-			windupIdx = { Out = 0.44, Charge = 0.68 },
-			strikeIdx = { Dive = 0.28, Swoop = 0.22, Gust = 0.16, Sky = 0.16 },
-			endIdx = { Vanish = true, Land = true, Killed = true, Release = true },
-			usePropsTime = true, usePropsToAsCenter = true,
-			radius = 16.5, resp = "parry",
+			branches = {
+				Out       = { kind = "ignore" }, -- caster summon spawn
+				Swoop     = { kind = "ignore" }, -- NueRide mount pickup
+				Charge    = { kind = "aoe", delay = 0.70, usePropsTime = true, radius = 16.5, resp = "parry" },
+				Dive      = { kind = "aoe", delay = 0.28, usePropsTime = true, usePropsToAsCenter = true, radius = 16.0, resp = "parry", aerialDive = true },
+				Gust      = { kind = "melee_tele", delay = 0.16, reach = 36.0, width = 14.0, shape = "cone", resp = "parry" },
+				Sky       = { kind = "aoe", delay = 0.16, radius = 14.0, resp = "parry" },
+				Bolt      = { kind = "beam", delay = 0.06, useToRange = true, range = 160, width = 6.0, resp = "parry" },
+				Discharge = { kind = "ignore" },
+				Vanish    = { kind = "cancel" },
+				Killed    = { kind = "cancel" },
+				Land      = { kind = "ignore" },
+				Release   = { kind = "ignore" },
+			},
 		},
 		["Abilities/Ten-Shadows/Toad"] = {
 			kind = "melee_tele", src = "TenShadows:ToadTongue",
-			strikeIdx = { Grab = 0.20, Lash = 0.18 }, endIdx = { Release = true },
-			reach = 28.0, radius = 5.5, shape = "ray", resp = "dodge", blockBypass = true, isGrab = true,
+			branches = {
+				Grab    = { kind = "melee_tele", delay = 0.231, special = "toad_anim", animHit = 0.48, defFrom = 0.18, defSpd = 1.3, reach = 22.0, width = 6.5, shape = "ray", resp = "dodge", blockBypass = true, isGrab = true },
+				Lash    = { kind = "melee_tele", delay = 0.167, special = "toad_anim", animHit = 0.36, defFrom = 0.16, defSpd = 1.2, reach = 22.0, width = 7.5, shape = "ray", resp = "parry" },
+				Release = { kind = "cancel" },
+				Rise    = { kind = "ignore" },
+				Held    = { kind = "ignore" },
+				Snap    = { kind = "ignore" },
+				Yank    = { kind = "ignore" },
+				Croak   = { kind = "ignore" },
+				Land    = { kind = "ignore" },
+			},
 		},
 		["Abilities/Ten-Shadows/Shadows"] = {
 			kind = "aoe", src = "TenShadows:Shikigami",
-			windupIdx = { Telegraph = 0.34, BurrowRun = 0.34 },
-			strikeIdx = {
-				Bite = 0.22, Rend = 0.22, Kick = 0.18, Erupt = 0.20, Drop = 0.26,
-				Stomp = 0.28, Spray = 0.24, Quake = 0.26, Slice = 0.20, Crush = 0.26,
+			branches = {
+				Telegraph = { kind = "aoe", delay = 0.70, usePropsTime = true, radius = 11.5, resp = "dodge", blockBypass = true, isGrab = true },
+				BurrowRun = { kind = "aoe", delay = 0.34, usePropsTime = true, usePropsToAsCenter = true, radius = 10.0, resp = "parry" },
+				Dash      = { kind = "melee_tele", delay = 0.20, usePropsTime = true, usePropsToAsCenter = true, reach = 12.0, width = 7.5, shape = "lane", resp = "parry" },
+				Erupt     = { kind = "aoe", delay = 0.14, radius = 11.5, resp = "parry" },
+				Drop      = { kind = "aoe", delay = 0.80, usePropsTime = true, radius = 26.0, resp = "parry", guardbreak = true },
+				Spray     = { kind = "melee_tele", delay = 0.24, reach = 46.0, width = 16.0, shape = "cone", resp = "parry" },
+				Zone      = { kind = "aoe", delay = 0.80, usePropsTime = true, special = "shadows_zone", radius = 12.0, resp = "parry" },
+				Lane      = { kind = "melee_tele", delay = 0.80, usePropsTime = true, reach = 90.0, width = 12.0, shape = "lane", resp = "dodge", guardbreak = true, preferLateral = true },
+				Launch    = { kind = "projectile", isLaunch = true, speed = 150, range = 80, radius = 5.0, resp = "parry" },
+				Sink      = { kind = "cancel" },
+				Die       = { kind = "cancel" },
+				-- Post-hit / gore VFX: NEVER parry Bite/Rend/Claw/Stomp/Quake/Slice/Crush/Clamp/Shake/Throw/Burrow/Devour!
+				Bite      = { kind = "ignore" },
+				Rend      = { kind = "ignore" },
+				Claw      = { kind = "ignore" },
+				Kick      = { kind = "ignore" },
+				Stomp     = { kind = "ignore" },
+				Quake     = { kind = "ignore" },
+				Slice     = { kind = "ignore" },
+				Crush     = { kind = "ignore" },
+				Clamp     = { kind = "ignore" },
+				Devour    = { kind = "ignore" },
+				Shake     = { kind = "ignore" },
+				Throw     = { kind = "ignore" },
+				Burrow    = { kind = "ignore" },
+				Stir      = { kind = "ignore" },
+				StirEnd   = { kind = "ignore" },
 			},
-			radius = 11.5, resp = "parry",
 		},
 		["Abilities/Ten-Shadows/Mahoraga"] = {
 			kind = "aoe", src = "TenShadows:MahoragaSummon",
-			windupIdx = { Begin = 0.50 }, strikeIdx = { Collapse = 0.20, Break = 0.18 },
-			radius = 20.0, resp = "dodge",
+			branches = {
+				Begin    = { kind = "ignore", special = "maho_ritual_begin" }, -- 6.2s ritual hold
+				Break    = { kind = "aoe", delay = 0.18, special = "maho_ritual_break", radius = 34.0, resp = "dodge" },
+				Collapse = { kind = "cancel" },
+				End      = { kind = "cancel" },
+				Rise     = { kind = "ignore" },
+				Sink     = { kind = "ignore" },
+			},
 		},
 		["Abilities/Ten-Shadows/RoundDeer"] = {
 			kind = "aoe", src = "TenShadows:RoundDeer",
-			strikeIdx = { Sweep = 0.24, Crack = 0.22 }, endIdx = { Disperse = true },
-			radius = 10.5, resp = "parry",
+			branches = {
+				Sweep    = { kind = "melee_tele", delay = 0.24, reach = 13.0, width = 10.0, shape = "cone", resp = "parry" },
+				Crack    = { kind = "aoe", delay = 0.22, radius = 7.0, resp = "parry" },
+				Disperse = { kind = "ignore" },
+				Brace    = { kind = "ignore" },
+				Channel  = { kind = "ignore" },
+			},
 		},
 		["Abilities/Ten-Shadows/ShadowGarden"] = {
 			kind = "aoe", src = "Domain:ChimeraShadowGarden",
-			windupIdx = { Sign = 0.42 },
-			strikeIdx = { Flood = 0.25, Double = 0.22, Dive = 0.24, Overhead = 0.26 },
-			endIdx = { Cancel = true, Fake = true },
-			radius = 36.0, resp = "dodge", unparryable = true,
+			branches = {
+				Sign     = { kind = "ignore" }, -- SureHit = "None"
+				Flood    = { kind = "aoe", delay = 0.25, radius = 50.0, resp = "dodge", unparryable = true },
+				Double   = { kind = "aoe", special = "sg_double", delay = 0.42, radius = 12.0, onlyIfVictim = true, resp = "parry" },
+				Rise     = { kind = "aoe", delay = 0.22, radius = 10.0, onlyIfVictim = true, resp = "parry" },
+				Dive     = { kind = "ignore" },
+				Overhead = { kind = "ignore" },
+				Fake     = { kind = "ignore" },
+				Cancel   = { kind = "cancel" },
+			},
 		},
 		["Abilities/Ten-Shadows/ShadowSwim"] = {
 			kind = "aoe", src = "TenShadows:ShadowSwim",
-			strikeIdx = { Rise = 0.22, Geyser = 0.22 },
-			radius = 8.5, resp = "parry",
+			branches = {
+				Rise   = { kind = "ignore" },
+				Geyser = { kind = "aoe", delay = 0.22, radius = 7.0, resp = "parry" },
+			},
 		},
 		["Abilities/Ten-Shadows/Upgrades"] = {
 			kind = "aoe", src = "TenShadows:TotalityStrike",
-			strikeIdx = { Totality = 0.24, BloodFalls = 0.26, ToadSlam = 0.26 },
-			radius = 15.0, resp = "parry", guardbreak = true,
+			branches = {
+				Totality   = { kind = "aoe", delay = 0.15, radius = 14.0, resp = "parry", guardbreak = true },
+				BloodFalls = { kind = "ignore" },
+				ToadSlam   = { kind = "ignore" },
+				ToadRescue = { kind = "ignore" },
+				Splash     = { kind = "ignore" },
+			},
 		},
 
-		-- Axe, Cursed, Boogie Woogie, Projection, Katana, Strength & TreeSkills
+		-- ====================================================================
+		-- AXE, INVERTED SPEAR, CURSED, PROJECTION SORCERY
+		-- ====================================================================
 		["Abilities/Axe/ClawSlam"] = {
 			kind = "melee_tele", src = "Axe:ClawSlam",
-			windupIdx = { Start = 0.44, Step = 0.18 }, endIdx = { Whiff = true, Off = true },
-			reach = 12.0, radius = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true,
+			branches = {
+				Start  = { kind = "melee_tele", delay = 0.81, reach = 12.0, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+				Step   = { kind = "melee_tele", delay = 0.14, reach = 12.0, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+				Catch  = { kind = "cancel" },
+				Ground = { kind = "cancel" },
+				Drag   = { kind = "cancel" },
+				Slam   = { kind = "cancel" },
+				Rise   = { kind = "cancel" },
+				Whiff  = { kind = "cancel" },
+				Off    = { kind = "cancel" },
+			},
 		},
-		["Abilities/Boogie-Woogie/Swap"] = {
-			kind = "feint", src = "BoogieWoogie:Swap",
+		["Abilities/InvertedSpear/ChainsOfHeaven"] = {
+			kind = "projectile", src = "InvertedSpear:ChainsOfHeaven",
+			windupIdx = { Coil = 0.25 }, windupReach = 34, launchIdx = { Throw = true },
+			endIdx = { Catch = true, Turn = true, Release = true },
+			speed = 210, range = 30, radius = 4.2, resp = "parry", blockBypass = true,
 		},
 		["Abilities/Cursed/NewShadow"] = {
 			kind = "aoe", src = "Cursed:NewShadowDraw",
-			windupIdx = { Sheathe = 0.30 }, defaultStrike = 0.22,
-			radius = 14.0, resp = "parry",
-		},
-		["Abilities/TreeSkills"] = {
-			kind = "melee_tele", src = "SkillTree:ActiveMove",
-			windupIdx = { Gather = 0.34, Step = 0.18 },
-			strikeIdx = { Strike = 0.14, Burst = 0.16, Loose = 0.16, Throw = 0.18, Pull = 0.18 },
-			reach = 16.0, radius = 9.0, shape = "lane", resp = "parry",
+			-- Sheathe / Stand / Narrow / Reform / Off END the stance! Never false-parry Sheathe!
+			branches = {
+				Form     = { kind = "counter", duration = 1.8 },
+				HazyForm = { kind = "counter", duration = 1.8 },
+				Tell     = { kind = "aoe", delay = 0.22, radius = 14.0, resp = "parry" },
+				Reflex   = { kind = "aoe", delay = 0.14, radius = 14.0, resp = "parry" },
+				Draw     = { kind = "aoe", special = "newshadow_draw", delay = 0.08, radius = 14.0, resp = "parry" },
+				Evening  = { kind = "aoe", special = "newshadow_draw", delay = 0.08, radius = 16.0, resp = "parry" },
+				Forward  = { kind = "melee_tele", delay = 0.12, useToRange = true, reach = 16.0, width = 8.0, shape = "lane", resp = "parry" },
+				Hazy     = { kind = "melee_tele", delay = 0.12, useToRange = true, reach = 16.0, width = 8.0, shape = "lane", resp = "parry" },
+				Cut      = { kind = "ignore" },
+				Settle   = { kind = "ignore" },
+				Sheathe  = { kind = "counter", clear = true },
+				Stand    = { kind = "counter", clear = true },
+				Narrow   = { kind = "counter", clear = true },
+				Reform   = { kind = "counter", clear = true },
+				Off      = { kind = "cancel" },
+			},
 		},
 		["Abilities/Projection-Sorcery/TimeCellMoonPalace"] = {
 			kind = "aoe", src = "Domain:TimeCellMoonPalace",
-			windupIdx = { [1] = 0.22 }, strikeIdx = { [2] = 0.10 }, endIdx = { [0] = true },
-			radius = 38.0, resp = "dodge", unparryable = true,
-		},
-		["Abilities/Projection-Sorcery/AirFrames"] = {
-			kind = "melee_tele", src = "Projection:AirFrames",
-			defaultStrike = 0.18, reach = 12.0, radius = 7.0, shape = "lane", resp = "parry",
-		},
-		["Abilities/Projection-Sorcery/FrameBarrage"] = {
-			kind = "melee_tele", src = "Projection:FrameBarrage",
-			defaultStrike = 0.14, reach = 10.0, radius = 7.0, shape = "lane", resp = "parry",
-		},
-		["Abilities/Katana/RendingMoon"] = {
-			kind = "melee_tele", src = "Katana:RendingMoon",
-			defaultStrike = 0.32, reach = 16.0, radius = 8.0, shape = "lane", resp = "parry", guardbreak = true,
-		},
-		["Abilities/Strength/DivergentFist"] = {
-			kind = "melee_tele", src = "Strength:DivergentFist",
-			windupIdx = { Gather = 0.30 }, endIdx = { Whiff = true, Off = true },
-			reach = 10.0, radius = 7.0, shape = "lane", resp = "parry",
-		},
-		["Abilities/Strength/HookShot"] = {
-			kind = "melee_tele", src = "Strength:HookShot",
-			defaultStrike = 0.24, reach = 26.0, radius = 6.0, shape = "ray", resp = "dodge", blockBypass = true, isGrab = true,
-		},
-		["Abilities/Strength/Repress"] = {
-			kind = "melee_tele", src = "Strength:Repress",
-			defaultStrike = 0.28, reach = 11.0, radius = 7.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true,
-		},
-		["Abilities/Strength/DropKick"] = {
-			kind = "melee_tele", src = "Strength:DropKick",
-			endIdx = { Impact = true, Wall = true, Skid = true, End = true },
-			defaultStrike = 0.26, reach = 18.0, radius = 7.5, shape = "lane", resp = "parry", guardbreak = true,
-		},
-		["Abilities/Strength/TripleKick"] = {
-			kind = "melee_tele", src = "Strength:TripleKick",
-			windupIdx = { Start = 0.44 }, strikeIdx = { Kick = 0.04 }, endIdx = { Off = true },
-			reach = 11.5, radius = 7.5, shape = "lane", resp = "parry",
-		},
-		["Abilities/Strength/BulletBarrage"] = {
-			kind = "melee_tele", src = "Strength:BulletBarrage",
-			windupIdx = { [0] = 0.45 }, strikeIdx = { [1] = 0.05 },
-			reach = 11.5, radius = 7.5, shape = "lane", resp = "parry",
-		},
-		["Abilities/Strength/Upkick"] = {
-			kind = "melee_tele", src = "Strength:Upkick",
-			windupIdx = { [0] = 0.34, [1] = 0.34 }, strikeIdx = { [2] = 0.05, [3] = 0.06 },
-			reach = 12.0, radius = 7.5, shape = "lane", resp = "parry",
-		},
-		["CurseUsers/Tear"] = {
-			kind = "projectile", src = "CurseUser:TearSlash",
-			defaultLaunch = true, speed = 150, range = 75, radius = 5.5, resp = "parry",
-		},
-		["CurseUsers/Tell"] = {
-			kind = "indicator", critDelay = 0.35, normalDelay = 0.30, critReach = 14.0, normalReach = 11.0,
-		},
-
-		-- Inverted Spear & Projection Sorcery & Strength Projectiles
-		["Abilities/InvertedSpear/ChainsOfHeaven"] = {
-			kind = "projectile", src = "InvertedSpear:ChainsOfHeaven",
-			windupIdx = { Coil = 0.25 }, defaultLaunch = true,
-			speed = 210, range = 85, radius = 4.2, resp = "parry", blockBypass = true,
+			-- NEVER dodge on Index=2 (DomainTitle.Open -> dodging inside active TCMP triggers 24-frame SureHit HP drain!)
+			branches = {
+				[0] = { kind = "cancel", cancelByIdOnly = true },
+				[1] = { kind = "aoe", delay = 0.40, timeField = "Expand", usePropsTime = true, radius = 65.0, resp = "dodge", unparryable = true, isDomain = true },
+				[2] = { kind = "ignore" },
+			},
 		},
 		["Abilities/Projection-Sorcery/FrameRush"] = {
 			kind = "melee_tele", src = "Projection:FrameRush",
-			windupIdx = { Start = 0.28 }, endIdx = { End = true },
-			reach = 22.0, radius = 7.0, shape = "lane", resp = "parry", blockBypass = true,
+			branches = {
+				Start = { kind = "ignore" }, -- 4.2s run duration
+				Ghost = { kind = "melee_tele", delay = 0.30, usePropsTime = true, reach = 12.0, width = 7.0, shape = "lane", resp = "parry", blockBypass = true },
+				Boom  = { kind = "aoe", delay = 0.10, radius = 9.0, resp = "parry", blockBypass = true },
+				Stack = { kind = "ignore" },
+				Turn  = { kind = "ignore" },
+				Break = { kind = "ignore" },
+				Slide = { kind = "cancel" },
+				Crash = { kind = "cancel" },
+				Pass  = { kind = "cancel" },
+				Lock  = { kind = "cancel" },
+				Rule  = { kind = "cancel" },
+				End   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Projection-Sorcery/FrameBarrage"] = {
+			kind = "melee_tele", src = "Projection:FrameBarrage",
+			branches = {
+				Lunge  = { kind = "ignore" },
+				Reach  = { kind = "melee_tele", delay = 0.14, usePropsTime = true, reach = 10.5, width = 7.0, shape = "lane", resp = "parry", blockBypass = true },
+				Begin  = { kind = "cancel" },
+				Blow   = { kind = "ignore" },
+				Freeze = { kind = "ignore" },
+				Break  = { kind = "ignore" },
+				Whiff  = { kind = "cancel" },
+				End    = { kind = "cancel" },
+			},
 		},
 		["Abilities/Projection-Sorcery/AfterimageRing"] = {
-			kind = "aoe", src = "Projection:AfterimageRing",
-			defaultStrike = 0.14, radius = 9.0, resp = "parry", blockBypass = true,
+			kind = "melee_tele", src = "Projection:AfterimageRing",
+			branches = {
+				Lunge  = { kind = "ignore" },
+				Reach  = { kind = "melee_tele", delay = 0.14, usePropsTime = true, reach = 10.5, width = 7.0, shape = "lane", resp = "parry", blockBypass = true },
+				Begin  = { kind = "cancel" },
+				Blow   = { kind = "ignore" },
+				Freeze = { kind = "ignore" },
+				Break  = { kind = "ignore" },
+				Swap   = { kind = "ignore" },
+				Whiff  = { kind = "cancel" },
+				End    = { kind = "cancel" },
+			},
+		},
+		["Abilities/Projection-Sorcery/AirFrames"] = {
+			kind = "melee_tele", src = "Projection:AirFrames",
+			branches = {
+				Wind  = { kind = "ignore" },
+				Dash  = { kind = "ignore" },
+				Gone  = { kind = "ignore" },
+				Burst = { kind = "ignore" }, -- fires ON shatter with Hit already resolved
+				Punch = { kind = "melee_tele", delay = 0.14, reach = 8.0, width = 6.5, shape = "lane", resp = "parry" },
+			},
+		},
+
+		-- ====================================================================
+		-- KATANA, TANTO, STRENGTH, GENERAL & TREESKILLS
+		-- ====================================================================
+		["Abilities/Katana/BattoDraw"] = {
+			kind = "melee_tele", src = "Katana:BattoDraw",
+			branches = {
+				Stance = { kind = "melee_tele", delay = 0.70, usePropsTime = true, reach = 18.0, width = 8.0, shape = "lane", resp = "parry" },
+				Set    = { kind = "melee_tele", delay = 0.24, reach = 18.0, width = 8.0, shape = "lane", resp = "parry" },
+				Draw   = { kind = "melee_tele", delay = 0.16, usePropsToAsCenter = true, reach = 18.0, width = 8.0, shape = "lane", resp = "parry" },
+				Open   = { kind = "ignore" },
+				Slide  = { kind = "cancel" },
+				Off    = { kind = "cancel" },
+			},
+		},
+		["Abilities/Katana/EveningMoon"] = {
+			kind = "projectile", src = "Katana:EveningMoon",
+			branches = {
+				Start = { kind = "projectile", isWindup = true, delay = 0.32, windupReach = 14, speed = 155, range = 65, radius = 5.5, resp = "parry" },
+				Wave  = { kind = "projectile", isLaunch = true, speed = 155, range = 65, radius = 5.5, resp = "parry" },
+				Cut   = { kind = "ignore" },
+				End   = { kind = "cancel", cancelByIdOnly = true },
+				Off   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Katana/RendingMoon"] = {
+			kind = "melee_tele", src = "Katana:RendingMoon",
+			branches = {
+				Coil   = { kind = "melee_tele", delay = 0.60, usePropsTime = true, reach = 13.0, width = 13.0, shape = "circle", resp = "parry", guardbreak = true },
+				Set    = { kind = "melee_tele", delay = 0.18, reach = 13.0, width = 13.0, shape = "circle", resp = "parry", guardbreak = true },
+				Sweep  = { kind = "melee_tele", delay = 0.12, reach = 13.0, width = 13.0, shape = "circle", resp = "parry", guardbreak = true },
+				Hit    = { kind = "aoe", delay = 0.06, radius = 13.0, resp = "parry" },
+				Gash   = { kind = "melee_tele", delay = 0.14, reach = 18.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				Struck = { kind = "ignore" },
+				Open   = { kind = "ignore" },
+				Off    = { kind = "cancel" },
+			},
+		},
+		["Abilities/Katana/MoonGuard"] = {
+			kind = "counter", src = "Katana:MoonGuard",
+			branches = {
+				Stance = { kind = "counter", duration = 0.85 },
+				Turn   = { kind = "melee_tele", delay = 0.22, reach = 12.0, width = 8.0, shape = "lane", resp = "parry", clearCounter = true },
+				Cut    = { kind = "ignore" },
+				Off    = { kind = "counter", clear = true },
+			},
+		},
+		["Abilities/Katana/FullMoon"] = {
+			kind = "melee_tele", src = "Katana:FullMoon",
+			branches = {
+				Start = { kind = "melee_tele", delay = 0.36, reach = 12.0, width = 9.0, shape = "cone", resp = "parry" },
+				Catch = { kind = "ignore" },
+				Cut   = { kind = "ignore" },
+				Off   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Katana/RisingCut"] = {
+			kind = "melee_tele", src = "Katana:RisingCut",
+			branches = {
+				Start = { kind = "melee_tele", delay = 0.34, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
+				Swing = { kind = "ignore" },
+				Rise  = { kind = "ignore" },
+				Over  = { kind = "ignore" },
+				Cut   = { kind = "ignore" },
+				Crash = { kind = "aoe", delay = 0.14, radius = 10.0, resp = "parry" },
+				Off   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Katana/ThreeStroke"] = {
+			kind = "melee_tele", src = "Katana:ThreeStroke",
+			branches = {
+				Start  = { kind = "melee_tele", delay = 0.38, reach = 12.5, width = 8.0, shape = "lane", resp = "parry" },
+				Stroke = { kind = "ignore" },
+				Struck = { kind = "ignore" },
+				Off    = { kind = "cancel" },
+			},
+		},
+		["Abilities/Katana/WhirlingCut"] = {
+			kind = "aoe", src = "Katana:WhirlingCut",
+			branches = {
+				Start  = { kind = "aoe", delay = 0.38, radius = 11.5, resp = "parry" },
+				Cut    = { kind = "ignore" },
+				Struck = { kind = "ignore" },
+				Off    = { kind = "cancel" },
+			},
+		},
+		["Abilities/Tanto/ViperFang"] = {
+			kind = "melee_tele", src = "Tanto:ViperFang",
+			branches = {
+				Start  = { kind = "melee_tele", delay = 0.34, reach = 15.0, width = 6.5, shape = "lane", resp = "parry" },
+				Lunge  = { kind = "melee_tele", delay = 0.17, reach = 18.0, width = 6.5, shape = "lane", resp = "parry" },
+				Thrust = { kind = "ignore" },
+				Bite   = { kind = "ignore" },
+				Off    = { kind = "cancel" },
+			},
+		},
+		["Abilities/Tanto/ShadeStep"] = {
+			kind = "melee_tele", src = "Tanto:ShadeStep",
+			branches = {
+				Start = { kind = "ignore" },
+				Step  = { kind = "melee_tele", delay = 0.15, reach = 14.0, width = 14.0, shape = "circle", resp = "parry", blockBypass = true },
+				Stab  = { kind = "ignore" },
+				Off   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Tanto/BladeFlurry"] = {
+			kind = "melee_tele", src = "Tanto:BladeFlurry",
+			branches = {
+				Start = { kind = "melee_tele", delay = 0.28, reach = 10.5, width = 6.5, shape = "lane", resp = "parry" },
+				Blink = { kind = "melee_tele", delay = 0.14, reach = 10.5, width = 6.5, shape = "lane", resp = "parry" },
+				Cut   = { kind = "ignore" },
+				Off   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/DivergentFist"] = {
+			kind = "melee_tele", src = "Strength:DivergentFist",
+			branches = {
+				Gather = { kind = "melee_tele", delay = 0.36, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
+				Whip   = { kind = "melee_tele", delay = 0.12, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
+				Land   = { kind = "ignore", special = "divergent_land" },
+				Second = { kind = "melee_tele", delay = 0.10, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", blockBypass = true, guardbreak = true },
+				Whiff  = { kind = "cancel" },
+				Off    = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/HookShot"] = {
+			kind = "melee_tele", src = "Strength:HookShot",
+			branches = {
+				[1] = { kind = "melee_tele", delay = 0.24, reach = 26.0, width = 6.0, shape = "ray", resp = "dodge", blockBypass = true, isGrab = true },
+				[2] = { kind = "cancel" },
+				[3] = { kind = "ignore" },
+				[4] = { kind = "ignore" },
+				[5] = { kind = "ignore" },
+			},
+		},
+		["Abilities/Strength/Repress"] = {
+			kind = "melee_tele", src = "Strength:Repress",
+			branches = {
+				[1]  = { kind = "cancel" }, -- post-grab catch
+				[-1] = { kind = "ignore" },
+				[-2] = { kind = "ignore" },
+				[2]  = { kind = "ignore" },
+				[3]  = { kind = "ignore" },
+				[4]  = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/DropKick"] = {
+			kind = "melee_tele", src = "Strength:DropKick",
+			branches = {
+				Crouch = { kind = "melee_tele", delay = 0.28, reach = 18.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				Launch = { kind = "melee_tele", delay = 0.22, reach = 18.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				Impact = { kind = "cancel" },
+				Wall   = { kind = "cancel" },
+				Skid   = { kind = "cancel" },
+				End    = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/TripleKick"] = {
+			kind = "melee_tele", src = "Strength:TripleKick",
+			branches = {
+				Start = { kind = "melee_tele", delay = 0.44, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
+				Kick  = { kind = "ignore" }, -- fires ON hit
+				Off   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/BulletBarrage"] = {
+			kind = "melee_tele", src = "Strength:BulletBarrage",
+			branches = {
+				[0] = { kind = "melee_tele", delay = 0.45, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
+				[1] = { kind = "ignore" },
+			},
+		},
+		["Abilities/Strength/Upkick"] = {
+			kind = "melee_tele", src = "Strength:Upkick",
+			branches = {
+				[0]  = { kind = "ignore" },
+				[1]  = { kind = "melee_tele", delay = 0.34, reach = 12.0, width = 7.5, shape = "lane", resp = "parry" },
+				[2]  = { kind = "ignore" },
+				[-2] = { kind = "ignore" },
+				[3]  = { kind = "ignore" },
+				[4]  = { kind = "ignore" },
+			},
 		},
 		["Abilities/Strength/StoneThrow"] = {
 			kind = "projectile", src = "Strength:StoneThrow",
 			windupIdx = { Start = 0.32, Kick = 0.18 }, launchIdx = { Throw = true },
-			endIdx = { Drop = true, Land = true },
-			speed = 140, range = 90, radius = 5.5, resp = "parry",
+			endIdx = { Drop = true, Land = true, Taken = true },
+			speed = 140, range = 90, radius = 5.5, gravity = 40, resp = "parry",
 		},
 		["Abilities/Strength/Uproot"] = {
 			kind = "projectile", src = "Strength:Uproot",
-			defaultLaunch = true, speed = 125, range = 80, radius = 6.0, resp = "parry", guardbreak = true,
+			windupIdx = { Tear = 0.32 }, launchIdx = { Throw = true },
+			endIdx = { Crash = true, Drop = true },
+			speed = 125, range = 150, radius = 6.0, gravity = 45, resp = "parry", guardbreak = true,
 		},
-		["Abilities/Katana/BattoDraw"] = {
-			kind = "melee_tele", src = "Katana:BattoDraw",
-			defaultStrike = 0.34, reach = 18.0, radius = 8.0, shape = "lane", resp = "parry",
+		["Abilities/Strength/Aftershock"] = {
+			kind = "aoe", src = "Strength:Aftershock",
+			branches = {
+				Start = { kind = "aoe", delay = 0.42, radius = 13.0, resp = "parry", blockBypass = true, guardbreak = true },
+				Dash  = { kind = "ignore" },
+				Land  = { kind = "ignore" },
+				Pulse = { kind = "aoe", delay = 0.16, radius = 13.0, resp = "parry", blockBypass = true },
+				Off   = { kind = "cancel" },
+			},
 		},
-		["Abilities/Katana/EveningMoon"] = {
-			kind = "projectile", src = "Katana:EveningMoon",
-			endIdx = { End = true }, defaultLaunch = true,
-			speed = 155, range = 65, radius = 5.5, resp = "parry",
+		["Abilities/Strength/CounterKick"] = {
+			kind = "counter", src = "Strength:CounterKick",
+			branches = {
+				Stance = { kind = "counter", duration = 1.05 },
+				Turn   = { kind = "melee_tele", delay = 0.22, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", clearCounter = true, onlyIfVictim = true },
+				Blow   = { kind = "melee_tele", delay = 0.14, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", onlyIfVictim = true },
+				Off    = { kind = "counter", clear = true },
+			},
+		},
+		["Abilities/Strength/AxeKick"] = {
+			kind = "melee_tele", src = "Strength:AxeKick",
+			branches = {
+				Start = { kind = "melee_tele", delay = 0.44, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				Rise  = { kind = "ignore" },
+				Hit   = { kind = "cancel" },
+				Off   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/BarrageSlam"] = {
+			kind = "melee_tele", src = "Strength:BarrageSlam",
+			branches = {
+				Start    = { kind = "melee_tele", delay = 0.32, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
+				AirStart = { kind = "melee_tele", delay = 0.30, reach = 11.5, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+				Step     = { kind = "ignore" },
+				Blow     = { kind = "ignore" },
+				Final    = { kind = "aoe", delay = 0.10, radius = 11.0, resp = "parry", guardbreak = true },
+				AirGrab  = { kind = "cancel" },
+				AirSlam  = { kind = "ignore" },
+				AirLand  = { kind = "ignore" },
+				Off      = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/CycloneSweep"] = {
+			kind = "aoe", src = "Strength:CycloneSweep",
+			branches = {
+				Start = { kind = "aoe", delay = 0.36, radius = 11.0, resp = "parry" },
+				Spin  = { kind = "ignore" },
+				Tick  = { kind = "aoe", delay = 0.14, radius = 11.0, resp = "parry" },
+				End   = { kind = "cancel" },
+				Off   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/DropDownKick"] = {
+			kind = "melee_tele", src = "Strength:DropDownKick",
+			branches = {
+				Start = { kind = "melee_tele", delay = 0.25, reach = 10.5, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+				Flip  = { kind = "cancel" },
+				Heel  = { kind = "ignore" },
+				Whiff = { kind = "cancel" },
+				Off   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/FistStorm"] = {
+			kind = "melee_tele", src = "Strength:FistStorm",
+			branches = {
+				Start = { kind = "melee_tele", delay = 0.14, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
+				Punch = { kind = "ignore" },
+				Pop   = { kind = "ignore" },
+				Off   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/Flurry"] = {
+			kind = "melee_tele", src = "Strength:Flurry",
+			branches = {
+				Start  = { kind = "melee_tele", delay = 0.35, reach = 11.0, width = 7.5, shape = "lane", resp = "parry" },
+				Grab   = { kind = "cancel" },
+				Beat   = { kind = "ignore" },
+				Launch = { kind = "ignore" },
+				Final  = { kind = "ignore" },
+			},
+		},
+		["Abilities/Strength/Piledriver"] = {
+			kind = "melee_tele", src = "Strength:Piledriver",
+			branches = {
+				Start = { kind = "melee_tele", delay = 0.30, reach = 9.5, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+				Grab  = { kind = "cancel" },
+				Pause = { kind = "ignore" },
+				Slam  = { kind = "ignore" },
+				Whiff = { kind = "cancel" },
+				Done  = { kind = "cancel" },
+				Off   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/RendingPalm"] = {
+			kind = "melee_tele", src = "Strength:RendingPalm",
+			branches = {
+				Charge = { kind = "melee_tele", delay = 0.45, usePropsTime = true, reach = 13.0, width = 10.0, shape = "cone", resp = "parry", guardbreak = true },
+				Dash   = { kind = "ignore" },
+				Blast  = { kind = "ignore" },
+				Off    = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/Skyfall"] = {
+			kind = "melee_tele", src = "Strength:Skyfall",
+			branches = {
+				Start = { kind = "melee_tele", delay = 0.36, reach = 14.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+				Blink = { kind = "melee_tele", delay = 0.16, reach = 14.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+				Grab  = { kind = "cancel" },
+				Slam  = { kind = "ignore" },
+				Whiff = { kind = "cancel" },
+				Off   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/Snapback"] = {
+			kind = "melee_tele", src = "Strength:Snapback",
+			branches = {
+				Start  = { kind = "melee_tele", delay = 0.36, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
+				Swing  = { kind = "ignore" },
+				Launch = { kind = "ignore" },
+				Yank   = { kind = "ignore" },
+				Slam   = { kind = "ignore" },
+				Off    = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/Suplex"] = {
+			kind = "melee_tele", src = "Strength:Suplex",
+			branches = {
+				Start = { kind = "melee_tele", delay = 0.34, reach = 9.5, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+				Grab  = { kind = "cancel" },
+				Pause = { kind = "ignore" },
+				Slam  = { kind = "ignore" },
+				Whiff = { kind = "cancel" },
+				Done  = { kind = "cancel" },
+				Off   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/TurboCombo"] = {
+			kind = "melee_tele", src = "Strength:TurboCombo",
+			branches = {
+				Start = { kind = "melee_tele", delay = 0.34, reach = 9.5, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+				Grab  = { kind = "cancel" },
+				Beat  = { kind = "ignore" },
+				Slam  = { kind = "ignore" },
+				Final = { kind = "ignore" },
+				Off   = { kind = "cancel" },
+			},
 		},
 		["Abilities/General/Burst"] = {
 			kind = "aoe", src = "General:Burst",
-			defaultStrike = 0.18, radius = 14.0, resp = "parry",
+			branches = {
+				Start = { kind = "aoe", delay = 0.40, usePropsTime = true, radius = 13.0, resp = "parry" },
+				Wave  = { kind = "cancel" },
+			},
 		},
 		["Abilities/General/Rush"] = {
 			kind = "melee_tele", src = "General:Rush",
-			defaultStrike = 0.26, reach = 16.0, radius = 7.5, shape = "lane", resp = "parry",
+			branches = {
+				Start = { kind = "melee_tele", delay = 0.28, reach = 16.0, width = 7.5, shape = "lane", resp = "parry" },
+				Go    = { kind = "melee_tele", delay = 0.24, reach = 16.0, width = 7.5, shape = "lane", resp = "parry" },
+				Catch = { kind = "cancel" },
+				Throw = { kind = "cancel" },
+				Wall  = { kind = "cancel" },
+				Guard = { kind = "cancel" },
+				Skid  = { kind = "cancel" },
+				End   = { kind = "cancel" },
+			},
+		},
+		["Abilities/TreeSkills"] = {
+			kind = "melee_tele", src = "SkillTree:ActiveMove",
+			byKind = {
+				Meteor = {
+					kind = "aoe", src = "TreeSkill:Meteor",
+					branches = {
+						Throw = { kind = "aoe", delay = 1.40, usePropsTime = true, radius = 18.0, resp = "dodge", guardbreak = true },
+						Land  = { kind = "cancel" },
+					},
+				},
+				Insects = {
+					kind = "projectile", src = "TreeSkill:Insects",
+					branches = {
+						Loose  = { kind = "projectile", isLaunch = true, speed = 95, range = 90, radius = 5.5, resp = "dodge", homing = true },
+						Step   = { kind = "ignore" },
+						Strike = { kind = "cancel", cancelByIdOnly = true },
+					},
+				},
+				Uzumaki = {
+					kind = "projectile", src = "TreeSkill:Uzumaki",
+					branches = {
+						Gather = { kind = "ignore" },
+						Loose  = { kind = "projectile", isLaunch = true, speed = 170, range = 120, radius = 9.0, resp = "dodge", guardbreak = true, preferLateral = true },
+						Burst  = { kind = "cancel", cancelByIdOnly = true },
+					},
+				},
+				Leap = {
+					kind = "aoe", src = "TreeSkill:Leap",
+					branches = {
+						Pull = { kind = "aoe", delay = 0.80, usePropsTime = true, usePropsToAsCenter = true, radius = 14.0, resp = "parry" },
+						Land = { kind = "ignore" },
+					},
+				},
+				Queen   = { kind = "ignore" },
+				Binding = { kind = "ignore" },
+			},
 		},
 
-		-- Bosses, Curses & Mammoth Encounters
+		-- ====================================================================
+		-- BOSSES, CURSES & MAMMOTH ENCOUNTERS
+		-- ====================================================================
 		["Bosses/Ogi"] = {
-			kind = "projectile", src = "Boss_Ogi:BlazeSlash",
-			endIdx = { ExtendEnd = true }, defaultLaunch = true,
-			speed = 75, range = 24, radius = 12.0, resp = "parry", guardbreak = true,
+			kind = "melee_tele", src = "Boss_Ogi",
+			branches = {
+				DrawSet     = { kind = "melee_tele", delay = 0.34, reach = 16.0, width = 8.0, shape = "lane", resp = "parry" },
+				Draw        = { kind = "melee_tele", delay = 0.14, useToRange = true, reach = 18.0, width = 8.0, shape = "lane", resp = "parry" },
+				ThrustSet   = { kind = "melee_tele", delay = 0.34, reach = 18.0, width = 7.0, shape = "lane", resp = "parry" },
+				ThrustGlint = { kind = "melee_tele", delay = 0.16, reach = 18.0, width = 7.0, shape = "lane", resp = "parry" },
+				Thrust      = { kind = "melee_tele", delay = 0.12, useToRange = true, reach = 18.0, width = 7.0, shape = "lane", resp = "parry" },
+				ExtendSet   = { kind = "ignore" },
+				Extend      = { kind = "projectile", isLaunch = true, speed = 75, range = 17, radius = 6.5, resp = "parry", guardbreak = true },
+				ExtendEnd   = { kind = "cancel", cancelByIdOnly = true },
+				SurgeSet    = { kind = "aoe", delay = 0.32, radius = 8.5, resp = "parry" },
+				Surge       = { kind = "aoe", delay = 0.10, radius = 8.5, resp = "parry" },
+				FullSet     = { kind = "aoe", delay = 0.42, radius = 15.0, resp = "parry", guardbreak = true },
+				Full        = { kind = "aoe", delay = 0.10, radius = 15.0, resp = "parry", guardbreak = true },
+				Open        = { kind = "ignore" },
+				ExtendCut   = { kind = "ignore" },
+				SurgeHit    = { kind = "ignore" },
+				Struck      = { kind = "ignore" },
+				Snap        = { kind = "ignore" },
+				Wall        = { kind = "ignore" },
+			},
 		},
 		["Bosses/Toji"] = {
 			kind = "melee_tele", src = "Boss_Toji:Blitz",
-			windupIdx = { Vanish = 0.16, Phase = 0.16, Swap = 0.16 }, strikeIdx = { Stab = 0.10 },
-			reach = 15.0, radius = 9.0, shape = "circle", resp = "parry", blockBypass = true,
+			-- Swap is weapon-draw VFX, Stab is post-hit VFX, Phase is instant visual -> track Vanish arrival at To!
+			branches = {
+				Vanish = { kind = "melee_tele", delay = 0.12, usePropsToAsCenter = true, reach = 14.0, width = 14.0, shape = "circle", resp = "parry" },
+				Swap   = { kind = "ignore" },
+				Phase  = { kind = "ignore" },
+				Stab   = { kind = "ignore" },
+			},
 		},
 		["Bosses/Mahoraga"] = {
 			kind = "aoe", src = "Boss_Mahoraga:Strike",
-			windupIdx = { Raise = 0.40, Lunge = 0.34 },
-			strikeIdx = { Slash = 0.16, Wave = 0.22, Stamp = 0.18, Smash = 0.18 },
-			usePropsTime = true,
-			radius = 18.5, resp = "parry", guardbreak = true,
+			branches = {
+				Draw    = { kind = "melee_tele", delay = 0.21, reach = 15.0, width = 10.0, shape = "cone", resp = "parry" },
+				Raise   = { kind = "aoe", delay = 0.40, usePropsTime = true, radius = 16.0, resp = "parry", guardbreak = true },
+				Lunge   = { kind = "melee_tele", delay = 0.34, usePropsTime = true, reach = 18.0, width = 10.0, shape = "lane", resp = "parry", guardbreak = true },
+				Slash   = { kind = "melee_tele", delay = 0.16, usePropsTime = true, reach = 15.0, width = 10.0, shape = "cone", resp = "parry" },
+				Cut     = { kind = "melee_tele", delay = 0.16, reach = 14.0, width = 10.0, shape = "lane", resp = "parry" },
+				Wave    = { kind = "projectile", isLaunch = true, speed = 122, range = 30, radius = 6.0, resp = "parry", guardbreak = true },
+				Stamp   = { kind = "aoe", delay = 0.18, radius = 16.0, resp = "parry", guardbreak = true },
+				Smash   = { kind = "ignore" }, -- fires post-hit / whiff
+				Deflect = { kind = "ignore" },
+				Catch   = { kind = "ignore" },
+				Rise    = { kind = "ignore" },
+				Fall    = { kind = "ignore" },
+				Skid    = { kind = "ignore" },
+				Pursue  = { kind = "ignore" },
+			},
 		},
 		["Curses/Beasts"] = {
-			kind = "aoe", src = "Curse:BeastStrike",
-			defaultStrike = 0.28, radius = 11.5, resp = "parry",
-		},
-		["Curses/Vengeful/Pillar"] = {
-			kind = "aoe", src = "Vengeful:Pillar",
-			defaultStrike = 0.35, radius = 12.0, resp = "dodge",
+			kind = "aoe", src = "Curse:Beast",
+			-- Whitelist ONLY true pre-hit telegraphs & projectiles; ignore all post-hit / ambient / death / grab VFX!
+			branches = {
+				Rear    = { kind = "aoe", delay = 0.40, radius = 9.0, resp = "parry" },
+				Lunge   = { kind = "melee_tele", delay = 0.14, reach = 13.0, width = 7.0, shape = "lane", resp = "parry" },
+				Dive    = { kind = "melee_tele", delay = 0.12, reach = 13.0, width = 7.0, shape = "lane", resp = "parry", aerialDive = true },
+				Crouch  = { kind = "aoe", delay = 0.76, radius = 8.5, resp = "parry" },
+				Leap    = { kind = "aoe", delay = 0.44, radius = 8.5, resp = "parry", aerialDive = true },
+				Windup  = { kind = "melee_tele", delay = 0.36, reach = 12.0, width = 7.5, shape = "lane", resp = "parry" },
+				Rush    = { kind = "projectile", isLaunch = true, speed = 62, range = 30, radius = 4.5, resp = "parry" },
+				Spit    = { kind = "projectile", isLaunch = true, special = "from_to_proj", speed = 70, range = 45, radius = 3.5, resp = "parry" },
+				Web     = { kind = "projectile", isLaunch = true, special = "from_to_proj", speed = 80, range = 34, radius = 3.5, resp = "parry" },
+				Wave    = { kind = "projectile", isLaunch = true, special = "from_to_proj", speed = 100, range = 35, radius = 6.0, resp = "parry" },
+				Charge  = { kind = "melee_tele", delay = 0.24, reach = 18.0, width = 9.0, shape = "lane", resp = "parry" },
+				Guard   = { kind = "counter", duration = 1.60 },
+				Down    = { kind = "cancel" },
+				Break   = { kind = "ignore" },
+				Screech = { kind = "ignore" },
+				Pool    = { kind = "ignore" },
+				Bite    = { kind = "ignore" },
+				Nip     = { kind = "ignore" },
+				Slash   = { kind = "ignore" },
+				Slam    = { kind = "ignore" },
+				Thrash  = { kind = "ignore" },
+				Pounce  = { kind = "ignore" },
+				Whip    = { kind = "ignore" },
+				Splat   = { kind = "ignore" },
+				WebHit  = { kind = "ignore" },
+				Webbed  = { kind = "ignore" },
+				Coil    = { kind = "ignore" },
+				Squeeze = { kind = "ignore" },
+				Release = { kind = "ignore" },
+				Deflect = { kind = "ignore" },
+				Turn    = { kind = "ignore" },
+				Phase   = { kind = "ignore" },
+				Rise    = { kind = "ignore" },
+				Fall    = { kind = "ignore" },
+				Draw    = { kind = "ignore" },
+				Punch   = { kind = "ignore" },
+				Hook    = { kind = "ignore" },
+				Upper   = { kind = "ignore" },
+				Hammer  = { kind = "ignore" },
+				Sword   = { kind = "ignore" },
+				Burst   = { kind = "ignore" },
+			},
 		},
 		["Encounters/IceSerpent"] = {
 			kind = "aoe", src = "Encounter_IceSerpent",
-			windupIdx = { Crack = 0.45, Breach = 0.38 },
-			strikeIdx = { Plunge = 0.22, Shard = 0.24, IceQuake = 0.28, Sweep = 0.25, Crash = 0.25 },
-			radius = 22.0, resp = "dodge", guardbreak = true,
+			branches = {
+				Crack    = { kind = "aoe", delay = 1.00, usePropsTime = true, radius = 24.0, resp = "dodge", guardbreak = true },
+				Hole     = { kind = "aoe", delay = 1.00, usePropsTime = true, radius = 16.0, resp = "dodge", guardbreak = true },
+				Shard    = { kind = "aoe", delay = 0.70, usePropsTime = true, usePropsToAsCenter = true, radius = 10.0, resp = "dodge" },
+				IceQuake = { kind = "aoe", delay = 0.24, radius = 40.0, resp = "dodge", guardbreak = true },
+				Crash    = { kind = "melee_tele", delay = 0.22, useToRange = true, reach = 40.0, width = 26.0, shape = "lane", resp = "dodge", guardbreak = true },
+				Floes    = { kind = "aoe", delay = 1.00, usePropsTime = true, radius = 85.0, resp = "dodge", guardbreak = true },
+				Plunge   = { kind = "aoe", delay = 0.20, radius = 14.0, resp = "dodge" },
+				Sweep    = { kind = "aoe", delay = 0.22, radius = 14.0, resp = "dodge" },
+				Breach   = { kind = "ignore" },
+				ShardHit = { kind = "ignore" },
+				Path     = { kind = "ignore" },
+			},
 		},
 		["Encounters/Mammoth"] = {
 			kind = "aoe", src = "Encounter_Centipede",
-			windupIdx = { Heave = 0.42, Rumble = 0.40 },
-			strikeIdx = { Quake = 0.28, Dive = 0.25, Erupt = 0.24, Impact = 0.15 },
-			radius = 22.0, resp = "dodge", guardbreak = true,
+			branches = {
+				Rumble = { kind = "aoe", delay = 1.40, usePropsTime = true, radius = 22.0, resp = "dodge", guardbreak = true },
+				Heave  = { kind = "aoe", delay = 0.24, radius = 30.0, resp = "dodge", guardbreak = true },
+				Dive   = { kind = "aoe", delay = 0.20, radius = 14.0, resp = "dodge", guardbreak = true },
+				Erupt  = { kind = "aoe", delay = 0.16, radius = 16.0, resp = "dodge", guardbreak = true },
+				Impact = { kind = "aoe", delay = 0.12, radius = 12.0, resp = "dodge", ignoreIfPropTrue = "Small" },
+				Quake  = { kind = "ignore" }, -- 3.6s intro tremor
+				Fly    = { kind = "ignore" },
+				Roar   = { kind = "ignore" },
+				Enrage = { kind = "ignore" },
+				Breath = { kind = "ignore" },
+				Mend   = { kind = "ignore" },
+				Sound  = { kind = "ignore" },
+			},
 		},
 		["Encounters/ReaperMantis"] = {
 			kind = "aoe", src = "Encounter_ReaperMantis",
-			windupIdx = { Windup = 0.42, Crouch = 0.36 },
-			strikeIdx = { Reap = 0.22, Cut = 0.18, Scythe = 0.22, Charge = 0.20, Burst = 0.20, Throw = 0.24 },
-			radius = 20.0, resp = "parry", guardbreak = true,
+			branches = {
+				Windup = { kind = "aoe", delay = 0.42, radius = 28.0, resp = "parry" },
+				Crouch = { kind = "melee_tele", delay = 0.36, reach = 60.0, width = 14.0, shape = "lane", resp = "parry", guardbreak = true },
+				Charge = { kind = "projectile", isLaunch = true, special = "len_time_proj", speed = 75, range = 60, radius = 9.0, resp = "parry", guardbreak = true },
+				Reap   = { kind = "melee_tele", delay = 0.18, reach = 36.0, width = 26.0, shape = "cone", resp = "parry", guardbreak = true },
+				Scythe = { kind = "melee_tele", delay = 0.16, useToRange = true, reach = 30.0, width = 10.0, shape = "ray", resp = "parry", guardbreak = true },
+				Uproot = { kind = "aoe", delay = 0.16, radius = 18.0, resp = "parry", guardbreak = true },
+				Skid   = { kind = "cancel" },
+				Rustle = { kind = "ignore" },
+				Cut    = { kind = "ignore" }, -- tree cutting FX
+				Burst  = { kind = "ignore" },
+				Throw  = { kind = "ignore" },
+			},
 		},
 		["Encounters/SpiderMother"] = {
 			kind = "aoe", src = "Encounter_SpiderMother",
-			windupIdx = { Tremble = 0.40, Leap = 0.42 },
-			strikeIdx = { Glob = 0.26, Web = 0.24, Slam = 0.24, Drop = 0.22 },
-			radius = 18.0, resp = "dodge", guardbreak = true,
+			branches = {
+				Tremble = { kind = "aoe", delay = 1.00, usePropsTime = true, radius = 18.0, resp = "dodge", guardbreak = true },
+				Glob    = { kind = "aoe", delay = 0.70, usePropsTime = true, usePropsToAsCenter = true, radius = 12.0, resp = "dodge" },
+				Leap    = { kind = "ignore" }, -- takeoff dust at origin
+				Slam    = { kind = "ignore" }, -- post-impact VFX (Channel A 118900049975677 handles Slam)
+				Drop    = { kind = "ignore" }, -- post-impact VFX (Channel A 106802717844798 handles Pounce Land)
+				Web     = { kind = "ignore" }, -- persistent floor web zone
+				Silk    = { kind = "ignore" },
+				Out     = { kind = "ignore" },
+				Rooted  = { kind = "ignore" },
+				Sac     = { kind = "ignore" },
+				Hatch   = { kind = "ignore" },
+				Wall    = { kind = "ignore" },
+				Shriek  = { kind = "ignore" },
+			},
 		},
 	}
 end
@@ -2545,8 +3689,40 @@ do
 		return (p - closest).Magnitude, t, closest
 	end
 
+	-- Compute projectile world position and distance traveled at `elapsed` seconds
+	-- Supports linear motion, PiercingOx accel ramp (Start/Accel), and ballistic gravity (-0.5*g*t^2)
+	function HitboxMath.getProjectilePos(proj, elapsed)
+		local t = math.max(0, tonumber(elapsed) or 0)
+		local speed = math.max(tonumber(proj.speed) or 150, 1)
+		local dir = proj.dir
+		if not dir or dir.Magnitude < 1e-4 then
+			return proj.origin, 0, speed
+		end
+		dir = dir.Unit
+		local traveled
+		local instSpeed = speed
+		local accel = tonumber(proj.accel) or 0
+		if accel > 0 then
+			local startFrac = math.clamp(tonumber(proj.accelStart) or 0.35, 0.05, 1.0)
+			if t <= accel then
+				traveled = speed * (startFrac * t + 0.5 * (1 - startFrac) * (t * t / accel))
+				instSpeed = speed * (startFrac + (1 - startFrac) * (t / accel))
+			else
+				traveled = speed * (0.5 * (1 + startFrac) * accel + (t - accel))
+			end
+		else
+			traveled = t * speed
+		end
+		local pos = proj.origin + dir * traveled
+		local grav = tonumber(proj.gravity) or 0
+		if grav > 0 then
+			pos = pos + Vector3.new(0, -0.5 * grav * t * t, 0)
+		end
+		return pos, traveled, instSpeed
+	end
+
 	-- Solve 3D moving projectile ETA & closest approach distance to local player
-	-- proj: { origin, dir (unit), speed, maxRange, radius, bornAt }
+	-- proj: { origin, dir (unit), speed, maxRange, radius, bornAt, gravity?, accel?, accelStart? }
 	-- myPos, myVel: Vector3
 	function HitboxMath.solveProjectileThreat(proj, myPos, myVel, now, extraPad)
 		local elapsed = math.max(0, now - proj.bornAt)
@@ -2557,14 +3733,14 @@ do
 		end
 		dir = dir.Unit
 
-		local traveled = elapsed * speed
+		local curPos, traveled, instSpeed = HitboxMath.getProjectilePos(proj, elapsed)
 		local maxRange = tonumber(proj.maxRange) or 160
 		if traveled > maxRange + 8 then
 			return false, -1, 999
 		end
 
-		local curPos = proj.origin + dir * traveled
-		local projVel = dir * speed
+		local grav = tonumber(proj.gravity) or 0
+		local projVel = dir * instSpeed + ((grav > 0) and Vector3.new(0, -grav * elapsed, 0) or Vector3.zero)
 		local relVel = projVel - (myVel or Vector3.zero) * 0.65
 		-- Compress vertical Y offset slightly for tall character hurtboxes & overhead fan projectiles (e.g. CrossesOfLight +5st Y)
 		local yScale = proj.tallCylinder and 0.38 or 0.62
@@ -2572,12 +3748,18 @@ do
 		local relSpeedSq = relVelScaled:Dot(relVelScaled)
 		local rawToMe = myPos - curPos
 		local toMe = Vector3.new(rawToMe.X, rawToMe.Y * yScale, rawToMe.Z)
-		local effRadius = (tonumber(proj.radius) or 4.5) + 2.4 + (tonumber(extraPad) or 0)
+		local effRadius = (tonumber(proj.radius) or 4.5) + 2.2 + (tonumber(extraPad) or 0)
 
 		-- Already overlapping right now?
 		local curDist = toMe.Magnitude
 		if curDist <= effRadius then
 			return true, 0.0, curDist
+		end
+
+		-- Only mark projectile passed (-1 = deletable) when we are genuinely behind its flight plane in world space!
+		local worldAlong = rawToMe:Dot(dir)
+		if worldAlong < -effRadius then
+			return false, -1, curDist
 		end
 
 		if relSpeedSq < 1.0 then
@@ -2587,17 +3769,23 @@ do
 		-- Time of closest approach along relative velocity ray
 		local tClosest = toMe:Dot(relVelScaled) / relSpeedSq
 		if tClosest < -0.04 then
-			-- Already passed us!
-			return false, -1, curDist
-		end
-
-		local tClamped = math.max(0, tClosest)
-		local futureTravel = traveled + tClamped * speed
-		if futureTravel > maxRange + effRadius then
+			-- Player is temporarily moving away faster than a slow projectile (e.g. dash away from PiercingOx);
+			-- keep tracking (999) instead of deleting (-1) because worldAlong >= -effRadius!
 			return false, 999, curDist
 		end
 
+		local tClamped = math.max(0, tClosest)
 		local closestSep = (toMe - relVelScaled * tClamped).Magnitude
+
+		-- Parabolic 1-step correction for heavy gravity throws (Trees g=55/62, StoneThrow/Uproot, Bow g=14)
+		if grav > 0 and tClamped > 0.06 and tClamped <= 2.5 then
+			local predProj = HitboxMath.getProjectilePos(proj, elapsed + tClamped)
+			local predMe = myPos + (myVel or Vector3.zero) * (tClamped * 0.65)
+			local pDelta = predMe - predProj
+			local pSep = Vector3.new(pDelta.X, pDelta.Y * yScale, pDelta.Z).Magnitude
+			closestSep = math.min(closestSep, pSep)
+		end
+
 		if closestSep > effRadius then
 			return false, tClamped, closestSep
 		end
@@ -2606,20 +3794,27 @@ do
 		local halfChordSq = math.max(0, effRadius * effRadius - closestSep * closestSep)
 		local dtBack = math.sqrt(halfChordSq / relSpeedSq)
 		local tEnter = math.max(0, tClosest - dtBack)
+
+		-- Check maxRange at entry surface tEnter (NOT tClamped center!)
+		if traveled + tEnter * speed > maxRange + effRadius then
+			return false, 999, curDist
+		end
 		return true, tEnter, closestSep
 	end
 
 	-- Evaluate melee / AoE / linear beam hitbox containment at predicted impact time
-	-- spec: { shape = "lane"|"cone"|"circle"|"ray", reach, width }
+	-- spec: { shape = "lane"|"cone"|"circle"|"ray", reach, width, aerialDive?, groundOnly?, maxDy? }
 	function HitboxMath.evaluateMeleeOrBeam(attPos, attLook, attVel, myPos, myVel, etaSec, spec, extraPad)
 		local dt = math.clamp(tonumber(etaSec) or 0, 0, 0.45)
-		-- Project horizontal motion over remaining windup (bounded to avoid wild extrapolation)
+		local isDive = (spec and spec.aerialDive == true)
+		local maxAttSpd = isDive and 85 or 55
 		local aVelXZ = attVel and Vector3.new(attVel.X, 0, attVel.Z) or Vector3.zero
 		local mVelXZ = myVel and Vector3.new(myVel.X, 0, myVel.Z) or Vector3.zero
-		if aVelXZ.Magnitude > 55 then aVelXZ = aVelXZ.Unit * 55 end
+		if aVelXZ.Magnitude > maxAttSpd then aVelXZ = aVelXZ.Unit * maxAttSpd end
 		if mVelXZ.Magnitude > 55 then mVelXZ = mVelXZ.Unit * 55 end
 
-		local predAtt = attPos + aVelXZ * (dt * 0.75)
+		local aVelY = (isDive and attVel) and math.clamp(attVel.Y, -90, 40) or 0
+		local predAtt = attPos + Vector3.new(aVelXZ.X, aVelY, aVelXZ.Z) * (dt * 0.75)
 		local predMe  = myPos + mVelXZ * (dt * 0.65)
 		local curDelta = myPos - attPos
 		local predDelta = predMe - predAtt
@@ -2630,11 +3825,24 @@ do
 		local pad = tonumber(extraPad) or 2.0
 		local shape = spec.shape or "lane"
 		local reach = (tonumber(spec.reach) or 9.0) + pad
-		local width = (tonumber(spec.width) or 7.0) + pad * 0.85
+		local width = (tonumber(spec.width) or 7.0) + pad * 0.75
 
-		-- Vertical sanity gate for non-spherical ground attacks
-		if shape ~= "circle" and shape ~= "ray" and dy > 12.5 + pad then
+		-- Ground-only shockwave (e.g. Cleave Spiderweb): airborne targets above ground plane are safe
+		if spec.groundOnly and (myPos.Y - attPos.Y) > 6.5 then
 			return false, curDist, 180
+		end
+
+		-- Vertical sanity gate
+		if shape == "circle" then
+			local circleMaxDy = tonumber(spec.maxDy) or math.max(reach * 0.95, 14.0)
+			if dy > circleMaxDy then
+				return false, curDist, 180
+			end
+		elseif shape ~= "ray" then
+			local maxDy = tonumber(spec.maxDy) or (isDive and 34.0 or (11.5 + pad))
+			if dy > maxDy then
+				return false, curDist, 180
+			end
 		end
 
 		local lookXZ = flatVec(attLook or Vector3.new(0, 0, -1))
@@ -2652,22 +3860,24 @@ do
 			facingDeg = math.deg(math.acos(dot))
 		end
 
-		-- Point-blank overlap (< 3.2 studs) hits regardless of facing jitter in PvP!
-		if math.min(curDist, predDist) <= 3.2 + pad * 0.35 and dy <= 8.5 then
+		-- Point-blank overlap (tightened to 2.6 + 0.25*pad) catches true PvP cross-ups without back-parrying
+		if math.min(curDist, predDist) <= 2.6 + pad * 0.25 and dy <= 7.5 then
 			return true, curDist, facingDeg
 		end
 
 		if shape == "circle" then
-			local hit = (math.min(curDist, predDist) <= reach)
+			local curDistXZ = flatVec(curDelta).Magnitude
+			local hit = (math.min(curDistXZ, distXZ) <= reach)
 			return hit, curDist, facingDeg
 		elseif shape == "cone" then
-			local hit = (math.min(curDist, predDist) <= reach) and (facingDeg <= 82)
+			local halfAngle = math.clamp(math.deg(math.atan2(width * 0.5, math.max(reach * 0.65, 2.0))), 28, 75)
+			local hit = (math.min(curDist, predDist) <= reach) and (facingDeg <= halfAngle)
 			return hit, curDist, facingDeg
 		elseif shape == "ray" then
 			local look3 = (attLook and attLook.Magnitude > 1e-3) and attLook.Unit or lookXZ
 			local segEnd = predAtt + look3 * reach
 			local perpDist = HitboxMath.pointToSegment(predMe, predAtt - look3 * 1.5, segEnd)
-			local hit = (perpDist <= width * 0.5 + 1.4)
+			local hit = (perpDist <= width * 0.5 + 1.2)
 			return hit, curDist, facingDeg
 		else
 			-- Default "lane" (OBB forward box from attacker torso, checking both current & predicted lunge)
@@ -2677,9 +3887,9 @@ do
 			local rightXZ = Vector3.new(-lookXZ.Z, 0, lookXZ.X)
 			local latPred = math.abs(toMeXZ:Dot(rightXZ))
 			local latCur = math.abs(curToMeXZ:Dot(rightXZ))
-			local halfW = width * 0.5 + 1.8
-			local hitPred = (fwdPred >= -3.0) and (fwdPred <= reach) and (latPred <= halfW)
-			local hitCur  = (fwdCur >= -3.0) and (fwdCur <= reach) and (latCur <= halfW)
+			local halfW = width * 0.5 + 0.9
+			local hitPred = (fwdPred >= -2.5) and (fwdPred <= reach) and (latPred <= halfW)
+			local hitCur  = (fwdCur >= -2.5) and (fwdCur <= reach) and (latCur <= halfW)
 			return (hitPred or hitCur), curDist, facingDeg
 		end
 	end
@@ -2785,8 +3995,9 @@ do
 				slot.line.Adornee = myHrp
 
 				if th.shape == "circle" or th.shape == "lockon" then
-					local worldDiscCF = CFrame.new(origin - Vector3.new(0, 2.2, 0)) * CFrame.Angles(math.rad(90), 0, 0)
-					slot.cyl.Radius = reach
+					local discPos = (th.shape == "lockon") and myHrp.Position or origin
+					local worldDiscCF = CFrame.new(discPos - Vector3.new(0, 2.2, 0)) * CFrame.Angles(math.rad(90), 0, 0)
+					slot.cyl.Radius = (th.shape == "lockon") and 4.5 or reach
 					slot.cyl.Height = th.idlePreview and 0.18 or 0.45
 					slot.cyl.Color3 = col
 					slot.cyl.Transparency = th.idlePreview and 0.80 or 0.60
@@ -2795,11 +4006,16 @@ do
 					slot.box.Visible = false
 					slot.line.Visible = false
 				else
-					local flat = Vector3.new(dir.X, 0, dir.Z)
-					if flat.Magnitude < 0.01 then flat = Vector3.new(0, 0, -1) else flat = flat.Unit end
+					local axis
+					if th.shape == "ray" or th.keepPitch then
+						axis = (dir.Magnitude > 1e-3) and dir.Unit or Vector3.new(0, 0, -1)
+					else
+						local flat = Vector3.new(dir.X, 0, dir.Z)
+						axis = (flat.Magnitude < 0.01) and Vector3.new(0, 0, -1) or flat.Unit
+					end
 					local len = math.min(reach, 85)
-					local worldBoxCF = CFrame.lookAt(origin + flat * (len * 0.5), origin + flat * (len + 1))
-					local worldLineCF = CFrame.lookAt(origin, origin + flat * len)
+					local worldBoxCF = CFrame.lookAt(origin + axis * (len * 0.5), origin + axis * (len + 1))
+					local worldLineCF = CFrame.lookAt(origin, origin + axis * len)
 
 					slot.box.Size = Vector3.new(math.max(width, 2.4), th.idlePreview and 0.25 or 4.8, len)
 					slot.box.Color3 = col
@@ -2830,10 +4046,10 @@ do
 end
 
 -- ============================================================================
--- FLUFFY (CALAMITY) — 06 AUTO-PARRY, 3D PROJECTILE/SKILL DEFENSE & TELEMETRY v5
--- Zero-hook dual-channel engine:
---   Channel A: Animator.AnimationPlayed + per-frame PlayingTracks speed/cancel sync
---   Channel B: VisualPacket (Replicator.*) 3D projectiles, beams, lock-ons & feints
+-- FLUFFY (CALAMITY) — 06 AUTO-PARRY, 3D PROJECTILE/SKILL DEFENSE & TELEMETRY v6
+-- Zero-hook dual-channel engine (audited across 50 weapon/mob/boss/skill tracks):
+--   Channel A: Animator.AnimationPlayed + PlayingTracks sync (paused/loop/curve aware)
+--   Channel B: VisualPacket (Replicator.* branches/byKind/Id) + HollowNukeFX + Domains
 -- ============================================================================
 local ParryEngine = {
 	activeThreats     = {}, -- [threatKey] = threatRecord
@@ -2848,6 +4064,7 @@ local ParryEngine = {
 		schemaVersion = 5,
 		stats = {
 			parry        = 0,
+			perfectParry = 0,
 			perfectDodge = 0,
 			block        = 0,
 			hit          = 0,
@@ -2878,6 +4095,23 @@ do
 	local Telemetry         = ParryEngine.Telemetry
 	local rng               = Random.new()
 
+	-- Consolidated mutable engine caches (keeps top-level lexical local count lean << 160)
+	local engineState = {
+		lastOutcomeClock = 0,
+		lastTrackSweepAt = 0,
+		lastStepClock    = os.clock(),
+		candidates       = {},
+		bloodPackPos     = {}, -- [id] = Vector3
+		mahoRitualPos    = {}, -- [id] = { pos = Vector3, radius = number }
+		judgementScale   = {}, -- [attacker] = number
+		thrownToolPos    = {}, -- [id] = Vector3
+		didLoopTracks    = setmetatable({}, { __mode = "k" }),
+	}
+
+	local FRIENDLY_TAGS = { "WeaponShop_Keeper", "FoodShop_Keeper", "Tailor_Keeper", "BM_Vendor" }
+	local WATCH_TAGS    = { "Boss", "Entity", "Beast", "MahoragaBoss", "OgiBoss" }
+	local SHIKIGAMI_PATTERNS = { "Nue", "Rika", "Shadow", "Mahoraga", "DivineDog", "GreatSerpent", "MaxElephant", "PiercingOx", "RoundDeer", "Toad", "Rabbit" }
+
 	local function round1(n)
 		return math.floor((tonumber(n) or 0) * 10 + 0.5) / 10
 	end
@@ -2888,9 +4122,9 @@ do
 
 	local function pushLog(entry)
 		Telemetry.seq = Telemetry.seq + 1
-		entry.seq = Telemetry.seq
-		entry.clk = math.floor(os.clock() * 1000 + 0.5) / 1000
-		entry.ts  = os.date("%H:%M:%S")
+		entry.seq  = Telemetry.seq
+		entry.clk  = math.floor(os.clock() * 1000 + 0.5) / 1000
+		entry.ts   = os.date("%H:%M:%S")
 		entry.ping = ClientCtx.getPingMs()
 		local logs = Telemetry.logs
 		logs[#logs + 1] = entry
@@ -2936,6 +4170,7 @@ do
 			placeVersion  = game.PlaceVersion,
 			exportedAt    = os.date("%Y-%m-%d %H:%M:%S"),
 			pingMs        = ClientCtx.getPingMs(),
+			wireRttMs     = ClientCtx.getWireRttMs and ClientCtx.getWireRttMs() or ClientCtx.getPingMs(),
 			deltaBasis    = "same-actor or latest defense action to server outcome, max 850ms",
 			statsBasis    = "session since reset; distant noise aggregated in skipReasons",
 			retained      = #logs,
@@ -2967,10 +4202,13 @@ do
 	ParryEngine.exportCombatLog = ParryEngine.exportTelemetryJson
 
 	-- ========================================================================
-	-- ENTITY CLASSIFICATION & COUNTER-STANCE TRACKING
+	-- ENTITY CLASSIFICATION, OWN-SUMMON / PARTY / FRIENDLY FILTER & SCALE
 	-- ========================================================================
 	function ParryEngine.isInCounterStance(model, now)
 		if not model then return false end
+		if model:GetAttribute("ShadowStance") == true then
+			return true
+		end
 		local exp = ParryEngine.activeCounters[model]
 		if not exp then return false end
 		if (now or os.clock()) <= exp then
@@ -2980,17 +4218,82 @@ do
 		return false
 	end
 
+	local function isTruthyAttr(v)
+		return v ~= nil and v ~= false and v ~= ""
+	end
+
+	local function isPartyAllyOwner(ownerVal, myChar)
+		if ownerVal == nil then return false end
+		local myParty = LocalPlayer:GetAttribute("PartyId") or LocalPlayer:GetAttribute("Party")
+		if not isTruthyAttr(myParty) then return false end
+		if myChar and isTruthyAttr(myChar:GetAttribute("Sparring")) then return false end
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= LocalPlayer and (ownerVal == plr.UserId or ownerVal == plr.Name) then
+				local pChar = plr.Character
+				local theirParty = plr:GetAttribute("PartyId") or plr:GetAttribute("Party") or (pChar and pChar:GetAttribute("PartyId"))
+				local sparring = pChar and isTruthyAttr(pChar:GetAttribute("Sparring"))
+				if theirParty == myParty and not sparring then
+					return true
+				end
+			end
+		end
+		return false
+	end
+
+	-- Detect client-cloned Workspace.Rika belonging to LocalPlayer (Rika/init.luau sets NO owner attr on clone!)
+	local function isLocalPlayersRikaClone(model, myChar)
+		if not myChar or myChar:GetAttribute("RikaDrawn") ~= true then return false end
+		if model.Name ~= "Rika" then return false end
+		local rRoot = GameAdapter.getModelRoot(model)
+		local myRoot = GameAdapter.getModelRoot(myChar)
+		if not rRoot or not myRoot then return true end
+		local myDist = (rRoot.Position - myRoot.Position).Magnitude
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= LocalPlayer and plr.Character and plr.Character:GetAttribute("RikaDrawn") == true then
+				local oRoot = GameAdapter.getModelRoot(plr.Character)
+				if oRoot and (rRoot.Position - oRoot.Position).Magnitude + 2.0 < myDist then
+					return false
+				end
+			end
+		end
+		return myDist <= 42
+	end
+
+	local function getModelScaleFactor(model)
+		if not model then return 1.0 end
+		if model:GetAttribute("Mammoth") == nil and model:GetAttribute("SpecialEncounter") == nil then
+			return 1.0
+		end
+		local ok, sc = pcall(function() return model:GetScale() end)
+		local s = (ok and type(sc) == "number" and sc > 1.2) and math.clamp(sc, 1.0, 5.5) or 4.2
+		return 1.0 + (s - 1.0) * 0.55
+	end
+
 	function ParryEngine.classifyEntity(model)
 		if typeof(model) ~= "Instance" or not model:IsA("Model") then
 			return nil, false
+		end
+		local mName = model.Name
+		if mName == "MammothCopy" or mName == "MammothFlight" then
+			return "visual_clone", false
 		end
 		local myChar = LocalPlayer.Character
 		if model == myChar then
 			return "self", false
 		end
 
-		-- Check if owned Shikigami / Rika belonging to LocalPlayer (includes Titan.BossFight SummonOfUserId!)
+		-- BossFight instance isolation (BossFight.Apart)
+		if myChar then
+			local myFight = myChar:GetAttribute("InBossFight")
+			local theirFight = model:GetAttribute("InBossFight")
+			if (myFight ~= nil or theirFight ~= nil) and myFight ~= theirFight then
+				return "other_instance", false
+			end
+		end
+
+		-- Owned Shikigami / Full Summon / Rika belonging to LocalPlayer or non-sparring party ally
 		local ownerId = model:GetAttribute("SummonOf")
+			or model:GetAttribute("FullOf")
 			or model:GetAttribute("OwnerId")
 			or model:GetAttribute("OwnerUserId")
 			or model:GetAttribute("Owner")
@@ -2998,41 +4301,97 @@ do
 		if ownerId == LocalPlayer.UserId or ownerId == LocalPlayer.Name or summoner == LocalPlayer.Name or summoner == LocalPlayer.UserId then
 			return "ally_summon", false
 		end
-		if model.Name == ("Rika_" .. LocalPlayer.Name) then
+		if mName == ("Rika_" .. LocalPlayer.Name) or isLocalPlayersRikaClone(model, myChar) then
+			return "ally_summon", false
+		end
+		if isPartyAllyOwner(ownerId, myChar) or isPartyAllyOwner(summoner, myChar) then
 			return "ally_summon", false
 		end
 
 		local plr = Players:GetPlayerFromCharacter(model)
 		if plr then
 			if plr == LocalPlayer then return "self", false end
-			-- Party ally check (allow sparring!)
 			local myParty = LocalPlayer:GetAttribute("PartyId") or LocalPlayer:GetAttribute("Party")
 			local theirParty = plr:GetAttribute("PartyId") or plr:GetAttribute("Party") or model:GetAttribute("PartyId")
-			local sparring = (myChar and myChar:GetAttribute("Sparring") == true) or (model:GetAttribute("Sparring") == true)
-			if myParty and myParty ~= "" and myParty == theirParty and not sparring then
+			local sparring = (myChar and isTruthyAttr(myChar:GetAttribute("Sparring"))) or isTruthyAttr(model:GetAttribute("Sparring"))
+			if isTruthyAttr(myParty) and myParty == theirParty and not sparring then
 				return "party_ally", false
 			end
 			return "player", S.parry.parryPlayers == true
 		end
 
+		-- Filter out friendly NPCs, shops, civilians, escorts, witnesses & peaceful Kaisen townsfolk
+		for _, tag in ipairs(FRIENDLY_TAGS) do
+			if CollectionService:HasTag(model, tag) then
+				return "friendly_npc", false
+			end
+		end
+		local faction = tostring(model:GetAttribute("Faction") or "")
+		if faction == "Ally" or faction == "Civilian" or faction == "Friendly"
+			or model:GetAttribute("Ally") == true
+			or model:GetAttribute("Friendly") == true
+			or model:GetAttribute("EscortAlly") == true
+			or model:GetAttribute("Escort") ~= nil
+			or model:GetAttribute("EscortOf") ~= nil
+			or model:GetAttribute("MissionEscort") ~= nil
+			or model:GetAttribute("Witness") == true
+			or model:GetAttribute("StoryPerson") ~= nil
+			or model:GetAttribute("Assessor") ~= nil
+		then
+			return "friendly_npc", false
+		end
+		if model:GetAttribute("Civilian") == true
+			and model:GetAttribute("Disguised") ~= true
+			and model:GetAttribute("CurseUser") ~= true
+		then
+			return "friendly_npc", false
+		end
+		if model:GetAttribute("KaisenFolk") == true or faction == "Kaisen" then
+			local kState = tostring(model:GetAttribute("KaisenState") or "")
+			local kAggro = model:GetAttribute("KaisenAggro")
+			if kState == "escort" or kAggro == nil or kAggro == 0 or (kAggro ~= LocalPlayer.UserId and kAggro ~= LocalPlayer.Name) then
+				return "friendly_npc", false
+			end
+		end
+
 		local isBossModel = CollectionService:HasTag(model, "Boss")
+			or CollectionService:HasTag(model, "MahoragaBoss")
+			or CollectionService:HasTag(model, "OgiBoss")
 			or model:GetAttribute("Boss") ~= nil
 			or model:GetAttribute("BossId") ~= nil
 			or model:GetAttribute("ChallengeBoss") ~= nil
 
-		local mName = model.Name
-		local parentName = model.Parent and model.Parent.Name or ""
-		if parentName == "TenShadows"
-			or mName:find("Nue", 1, true)
-			or mName:find("Rika", 1, true)
-			or mName:find("Shadow", 1, true)
-			or mName:find("Mahoraga", 1, true)
-			or model:GetAttribute("Shikigami") == true
+		-- Explicit CurseUsers / Raid humanoid foes BEFORE "Curse" substring check
+		if model:GetAttribute("CurseUser") == true
+			or model:GetAttribute("CurseUserGrade") ~= nil
+			or faction == "CurseUser"
+			or model:GetAttribute("RaidFoe") ~= nil
 		then
+			return "npc", S.parry.parryNpcs == true
+		end
+
+		local parentName = model.Parent and model.Parent.Name or ""
+		local isShikigami = (parentName == "TenShadows")
+			or (model:GetAttribute("Shikigami") ~= nil and model:GetAttribute("Shikigami") ~= false)
+			or (model:GetAttribute("FullSummon") ~= nil)
+		if not isShikigami then
+			for _, pat in ipairs(SHIKIGAMI_PATTERNS) do
+				if mName:find(pat, 1, true) then
+					isShikigami = true
+					break
+				end
+			end
+		end
+		if isShikigami then
 			return "shikigami", (S.parry.parryShikigami == true) or (isBossModel and S.parry.parryNpcs == true)
 		end
 
-		if model:GetAttribute("CursePersona") ~= nil
+		if CollectionService:HasTag(model, "Beast")
+			or model:GetAttribute("Beast") ~= nil
+			or model:GetAttribute("CurseGrade") ~= nil
+			or model:GetAttribute("Vengeful") == "Spirit"
+			or model:GetAttribute("SpecialEncounter") ~= nil
+			or model:GetAttribute("CursePersona") ~= nil
 			or model:GetAttribute("Curse") == true
 			or model:GetAttribute("Mammoth") ~= nil
 			or mName:find("Curse", 1, true)
@@ -3059,15 +4418,12 @@ do
 
 	local function hasRuntimeUnparryable(model, props)
 		if type(props) == "table" then
-			if props.Unparryable == true or props.MUnparry == true or props.BlockBypass == true then
+			if props.Unparryable == true or props.MUnparry == true then
 				return true
 			end
 		end
 		if model then
-			if model:GetAttribute("MUnparry") == true
-				or model:GetAttribute("Unparryable") == true
-				or model:GetAttribute("GhostUnblockable") == true
-			then
+			if model:GetAttribute("MUnparry") == true or model:GetAttribute("Unparryable") == true then
 				return true
 			end
 		end
@@ -3077,24 +4433,25 @@ do
 	-- ========================================================================
 	-- PURE TIMING & DECISION FUNCTIONS (DIRECTLY UNIT-TESTABLE)
 	-- ========================================================================
-	function ParryEngine.computeTriggerWindows(effParryWin, pingMs, cfg)
+	function ParryEngine.computeTriggerWindows(effParryWin, pingMs, cfg, hasPerfectParry)
 		cfg = cfg or S.parry
 		local pWin = tonumber(effParryWin) or AC_LIMITS.guard.baseParryWindowSec
 		local pingSec = (math.clamp(tonumber(pingMs) or 55, 0, 650)) / 1000
 		local pingCompSec = (cfg.pingComp ~= false) and (pingSec * (tonumber(cfg.pingWeight) or 0.92)) or 0
 		local leadSec = (tonumber(cfg.leadMs) or 18) / 1000
 
-		-- Perfect Parry is first 0.10s (100ms) of guard raise on server; regular Parry is 0.30s+.
+		-- Perfect Parry is first 0.100s (Guard.Knobs.PerfectWindow) ONLY when player owns `def_perfect`.
+		-- Target 0.068s so core(68ms) + lead(18ms) - avgFlush(8ms) lands cleanly at ~78ms inside 100ms!
 		local coreParrySec
-		if cfg.aimPerfectParry ~= false then
-			coreParrySec = math.min(0.084, pWin * 0.80)
+		if (cfg.aimPerfectParry ~= false) and (hasPerfectParry ~= false) then
+			coreParrySec = math.min(0.068, pWin * 0.68)
 		else
-			coreParrySec = math.min(0.195, pWin * 0.68)
+			coreParrySec = math.min(0.165, pWin * 0.55)
 		end
-		-- Perfect Dodge is first 0.14s (140ms) of dash on server; total dodge i-frames = 0.40s.
+		-- Perfect Dodge is first 0.14s of dash on server; total dodge i-frames = 0.40s.
 		local coreDodgeSec = 0.108
 
-		local parryTriggerSec = math.clamp(coreParrySec + leadSec + pingCompSec, 0.055, 0.52)
+		local parryTriggerSec = math.clamp(coreParrySec + leadSec + pingCompSec, 0.050, 0.52)
 		local dodgeTriggerSec = math.clamp(coreDodgeSec + leadSec + pingCompSec, 0.075, 0.55)
 		return parryTriggerSec, dodgeTriggerSec, pingCompSec
 	end
@@ -3106,8 +4463,10 @@ do
 		end
 
 		local mode = cfg.mode or "Smart (Parry+Dodge)"
+		-- blockBypass is intentionally NOT in mustDodge: timed Parry succeeds on parryable_block_bypass moves
+		-- (FrameRush, FrameBarrage, AfterimageRing, ChainsOfHeaven, LapseBlue, Supernova, Aftershock, SplitSoul),
+		-- while pressBlock forbids stale extended_fresh reuse!
 		local mustDodge = (threat.unparryable == true)
-			or (threat.blockBypass == true)
 			or (threat.isGrab == true)
 			or (threat.resp == "dodge")
 
@@ -3117,7 +4476,7 @@ do
 			end
 			return nil, "Dodge unavailable"
 		elseif mode == "Parry Only" then
-			if mustDodge and threat.unparryable then
+			if threat.unparryable then
 				return nil, "Unparryable (Parry Only)"
 			end
 			if defState.canParry then
@@ -3125,7 +4484,6 @@ do
 			end
 			return nil, "Parry unavailable"
 		else
-			-- Smart (Parry+Dodge)
 			if mustDodge then
 				if defState.canDodge then
 					return "Dodge", threat.unparryable and "Unparryable" or "Dodge preferred"
@@ -3144,6 +4502,25 @@ do
 		end
 	end
 
+	-- Compute wall-clock remaining time for an AnimationTrack, accounting for piecewise speed curves
+	-- (e.g. Katana:Critical_Classic slows to 0.7x inside [0.1, 0.317))
+	local function computeTrackRemainingSec(tPos, hitAtTrack, curSpd, slowFrom, slowTo, slowRate)
+		if tPos >= hitAtTrack then
+			return (hitAtTrack - tPos) / curSpd
+		end
+		if slowFrom and slowTo and slowRate and slowRate > 0 and slowRate < 0.99 and tPos < slowTo and hitAtTrack > slowFrom then
+			local segStart = math.max(tPos, slowFrom)
+			local segEnd   = math.min(hitAtTrack, slowTo)
+			if segEnd > segStart then
+				local pre    = math.max(0, segStart - tPos) / curSpd
+				local slowed = (segEnd - segStart) / (curSpd * slowRate)
+				local post   = math.max(0, hitAtTrack - segEnd) / curSpd
+				return pre + slowed + post
+			end
+		end
+		return (hitAtTrack - tPos) / curSpd
+	end
+
 	-- ========================================================================
 	-- THREAT CREATION, DEDUPLICATION & CANCELLATION
 	-- ========================================================================
@@ -3158,23 +4535,89 @@ do
 		return (rng:NextNumber(0, maxJ)) / 1000
 	end
 
-	local function findMatchingAnimThreat(attacker, withinSec, now)
-		if not attacker then return nil end
+	local function computeT0PreElapsed(props)
+		if type(props) ~= "table" then return 0 end
+		local ts = props.T0 or props.T or props.Start or props.Now
+		if type(ts) ~= "number" or ts < 1e6 then return 0 end
+		local okSrv, srvNow = pcall(Workspace.GetServerTimeNow, Workspace)
+		if okSrv and type(srvNow) == "number" then
+			return math.clamp(srvNow - ts, 0, 0.30)
+		end
+		return 0
+	end
+
+	-- Find best-matching active ANIM threat by minimum |existingEta - targetDelay| (supports attacker OR body model!)
+	local function findMatchingAnimThreat(attacker, bodyModel, targetDelay, withinSec, now)
+		if not attacker and not bodyModel then return nil end
+		local best, bestDiff = nil, withinSec or 1.35
 		for _, th in pairs(ParryEngine.activeThreats) do
-			if th.attacker == attacker and not th.triggered and not th.canceled then
-				if math.abs((th.hitTime or now) - now) <= (withinSec or 0.65) then
-					return th
+			if not th.triggered and not th.canceled
+				and (th.attacker == attacker or (bodyModel and th.attacker == bodyModel))
+			then
+				local rem = (th.hitTime or now) - now
+				local diff = targetDelay and math.abs(rem - targetDelay) or math.abs(rem)
+				if diff <= bestDiff then
+					best = th
+					bestDiff = diff
 				end
 			end
 		end
-		return nil
+		return best
 	end
 
-	function ParryEngine.cancelAttackerThreats(attacker, replKey, reason)
+	local function hasOtherImminentThreat(now, myPos, myVel)
+		for _, th in pairs(ParryEngine.activeThreats) do
+			if not th.canceled and not th.triggered and th.lastInBox then
+				local eta = (th.hitTime or 999) - now
+				if eta >= -0.02 and eta <= 0.24 then
+					return true
+				end
+			end
+		end
+		if myPos then
+			for _, proj in pairs(ParryEngine.activeProjectiles) do
+				if not proj.triggered then
+					local willHit, tEnter = HitboxMath.solveProjectileThreat(proj, myPos, myVel or Vector3.zero, now, 1.5)
+					if willHit and tEnter <= 0.24 then
+						return true
+					end
+				end
+			end
+		end
+		return false
+	end
+
+	-- opts: { replId?, cancelByIdOnly?, cancelWindupOnly?, onlyTrack?, cancelTrackFollowups? }
+	function ParryEngine.cancelAttackerThreats(attacker, replKey, reason, opts)
 		local now = os.clock()
+		local replId = opts and opts.replId
+		local byIdOnly = opts and opts.cancelByIdOnly == true
+		local windupOnly = opts and opts.cancelWindupOnly == true
+		local onlyTrack = opts and opts.onlyTrack
+		local cancelFollowups = opts and opts.cancelTrackFollowups == true
+
+		if byIdOnly and replId == nil and not attacker then
+			return
+		end
+
 		local canceledOurTarget = false
 		for k, th in pairs(ParryEngine.activeThreats) do
-			if th.attacker == attacker and (replKey == nil or th.replKey == replKey) then
+			local match = false
+			if onlyTrack then
+				match = (th.track == onlyTrack)
+			elseif byIdOnly and replId ~= nil then
+				match = (th.replId == replId) and (replKey == nil or th.replKey == replKey)
+			elseif windupOnly then
+				match = (th.attacker == attacker) and (th.channel == "REPL_WINDUP") and (replKey == nil or th.replKey == replKey)
+			elseif cancelFollowups then
+				match = (th.attacker == attacker) and ((th.replKey == replKey) or (th.condFollowup == true and (th.hitIndex or 1) > 1))
+			else
+				match = (attacker ~= nil and th.attacker == attacker) and (replKey == nil or th.replKey == replKey)
+				if (not match) and replId ~= nil and th.replId == replId and (replKey == nil or th.replKey == replKey) then
+					match = true
+				end
+			end
+			if match then
 				if th.triggered and (now - (th.triggeredAt or 0)) <= 0.26 then
 					canceledOurTarget = true
 				end
@@ -3182,24 +4625,28 @@ do
 				ParryEngine.activeThreats[k] = nil
 			end
 		end
-		if replKey then
+
+		if (not onlyTrack) and (not windupOnly) then
 			for pk, proj in pairs(ParryEngine.activeProjectiles) do
-				if proj.attacker == attacker and proj.replKey == replKey then
+				local match = false
+				if replId ~= nil and proj.replId ~= nil then
+					match = (proj.replId == replId) and (replKey == nil or proj.replKey == replKey)
+				elseif byIdOnly then
+					match = (replId ~= nil and proj.replId == replId)
+				elseif replKey and attacker then
+					match = (proj.attacker == attacker and proj.replKey == replKey)
+				end
+				if match then
 					ParryEngine.activeProjectiles[pk] = nil
 				end
 			end
 		end
 
-		-- Drop guard immediately on feint if no other threat is imminent!
 		if canceledOurTarget and S.parry.cancelOnFeint and GameAdapter.ourBlockHeld then
-			local otherImminent = false
-			for _, th in pairs(ParryEngine.activeThreats) do
-				if not th.canceled and not th.triggered and ((th.hitTime or 999) - now) <= 0.24 then
-					otherImminent = true
-					break
-				end
-			end
-			if not otherImminent then
+			local _, myHrp = GameAdapter.getLocalCharacter()
+			local myPos = myHrp and myHrp.Position or nil
+			local myVel = myHrp and myHrp.AssemblyLinearVelocity or nil
+			if not hasOtherImminentThreat(now, myPos, myVel) then
 				GameAdapter.releaseBlock("feint_cancel")
 				Telemetry.stats.feintCancel = Telemetry.stats.feintCancel + 1
 				ParryEngine.lastHudSummary = ("Feint Cancel (%s)"):format(attacker and attacker.Name or "Enemy")
@@ -3215,9 +4662,20 @@ do
 		end
 	end
 
+	-- Cancel conditional follow-up hits (e.g. DivergentFist Hit #2) when Hit #1 is parried/blocked/whiffed
+	local function cancelConditionalFollowups(attacker)
+		if not attacker then return end
+		for k, th in pairs(ParryEngine.activeThreats) do
+			if th.attacker == attacker and th.condFollowup and (th.hitIndex or 1) > 1 then
+				th.canceled = true
+				ParryEngine.activeThreats[k] = nil
+			end
+		end
+	end
+
 	-- Register tracks from an Animator
-	local function ingestAnimationTrack(model, track, now)
-		if not track or not model then return end
+	local function ingestAnimationTrack(model, track, now, forceReingest)
+		if not track or not model or model == LocalPlayer.Character then return end
 		local anim = track.Animation
 		local rawId = anim and anim.AnimationId
 		local numId = AnimCatalog.extractId(rawId)
@@ -3230,7 +4688,7 @@ do
 			return
 		end
 
-		-- 2. Explicit non-threat filter (idle, walk, emote, hurt, block, UI pose, etc.)
+		-- 2. Explicit non-threat filter
 		if AnimCatalog.isNonThreat(numId) then
 			return
 		end
@@ -3240,7 +4698,6 @@ do
 
 		local spec = AnimCatalog.getAttack(numId)
 		if not spec then
-			-- Conservative dynamic fallback ONLY for unknown Action-priority combat clips
 			local prio = track.Priority
 			local isAction = (prio == Enum.AnimationPriority.Action)
 				or (prio == Enum.AnimationPriority.Action2)
@@ -3251,7 +4708,7 @@ do
 				return
 			end
 			local wName = tostring(model:GetAttribute("Weapon") or "Fist")
-			local wReach = AnimCatalog.WEAPON_REACH[wName] or 8.0
+			local wReach = AnimCatalog.WEAPON_REACH[wName] or AnimCatalog.WEAPON_RANGE[wName] or 8.0
 			spec = {
 				src    = ("Dynamic:%s(%s)"):format(wName, numId),
 				cat    = "dynamic_action",
@@ -3264,18 +4721,49 @@ do
 			}
 		end
 
-		if spec.cat == "skill_aoe" or spec.cat == "domain" then
-			if not S.parry.parryAoE then return end
+		-- New real attack clip clears any expired/interrupted counter stance (so ripostes are NEVER deleted!)
+		if ParryEngine.activeCounters[model] then
+			ParryEngine.activeCounters[model] = nil
 		end
+
+		if (spec.cat == "skill_aoe" or spec.cat == "domain") and not S.parry.parryAoE then return end
 		if (spec.cat == "weapon_ranged" or spec.cat == "skill_ranged" or spec.cat == "skill_beam") and not S.parry.parryProjectiles then
 			return
 		end
 
-		local speed = math.max(math.abs(tonumber(track.Speed) or 1), 0.15)
-		local tPos  = tonumber(track.TimePosition) or 0
+		local rawSpeed = math.abs(tonumber(track.Speed) or 1)
+		local tPos     = tonumber(track.TimePosition) or 0
+		-- Guard paused stance holds (e.g. NewShadow ShadowStance holding BattoDraw at tPos=0.7, Speed=0)
+		if rawSpeed < 0.05 then
+			if spec.ignorePaused or track.Priority == Enum.AnimationPriority.Movement then
+				return
+			end
+		end
+		local speed = (rawSpeed >= 0.05) and rawSpeed or 1.0
 		local runtimeUnparry = hasRuntimeUnparryable(model, nil)
+		local scaleMult = getModelScaleFactor(model)
 
-		-- Build hit list: primary hitAt + any multiHits
+		-- Bind DidLoop once for looping attacks (e.g. FistStorm) so cycle 2+ re-arms immediately
+		if (spec.looped or track.Looped) and not engineState.didLoopTracks[track] then
+			engineState.didLoopTracks[track] = true
+			pcall(function()
+				regConn(track.DidLoop:Connect(function()
+					if not isAliveEpoch() then return end
+					local tNow = os.clock()
+					for _, th in pairs(ParryEngine.activeThreats) do
+						if th.track == track then
+							th.triggered = false
+							th.triggeredAt = nil
+							th.chanceChecked = false
+							th.chancePassed = nil
+							th.lastTrackPos = 0
+						end
+					end
+					ingestAnimationTrack(model, track, tNow, true)
+				end))
+			end)
+		end
+
 		local hitTimes = { spec.hitAt }
 		if type(spec.multiHits) == "table" then
 			for _, mh in ipairs(spec.multiHits) do
@@ -3285,9 +4773,10 @@ do
 
 		for hitIdx, hitAtPos in ipairs(hitTimes) do
 			local key = tostring(track) .. "#" .. tostring(hitIdx)
-			if not ParryEngine.activeThreats[key] then
-				local remSec = (hitAtPos - tPos) / speed
+			if forceReingest or not ParryEngine.activeThreats[key] then
+				local remSec = computeTrackRemainingSec(tPos, hitAtPos, speed, spec.slowFrom, spec.slowTo, spec.slowRate)
 				if remSec >= -0.03 then
+					local isGb = (spec.guardbreak == true) or (spec.gbHitIndex ~= nil and spec.gbHitIndex == hitIdx)
 					ParryEngine.activeThreats[key] = {
 						id                 = newThreatId(),
 						key                = key,
@@ -3299,17 +4788,25 @@ do
 						animId             = numId,
 						hitIndex           = hitIdx,
 						hitAtTrack         = hitAtPos,
+						lastTrackPos       = tPos,
+						slowFrom           = spec.slowFrom,
+						slowTo             = spec.slowTo,
+						slowRate           = spec.slowRate,
+						looped             = (spec.looped == true) or (track.Looped == true),
+						condFollowup       = spec.condFollowup == true,
+						aerialDive         = spec.aerialDive == true,
 						hitTime            = now + remSec,
 						bornAt             = now,
 						src                = hitIdx > 1 and (spec.src .. "#H" .. hitIdx) or spec.src,
 						cat                = spec.cat,
-						reach              = spec.reach or 8.5,
-						width              = spec.width or 7.0,
+						reach              = (spec.reach or 8.5) * scaleMult,
+						width              = (spec.width or 7.0) * math.max(1.0, scaleMult * 0.85),
+						maxDy              = (scaleMult > 1.2) and (14.0 * scaleMult) or nil,
 						shape              = spec.shape or "lane",
 						resp               = runtimeUnparry and "dodge" or (spec.resp or "parry"),
 						unparryable        = (spec.unparryable == true) or runtimeUnparry,
 						blockBypass        = (spec.blockBypass == true) or runtimeUnparry,
-						guardbreak         = spec.guardbreak == true,
+						guardbreak         = isGb,
 						isGrab             = spec.isGrab == true,
 						preferLateral      = spec.preferLateral == true,
 						deferProjectile    = spec.deferProjectile == true,
@@ -3322,13 +4819,31 @@ do
 	end
 
 	-- ========================================================================
-	-- ENTITY WATCHER (Workspace.World.Entities +Workspace Summons)
+	-- ENTITY WATCHER (World.Entities + Missions + TenShadows + Workspace + Tags)
 	-- ========================================================================
+	local function findAnimatorInModel(model)
+		local hum = model:FindFirstChildOfClass("Humanoid")
+		local ac  = model:FindFirstChildOfClass("AnimationController")
+		local animObj = (hum and hum:FindFirstChildOfClass("Animator"))
+			or (ac and ac:FindFirstChildOfClass("Animator"))
+		if animObj then return animObj end
+		local beastChild = model:FindFirstChild("Beast")
+		if beastChild then
+			local bAc = beastChild:FindFirstChildOfClass("AnimationController") or beastChild:FindFirstChildOfClass("Humanoid")
+			local bAnim = bAc and bAc:FindFirstChildOfClass("Animator")
+			if bAnim then return bAnim end
+		end
+		return model:FindFirstChildWhichIsA("Animator", true)
+	end
+
+	local detachEntity
+
 	local function attachEntity(model)
 		if not model or not model:IsA("Model") or ParryEngine.watchedEntities[model] then return end
 		if model == LocalPlayer.Character then return end
+		if model.Name == "MammothCopy" or model.Name == "MammothFlight" then return end
 
-		local rec = { conns = {}, animator = nil }
+		local rec = { conns = {}, animator = nil, soloModel = nil }
 		ParryEngine.watchedEntities[model] = rec
 
 		local function bindAnimator(animator)
@@ -3337,28 +4852,14 @@ do
 			local c = animator.AnimationPlayed:Connect(function(track)
 				if not isAliveEpoch() or (not S.parry.enabled and not S.parry.showHitboxes) then return end
 				ClientCtx.elevateThread()
-				ingestAnimationTrack(model, track, os.clock())
+				ingestAnimationTrack(model, track, os.clock(), false)
 			end)
 			rec.conns[#rec.conns + 1] = c
 			regConn(c)
 		end
 
-		local function watchSoloBody(objVal)
-			if not objVal or not objVal:IsA("ObjectValue") then return end
-			if objVal.Value and objVal.Value:IsA("Model") then
-				attachEntity(objVal.Value)
-			end
-			local vc = objVal:GetPropertyChangedSignal("Value"):Connect(function()
-				if isAliveEpoch() and objVal.Value and objVal.Value:IsA("Model") then
-					attachEntity(objVal.Value)
-				end
-			end)
-			rec.conns[#rec.conns + 1] = vc
-			regConn(vc)
-		end
-
 		local function watchAnimatorContainer(container)
-			if not container or rec.animator then return end
+			if not container then return end
 			local existing = container:FindFirstChildOfClass("Animator")
 			if existing then
 				bindAnimator(existing)
@@ -3376,27 +4877,69 @@ do
 			regConn(acConn)
 		end
 
-		local hum = model:FindFirstChildOfClass("Humanoid")
-		local ac  = model:FindFirstChildOfClass("AnimationController")
-		local animObj = (hum and hum:FindFirstChildOfClass("Animator"))
-			or (ac and ac:FindFirstChildOfClass("Animator"))
-			or model:FindFirstChildWhichIsA("Animator", true)
+		local function watchNestedBeast(subModel)
+			if not subModel or not subModel:IsA("Model") then return end
+			local subAc = subModel:FindFirstChildOfClass("AnimationController") or subModel:FindFirstChildOfClass("Humanoid")
+			if subAc then
+				watchAnimatorContainer(subAc)
+			end
+			local subConn = subModel.ChildAdded:Connect(function(ch)
+				if not isAliveEpoch() then return end
+				if ch:IsA("Animator") then
+					bindAnimator(ch)
+				elseif ch:IsA("AnimationController") or ch:IsA("Humanoid") then
+					watchAnimatorContainer(ch)
+				end
+			end)
+			rec.conns[#rec.conns + 1] = subConn
+			regConn(subConn)
+		end
+
+		local function watchSoloBody(objVal)
+			if not objVal or not objVal:IsA("ObjectValue") then return end
+			local function syncSolo()
+				local prev = rec.soloModel
+				local cur = (objVal.Value and objVal.Value:IsA("Model")) and objVal.Value or nil
+				if prev and prev ~= cur then
+					detachEntity(prev)
+				end
+				rec.soloModel = cur
+				if cur then attachEntity(cur) end
+			end
+			syncSolo()
+			local vc = objVal:GetPropertyChangedSignal("Value"):Connect(function()
+				if isAliveEpoch() then syncSolo() end
+			end)
+			rec.conns[#rec.conns + 1] = vc
+			regConn(vc)
+		end
+
+		local animObj = findAnimatorInModel(model)
 		if animObj then
 			bindAnimator(animObj)
 		else
+			local hum = model:FindFirstChildOfClass("Humanoid")
+			local ac  = model:FindFirstChildOfClass("AnimationController")
 			if hum then watchAnimatorContainer(hum) end
 			if ac then watchAnimatorContainer(ac) end
+			local beastChild = model:FindFirstChild("Beast")
+			if beastChild and beastChild:IsA("Model") then
+				watchNestedBeast(beastChild)
+			end
 		end
 
 		watchSoloBody(model:FindFirstChild("RikaSoloBody"))
 
+		-- 1-level ChildAdded only (strictly avoids heavy model.DescendantAdded while catching async Beast models)
 		local childConn = model.ChildAdded:Connect(function(ch)
 			if not isAliveEpoch() then return end
-			if not rec.animator then
+			if not rec.animator or not rec.animator.Parent then
 				if ch:IsA("Animator") then
 					bindAnimator(ch)
 				elseif ch:IsA("Humanoid") or ch:IsA("AnimationController") then
 					watchAnimatorContainer(ch)
+				elseif ch:IsA("Model") and ch.Name == "Beast" then
+					watchNestedBeast(ch)
 				end
 			end
 			if ch.Name == "RikaSoloBody" and ch:IsA("ObjectValue") then
@@ -3405,9 +4948,10 @@ do
 		end)
 		rec.conns[#rec.conns + 1] = childConn
 		regConn(childConn)
+		rec.bindAnimator = bindAnimator
 	end
 
-	local function detachEntity(model)
+	detachEntity = function(model)
 		local rec = ParryEngine.watchedEntities[model]
 		if not rec then return end
 		for _, c in ipairs(rec.conns) do
@@ -3438,6 +4982,11 @@ do
 						attachEntity(d)
 					end
 				end))
+				regConn(folder.DescendantRemoving:Connect(function(d)
+					if d:IsA("Model") and ParryEngine.watchedEntities[d] then
+						detachEntity(d)
+					end
+				end))
 			else
 				regConn(folder.ChildAdded:Connect(function(ch)
 					if isAliveEpoch() and ch:IsA("Model") then
@@ -3450,8 +4999,7 @@ do
 			end))
 		end
 
-		-- Watch CollectionService tags used by BossBar.luau & Titan combat rigs ("Boss", "Entity")
-		for _, tagName in ipairs({ "Boss", "Entity" }) do
+		for _, tagName in ipairs(WATCH_TAGS) do
 			for _, inst in ipairs(CollectionService:GetTagged(tagName)) do
 				if inst:IsA("Model") then
 					attachEntity(inst)
@@ -3467,12 +5015,15 @@ do
 					attachEntity(inst.Parent)
 				end
 			end))
+			regConn(CollectionService:GetInstanceRemovedSignal(tagName):Connect(function(inst)
+				if inst:IsA("Model") and not inst.Parent then
+					detachEntity(inst)
+				end
+			end))
 		end
 
 		local world = Workspace:FindFirstChild("World")
 		if world then
-			-- World.Entities holds direct character Models (skip deep DescendantAdded to avoid per-hit blood/cloth/VFX lag).
-			-- Never deep-watch World.Debris (spawns hundreds of rubble/particle parts per second).
 			watchFolder(world:FindFirstChild("Entities"), false)
 			watchFolder(world:FindFirstChild("Missions"), true)
 			regConn(world.ChildAdded:Connect(function(ch)
@@ -3485,6 +5036,25 @@ do
 			end))
 		end
 		watchFolder(Workspace:FindFirstChild("TenShadows"), true)
+
+		local function maybeAttachWorkspaceModel(ch)
+			if not ch:IsA("Model") or ch == LocalPlayer.Character then return end
+			if ch.Name == "MammothCopy" or ch.Name == "MammothFlight" then return end
+			if ch.Name:find("Rika", 1, true)
+				or ch.Name:find("Mahoraga", 1, true)
+				or ch.Name:find("Nue", 1, true)
+				or ch:FindFirstChildOfClass("Humanoid")
+				or ch:FindFirstChildOfClass("AnimationController")
+			then
+				attachEntity(ch)
+			end
+		end
+
+		-- Scan existing top-level Workspace models on startup (catches already-spawned Rika/summons!)
+		for _, ch in ipairs(Workspace:GetChildren()) do
+			maybeAttachWorkspaceModel(ch)
+		end
+
 		regConn(Workspace.ChildAdded:Connect(function(ch)
 			if not isAliveEpoch() then return end
 			if ch.Name == "World" then
@@ -3497,25 +5067,99 @@ do
 				end)
 			elseif ch.Name == "TenShadows" then
 				watchFolder(ch, true)
-			elseif ch:IsA("Model") and (
-				ch.Name:find("Rika", 1, true)
-				or ch.Name:find("Mahoraga", 1, true)
-				or ch.Name:find("Nue", 1, true)
-				or ch:FindFirstChildOfClass("Humanoid")
-				or ch:FindFirstChildOfClass("AnimationController")
-			) then
-				attachEntity(ch)
+			else
+				maybeAttachWorkspaceModel(ch)
+			end
+		end))
+		regConn(Workspace.ChildRemoved:Connect(function(ch)
+			if ch:IsA("Model") and ParryEngine.watchedEntities[ch] then
+				detachEntity(ch)
 			end
 		end))
 	end
 
 	-- ========================================================================
-	-- VISUALPACKET & COMBATFEEDBACK LISTENERS (Channel B + Ground-Truth Outcomes)
+	-- DOMAIN RADIUS LOOKUP & HOLLOW NUKE REMOTE LISTENER
 	-- ========================================================================
-	local function extractOriginAndDir(props, attacker, myPos)
-		local attHrp = attacker and GameAdapter.getModelRoot(attacker)
+	local function getLiveDomainRadius(attacker, fallbackRadius)
+		local world = Workspace:FindFirstChild("World")
+		local domains = world and world:FindFirstChild("Domains")
+		if not domains then return fallbackRadius end
+		local attRoot = attacker and GameAdapter.getModelRoot(attacker)
+		local attPos = attRoot and attRoot.Position
+		for _, dom in ipairs(domains:GetChildren()) do
+			local r = tonumber(dom:GetAttribute("Radius"))
+			if r and r > 10 then
+				local center = dom:GetAttribute("Center")
+				if (not attPos) or (typeof(center) == "Vector3" and (center - attPos).Magnitude <= 35) then
+					return r
+				end
+			end
+		end
+		return fallbackRadius
+	end
+
+	local function bindHollowNukeRemote()
+		local rem = ReplicatedStorage:FindFirstChild("HollowNukeFX")
+		if not rem or not rem:IsA("RemoteEvent") then return end
+		regConn(rem.OnClientEvent:Connect(function(action, payload)
+			if not isAliveEpoch() or (not S.parry.enabled and not S.parry.showHitboxes) then return end
+			ClientCtx.elevateThread()
+			if action == "Stop" then
+				ParryEngine.activeThreats["HOLLOW_NUKE"] = nil
+				return
+			end
+			if action ~= "Cast" or type(payload) ~= "table" or not S.parry.parryAoE then return end
+			local myChar = LocalPlayer.Character
+			if payload.Caster == myChar or payload.Character == myChar then return end
+			local center = payload.Center or payload.Origin
+			if typeof(center) ~= "Vector3" then return end
+			local timing = type(payload.Timing) == "table" and payload.Timing or nil
+			local boomAt = timing and tonumber(timing.BoomAt) or 2.2
+			local radius = tonumber(payload.Radius) or 65.0
+			local now = os.clock()
+			ParryEngine.activeThreats["HOLLOW_NUKE"] = {
+				id                 = newThreatId(),
+				key                = "HOLLOW_NUKE",
+				replKey            = "HollowNukeFX",
+				channel            = "REPL_AOE",
+				attacker           = payload.Caster or payload.Character,
+				attName            = (payload.Caster and payload.Caster.Name) or "Limitless",
+				entityCat          = "unknown",
+				origin             = center,
+				dir                = Vector3.new(0, 0, -1),
+				hitTime            = now + math.clamp(boomAt, 0.25, 6.0),
+				bornAt             = now,
+				hitTimeLockedByRepl = true,
+				src                = "Limitless:HollowNuke",
+				reach              = radius,
+				width              = radius,
+				shape              = "circle",
+				resp               = "dodge",
+				unparryable        = true,
+				blockBypass        = true,
+				preferLateral      = true,
+				jitterSec          = sampleJitterSec(),
+			}
+		end))
+	end
+
+	-- ========================================================================
+	-- VISUALPACKET & COMBATFEEDBACK LISTENERS (Channel B + Outcomes)
+	-- ========================================================================
+	local function extractOriginAndDir(props, attacker, bodyModel, myPos)
+		local attRoot = (bodyModel and GameAdapter.getModelRoot(bodyModel))
+			or (attacker and GameAdapter.getModelRoot(attacker))
+		-- If attacker has an active RikaSoloBody, prefer RikaSoloBody root for Rika packets
+		if (not bodyModel) and attacker then
+			local soloVal = attacker:FindFirstChild("RikaSoloBody")
+			if soloVal and soloVal:IsA("ObjectValue") and soloVal.Value and soloVal.Value:IsA("Model") then
+				-- caller passes useSoloRoot if needed via origin override
+			end
+		end
+
 		local origin = nil
-		for _, k in ipairs({ "Origin", "From", "Start", "Muzzle", "At", "Position", "Center", "Spot" }) do
+		for _, k in ipairs({ "Origin", "From", "Start", "Muzzle", "At", "Position", "Center", "Spot", "C" }) do
 			local v = props[k]
 			if typeof(v) == "Vector3" then
 				origin = v
@@ -3531,8 +5175,8 @@ do
 		if not origin and typeof(props.CFrame) == "CFrame" then
 			origin = props.CFrame.Position
 		end
-		if not origin and attHrp then
-			origin = attHrp.Position
+		if not origin and attRoot then
+			origin = attRoot.Position
 		end
 
 		local dir = nil
@@ -3571,8 +5215,8 @@ do
 		if not dir and typeof(props.CFrame) == "CFrame" then
 			dir = props.CFrame.LookVector
 		end
-		if not dir and attHrp then
-			dir = attHrp.CFrame.LookVector
+		if not dir and attRoot then
+			dir = attRoot.CFrame.LookVector
 		end
 		if not dir and origin and myPos and (myPos - origin).Magnitude > 0.2 then
 			dir = (myPos - origin).Unit
@@ -3598,14 +5242,14 @@ do
 									local isAmbient = (sp == nil) and (pName == "Idle" or pName == "Core" or pName == "Movement")
 									if not isAmbient then
 										snap.nearbyAnims[#snap.nearbyAnims + 1] = {
-											att   = model.Name,
-											dist  = round1(d),
-											id    = aid,
-											src   = sp and sp.src or "unknown",
-											tPos  = math.floor((tonumber(tr.TimePosition) or 0) * 1000 + 0.5) / 1000,
-											len   = math.floor((tonumber(tr.Length) or 0) * 1000 + 0.5) / 1000,
-											spd   = round1(tonumber(tr.Speed) or 1),
-											prio  = pName,
+											att  = model.Name,
+											dist = round1(d),
+											id   = aid,
+											src  = sp and sp.src or "unknown",
+											tPos = math.floor((tonumber(tr.TimePosition) or 0) * 1000 + 0.5) / 1000,
+											len  = math.floor((tonumber(tr.Length) or 0) * 1000 + 0.5) / 1000,
+											spd  = round1(tonumber(tr.Speed) or 1),
+											prio = pName,
 										}
 										if #snap.nearbyAnims >= 8 then break end
 									end
@@ -3633,30 +5277,31 @@ do
 		return snap
 	end
 
-	local lastOutcomeClock = 0
 	local function recordServerOutcome(kind, attName, note)
 		local now = os.clock()
-		lastOutcomeClock = now
-		if kind == "PARRY" then
+		engineState.lastOutcomeClock = now
+		if kind == "PERFECT_PARRY" then
+			Telemetry.stats.perfectParry = (Telemetry.stats.perfectParry or 0) + 1
+			GameAdapter.markPerfectParry(now)
+		elseif kind == "PARRY" then
 			Telemetry.stats.parry = Telemetry.stats.parry + 1
-			GameAdapter.lastPerfectParryAt = now
-			GameAdapter.serverParryReadyAt = 0
+			GameAdapter.onParryOutcome(now)
 		elseif kind == "PERFECT_DODGE" then
 			Telemetry.stats.perfectDodge = Telemetry.stats.perfectDodge + 1
+			GameAdapter.onPerfectDodgeOutcome(now)
 		elseif kind == "BLOCK" then
 			Telemetry.stats.block = Telemetry.stats.block + 1
 			GameAdapter.serverParryReadyAt = 0
 		elseif kind == "GUARDBREAK" then
 			Telemetry.stats.guardbreak = Telemetry.stats.guardbreak + 1
-			GameAdapter.ourBlockHeld = false
+			GameAdapter.onHitOutcome(now)
 		elseif kind == "HIT" then
 			Telemetry.stats.hit = Telemetry.stats.hit + 1
+			GameAdapter.onHitOutcome(now)
 		end
 
 		local last = ParryEngine.lastAction
-		local deltaMs = nil
-		local defSeq = nil
-		local matchedSrc = nil
+		local deltaMs, defSeq, matchedSrc = nil, nil, nil
 		if last and (now - last.clk) <= 0.85 then
 			deltaMs = roundMs(now - last.clk)
 			defSeq = last.seq
@@ -3699,6 +5344,526 @@ do
 		})
 	end
 
+	-- Merge parent spec defaults with per-Index branch overrides cleanly
+	local function resolveBranchSpec(baseSpec, props)
+		local cur = baseSpec
+		if cur.byKind then
+			cur = props.Kind and cur.byKind[props.Kind] or nil
+			if not cur then return nil end
+		end
+		if not cur.branches then
+			return cur, false
+		end
+		local idx = props.Index
+		local br = (idx ~= nil and cur.branches[idx]) or cur.branches._default
+		if not br then
+			return nil, true
+		end
+		if br.kind == "ignore" or br.kind == "cancel" or br.kind == "counter" then
+			return br, true
+		end
+		local merged = {}
+		for k, v in pairs(cur) do
+			if k ~= "branches" and k ~= "byKind" then
+				merged[k] = v
+			end
+		end
+		for k, v in pairs(br) do
+			merged[k] = v
+		end
+		return merged, true
+	end
+
+	local function spawnProjectileRecord(key, spec, props, attacker, entityCat, origin, dir, speed, maxRange, radius, preElapsed, now, replId, delayOffset)
+		local pId = newThreatId()
+		local runtimeUnparry = hasRuntimeUnparryable(attacker, props)
+		local isUnparry = (spec.unparryable == true) or runtimeUnparry
+		local isGb = (spec.guardbreak == true) or (props.Heavy == true) or (props.Power == true)
+		local isBb = (spec.blockBypass == true) or isUnparry or (props.Chain == true) or (props.BlockBypass == true)
+		local grav = tonumber(props.Gravity) or spec.gravity or 0
+		local bornOffset = (tonumber(delayOffset) or 0) - preElapsed
+		ParryEngine.activeProjectiles[pId] = {
+			id            = pId,
+			replKey       = key,
+			replId        = replId,
+			attacker      = attacker,
+			attName       = attacker and attacker.Name or (spec.src or key),
+			entityCat     = entityCat,
+			src           = spec.src or key,
+			origin        = origin,
+			dir           = dir.Unit,
+			speed         = math.max(tonumber(speed) or 145, 5),
+			maxRange      = math.max(tonumber(maxRange) or 120, 4),
+			radius        = math.max(tonumber(radius) or 4.5, 1.5),
+			gravity       = grav,
+			accel         = spec.accel,
+			accelStart    = spec.accelStart,
+			tallCylinder  = spec.tallCylinder == true,
+			t0CompSec     = preElapsed,
+			bornAt        = now + bornOffset,
+			expireAt      = now + math.max(0, bornOffset) + math.clamp((maxRange / math.max(speed, 20)) + 0.55, 0.40, 5.0),
+			resp          = isUnparry and "dodge" or (spec.resp or "parry"),
+			unparryable   = isUnparry,
+			blockBypass   = isBb,
+			guardbreak    = isGb,
+			preferLateral = (spec.preferLateral == true) or isUnparry,
+			homing        = (spec.homing == true) or (props.Seek ~= nil),
+			homingTarget  = props.Seek or props.Target or props.Victim or nil,
+			jitterSec     = sampleJitterSec(),
+		}
+		return pId
+	end
+
+	local function spawnTimedThreat(key, spec, props, attacker, entityCat, origin, dir, delaySec, reach, width, shape, preElapsed, now, subKey)
+		local runtimeUnparry = hasRuntimeUnparryable(attacker, props)
+		local isUnparry = (spec.unparryable == true) or runtimeUnparry
+		local isBb = (spec.blockBypass == true) or isUnparry or (props.BlockBypass == true)
+		local replId = props.Id or props.Bud
+		local idPart = (replId ~= nil) and (":" .. tostring(replId)) or ""
+		local tKey = ("REPL:%s:%s:%s%s"):format(tostring(attacker or origin or key), key, tostring(subKey or props.Index or "0"), idPart)
+		local adjDelay = math.max(0.01, (tonumber(delaySec) or 0.15) - preElapsed)
+		ParryEngine.activeThreats[tKey] = {
+			id                  = newThreatId(),
+			key                 = tKey,
+			replKey             = key,
+			replId              = replId,
+			channel             = "REPL_" .. string.upper(spec.kind or "AOE"),
+			attacker            = attacker,
+			attName             = attacker and attacker.Name or (spec.src or key),
+			entityCat           = entityCat,
+			origin              = origin,
+			dir                 = dir,
+			lockedOnMe          = spec.lockedOnMe or nil,
+			hitTime             = now + adjDelay,
+			bornAt              = now,
+			t0CompSec           = preElapsed,
+			hitTimeLockedByRepl = true,
+			aerialDive          = spec.aerialDive == true,
+			groundOnly          = spec.groundOnly == true,
+			src                 = (subKey or props.Index) and ((spec.src or key) .. ":" .. tostring(subKey or props.Index)) or (spec.src or key),
+			reach               = reach,
+			width               = width,
+			shape               = shape,
+			resp                = isUnparry and "dodge" or (spec.resp or "parry"),
+			unparryable         = isUnparry,
+			blockBypass         = isBb,
+			guardbreak          = (spec.guardbreak == true) or (props.Heavy == true),
+			isGrab              = spec.isGrab == true,
+			preferLateral       = (spec.preferLateral == true) or (spec.kind == "beam" and isUnparry),
+			jitterSec           = sampleJitterSec(),
+		}
+	end
+
+	-- Specialized handlers for multi-object / non-uniform Replicator branches
+	-- Returns true if the packet was completely handled by the special handler.
+	local function handleSpecialBranch(key, spec, props, attacker, bodyModel, entityCat, myChar, myHrp, now)
+		local sp = spec.special
+		if not sp then return false end
+		local idx = props.Index
+		local preElapsed = computeT0PreElapsed(props)
+
+		if sp == "reversal_red" then
+			-- Index=5 HomingRed Shift ({Id, S, V}): update dir at current pos, decrement maxRange (NEVER teleport to caster!)
+			if idx == 5 then
+				local v = props.V
+				for _, proj in pairs(ParryEngine.activeProjectiles) do
+					if proj.replKey == key and (props.Id == nil or proj.replId == props.Id) and (not attacker or proj.attacker == attacker) then
+						local el = math.max(0, now - proj.bornAt)
+						local curP, tr = HitboxMath.getProjectilePos(proj, el)
+						proj.origin = curP
+						proj.maxRange = math.max(4, proj.maxRange - tr)
+						if typeof(v) == "Vector3" and v.Magnitude > 0.5 then
+							proj.dir = v.Unit
+							proj.speed = math.clamp(v.Magnitude, 30, 320)
+						end
+						proj.bornAt = now
+					end
+				end
+				return true
+			elseif idx == 3 then
+				-- Index=3 Burst: if Through=true -> delayed HollowPurple Through pop (~0.52s); else cancel matching projectile
+				if props.Through == true and S.parry.parryAoE then
+					local pos = props.Position or props.At or props.Origin
+					if typeof(pos) == "Vector3" then
+						spawnTimedThreat(key, { kind = "aoe", src = "Limitless:HollowThrough", resp = "dodge", unparryable = true, preferLateral = true },
+							props, attacker, entityCat, pos, Vector3.new(0, 0, -1), 0.52, 24.0, 24.0, "circle", preElapsed, now, "Through")
+					end
+				else
+					ParryEngine.cancelAttackerThreats(attacker, key, "ReversalRed Burst", { replId = props.Id, cancelByIdOnly = (props.Id ~= nil) })
+				end
+				return true
+			elseif idx == 2 and props.Blast == true then
+				-- Point-blank / Blast instant line burst (NOT 190st/s orb)
+				local origin, dir = extractOriginAndDir(props, attacker, bodyModel, myHrp.Position)
+				if origin and dir then
+					local sc = math.max(tonumber(props.Scale) or 1, 0.1)
+					local reach = tonumber(props.Range) or (math.sqrt(sc) * 22)
+					spawnTimedThreat(key, { kind = "beam", src = "Limitless:RedBlast", resp = "parry", guardbreak = true },
+						props, attacker, entityCat, origin, dir, 0.06, reach, 9.0, "ray", preElapsed, now, "Blast")
+				end
+				return true
+			end
+			return false
+		elseif sp == "hollow_purple" then
+			if idx == 3 then
+				if (props.Omni == true or props.Through == true) and S.parry.parryAoE then
+					local pos = props.Position or props.At or props.Origin
+					if typeof(pos) == "Vector3" then
+						local rad = tonumber(props.Blast) or (tonumber(props.Radius) and tonumber(props.Radius) * 2) or 26.0
+						local dly = (props.Through == true) and 0.52 or 0.08
+						spawnTimedThreat(key, { kind = "aoe", src = "Limitless:HollowOmni", resp = "dodge", unparryable = true, preferLateral = true },
+							props, attacker, entityCat, pos, Vector3.new(0, 0, -1), dly, rad, rad, "circle", preElapsed, now, "Omni")
+					end
+				else
+					ParryEngine.cancelAttackerThreats(attacker, key, "HollowPurple Burst", { replId = props.Id, cancelByIdOnly = (props.Id ~= nil) })
+				end
+				return true
+			end
+			return false
+		elseif sp == "volcanic_bombs" then
+			if not S.parry.parryAoE or type(props.Bombs) ~= "table" then return true end
+			for i, b in ipairs(props.Bombs) do
+				if type(b) == "table" and typeof(b.To) == "Vector3" then
+					local t = math.clamp(tonumber(b.T) or 1.2, 0.15, 3.0)
+					local r = math.max((tonumber(b.B) or 4.6) * 1.9, 8.0)
+					spawnTimedThreat(key, spec, props, attacker, entityCat, b.To, Vector3.new(0, 0, -1), t, r, r, "circle", preElapsed, now, "B" .. i)
+				end
+			end
+			return true
+		elseif sp == "meteor_ride" then
+			if not S.parry.parryAoE then return true end
+			local dest = typeof(props.To) == "Vector3" and props.To or nil
+			if not dest then return true end
+			local dly = math.clamp(tonumber(props.Time) or spec.delay or 0.85, 0.15, 3.0)
+			local rad = tonumber(props.Wide) or ((tonumber(props.R) or 6) * 3)
+			spawnTimedThreat(key, spec, props, attacker, entityCat, dest, Vector3.new(0, 0, -1), dly, rad, rad, "circle", preElapsed, now, idx)
+			return true
+		elseif sp == "plants_roots" then
+			if not S.parry.parryAoE or type(props.Points) ~= "table" then return true end
+			local tell = math.clamp(tonumber(props.Tell) or 0.40, 0.08, 1.8)
+			local step = math.clamp(tonumber(props.Step) or 0.04, 0.01, 0.35)
+			for i, pt in ipairs(props.Points) do
+				local at = (typeof(pt) == "Vector3" and pt) or (type(pt) == "table" and typeof(pt.At) == "Vector3" and pt.At) or nil
+				if at then
+					spawnTimedThreat(key, spec, props, attacker, entityCat, at, Vector3.new(0, 0, -1), tell + (i - 1) * step, 8.5, 8.5, "circle", preElapsed, now, "Root" .. i)
+				end
+			end
+			return true
+		elseif sp == "plants_buds" then
+			if not S.parry.parryProjectiles then return true end
+			local from = typeof(props.From) == "Vector3" and props.From or (attacker and GameAdapter.getModelRoot(attacker) and GameAdapter.getModelRoot(attacker).Position)
+			if not from or type(props.Dirs) ~= "table" then return true end
+			local spd = tonumber(props.Speed) or 90
+			local rngVal = tonumber(props.Range) or 70
+			for bKey, bDir in pairs(props.Dirs) do
+				if typeof(bDir) == "Vector3" and bDir.Magnitude > 1e-3 then
+					spawnProjectileRecord(key, spec, props, attacker, entityCat, from, bDir.Unit, spd, rngVal, 5.5, preElapsed, now, bKey, 0)
+				end
+			end
+			return true
+		elseif sp == "web_strands" then
+			if not S.parry.parryProjectiles then return true end
+			local spd = tonumber(props.Speed) or 175
+			local rngVal = tonumber(props.Range) or 120
+			if type(props.Strands) == "table" and #props.Strands > 0 then
+				for i, st in ipairs(props.Strands) do
+					if type(st) == "table" and typeof(st.Origin) == "Vector3" and typeof(st.Direction) == "Vector3" and st.Direction.Magnitude > 1e-3 then
+						spawnProjectileRecord(key, spec, props, attacker, entityCat, st.Origin, st.Direction.Unit, spd, rngVal, 8.5, preElapsed, now, props.Id or i, tonumber(st.Delay) or 0)
+					end
+				end
+				return true
+			end
+			return false
+		elseif sp == "fuga_rain" then
+			if props.Stage ~= "fall" or not S.parry.parryAoE or type(props.Spots) ~= "table" then return true end
+			local baseFall = tonumber(props.Fall) or 0.35
+			for i, spot in ipairs(props.Spots) do
+				local at = (typeof(spot) == "Vector3" and spot) or (type(spot) == "table" and typeof(spot.At or spot.Position) == "Vector3" and (spot.At or spot.Position)) or nil
+				local extra = (type(spot) == "table" and tonumber(spot.Delay)) or 0
+				if at then
+					spawnTimedThreat(key, spec, props, attacker, entityCat, at, Vector3.new(0, 0, -1), baseFall + extra, 14.0, 14.0, "circle", preElapsed, now, "FR" .. i)
+				end
+			end
+			return true
+		elseif sp == "ced_ways" then
+			if not S.parry.parryProjectiles or type(props.Ways) ~= "table" then return true end
+			local origin = extractOriginAndDir(props, attacker, bodyModel, myHrp.Position)
+			if not origin then return true end
+			local spd = tonumber(props.Speed) or 230
+			local rngVal = tonumber(props.Range) or 34
+			local gap = tonumber(props.Gap) or 0.035
+			for i, w in ipairs(props.Ways) do
+				if typeof(w) == "Vector3" and w.Magnitude > 1e-3 then
+					spawnProjectileRecord(key, spec, props, attacker, entityCat, origin, w.Unit, spd, rngVal, 3.5, preElapsed, now, props.Id, (i - 1) * gap)
+				end
+			end
+			return true
+		elseif sp == "ced_rain" then
+			if not S.parry.parryAoE or type(props.Curves) ~= "table" then return true end
+			local gap = tonumber(props.Gap) or 0.06
+			local rad = tonumber(props.Radius) or 7.0
+			local n = math.floor(#props.Curves / 3)
+			for i = 1, n do
+				local dest = props.Curves[i * 3]
+				if typeof(dest) == "Vector3" then
+					spawnTimedThreat(key, spec, props, attacker, entityCat, dest, Vector3.new(0, 0, -1), 0.30 + (i - 1) * gap, rad, rad, "circle", preElapsed, now, "CR" .. i)
+				end
+			end
+			return true
+		elseif sp == "ced_cluster" then
+			if not S.parry.parryAoE or type(props.Spots) ~= "table" then return true end
+			local rad = math.max(tonumber(props.Radius) or 2.6, 4.0)
+			for i, pt in ipairs(props.Spots) do
+				if typeof(pt) == "Vector3" then
+					local dly = (type(props.Delays) == "table" and tonumber(props.Delays[i])) or 0.12
+					spawnTimedThreat(key, spec, props, attacker, entityCat, pt, Vector3.new(0, 0, -1), dly, rad, rad, "circle", preElapsed, now, "CL" .. i)
+				end
+			end
+			return true
+		elseif sp == "crosses_rain" then
+			if not S.parry.parryAoE then return true end
+			local at = typeof(props.At) == "Vector3" and props.At or nil
+			if not at then return true end
+			local sky = tonumber(props.Sky) or 120
+			local fall = math.max(tonumber(props.Fall) or 260, 40)
+			local rad = tonumber(props.Radius) or 16.0
+			spawnTimedThreat(key, spec, props, attacker, entityCat, at, Vector3.new(0, 0, -1), sky / fall, rad, rad, "circle", preElapsed, now, "Rain")
+			return true
+		elseif sp == "crosses_rain_steer" then
+			if typeof(props.At) == "Vector3" then
+				for _, th in pairs(ParryEngine.activeThreats) do
+					if th.replKey == key and (props.Id == nil or th.replId == props.Id) then
+						th.origin = props.At
+					end
+				end
+			end
+			return true
+		elseif sp == "jacobs_ladder" then
+			if props.Rain == true or not S.parry.parryAoE then return true end
+			local at = typeof(props.At) == "Vector3" and props.At or nil
+			if not at then return true end
+			local dly = (tonumber(props.Gather) or 0.45) + (tonumber(props.Array) or 0.30) + (tonumber(props.Fall) or 0.25)
+			local rad = tonumber(props.Radius) or 16.0
+			spawnTimedThreat(key, spec, props, attacker, entityCat, at, Vector3.new(0, 0, -1), math.clamp(dly, 0.20, 3.0), rad, rad, "circle", preElapsed, now, "Ladder")
+			return true
+		elseif sp == "jacobs_ladder_steer" then
+			if typeof(props.At) == "Vector3" then
+				for _, th in pairs(ParryEngine.activeThreats) do
+					if th.replKey == key and (not attacker or th.attacker == attacker) then
+						th.origin = props.At
+					end
+				end
+			end
+			return true
+		elseif sp == "pack_throw" then
+			if not S.parry.parryProjectiles then return true end
+			local from = typeof(props.Origin) == "Vector3" and props.Origin or (typeof(props.From) == "Vector3" and props.From)
+			local targ = typeof(props.Target) == "Vector3" and props.Target or (typeof(props.To) == "Vector3" and props.To)
+			if from and targ and (targ - from).Magnitude > 0.5 then
+				local dur = math.clamp(tonumber(props.Time) or 0.40, 0.08, 1.5)
+				local dist = (targ - from).Magnitude
+				spawnProjectileRecord(key, spec, props, attacker, entityCat, from, (targ - from).Unit, dist / dur, dist + 2, 5.0, preElapsed, now, props.Id, 0)
+				if props.Id ~= nil then engineState.bloodPackPos[props.Id] = targ end
+			end
+			return true
+		elseif sp == "pack_land" then
+			local pos = typeof(props.Position) == "Vector3" and props.Position or (typeof(props.At) == "Vector3" and props.At)
+			if props.Id ~= nil and pos then engineState.bloodPackPos[props.Id] = pos end
+			return true
+		elseif sp == "pack_clench" then
+			if not S.parry.parryAoE then return true end
+			local pos = (props.Id ~= nil and engineState.bloodPackPos[props.Id]) or (typeof(props.Position) == "Vector3" and props.Position)
+			if pos then
+				local dly = math.clamp(tonumber(props.Time) or 0.09, 0.04, 0.8)
+				local rad = tonumber(props.Radius) or 9.0
+				spawnTimedThreat(key, spec, props, attacker, entityCat, pos, Vector3.new(0, 0, -1), dly, rad, rad, "circle", preElapsed, now, "Clench")
+			end
+			return true
+		elseif sp == "supernova_burst" then
+			if not S.parry.parryAoE then return true end
+			local origin = extractOriginAndDir(props, attacker, bodyModel, myHrp.Position)
+			if origin then
+				local rad = tonumber(props.Reach or props.Radius) or 54.0
+				local bb = (props.Inward == true) or (props.Wings == true)
+				spawnTimedThreat(key, { kind = "aoe", src = "BloodManipulation:Supernova", resp = "parry", blockBypass = bb },
+					props, attacker, entityCat, origin, Vector3.new(0, 0, -1), 0.06, rad, rad, "circle", preElapsed, now, "Burst")
+			end
+			return true
+		elseif sp == "rika_roar" then
+			local origin = extractOriginAndDir(props, attacker, bodyModel, myHrp.Position)
+			if attacker then
+				local solo = attacker:FindFirstChild("RikaSoloBody")
+				local soloRoot = solo and solo:IsA("ObjectValue") and solo.Value and GameAdapter.getModelRoot(solo.Value)
+				if soloRoot then origin = soloRoot.Position end
+			end
+			if not origin then return true end
+			if props.Mimic ~= nil then
+				if not S.parry.parryProjectiles then return true end
+				local roarDly = math.clamp(tonumber(props.Roar) or 0.55, 0.2, 1.5)
+				local _, dir = extractOriginAndDir(props, attacker, bodyModel, myHrp.Position)
+				spawnTimedThreat(key, { kind = "beam", src = "Rika:Mimic", resp = "parry" }, props, attacker, entityCat, origin, dir or Vector3.new(0, 0, -1), roarDly, 55.0, 9.0, "ray", preElapsed, now, "Mimic")
+			elseif S.parry.parryAoE then
+				spawnTimedThreat(key, spec, props, attacker, entityCat, origin, Vector3.new(0, 0, -1), 0.28, 12.0, 12.0, "circle", preElapsed, now, "Roar")
+			end
+			return true
+		elseif sp == "rika_megaphone" then
+			if props.Phase ~= "Hand" then return true end
+			local origin, dir = extractOriginAndDir(props, attacker, bodyModel, myHrp.Position)
+			if origin and dir then
+				local dly = math.clamp(tonumber(props.Time) or 0.55, 0.15, 1.8)
+				spawnTimedThreat(key, spec, props, attacker, entityCat, origin, dir, dly, 42.0, 18.0, "cone", preElapsed, now, "Megaphone")
+			end
+			return true
+		elseif sp == "sg_double" then
+			if ReplicatorCatalog.victimOf(props) ~= myChar then return true end
+			local origin = typeof(props.At) == "Vector3" and props.At or myHrp.Position
+			local dly = math.clamp((tonumber(props.Lag) or 0) + (tonumber(props.Strike) or 0.42), 0.08, 2.5)
+			spawnTimedThreat(key, spec, props, attacker, entityCat, origin, Vector3.new(0, 0, -1), dly, 14.0, 14.0, "circle", preElapsed, now, "Double")
+			return true
+		elseif sp == "toad_anim" then
+			local mRoot = bodyModel and GameAdapter.getModelRoot(bodyModel)
+			local origin = (mRoot and mRoot.Position) or (attacker and GameAdapter.getModelRoot(attacker) and GameAdapter.getModelRoot(attacker).Position)
+			local _, dir = extractOriginAndDir(props, attacker, bodyModel, myHrp.Position)
+			if origin and dir then
+				local fromT = tonumber(props.From) or spec.defFrom or 0.16
+				local spd = math.max(tonumber(props.Speed) or spec.defSpd or 1.2, 0.3)
+				local dly = math.max(0.04, ((spec.animHit or 0.40) - fromT) / spd)
+				local existing = findMatchingAnimThreat(attacker, bodyModel, dly, 1.0, now)
+				if existing then
+					existing.hitTime = now + math.max(0.01, dly - preElapsed)
+					existing.hitTimeLockedByRepl = true
+					return true
+				end
+				spawnTimedThreat(key, spec, props, attacker, entityCat, origin, dir, dly, spec.reach or 22.0, spec.width or 7.0, "ray", preElapsed, now, idx)
+			end
+			return true
+		elseif sp == "newshadow_draw" then
+			if attacker then ParryEngine.activeCounters[attacker] = nil end
+			local origin = typeof(props.Center) == "Vector3" and props.Center or extractOriginAndDir(props, attacker, bodyModel, myHrp.Position)
+			if origin then
+				local fromT = tonumber(props.From) or 0.7
+				local spd = math.max(tonumber(props.Speed) or 1.1, 0.3)
+				local dly = math.max(0.05, (0.758 - fromT) / spd)
+				local rad = tonumber(props.Radius) or spec.radius or 14.0
+				spawnTimedThreat(key, spec, props, attacker, entityCat, origin, Vector3.new(0, 0, -1), dly, rad, rad, "circle", preElapsed, now, idx)
+			end
+			return true
+		elseif sp == "katana_heavy" then
+			local dly = (props.Variant == "Iai") and 0.561 or 0.510
+			local width = (props.Variant == "Iai") and 13.0 or 11.0
+			local reach = (props.Variant == "Iai") and 13.0 or 11.5
+			local existing = findMatchingAnimThreat(attacker, bodyModel, dly, 1.0, now)
+			if existing then
+				existing.hitTime = now + math.max(0.01, dly - preElapsed)
+				existing.t0CompSec = preElapsed
+				existing.hitTimeLockedByRepl = true
+				existing.replKey = key
+				return true
+			end
+			local origin, dir = extractOriginAndDir(props, attacker, bodyModel, myHrp.Position)
+			if origin then
+				spawnTimedThreat(key, spec, props, attacker, entityCat, origin, dir, dly, reach, width, "lane", preElapsed, now, "Start")
+			end
+			return true
+		elseif sp == "thrown_tool" then
+			if idx == "Out" then
+				if not S.parry.parryProjectiles then return true end
+				local from = typeof(props.From) == "Vector3" and props.From or extractOriginAndDir(props, attacker, bodyModel, myHrp.Position)
+				local toPos = typeof(props.To) == "Vector3" and props.To or nil
+				if not from then return true end
+				local dir = (toPos and (toPos - from).Magnitude > 0.2) and (toPos - from).Unit or select(2, extractOriginAndDir(props, attacker, bodyModel, myHrp.Position))
+				if dir then
+					local maxR = (toPos and (toPos - from).Magnitude) or tonumber(props.Range) or 46
+					local spd = tonumber(props.Speed) or 150
+					spawnProjectileRecord(key, spec, props, attacker, entityCat, from, dir, spd, maxR, 2.6, preElapsed, now, props.Id, 0)
+					if props.Id ~= nil and toPos then engineState.thrownToolPos[props.Id] = toPos end
+				end
+				return true
+			elseif idx == "Back" then
+				if not S.parry.parryProjectiles then return true end
+				local from = (typeof(props.From) == "Vector3" and props.From) or (props.Id ~= nil and engineState.thrownToolPos[props.Id])
+				local attRoot = attacker and GameAdapter.getModelRoot(attacker)
+				if from and attRoot and (attRoot.Position - from).Magnitude > 1.0 then
+					local d = attRoot.Position - from
+					spawnProjectileRecord(key, spec, props, attacker, entityCat, from, d.Unit, tonumber(props.Speed) or 190, d.Magnitude, 2.6, preElapsed, now, props.Id, 0)
+				end
+				return true
+			end
+			return false
+		elseif sp == "divergent_land" then
+			if props.Landed == false then
+				cancelConditionalFollowups(attacker)
+			end
+			return true
+		elseif sp == "from_to_proj" then
+			if not S.parry.parryProjectiles then return true end
+			local from = typeof(props.From) == "Vector3" and props.From or nil
+			local toPos = typeof(props.To) == "Vector3" and props.To or nil
+			if from and toPos and (toPos - from).Magnitude > 0.5 then
+				local dist = (toPos - from).Magnitude
+				local dur = math.clamp(tonumber(props.Time) or 0.40, 0.08, 2.5)
+				spawnProjectileRecord(key, spec, props, attacker, entityCat, from, (toPos - from).Unit, dist / dur, dist + 2, spec.radius or 4.0, preElapsed, now, props.Id, 0)
+			end
+			return true
+		elseif sp == "len_time_proj" then
+			if not S.parry.parryProjectiles then return true end
+			local from, dir = extractOriginAndDir(props, attacker, bodyModel, myHrp.Position)
+			if from and dir then
+				local len = tonumber(props.Len) or spec.range or 60
+				local dur = math.max(tonumber(props.Time) or 0.8, 0.2)
+				spawnProjectileRecord(key, spec, props, attacker, entityCat, from, dir, len / dur, len, spec.radius or 9.0, preElapsed, now, props.Id, 0)
+			end
+			return true
+		elseif sp == "maho_ritual_begin" then
+			local at = typeof(props.At) == "Vector3" and props.At or (attacker and GameAdapter.getModelRoot(attacker) and GameAdapter.getModelRoot(attacker).Position)
+			if props.Id ~= nil and at then
+				engineState.mahoRitualPos[props.Id] = { pos = at, radius = tonumber(props.Radius) or 34.0 }
+			end
+			return true
+		elseif sp == "maho_ritual_break" then
+			if not S.parry.parryAoE then return true end
+			local saved = props.Id ~= nil and engineState.mahoRitualPos[props.Id]
+			local pos = (saved and saved.pos) or extractOriginAndDir(props, attacker, bodyModel, myHrp.Position)
+			local rad = (saved and saved.radius) or 34.0
+			if pos then
+				spawnTimedThreat(key, spec, props, attacker, entityCat, pos, Vector3.new(0, 0, -1), 0.18, rad, rad, "circle", preElapsed, now, "Break")
+			end
+			return true
+		elseif sp == "shadows_zone" then
+			if not S.parry.parryAoE then return true end
+			local origin, dir = extractOriginAndDir(props, attacker, bodyModel, myHrp.Position)
+			if origin then
+				local dly = math.clamp(tonumber(props.Time) or 0.80, 0.12, 2.5)
+				if props.Shape == "cone" then
+					local len = tonumber(props.Length) or 40.0
+					spawnTimedThreat(key, spec, props, attacker, entityCat, origin, dir, dly, len, math.max(len * 0.45, 12.0), "cone", preElapsed, now, "Zone")
+				else
+					local rad = tonumber(props.Radius) or 10.0
+					spawnTimedThreat(key, spec, props, attacker, entityCat, origin, dir, dly, rad, rad, "circle", preElapsed, now, "Zone")
+				end
+			end
+			return true
+		elseif sp == "insects_step" then
+			-- Update live swarm positions from Props.Points if present
+			if type(props.Points) == "table" and #props.Points > 0 then
+				local pt = props.Points[1]
+				local pos = (typeof(pt) == "Vector3" and pt) or (type(pt) == "table" and typeof(pt.V) == "Vector3" and pt.V)
+				if pos then
+					for _, proj in pairs(ParryEngine.activeProjectiles) do
+						if proj.replKey == key and (props.Id == nil or proj.replId == props.Id) then
+							proj.origin = pos
+							local toMe = myHrp.Position - pos
+							if toMe.Magnitude > 0.5 then proj.dir = toMe.Unit end
+							proj.bornAt = now
+						end
+					end
+				end
+			end
+			return true
+		end
+		return false
+	end
+
 	function ParryEngine.handleVisualPacket(packet)
 		if type(packet) ~= "table" then return end
 		local visualMod = packet.Visual
@@ -3707,15 +5872,22 @@ do
 		if not key then return end
 
 		local myChar, myHrp = GameAdapter.getLocalCharacter()
-		local spec = ReplicatorCatalog.SPECS[key]
+		local baseSpec = ReplicatorCatalog.SPECS[key]
+		if not baseSpec or baseSpec.kind == "ignore" then return end
 
-		-- 1. Server combat outcomes (Parry, PerfectDodge, Hits/Block/Guardbreak)
-		if spec and spec.kind == "outcome" then
+		-- 1. Server combat outcomes (Parry, GuardFX Perfect, PerfectDodge, Hits/Block/Guardbreak)
+		if baseSpec.kind == "outcome" then
 			if not myChar then return end
-			if key == "Combat/Parry" then
-				if props.Character == myChar then
+			if key == "Combat/GuardFX" then
+				if props.Character == myChar and props.Index == "Perfect" then
 					local enemyName = (typeof(props.Enemy) == "Instance" and props.Enemy.Name) or "?"
-					recordServerOutcome("PARRY", enemyName, "VisualPacket Combat/Parry")
+					recordServerOutcome("PERFECT_PARRY", enemyName, "VisualPacket Combat/GuardFX Perfect")
+				end
+			elseif key == "Combat/Parry" then
+				if props.Character == myChar then
+					local enemyInst = (typeof(props.Enemy) == "Instance" and props.Enemy) or nil
+					if enemyInst then cancelConditionalFollowups(enemyInst) end
+					recordServerOutcome("PARRY", enemyInst and enemyInst.Name or "?", "VisualPacket Combat/Parry")
 				end
 			elseif key == "Combat/PerfectDodge" then
 				if props.Character == myChar then
@@ -3723,9 +5895,11 @@ do
 				end
 			elseif key == "Combat/Hits" then
 				if props.Character == myChar then
-					local attName = (typeof(props.Attacker) == "Instance" and props.Attacker.Name) or "?"
+					local attInst = (typeof(props.Attacker) == "Instance" and props.Attacker) or nil
+					local attName = attInst and attInst.Name or "?"
 					local hType = tostring(props.Type or "Blunt")
 					if hType == "BluntBlock" or hType == "SlashBlock" then
+						if attInst then cancelConditionalFollowups(attInst) end
 						recordServerOutcome("BLOCK", attName, hType)
 					elseif hType == "Guardbreak" then
 						recordServerOutcome("GUARDBREAK", attName, "Guardbroken")
@@ -3738,11 +5912,10 @@ do
 		end
 
 		if (not S.parry.enabled and not S.parry.showHitboxes) or not myChar or not myHrp then return end
+		if ReplicatorCatalog.isSelfAuthored(props, myChar, LocalPlayer.UserId) then return end
 
-		if ReplicatorCatalog.isSelfAuthored(props, myChar, LocalPlayer.UserId) then
-			return
-		end
 		local attacker = ReplicatorCatalog.attackerOf(props)
+		local bodyModel = ReplicatorCatalog.bodyOf(props)
 		if attacker == myChar then return end
 
 		-- Rolling recent VisualPacket blackbox for unhandled-hit diagnostics
@@ -3754,12 +5927,9 @@ do
 				att = attacker and attacker.Name or "-",
 				clk = os.clock(),
 			}
-			if #rp > 16 then
-				table.remove(rp, 1)
-			end
+			if #rp > 16 then table.remove(rp, 1) end
 		end
 
-		-- Check entity category filter if attacker model is known
 		local entityCat = "unknown"
 		if attacker then
 			local cat, allowed = ParryEngine.classifyEntity(attacker)
@@ -3767,165 +5937,262 @@ do
 			entityCat = cat
 		end
 
-		-- 2. Feint & Universal Cancel handling
-		if (spec and spec.kind == "feint") or key == "Combat/Feint" then
+		-- 2. Feint handling
+		if baseSpec.kind == "feint" or key == "Combat/Feint" then
 			if attacker then
 				ParryEngine.cancelAttackerThreats(attacker, nil, "Combat/Feint")
 			end
 			return
 		end
 
+		-- Resolve per-Index branch or byKind spec
+		local spec, fromBranch = resolveBranchSpec(baseSpec, props)
+		local now = os.clock()
 		local idx = props.Index
-		if ReplicatorCatalog.isUniversalCancel(props) or (spec and spec.endIdx and idx ~= nil and spec.endIdx[idx] == true) then
+
+		-- Universal cancel / branch cancel / legacy endIdx
+		if spec and spec.kind == "counter" then
 			if attacker then
-				ParryEngine.cancelAttackerThreats(attacker, key, ("End/Cancel Index=%s"):format(tostring(idx)))
+				if spec.clear then
+					ParryEngine.activeCounters[attacker] = nil
+				else
+					ParryEngine.activeCounters[attacker] = now + (tonumber(props.Time) or spec.duration or 1.2)
+				end
 			end
+			return
+		end
+		if spec and spec.clearCounter and attacker then
+			ParryEngine.activeCounters[attacker] = nil
+		end
+		if spec and spec.kind == "ignore" then
+			if spec.special then
+				handleSpecialBranch(key, spec, props, attacker, bodyModel, entityCat, myChar, myHrp, now)
+			end
+			return
+		end
+		if spec and spec.kind == "cancel" then
+			ParryEngine.cancelAttackerThreats(attacker, key, ("Branch Cancel=%s"):format(tostring(idx)), {
+				replId = props.Id or props.Bud,
+				cancelByIdOnly = spec.cancelByIdOnly == true,
+				cancelWindupOnly = spec.cancelWindupOnly == true,
+				cancelTrackFollowups = spec.cancelTrackFollowups == true,
+			})
+			return
+		end
+		if not fromBranch then
+			if baseSpec.windupCancelIdx and idx ~= nil and baseSpec.windupCancelIdx[idx] == true then
+				if attacker then
+					ParryEngine.cancelAttackerThreats(attacker, key, ("WindupCancel=%s"):format(tostring(idx)), { cancelWindupOnly = true })
+				end
+				return
+			end
+			if ReplicatorCatalog.isUniversalCancel(props) or (baseSpec.endIdx and idx ~= nil and baseSpec.endIdx[idx] == true) then
+				ParryEngine.cancelAttackerThreats(attacker, key, ("End/Cancel=%s"):format(tostring(idx)), {
+					replId = props.Id or props.Bud,
+					cancelByIdOnly = (props.Id ~= nil or props.Bud ~= nil) and (attacker == nil or key == "Weapons/Bow/Arrow" or key == "Weapons/ThrownTool"),
+				})
+				return
+			end
+		elseif ReplicatorCatalog.isUniversalCancel(props) then
+			ParryEngine.cancelAttackerThreats(attacker, key, ("UniversalCancel=%s"):format(tostring(idx)), {
+				replId = props.Id or props.Bud,
+				cancelByIdOnly = (attacker == nil and (props.Id ~= nil or props.Bud ~= nil)),
+			})
 			return
 		end
 
 		if not spec then return end
-		local now = os.clock()
+		if spec.requirePropTrue and props[spec.requirePropTrue] ~= true then return end
+		if spec.ignoreIfPropTrue and props[spec.ignoreIfPropTrue] == true then return end
+		if spec.onlyIfVictim and ReplicatorCatalog.victimOf(props) ~= myChar then return end
+		if spec.ignoreWallHit and props.Normal ~= nil and props.Body == nil and props.Victim ~= myChar then
+			if spec.snapLockon and attacker then
+				ParryEngine.activeThreats[("LOCK:%s:%s"):format(tostring(attacker), spec.snapLockon)] = nil
+			end
+			return
+		end
+		if spec.snapLockon and attacker then
+			ParryEngine.activeThreats[("LOCK:%s:%s"):format(tostring(attacker), spec.snapLockon)] = nil
+		end
+
+		-- Special multi-object / custom prop dispatch
+		if spec.special and handleSpecialBranch(key, spec, props, attacker, bodyModel, entityCat, myChar, myHrp, now) then
+			return
+		end
+
+		local preElapsed = computeT0PreElapsed(props)
 		local runtimeUnparry = hasRuntimeUnparryable(attacker, props)
 
 		-- 3. Ranged Target Lock-On (Bow/Target, Glock/Target)
 		if spec.kind == "lockon" then
 			if not S.parry.parryProjectiles then return end
 			local targetsMe = (props.Victim == myChar) or (props.Target == myChar)
-			if not targetsMe and typeof(props.At) == "Vector3" then
-				targetsMe = ((props.At - myHrp.Position).Magnitude <= 6.5)
+			if not targetsMe then
+				local atPos = (typeof(props.At) == "Vector3" and props.At) or (typeof(props.At) == "Instance" and props.At:IsA("BasePart") and props.At.Position) or nil
+				if atPos then targetsMe = ((atPos - myHrp.Position).Magnitude <= 6.5) end
 			end
 			if not targetsMe then return end
 
-			local lockDelay = tonumber(props.Time or props.Duration) or spec.defaultTime or 0.25
+			local lockDelay = math.clamp(tonumber(props.Time) or spec.defaultTime or 0.25, 0.06, 2.0)
+			if spec.flightSpeed and attacker then
+				local attRoot = GameAdapter.getModelRoot(attacker)
+				if attRoot then
+					local d = (myHrp.Position - attRoot.Position).Magnitude
+					lockDelay = lockDelay + math.clamp(d / spec.flightSpeed, 0, 1.2)
+				end
+			end
+			-- Deduplicate against existing ranged ANIM threat from same attacker
+			local existing = findMatchingAnimThreat(attacker, nil, lockDelay, 0.85, now)
+			if existing and (existing.cat == "weapon_ranged" or existing.cat == "skill_ranged") then
+				existing.hitTime = now + lockDelay
+				existing.hitTimeLockedByRepl = true
+				existing.lockedOnMe = true
+				if props.Heavy == true or props.Power == true then existing.guardbreak = true end
+				return
+			end
+
 			local tKey = ("LOCK:%s:%s"):format(tostring(attacker or key), key)
 			ParryEngine.activeThreats[tKey] = {
-				id          = newThreatId(),
-				key         = tKey,
-				replKey     = key,
-				channel     = "LOCKON",
-				attacker    = attacker,
-				attName     = attacker and attacker.Name or spec.src,
-				entityCat   = entityCat,
-				hitTime     = now + math.clamp(lockDelay, 0.06, 2.0),
-				bornAt      = now,
-				src         = spec.src or key,
-				reach       = spec.range or 120,
-				width       = (spec.radius or 4.5) * 2,
-				shape       = "lockon",
-				resp        = runtimeUnparry and "dodge" or (spec.resp or "parry"),
-				unparryable = (spec.unparryable == true) or runtimeUnparry,
-				jitterSec   = sampleJitterSec(),
+				id                  = newThreatId(),
+				key                 = tKey,
+				replKey             = key,
+				channel             = "LOCKON",
+				attacker            = attacker,
+				attName             = attacker and attacker.Name or spec.src,
+				entityCat           = entityCat,
+				hitTime             = now + lockDelay,
+				bornAt              = now,
+				hitTimeLockedByRepl = true,
+				src                 = spec.src or key,
+				reach               = spec.range or 120,
+				width               = (spec.radius or 4.5) * 2,
+				shape               = "lockon",
+				resp                = runtimeUnparry and "dodge" or (spec.resp or "parry"),
+				unparryable         = (spec.unparryable == true) or runtimeUnparry,
+				guardbreak          = (props.Heavy == true) or (props.Power == true),
+				jitterSec           = sampleJitterSec(),
 			}
 			return
 		end
 
-		-- 4. 3D Moving Projectiles (Arrows, Dismantle, Red, HollowPurple, FireArrow, Kunai, etc.)
+		-- 4. 3D Moving Projectiles
 		if spec.kind == "projectile" then
 			if not S.parry.parryProjectiles then return end
-			local isWindup = (spec.windupIdx and idx ~= nil and spec.windupIdx[idx] ~= nil)
-			local isSteer  = (spec.steerIdx and idx ~= nil and spec.steerIdx[idx] == true)
-			local isLaunch = (spec.launchIdx and idx ~= nil and spec.launchIdx[idx] == true)
+			local isWindup = (spec.isWindup == true) or (spec.windupIdx and idx ~= nil and spec.windupIdx[idx] ~= nil)
+			local isSteer  = (spec.isSteer == true) or (spec.steerIdx and idx ~= nil and spec.steerIdx[idx] == true)
+			local isLaunch = (spec.isLaunch == true)
+				or (spec.launchIdx and idx ~= nil and spec.launchIdx[idx] == true)
 				or (idx == nil and spec.defaultLaunch == true)
-				or (not spec.windupIdx and not isSteer and not spec.launchIdx)
 
-			local origin, dir, velSpeed = extractOriginAndDir(props, attacker, myHrp.Position)
+			local origin, dir, velSpeed = extractOriginAndDir(props, attacker, bodyModel, myHrp.Position)
 			if not origin then return end
 
+			if key == "Abilities/Technique-Extinguishment/Angel/Judgement" and idx == "Build" and attacker and tonumber(props.Scale) then
+				engineState.judgementScale[attacker] = tonumber(props.Scale)
+			end
+
 			if isWindup and not isLaunch then
-				-- Windup awareness while charging arrow/orb/dismantle/crosses
-				local baseWindup = tonumber(props.Windup or props.Release or props.Blow) or tonumber(spec.windupIdx[idx]) or 0.40
+				local baseWindup = (spec.timeField and tonumber(props[spec.timeField]))
+					or tonumber(props.Windup or props.Release or props.Blow or props.Charge or props.Build or props.Launch or props.Time)
+					or (spec.windupIdx and idx ~= nil and tonumber(spec.windupIdx[idx]))
+					or tonumber(spec.delay) or 0.40
+				-- Flood Charge uses Clasp + Hold + Kick
+				if props.Clasp or props.Hold or props.Kick then
+					baseWindup = (tonumber(props.Clasp) or 0.36) + (tonumber(props.Hold) or 0.16) + (tonumber(props.Kick) or 0.06)
+				end
 				local wReach = tonumber(spec.windupReach) or 16
 				local distNow = (origin - myHrp.Position).Magnitude
 				if distNow <= wReach then
 					local flightAdd = (distNow > 6) and (distNow / math.max(tonumber(spec.speed) or 165, 60)) or 0
-					local wDelay = math.clamp(baseWindup + flightAdd, 0.06, 2.2)
+					local wDelay = math.clamp(baseWindup + flightAdd - preElapsed, 0.05, 2.2)
 					local tKey = ("PWIND:%s:%s"):format(tostring(attacker or origin), key)
 					ParryEngine.activeThreats[tKey] = {
-						id            = newThreatId(),
-						key           = tKey,
-						replKey       = key,
-						channel       = "REPL_WINDUP",
-						attacker      = attacker,
-						attName       = attacker and attacker.Name or (spec.src or key),
-						entityCat     = entityCat,
-						origin        = origin,
-						dir           = dir,
-						hitTime       = now + wDelay,
-						bornAt        = now,
-						src           = (spec.src or key) .. ":Charge",
-						reach         = math.max(wReach, 14),
-						width         = math.max((spec.radius or 4.5) * 2.2, 9.0),
-						shape         = (wReach > 24) and "cone" or "ray",
-						resp          = (spec.unparryable or runtimeUnparry) and "dodge" or (spec.resp or "parry"),
-						unparryable   = (spec.unparryable == true) or runtimeUnparry,
-						guardbreak    = spec.guardbreak == true,
-						preferLateral = spec.preferLateral == true,
-						jitterSec     = sampleJitterSec(),
+						id                  = newThreatId(),
+						key                 = tKey,
+						replKey             = key,
+						channel             = "REPL_WINDUP",
+						attacker            = attacker,
+						attName             = attacker and attacker.Name or (spec.src or key),
+						entityCat           = entityCat,
+						origin              = origin,
+						dir                 = dir,
+						hitTime             = now + wDelay,
+						bornAt              = now,
+						t0CompSec           = preElapsed,
+						hitTimeLockedByRepl = true,
+						src                 = (spec.src or key) .. ":Charge",
+						reach               = math.max(wReach, 14),
+						width               = math.max((spec.radius or 4.5) * 2.2, 9.0),
+						shape               = (wReach > 24) and "cone" or "ray",
+						resp                = (spec.unparryable or runtimeUnparry) and "dodge" or (spec.resp or "parry"),
+						unparryable         = (spec.unparryable == true) or runtimeUnparry,
+						blockBypass         = (spec.blockBypass == true) or (spec.unparryable == true) or runtimeUnparry,
+						guardbreak          = spec.guardbreak == true,
+						preferLateral       = spec.preferLateral == true,
+						jitterSec           = sampleJitterSec(),
 					}
 				end
 				return
 			end
 
-			if isSteer and attacker then
-				-- Update existing homing projectile trajectory (e.g. HomingRed Steer!)
+			if isSteer then
+				local updated = false
 				for _, proj in pairs(ParryEngine.activeProjectiles) do
-					if proj.attacker == attacker and proj.replKey == key and not proj.triggered then
-						proj.origin = origin
-						if dir then proj.dir = dir end
+					if proj.replKey == key and (not attacker or proj.attacker == attacker)
+						and (props.Id == nil or proj.replId == props.Id) and not proj.triggered
+					then
+						local el = math.max(0, now - proj.bornAt)
+						local _, tr = HitboxMath.getProjectilePos(proj, el)
+						if typeof(props.Origin) == "Vector3" then proj.origin = props.Origin end
+						if typeof(props.Direction) == "Vector3" and props.Direction.Magnitude > 1e-3 then
+							proj.dir = props.Direction.Unit
+						elseif dir then
+							proj.dir = dir
+						end
+						if tonumber(props.Range) then
+							proj.maxRange = tonumber(props.Range)
+						else
+							proj.maxRange = math.max(4, proj.maxRange - tr)
+						end
+						if tonumber(props.Speed) and tonumber(props.Speed) > 1 then
+							proj.speed = tonumber(props.Speed)
+						end
 						proj.bornAt = now
-						return
+						updated = true
 					end
 				end
+				if updated then return end
 			end
 
 			if (isLaunch or isSteer) and dir then
-				-- Remove any pre-launch windup placeholder from same skill
 				if attacker then
 					ParryEngine.activeThreats[("PWIND:%s:%s"):format(tostring(attacker), key)] = nil
 				end
-				local pId = newThreatId()
 				local speed = tonumber(props.Speed) or velSpeed or spec.speed or 145
-				local maxRange = tonumber(props.Range or props.Out or props.Distance) or spec.range or 140
-				local radius = tonumber(props.Radius or props.Size) or spec.radius or 4.5
-				local preElapsed = 0
-				if type(props.T0) == "number" then
-					local okSrv, srvNow = pcall(Workspace.GetServerTimeNow, Workspace)
-					if okSrv and type(srvNow) == "number" then
-						preElapsed = math.clamp(srvNow - props.T0, 0, 0.25)
-					end
+				local maxRange = tonumber(props.Range or props.Out or props.Distance or props.Len or props.Deep)
+					or (typeof(props.To) == "Vector3" and (props.To - origin).Magnitude)
+					or (tonumber(props.Life) and tonumber(props.Life) * speed)
+					or spec.range or 140
+				local radius = tonumber(props.Radius)
+					or ((not spec.ignorePropSize) and tonumber(props.Size))
+					or (tonumber(props.Width) and tonumber(props.Width) * 0.5)
+					or (tonumber(props.Length) and tonumber(props.Length) * 0.5)
+					or spec.radius or 4.5
+				if key == "Abilities/Technique-Extinguishment/Angel/Judgement" and attacker and engineState.judgementScale[attacker] then
+					local sc = engineState.judgementScale[attacker]
+					if sc > 4.5 then radius = math.max(radius, 7.5) end
+					engineState.judgementScale[attacker] = nil
 				end
-				ParryEngine.activeProjectiles[pId] = {
-					id            = pId,
-					replKey       = key,
-					attacker      = attacker,
-					attName       = attacker and attacker.Name or (spec.src or key),
-					entityCat     = entityCat,
-					src           = spec.src or key,
-					origin        = origin,
-					dir           = dir.Unit,
-					speed         = speed,
-					maxRange      = maxRange,
-					radius        = radius,
-					tallCylinder  = spec.tallCylinder == true,
-					bornAt        = now - preElapsed,
-					expireAt      = now + math.clamp((maxRange / math.max(speed, 20)) + 0.45, 0.35, 4.5),
-					resp          = (spec.unparryable or runtimeUnparry) and "dodge" or (spec.resp or "parry"),
-					unparryable   = (spec.unparryable == true) or runtimeUnparry,
-					guardbreak    = spec.guardbreak == true,
-					preferLateral = (spec.preferLateral == true) or (spec.unparryable == true),
-					homing        = spec.homing == true,
-					homingTarget  = (spec.homing and (props.Target or props.Victim)) or nil,
-					jitterSec     = sampleJitterSec(),
-				}
+				spawnProjectileRecord(key, spec, props, attacker, entityCat, origin, dir, speed, maxRange, radius, preElapsed, now, props.Id or props.Bud, spec.delayOffset or 0)
 			end
 			return
 		end
 
-		-- 5. Combat/Indicator (Glint / Red Critical Flash) -> refines or creates melee threat
+		-- 5. Combat/Indicator (Glint / Red Critical Flash)
 		if spec.kind == "indicator" then
 			if not attacker then return end
 			local isCrit = (props.Spot == "Critical") or (props.Critical == true)
-			local existing = findMatchingAnimThreat(attacker, 0.70, now)
+			local existing = findMatchingAnimThreat(attacker, nil, isCrit and 0.36 or 0.27, 0.70, now)
 			if existing then
 				if isCrit then existing.guardbreak = true end
 				if runtimeUnparry then
@@ -3959,17 +6226,24 @@ do
 			return
 		end
 
-		-- 6. Beams, AoEs & Phased Melee Telegraphs (PiercingBlood, JacobsLadder, Heavy weapons, Boss AoEs)
+		-- 6. Beams, AoEs & Phased Melee Telegraphs
 		if spec.kind == "beam" or spec.kind == "aoe" or spec.kind == "melee_tele" then
 			if spec.kind == "aoe" and not S.parry.parryAoE then return end
 			if spec.kind == "beam" and not S.parry.parryProjectiles then return end
 
 			local delaySec = nil
-			if spec.usePropsTime and tonumber(props.Time or props.In or props.Delay) then
-				delaySec = math.clamp(tonumber(props.Time or props.In or props.Delay), 0.05, 2.5)
+			if spec.paceBase then
+				local pace = tonumber(props.Pace or props.Speed) or spec.defaultPace or 1.0
+				delaySec = math.clamp(spec.paceBase / math.max(pace, 0.25), 0.04, 2.5)
+			end
+			if not delaySec and spec.usePropsTime then
+				local rawT = (spec.timeField and tonumber(props[spec.timeField])) or tonumber(props.Time or props.In or props.Delay)
+				if rawT then delaySec = math.clamp(rawT, 0.04, 2.5) end
 			end
 			if not delaySec then
-				if spec.strikeIdx and idx ~= nil and spec.strikeIdx[idx] ~= nil then
+				if spec.delay ~= nil then
+					delaySec = tonumber(spec.delay)
+				elseif spec.strikeIdx and idx ~= nil and spec.strikeIdx[idx] ~= nil then
 					delaySec = tonumber(spec.strikeIdx[idx])
 				elseif spec.windupIdx and idx ~= nil and spec.windupIdx[idx] ~= nil then
 					delaySec = tonumber(spec.windupIdx[idx])
@@ -3979,77 +6253,65 @@ do
 			end
 			if not delaySec then return end
 
-			local isUnparry = runtimeUnparry
-			if not isUnparry then
-				if spec.unparryIdx then
-					isUnparry = (idx ~= nil and spec.unparryIdx[idx] == true)
-				else
-					isUnparry = (spec.unparryable == true)
-				end
-			end
+			local isUnparry = runtimeUnparry or (spec.unparryable == true)
 			local isDirectVictim = (ReplicatorCatalog.victimOf(props) == myChar)
-
-			-- Deduplicate / sharpen existing animation threat from same attacker
-			local existing = attacker and findMatchingAnimThreat(attacker, 0.65, now) or nil
-			local origin, dir = extractOriginAndDir(props, attacker, myHrp.Position)
+			local origin, dir = extractOriginAndDir(props, attacker, bodyModel, myHrp.Position)
 			if spec.usePropsToAsCenter then
-				local impactPt = props.To or props.Strike or props.At
+				local impactPt = props.To or props.Strike or props.At or props.Target
 				if typeof(impactPt) == "Vector3" then
 					origin = impactPt
 				end
 			end
-			if existing and math.abs((existing.hitTime - now) - delaySec) <= 0.24 then
-				existing.hitTime = now + delaySec
+
+			local shape = spec.shape or (spec.kind == "aoe" and "circle") or (spec.kind == "beam" and "ray") or "lane"
+			local reach = tonumber(props.Reach or props.Range or props.Length or props.Len or props.Half)
+				or (spec.kind == "aoe" and tonumber(props.Radius))
+				or spec.range or spec.reach or spec.radius or 12.0
+			if spec.useToRange and typeof(props.To) == "Vector3" and origin then
+				reach = math.clamp((props.To - origin).Magnitude, 3.0, math.max(reach, 40.0))
+			end
+			if spec.isDomain then
+				reach = math.max(reach, getLiveDomainRadius(attacker, reach))
+			end
+			-- Use explicit spec.width when provided (never double lane width by 2x!)
+			local width = tonumber(props.Width)
+				or spec.width
+				or ((tonumber(props.Radius) or spec.radius or 5.0) * (shape == "circle" and 1 or 2))
+
+			-- Deduplicate / sharpen existing ANIM threat from same attacker (or summon body)
+			local existing = (attacker or bodyModel) and findMatchingAnimThreat(attacker, bodyModel, delaySec, 1.35, now) or nil
+			if existing and math.abs(((existing.hitTime or now) - now) - delaySec) <= 0.30 then
+				existing.hitTime = now + math.max(0.01, delaySec - preElapsed)
+				existing.t0CompSec = preElapsed
+				existing.hitTimeLockedByRepl = true
 				existing.replKey = key
 				if origin then existing.origin = origin end
 				if dir then existing.dir = dir end
+				if reach > (existing.reach or 0) then existing.reach = reach end
+				if width > (existing.width or 0) then existing.width = width end
 				if isDirectVictim then existing.lockedOnMe = true end
 				if isUnparry then
 					existing.unparryable = true
 					existing.resp = "dodge"
+				elseif spec.resp == "dodge" then
+					existing.resp = "dodge"
 				end
+				if spec.blockBypass then existing.blockBypass = true end
+				if spec.isGrab then existing.isGrab = true end
 				if spec.preferLateral then existing.preferLateral = true end
 				if spec.guardbreak then existing.guardbreak = true end
 				return
 			end
 
-			local shape = spec.shape or (spec.kind == "aoe" and "circle") or (spec.kind == "beam" and "ray") or "lane"
-			local reach = tonumber(props.Reach or props.Range or props.Radius) or spec.range or spec.reach or spec.radius or 12.0
-			local width = (tonumber(props.Radius) or spec.radius or 5.0) * (shape == "circle" and 1 or 2)
-			local tKey = ("REPL:%s:%s:%s"):format(tostring(attacker or origin or key), key, tostring(idx or "0"))
-			ParryEngine.activeThreats[tKey] = {
-				id            = newThreatId(),
-				key           = tKey,
-				replKey       = key,
-				channel       = "REPL_" .. string.upper(spec.kind),
-				attacker      = attacker,
-				attName       = attacker and attacker.Name or (spec.src or key),
-				entityCat     = entityCat,
-				origin        = origin,
-				dir           = dir,
-				lockedOnMe    = isDirectVictim or nil,
-				hitTime       = now + delaySec,
-				bornAt        = now,
-				src           = idx and ((spec.src or key) .. ":" .. tostring(idx)) or (spec.src or key),
-				reach         = reach,
-				width         = width,
-				shape         = shape,
-				resp          = isUnparry and "dodge" or ((spec.unparryIdx and "parry") or spec.resp or "parry"),
-				unparryable   = isUnparry,
-				blockBypass   = isUnparry or ((not spec.unparryIdx) and spec.blockBypass == true) or runtimeUnparry,
-				guardbreak    = spec.guardbreak == true,
-				isGrab        = (spec.unparryIdx and isUnparry) or ((not spec.unparryIdx) and spec.isGrab == true),
-				preferLateral = (spec.preferLateral == true) or (spec.kind == "beam" and isUnparry),
-				jitterSec     = sampleJitterSec(),
-			}
+			if isDirectVictim then spec.lockedOnMe = true end
+			spawnTimedThreat(key, spec, props, attacker, entityCat, origin, dir, delaySec, reach, width, shape, preElapsed, now, idx)
 		end
 	end
 
 	-- ========================================================================
 	-- PER-FRAME EVALUATION & EXECUTION LOOP
 	-- ========================================================================
-	local function executeDefense(action, candidate, defState, fallbackNote, pingCompSec, windowSec, now)
-		-- Per-threat Parry Chance roll (1..100%)
+	local function executeDefense(action, candidate, defState, fallbackNote, pingCompSec, windowSec, effParryWin, now)
 		local ref = candidate.ref
 		if not ref.chanceChecked then
 			ref.chanceChecked = true
@@ -4063,19 +6325,25 @@ do
 					dist     = round1(candidate.dist),
 					etaMs    = roundMs(candidate.eta),
 				})
-				return false
+				return false, "chance_skip"
 			end
 		elseif not ref.chancePassed then
-			return false
+			return false, "chance_skip"
 		end
 
 		local fired, status = false, nil
 		if action == "Parry" then
-			-- Hold guard across full remaining ETA + server HitLength (0.08s) + tick margin,
-			-- staying inside server's 0.30s..0.42s parry window so delayed impacts never hit after drop!
-			local dynHold = math.max(tonumber(candidate.eta) or 0, 0) + 0.125
-			local holdSec = math.clamp(math.max(dynHold, (tonumber(S.parry.holdMs) or 195) / 1000), 0.185, 0.34)
-			fired, status = GameAdapter.pressBlock(holdSec, defState.swinging)
+			-- Hold guard across server-remaining ETA + HitLength (0.08s) + tick margin (avoid high-ping over-holding!)
+			local adjPing = math.max(0, (pingCompSec or 0) - math.min(ref.t0CompSec or 0, (pingCompSec or 0) * 0.55))
+			local serverRem = math.max(0, (tonumber(candidate.eta) or 0) - adjPing * 0.5)
+			local dynHold = serverRem + 0.135
+			local maxCap = math.clamp((effParryWin or 0.30) + 0.05, 0.34, 0.46)
+			local holdSec = math.clamp(math.max(dynHold, (tonumber(S.parry.holdMs) or 195) / 1000), 0.16, maxCap)
+			fired, status = GameAdapter.pressBlock(holdSec, defState.swinging, {
+				blockBypass = ref.blockBypass == true,
+				hitEta      = candidate.eta,
+				effParryWin = effParryWin,
+			})
 			if fired then
 				ref.triggered = true
 				ref.triggeredAt = now
@@ -4086,7 +6354,7 @@ do
 					stage         = "requested",
 					sample        = "beforeAction",
 					plannedAction = "Block",
-					note          = fallbackNote or "Parry",
+					note          = fallbackNote or status or "Parry",
 					threatId      = ref.id,
 					att           = ref.attName,
 					src           = ref.src,
@@ -4175,21 +6443,30 @@ do
 				end
 			end
 		end
-		return fired
+		return fired, status
 	end
 
-	local lastTrackSweepAt = 0
 	local function stepEngine()
 		local now = os.clock()
+		local frameDt = math.clamp(now - engineState.lastStepClock, 0.001, 0.05)
+		engineState.lastStepClock = now
 
-		-- Release expired virtual block cleanly if no follow-up multi-hit is imminent
+		local effParryWin, _, hasPerfectParry = GameAdapter.getEffectiveParryWindows()
+
+		-- Release expired virtual block cleanly ONLY if no safe parryable follow-up lands inside our parry window
 		if GameAdapter.ourBlockHeld and now >= GameAdapter.ourBlockReleaseAt then
 			local keepForFollowup = false
 			if S.parry.enabled and not ClientCtx.StaffPaused then
+				local heldAge = now - GameAdapter.ourBlockDownAt
 				for _, th in pairs(ParryEngine.activeThreats) do
-					if not th.triggered and not th.canceled and ((th.hitTime or 999) - now) <= 0.12 and ((th.hitTime or 999) - now) >= -0.02 then
-						keepForFollowup = true
-						break
+					if not th.triggered and not th.canceled and th.lastInBox
+						and (not th.unparryable) and (not th.blockBypass) and (not th.isGrab)
+					then
+						local rem = (th.hitTime or 999) - now
+						if rem >= -0.02 and rem <= 0.12 and (heldAge + math.max(rem, 0)) < (effParryWin - 0.045) then
+							keepForFollowup = true
+							break
+						end
 					end
 				end
 			end
@@ -4198,7 +6475,7 @@ do
 			end
 		end
 
-		local myChar, myHrp, myHum = GameAdapter.getLocalCharacter()
+		local myChar, myHrp = GameAdapter.getLocalCharacter()
 		if not myChar or not myHrp then
 			if S.parry.showHitboxes then pcall(HitboxMath.clearVisualizer) end
 			return
@@ -4212,15 +6489,19 @@ do
 			return
 		end
 
-		local scanRadius = math.max((tonumber(S.parry.range) or 45) + 35, 95)
+		local scanRadius = math.max((tonumber(S.parry.range) or 52) + 35, 95)
 
-		-- Periodic track sweep (60Hz / every 30ms) to catch mid-animation entries & speed changes
-		if (now - lastTrackSweepAt) >= 0.030 then
-			lastTrackSweepAt = now
+		-- Periodic track sweep (30ms) + lazy Animator rebind for late Beast children or replaced Animators
+		if (now - engineState.lastTrackSweepAt) >= 0.030 then
+			engineState.lastTrackSweepAt = now
 			for model, rec in pairs(ParryEngine.watchedEntities) do
-				if not model.Parent then
+				if not model.Parent or model == myChar then
 					detachEntity(model)
 				else
+					if (not rec.animator or not rec.animator.Parent) and rec.bindAnimator then
+						local found = findAnimatorInModel(model)
+						if found then rec.bindAnimator(found) end
+					end
 					local hrp = GameAdapter.getModelRoot(model)
 					if hrp and (hrp.Position - myPos).Magnitude <= scanRadius and not isAttackerIncapacitated(model) then
 						local animator = rec.animator
@@ -4228,7 +6509,7 @@ do
 							local okT, tracks = pcall(animator.GetPlayingAnimationTracks, animator)
 							if okT and type(tracks) == "table" then
 								for _, tr in ipairs(tracks) do
-									ingestAnimationTrack(model, tr, now)
+									ingestAnimationTrack(model, tr, now, false)
 								end
 							end
 						end
@@ -4237,113 +6518,126 @@ do
 			end
 		end
 
-		local effParryWin = GameAdapter.getEffectiveParryWindows()
 		local pingMs = ClientCtx.getPingMs()
-		local parryTrigSec, dodgeTrigSec, pingCompSec = ParryEngine.computeTriggerWindows(effParryWin, pingMs, S.parry)
-		local extraPad = tonumber(S.parry.extraRange) or 2.5
+		local parryTrigSec, dodgeTrigSec, pingCompSec = ParryEngine.computeTriggerWindows(effParryWin, pingMs, S.parry, hasPerfectParry)
+		local extraPad = tonumber(S.parry.extraRange) or 2.2
 
 		table.clear(ParryEngine.visualThreats)
-		local bestCandidate = nil
+		local candidates = engineState.candidates
+		table.clear(candidates)
 
 		-- 1. Evaluate active melee / lockon / AoE / beam threats
 		for k, th in pairs(ParryEngine.activeThreats) do
 			local att = th.attacker
-			if th.canceled or (att and isAttackerIncapacitated(att)) then
+			if th.canceled or (att and (att == myChar or isAttackerIncapacitated(att))) then
 				ParryEngine.activeThreats[k] = nil
 			else
-				-- Sync live AnimationTrack TimePosition & Speed, and detect early stop (feint/stun interrupt!)
+				local skipPaused = false
 				if th.track then
-					if not th.track.IsPlaying or (tonumber(th.track.WeightCurrent) or 1) <= 0.01 then
-						ParryEngine.cancelAttackerThreats(att, nil, "Track stopped before hitAt")
+					local weightNow = tonumber(th.track.WeightCurrent) or 1
+					local weightTgt = tonumber(th.track.WeightTarget) or 1
+					local fadedOut = (weightNow <= 0.01) and (weightTgt <= 0.01) and ((now - th.bornAt) >= 0.08)
+					if not th.track.IsPlaying or fadedOut then
+						-- Only treat as feint if clip genuinely stopped BEFORE hitAtTrack (never on natural finish or Repl-locked threats!)
+						if (not th.hitTimeLockedByRepl) and ((th.lastTrackPos or 0) < (th.hitAtTrack - 0.07)) and (((th.hitTime or now) - now) > 0.05) then
+							ParryEngine.cancelAttackerThreats(att, nil, "Track stopped before hitAt", { onlyTrack = th.track })
+						end
 						ParryEngine.activeThreats[k] = nil
 						th = nil
 					else
-						local spd = math.max(math.abs(tonumber(th.track.Speed) or 1), 0.15)
-						local rem = (th.hitAtTrack - (tonumber(th.track.TimePosition) or 0)) / spd
-						th.hitTime = now + rem
+						local rawSpd = math.abs(tonumber(th.track.Speed) or 1)
+						local tPos = tonumber(th.track.TimePosition) or 0
+						if rawSpd < 0.05 then
+							skipPaused = true
+						else
+							-- Detect looped clip wrap so cycle 2+ re-arms cleanly
+							if (th.looped or th.track.Looped) and tPos < ((th.lastTrackPos or 0) - 0.12) then
+								th.triggered = false
+								th.triggeredAt = nil
+								th.chanceChecked = false
+								th.chancePassed = nil
+							end
+							th.lastTrackPos = tPos
+							if not th.hitTimeLockedByRepl then
+								local rem = computeTrackRemainingSec(tPos, th.hitAtTrack, rawSpd, th.slowFrom, th.slowTo, th.slowRate)
+								th.hitTime = now + rem
+							end
+						end
 					end
 				end
 
-				if th then
-					-- Respect enemy counter stances (never swing/false-parry a passive counter pose)
-					if S.parry.respectCounters and att and ParryEngine.isInCounterStance(att, now) and th.channel == "ANIM" then
+				if th and not skipPaused then
+					local eta = (th.hitTime or now) - now
+					if eta < -0.055 then
+						if not th.triggered and not (th.chanceChecked and not th.chancePassed) then
+							local closeEnough = (th.lastDist or 999) <= ((th.reach or 9) + 12)
+							local skipReason = "Outside predicted hitbox"
+							if th.lastInBox then
+								skipReason = th.lastGateReason
+									and ("Expired inside hitbox (" .. tostring(th.lastGateReason) .. ")")
+									or "Expired inside hitbox"
+							end
+							recordSkip(skipReason, closeEnough and {
+								threatId = th.id,
+								att      = th.attName,
+								src      = th.src,
+								hb       = th.channel,
+								dist     = round1(th.lastDist or 999),
+								etaMs    = roundMs(eta),
+								range    = round1(th.reach or 0),
+								shape    = th.shape,
+							} or nil)
+						end
 						ParryEngine.activeThreats[k] = nil
 					else
-						local eta = (th.hitTime or now) - now
-						if eta < -0.055 then
-							if not th.triggered then
-								local closeEnough = (th.lastDist or 999) <= ((th.reach or 9) + 12)
-								local skipReason = "Outside predicted hitbox"
-								if th.lastInBox then
-									skipReason = th.lastGateReason
-										and ("Expired inside hitbox (" .. tostring(th.lastGateReason) .. ")")
-										or "Expired inside hitbox"
-								end
-								recordSkip(skipReason, closeEnough and {
-									threatId = th.id,
-									att      = th.attName,
-									src      = th.src,
-									hb       = th.channel,
-									dist     = round1(th.lastDist or 999),
-									etaMs    = roundMs(eta),
-									range    = round1(th.reach or 0),
-									shape    = th.shape,
-								} or nil)
+						local attHrp = att and GameAdapter.getModelRoot(att)
+						local origin = th.origin or (attHrp and attHrp.Position)
+						local dir    = th.dir or (attHrp and attHrp.CFrame.LookVector) or Vector3.new(0, 0, -1)
+						local attVel = attHrp and attHrp.AssemblyLinearVelocity or Vector3.zero
+
+						if origin then
+							local curDist = (myPos - origin).Magnitude
+							local inBox, facingDeg = false, 0
+
+							if th.lockedOnMe then
+								inBox = curDist <= math.max((th.reach or 16) + extraPad + 4, 22)
+							elseif th.shape == "lockon" then
+								inBox = curDist <= (th.reach or 140) + extraPad
+							elseif th.deferProjectile and curDist > 10 then
+								inBox = false
+							elseif th.deferFarProjectile and curDist > math.min(th.reach or 18, 22) then
+								inBox = false
+							elseif curDist <= math.max(tonumber(S.parry.range) or 52, (th.reach or 9) + 18) then
+								inBox, curDist, facingDeg = HitboxMath.evaluateMeleeOrBeam(
+									origin, dir, attVel, myPos, myVel, math.max(eta, 0), th, extraPad
+								)
 							end
-							ParryEngine.activeThreats[k] = nil
-						else
-							local attHrp = att and GameAdapter.getModelRoot(att)
-							local origin = th.origin or (attHrp and attHrp.Position)
-							local dir    = th.dir or (attHrp and attHrp.CFrame.LookVector) or Vector3.new(0, 0, -1)
-							local attVel = attHrp and attHrp.AssemblyLinearVelocity or Vector3.zero
 
-							if origin then
-								local curDist = (myPos - origin).Magnitude
-								local inBox, facingDeg = false, 0
+							th.lastDist = curDist
+							th.lastInBox = inBox
 
-								if th.lockedOnMe then
-									inBox = curDist <= math.max((th.reach or 16) + extraPad + 6, 26)
-								elseif th.shape == "lockon" then
-									inBox = curDist <= (th.reach or 140) + extraPad
-								elseif th.deferProjectile and curDist > 10 then
-									inBox = false
-								elseif th.deferFarProjectile and curDist > (th.reach or 18) + 2 then
-									inBox = false
-								elseif curDist <= math.max(tonumber(S.parry.range) or 45, (th.reach or 9) + 18) then
-									inBox, curDist, facingDeg = HitboxMath.evaluateMeleeOrBeam(
-										origin, dir, attVel, myPos, myVel, math.max(eta, 0), th, extraPad
-									)
-								end
+							if S.parry.showHitboxes and curDist <= 95 then
+								ParryEngine.visualThreats[#ParryEngine.visualThreats + 1] = {
+									origin      = origin,
+									dir         = dir,
+									reach       = (th.reach or 9) + extraPad,
+									width       = (th.width or 7) + extraPad * 0.75,
+									shape       = th.shape,
+									unparryable = th.unparryable,
+									triggered   = th.triggered,
+								}
+							end
 
-								th.lastDist = curDist
-								th.lastInBox = inBox
-
-								if S.parry.showHitboxes and curDist <= 95 then
-									ParryEngine.visualThreats[#ParryEngine.visualThreats + 1] = {
-										origin      = origin,
-										dir         = dir,
-										reach       = th.reach,
-										width       = th.width,
-										shape       = th.shape,
-										unparryable = th.unparryable,
-										triggered   = th.triggered,
-									}
-								end
-
-								if inBox and not th.triggered then
-									local effEta = eta + (th.jitterSec or 0)
-									if not bestCandidate or effEta < bestCandidate.effEta then
-										bestCandidate = {
-											ref       = th,
-											eta       = eta,
-											effEta    = effEta,
-											dist      = curDist,
-											facingDeg = facingDeg,
-											origin    = origin,
-											dir       = dir,
-										}
-									end
-								end
+							if inBox and not th.triggered and not (th.chanceChecked and not th.chancePassed) and eta >= -0.042 then
+								candidates[#candidates + 1] = {
+									ref       = th,
+									eta       = eta,
+									effEta    = eta + (th.jitterSec or 0),
+									dist      = curDist,
+									facingDeg = facingDeg,
+									origin    = origin,
+									dir       = dir,
+								}
 							end
 						end
 					end
@@ -4356,20 +6650,22 @@ do
 			if now > proj.expireAt or (proj.triggered and (now - (proj.triggeredAt or 0)) > 0.35) then
 				ParryEngine.activeProjectiles[pId] = nil
 			else
-				-- Homing curve steering fallback toward locked target
-				if proj.homing and proj.homingTarget == myChar then
-					local elapsed = math.max(0, now - proj.bornAt)
-					local curP = proj.origin + proj.dir * (elapsed * proj.speed)
+				-- dt-scaled homing steering with maxRange decrement (never infinite range!)
+				if proj.homing and proj.homingTarget == myChar and now >= proj.bornAt then
+					local el = math.max(0, now - proj.bornAt)
+					local curP, tr = HitboxMath.getProjectilePos(proj, el)
 					local toMe = myPos - curP
 					if toMe.Magnitude > 1.0 then
+						local alpha = math.clamp(frameDt * 6.5, 0.03, 0.35)
 						proj.origin = curP
-						proj.dir = (proj.dir * 0.72 + toMe.Unit * 0.28).Unit
+						proj.maxRange = math.max(2, proj.maxRange - tr)
+						proj.dir = (proj.dir * (1 - alpha) + toMe.Unit * alpha).Unit
 						proj.bornAt = now
 					end
 				end
 
 				local willHit, tEnter, closestSep = HitboxMath.solveProjectileThreat(proj, myPos, myVel, now, extraPad * 0.6)
-				local curPos = proj.origin + proj.dir * (math.max(0, now - proj.bornAt) * proj.speed)
+				local curPos = HitboxMath.getProjectilePos(proj, math.max(0, now - proj.bornAt))
 
 				if S.parry.showHitboxes and (curPos - myPos).Magnitude <= 140 then
 					ParryEngine.visualThreats[#ParryEngine.visualThreats + 1] = {
@@ -4378,6 +6674,7 @@ do
 						reach       = math.max((proj.radius or 4.5) * 2.2, 7),
 						width       = (proj.radius or 4.5) * 2,
 						shape       = "lane",
+						keepPitch   = true,
 						unparryable = proj.unparryable,
 						triggered   = proj.triggered,
 					}
@@ -4394,40 +6691,55 @@ do
 						})
 					end
 					ParryEngine.activeProjectiles[pId] = nil
-				elseif willHit and not proj.triggered then
-					local effEta = tEnter + (proj.jitterSec or 0)
-					if not bestCandidate or effEta < bestCandidate.effEta then
-						bestCandidate = {
-							ref       = proj,
-							eta       = tEnter,
-							effEta    = effEta,
-							dist      = (curPos - myPos).Magnitude,
-							facingDeg = 0,
-							origin    = curPos,
-							dir       = proj.dir,
-						}
-					end
+				elseif willHit and not proj.triggered and not (proj.chanceChecked and not proj.chancePassed) and tEnter >= -0.042 then
+					candidates[#candidates + 1] = {
+						ref       = proj,
+						eta       = tEnter,
+						effEta    = tEnter + (proj.jitterSec or 0),
+						dist      = (curPos - myPos).Magnitude,
+						facingDeg = 0,
+						origin    = curPos,
+						dir       = proj.dir,
+					}
 				end
 			end
 		end
 
-		-- 3. Trigger earliest imminent threat FIRST (strictly isolated from any visual rendering!)
-		if S.parry.enabled and bestCandidate then
+		-- 3. Evaluate all eligible candidates sorted by earliest effEta (prevents starvation & ParryChance deadlock!)
+		if #candidates > 1 then
+			table.sort(candidates, function(a, b) return a.effEta < b.effEta end)
+		end
+
+		if S.parry.enabled and #candidates > 0 then
 			local defState = GameAdapter.getDefenseState()
-			local action, fallbackNote = ParryEngine.chooseAction(bestCandidate.ref, defState, S.parry)
-			if action then
-				local winSec = (action == "Dodge") and dodgeTrigSec or parryTrigSec
-				if bestCandidate.effEta <= winSec and bestCandidate.eta >= -0.042 then
-					local fired = executeDefense(action, bestCandidate, defState, fallbackNote, pingCompSec, winSec, now)
-					if not fired and bestCandidate.ref then
-						bestCandidate.ref.lastGateReason = "adapter_busy"
+			for i = 1, #candidates do
+				local bestCandidate = candidates[i]
+				local ref = bestCandidate.ref
+				local action, fallbackNote = ParryEngine.chooseAction(ref, defState, S.parry)
+				if action then
+					local baseWin = (action == "Dodge") and dodgeTrigSec or parryTrigSec
+					-- Subtract already-applied T0 downlink compensation so T0 threats never double-compensate!
+					local t0Adj = math.min(ref.t0CompSec or 0, pingCompSec * 0.55)
+					local winSec = math.max(0.045, baseWin - t0Adj)
+					if bestCandidate.effEta <= winSec and bestCandidate.eta >= -0.042 then
+						local fired, reason = executeDefense(action, bestCandidate, defState, fallbackNote, pingCompSec, winSec, effParryWin, now)
+						if fired then
+							break
+						elseif reason == "chance_skip" then
+							ref.lastGateReason = "chance_skip"
+						else
+							ref.lastGateReason = reason or "adapter_busy"
+							if reason == "refresh_drop" or reason == "flood_guard" then
+								break
+							end
+						end
 					end
+				elseif ref then
+					ref.lastGateReason = fallbackNote or (defState and defState.reason) or "gated"
 				end
-			elseif bestCandidate.ref then
-				bestCandidate.ref.lastGateReason = fallbackNote or (defState and defState.reason) or "gated"
 			end
-		elseif (not S.parry.enabled) and bestCandidate and bestCandidate.ref then
-			bestCandidate.ref.lastGateReason = "ap_off"
+		elseif (not S.parry.enabled) and #candidates > 0 then
+			candidates[1].ref.lastGateReason = "ap_off"
 		end
 
 		-- 4. Render 3D Hitbox Visualizer inside pcall so visuals can NEVER disrupt combat defense
@@ -4440,7 +6752,7 @@ do
 							local root = GameAdapter.getModelRoot(model)
 							if root and (root.Position - myPos).Magnitude <= 34 then
 								local wName = tostring(model:GetAttribute("Weapon") or "Fist")
-								local wReach = AnimCatalog.WEAPON_REACH[wName] or 8.5
+								local wReach = AnimCatalog.WEAPON_REACH[wName] or AnimCatalog.WEAPON_RANGE[wName] or 8.0
 								ParryEngine.visualThreats[#ParryEngine.visualThreats + 1] = {
 									origin      = root.Position,
 									dir         = root.CFrame.LookVector,
@@ -4463,6 +6775,7 @@ do
 	-- BIND SIGNALS & HEARTBEAT
 	-- ========================================================================
 	setupWorldEntityWatchers()
+	bindHollowNukeRemote()
 
 	local function hasActiveDotAttribute(char)
 		if not char then return false end
@@ -4476,7 +6789,6 @@ do
 		return false
 	end
 
-	-- Catch silent boss / skill HP drops that do not emit VisualPacket Combat/Hits (ignoring status DoT ticks!)
 	local function hookLocalHealthDiagnostics(char)
 		if not char then return end
 		task.spawn(function()
@@ -4493,14 +6805,13 @@ do
 					local now = os.clock()
 					local dtTick = now - lastTickAt
 					lastTickAt = now
-					-- Filter periodic burn/bleed/poison DoT ticks (~0.5s cadence, small <=4.8 dmg)
 					if drop <= 4.8 and (hasActiveDotAttribute(char) or (dtTick >= 0.42 and dtTick <= 0.62)) then
 						return
 					end
 					task.delay(0.14, function()
 						if not isAliveEpoch() then return end
 						ClientCtx.elevateThread()
-						if (os.clock() - lastOutcomeClock) > 0.22 then
+						if (os.clock() - engineState.lastOutcomeClock) > 0.22 then
 							recordServerOutcome("HIT", "?", ("HealthDrop(-%.1f)"):format(drop))
 						end
 					end)
@@ -4521,15 +6832,16 @@ do
 		if type(ENV.__FluffyVisualPacketFns) ~= "table" then
 			ENV.__FluffyVisualPacketFns = setmetatable({}, { __mode = "k" })
 		end
-		-- Disconnect any prior Fluffy VisualPacket connection or orphaned node from an earlier epoch
 		if ENV.__FluffyVisualPacketConn then
 			pcall(function() ENV.__FluffyVisualPacketConn:Disconnect() end)
 			ENV.__FluffyVisualPacketConn = nil
 		end
 		pcall(function()
+			local seen = {}
 			local cur = vpSignal.Next
 			local steps = 0
-			while cur and steps < 128 do
+			while cur and cur ~= vpSignal and not seen[cur] and steps < 128 do
+				seen[cur] = true
 				steps = steps + 1
 				local nxt = cur.Next
 				if cur.Function and ENV.__FluffyVisualPacketFns[cur.Function] then
@@ -4574,6 +6886,10 @@ do
 		table.clear(ParryEngine.activeCounters)
 		table.clear(ParryEngine.visualThreats)
 		table.clear(Telemetry.recentPackets)
+		table.clear(engineState.bloodPackPos)
+		table.clear(engineState.mahoRitualPos)
+		table.clear(engineState.judgementScale)
+		table.clear(engineState.thrownToolPos)
 	end)
 
 	if GameAdapter.Remotes then
@@ -4582,15 +6898,12 @@ do
 			regConn(cf.OnClientEvent:Connect(function(state)
 				if not isAliveEpoch() then return end
 				ClientCtx.elevateThread()
-				-- Note: CombatFeedback("hit"/"crit"/"down"/"blocked"/"parried") are OUR offensive crosshair markers;
-				-- ONLY "parry", "block", and "guardbroken" are OUR defensive outcomes!
 				if state == "parry" then
-					GameAdapter.lastPerfectParryAt = os.clock()
-					GameAdapter.serverParryReadyAt = 0
+					GameAdapter.onParryOutcome(os.clock())
 				elseif state == "block" then
 					GameAdapter.serverParryReadyAt = 0
 				elseif state == "guardbroken" then
-					GameAdapter.ourBlockHeld = false
+					GameAdapter.onHitOutcome(os.clock())
 				end
 			end))
 		end
@@ -4856,10 +7169,10 @@ do
 				if LocalPlayer.Character ~= char or char:GetAttribute("MomentumAt") ~= atTime then
 					return
 				end
-				local fired, slot = GameAdapter.fireHotbarMove(moveName)
+				local fired, firedName = GameAdapter.fireHotbarMove(moveName)
 				if fired then
 					Minigames.stats.momentumSolved = Minigames.stats.momentumSolved + 1
-					ClientCtx.ParryEngine.lastHudSummary = ("Momentum Beat -> %s [Slot %s]"):format(moveName, tostring(slot))
+					ClientCtx.ParryEngine.lastHudSummary = ("Momentum Beat -> %s"):format(tostring(firedName or moveName))
 				end
 			end))
 		end

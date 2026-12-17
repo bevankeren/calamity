@@ -248,10 +248,10 @@ do
 				if LocalPlayer.Character ~= char or char:GetAttribute("MomentumAt") ~= atTime then
 					return
 				end
-				local fired, slot = GameAdapter.fireHotbarMove(moveName)
+				local fired, firedName = GameAdapter.fireHotbarMove(moveName)
 				if fired then
 					Minigames.stats.momentumSolved = Minigames.stats.momentumSolved + 1
-					ClientCtx.ParryEngine.lastHudSummary = ("Momentum Beat -> %s [Slot %s]"):format(moveName, tostring(slot))
+					ClientCtx.ParryEngine.lastHudSummary = ("Momentum Beat -> %s"):format(tostring(firedName or moveName))
 				end
 			end))
 		end

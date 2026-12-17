@@ -23,8 +23,40 @@ do
 		return (p - closest).Magnitude, t, closest
 	end
 
+	-- Compute projectile world position and distance traveled at `elapsed` seconds
+	-- Supports linear motion, PiercingOx accel ramp (Start/Accel), and ballistic gravity (-0.5*g*t^2)
+	function HitboxMath.getProjectilePos(proj, elapsed)
+		local t = math.max(0, tonumber(elapsed) or 0)
+		local speed = math.max(tonumber(proj.speed) or 150, 1)
+		local dir = proj.dir
+		if not dir or dir.Magnitude < 1e-4 then
+			return proj.origin, 0, speed
+		end
+		dir = dir.Unit
+		local traveled
+		local instSpeed = speed
+		local accel = tonumber(proj.accel) or 0
+		if accel > 0 then
+			local startFrac = math.clamp(tonumber(proj.accelStart) or 0.35, 0.05, 1.0)
+			if t <= accel then
+				traveled = speed * (startFrac * t + 0.5 * (1 - startFrac) * (t * t / accel))
+				instSpeed = speed * (startFrac + (1 - startFrac) * (t / accel))
+			else
+				traveled = speed * (0.5 * (1 + startFrac) * accel + (t - accel))
+			end
+		else
+			traveled = t * speed
+		end
+		local pos = proj.origin + dir * traveled
+		local grav = tonumber(proj.gravity) or 0
+		if grav > 0 then
+			pos = pos + Vector3.new(0, -0.5 * grav * t * t, 0)
+		end
+		return pos, traveled, instSpeed
+	end
+
 	-- Solve 3D moving projectile ETA & closest approach distance to local player
-	-- proj: { origin, dir (unit), speed, maxRange, radius, bornAt }
+	-- proj: { origin, dir (unit), speed, maxRange, radius, bornAt, gravity?, accel?, accelStart? }
 	-- myPos, myVel: Vector3
 	function HitboxMath.solveProjectileThreat(proj, myPos, myVel, now, extraPad)
 		local elapsed = math.max(0, now - proj.bornAt)
@@ -35,14 +67,14 @@ do
 		end
 		dir = dir.Unit
 
-		local traveled = elapsed * speed
+		local curPos, traveled, instSpeed = HitboxMath.getProjectilePos(proj, elapsed)
 		local maxRange = tonumber(proj.maxRange) or 160
 		if traveled > maxRange + 8 then
 			return false, -1, 999
 		end
 
-		local curPos = proj.origin + dir * traveled
-		local projVel = dir * speed
+		local grav = tonumber(proj.gravity) or 0
+		local projVel = dir * instSpeed + ((grav > 0) and Vector3.new(0, -grav * elapsed, 0) or Vector3.zero)
 		local relVel = projVel - (myVel or Vector3.zero) * 0.65
 		-- Compress vertical Y offset slightly for tall character hurtboxes & overhead fan projectiles (e.g. CrossesOfLight +5st Y)
 		local yScale = proj.tallCylinder and 0.38 or 0.62
@@ -50,12 +82,18 @@ do
 		local relSpeedSq = relVelScaled:Dot(relVelScaled)
 		local rawToMe = myPos - curPos
 		local toMe = Vector3.new(rawToMe.X, rawToMe.Y * yScale, rawToMe.Z)
-		local effRadius = (tonumber(proj.radius) or 4.5) + 2.4 + (tonumber(extraPad) or 0)
+		local effRadius = (tonumber(proj.radius) or 4.5) + 2.2 + (tonumber(extraPad) or 0)
 
 		-- Already overlapping right now?
 		local curDist = toMe.Magnitude
 		if curDist <= effRadius then
 			return true, 0.0, curDist
+		end
+
+		-- Only mark projectile passed (-1 = deletable) when we are genuinely behind its flight plane in world space!
+		local worldAlong = rawToMe:Dot(dir)
+		if worldAlong < -effRadius then
+			return false, -1, curDist
 		end
 
 		if relSpeedSq < 1.0 then
@@ -65,17 +103,23 @@ do
 		-- Time of closest approach along relative velocity ray
 		local tClosest = toMe:Dot(relVelScaled) / relSpeedSq
 		if tClosest < -0.04 then
-			-- Already passed us!
-			return false, -1, curDist
-		end
-
-		local tClamped = math.max(0, tClosest)
-		local futureTravel = traveled + tClamped * speed
-		if futureTravel > maxRange + effRadius then
+			-- Player is temporarily moving away faster than a slow projectile (e.g. dash away from PiercingOx);
+			-- keep tracking (999) instead of deleting (-1) because worldAlong >= -effRadius!
 			return false, 999, curDist
 		end
 
+		local tClamped = math.max(0, tClosest)
 		local closestSep = (toMe - relVelScaled * tClamped).Magnitude
+
+		-- Parabolic 1-step correction for heavy gravity throws (Trees g=55/62, StoneThrow/Uproot, Bow g=14)
+		if grav > 0 and tClamped > 0.06 and tClamped <= 2.5 then
+			local predProj = HitboxMath.getProjectilePos(proj, elapsed + tClamped)
+			local predMe = myPos + (myVel or Vector3.zero) * (tClamped * 0.65)
+			local pDelta = predMe - predProj
+			local pSep = Vector3.new(pDelta.X, pDelta.Y * yScale, pDelta.Z).Magnitude
+			closestSep = math.min(closestSep, pSep)
+		end
+
 		if closestSep > effRadius then
 			return false, tClamped, closestSep
 		end
@@ -84,20 +128,27 @@ do
 		local halfChordSq = math.max(0, effRadius * effRadius - closestSep * closestSep)
 		local dtBack = math.sqrt(halfChordSq / relSpeedSq)
 		local tEnter = math.max(0, tClosest - dtBack)
+
+		-- Check maxRange at entry surface tEnter (NOT tClamped center!)
+		if traveled + tEnter * speed > maxRange + effRadius then
+			return false, 999, curDist
+		end
 		return true, tEnter, closestSep
 	end
 
 	-- Evaluate melee / AoE / linear beam hitbox containment at predicted impact time
-	-- spec: { shape = "lane"|"cone"|"circle"|"ray", reach, width }
+	-- spec: { shape = "lane"|"cone"|"circle"|"ray", reach, width, aerialDive?, groundOnly?, maxDy? }
 	function HitboxMath.evaluateMeleeOrBeam(attPos, attLook, attVel, myPos, myVel, etaSec, spec, extraPad)
 		local dt = math.clamp(tonumber(etaSec) or 0, 0, 0.45)
-		-- Project horizontal motion over remaining windup (bounded to avoid wild extrapolation)
+		local isDive = (spec and spec.aerialDive == true)
+		local maxAttSpd = isDive and 85 or 55
 		local aVelXZ = attVel and Vector3.new(attVel.X, 0, attVel.Z) or Vector3.zero
 		local mVelXZ = myVel and Vector3.new(myVel.X, 0, myVel.Z) or Vector3.zero
-		if aVelXZ.Magnitude > 55 then aVelXZ = aVelXZ.Unit * 55 end
+		if aVelXZ.Magnitude > maxAttSpd then aVelXZ = aVelXZ.Unit * maxAttSpd end
 		if mVelXZ.Magnitude > 55 then mVelXZ = mVelXZ.Unit * 55 end
 
-		local predAtt = attPos + aVelXZ * (dt * 0.75)
+		local aVelY = (isDive and attVel) and math.clamp(attVel.Y, -90, 40) or 0
+		local predAtt = attPos + Vector3.new(aVelXZ.X, aVelY, aVelXZ.Z) * (dt * 0.75)
 		local predMe  = myPos + mVelXZ * (dt * 0.65)
 		local curDelta = myPos - attPos
 		local predDelta = predMe - predAtt
@@ -108,11 +159,24 @@ do
 		local pad = tonumber(extraPad) or 2.0
 		local shape = spec.shape or "lane"
 		local reach = (tonumber(spec.reach) or 9.0) + pad
-		local width = (tonumber(spec.width) or 7.0) + pad * 0.85
+		local width = (tonumber(spec.width) or 7.0) + pad * 0.75
 
-		-- Vertical sanity gate for non-spherical ground attacks
-		if shape ~= "circle" and shape ~= "ray" and dy > 12.5 + pad then
+		-- Ground-only shockwave (e.g. Cleave Spiderweb): airborne targets above ground plane are safe
+		if spec.groundOnly and (myPos.Y - attPos.Y) > 6.5 then
 			return false, curDist, 180
+		end
+
+		-- Vertical sanity gate
+		if shape == "circle" then
+			local circleMaxDy = tonumber(spec.maxDy) or math.max(reach * 0.95, 14.0)
+			if dy > circleMaxDy then
+				return false, curDist, 180
+			end
+		elseif shape ~= "ray" then
+			local maxDy = tonumber(spec.maxDy) or (isDive and 34.0 or (11.5 + pad))
+			if dy > maxDy then
+				return false, curDist, 180
+			end
 		end
 
 		local lookXZ = flatVec(attLook or Vector3.new(0, 0, -1))
@@ -130,22 +194,24 @@ do
 			facingDeg = math.deg(math.acos(dot))
 		end
 
-		-- Point-blank overlap (< 3.2 studs) hits regardless of facing jitter in PvP!
-		if math.min(curDist, predDist) <= 3.2 + pad * 0.35 and dy <= 8.5 then
+		-- Point-blank overlap (tightened to 2.6 + 0.25*pad) catches true PvP cross-ups without back-parrying
+		if math.min(curDist, predDist) <= 2.6 + pad * 0.25 and dy <= 7.5 then
 			return true, curDist, facingDeg
 		end
 
 		if shape == "circle" then
-			local hit = (math.min(curDist, predDist) <= reach)
+			local curDistXZ = flatVec(curDelta).Magnitude
+			local hit = (math.min(curDistXZ, distXZ) <= reach)
 			return hit, curDist, facingDeg
 		elseif shape == "cone" then
-			local hit = (math.min(curDist, predDist) <= reach) and (facingDeg <= 82)
+			local halfAngle = math.clamp(math.deg(math.atan2(width * 0.5, math.max(reach * 0.65, 2.0))), 28, 75)
+			local hit = (math.min(curDist, predDist) <= reach) and (facingDeg <= halfAngle)
 			return hit, curDist, facingDeg
 		elseif shape == "ray" then
 			local look3 = (attLook and attLook.Magnitude > 1e-3) and attLook.Unit or lookXZ
 			local segEnd = predAtt + look3 * reach
 			local perpDist = HitboxMath.pointToSegment(predMe, predAtt - look3 * 1.5, segEnd)
-			local hit = (perpDist <= width * 0.5 + 1.4)
+			local hit = (perpDist <= width * 0.5 + 1.2)
 			return hit, curDist, facingDeg
 		else
 			-- Default "lane" (OBB forward box from attacker torso, checking both current & predicted lunge)
@@ -155,9 +221,9 @@ do
 			local rightXZ = Vector3.new(-lookXZ.Z, 0, lookXZ.X)
 			local latPred = math.abs(toMeXZ:Dot(rightXZ))
 			local latCur = math.abs(curToMeXZ:Dot(rightXZ))
-			local halfW = width * 0.5 + 1.8
-			local hitPred = (fwdPred >= -3.0) and (fwdPred <= reach) and (latPred <= halfW)
-			local hitCur  = (fwdCur >= -3.0) and (fwdCur <= reach) and (latCur <= halfW)
+			local halfW = width * 0.5 + 0.9
+			local hitPred = (fwdPred >= -2.5) and (fwdPred <= reach) and (latPred <= halfW)
+			local hitCur  = (fwdCur >= -2.5) and (fwdCur <= reach) and (latCur <= halfW)
 			return (hitPred or hitCur), curDist, facingDeg
 		end
 	end
@@ -263,8 +329,9 @@ do
 				slot.line.Adornee = myHrp
 
 				if th.shape == "circle" or th.shape == "lockon" then
-					local worldDiscCF = CFrame.new(origin - Vector3.new(0, 2.2, 0)) * CFrame.Angles(math.rad(90), 0, 0)
-					slot.cyl.Radius = reach
+					local discPos = (th.shape == "lockon") and myHrp.Position or origin
+					local worldDiscCF = CFrame.new(discPos - Vector3.new(0, 2.2, 0)) * CFrame.Angles(math.rad(90), 0, 0)
+					slot.cyl.Radius = (th.shape == "lockon") and 4.5 or reach
 					slot.cyl.Height = th.idlePreview and 0.18 or 0.45
 					slot.cyl.Color3 = col
 					slot.cyl.Transparency = th.idlePreview and 0.80 or 0.60
@@ -273,11 +340,16 @@ do
 					slot.box.Visible = false
 					slot.line.Visible = false
 				else
-					local flat = Vector3.new(dir.X, 0, dir.Z)
-					if flat.Magnitude < 0.01 then flat = Vector3.new(0, 0, -1) else flat = flat.Unit end
+					local axis
+					if th.shape == "ray" or th.keepPitch then
+						axis = (dir.Magnitude > 1e-3) and dir.Unit or Vector3.new(0, 0, -1)
+					else
+						local flat = Vector3.new(dir.X, 0, dir.Z)
+						axis = (flat.Magnitude < 0.01) and Vector3.new(0, 0, -1) or flat.Unit
+					end
 					local len = math.min(reach, 85)
-					local worldBoxCF = CFrame.lookAt(origin + flat * (len * 0.5), origin + flat * (len + 1))
-					local worldLineCF = CFrame.lookAt(origin, origin + flat * len)
+					local worldBoxCF = CFrame.lookAt(origin + axis * (len * 0.5), origin + axis * (len + 1))
+					local worldLineCF = CFrame.lookAt(origin, origin + axis * len)
 
 					slot.box.Size = Vector3.new(math.max(width, 2.4), th.idlePreview and 0.25 or 4.8, len)
 					slot.box.Color3 = col

@@ -1,6 +1,6 @@
 -- ============================================================================
 -- FLUFFY (CALAMITY) — 01 CORE STATE, VERSION GUARD, LIMITS & LIFECYCLE
--- Verified live on GameId = 10771959469, PlaceId = 92364864530407 (PlaceVersion 1295)
+-- Verified live on GameId = 10771959469, PlaceId = 92364864530407 (PlaceVersion 1305)
 -- ============================================================================
 if not game:IsLoaded() then
 	pcall(function() game.Loaded:Wait() end)
@@ -150,11 +150,11 @@ do
 end
 
 -- ============================================================================
--- VERSION & UNIVERSE GUARD (VERIFIED BUILD PlaceVersion 1301)
--- Provenance: CALAMITY Universe 10771959469 (2026-12-17, Composite Dump v1301)
+-- VERSION & UNIVERSE GUARD (VERIFIED BUILD PlaceVersion 1305)
+-- Provenance: CALAMITY Universe 10771959469 (2026-12-17, Live MCP Verified v1305)
 -- ============================================================================
 local SUPPORTED_PLACES = {
-	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, version = 1301, role = "gameplay" },
+	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, minVersion = 1295, version = 1305, role = "gameplay" },
 	[106602008843053] = { name = "CALAMITY (Ranked)", gameId = 10771959469, version = nil,  role = "ranked" },
 	[113191753203169] = { name = "CALAMITY (Menu)",   gameId = 10771959469, version = 2404, role = "menu" },
 }
@@ -164,7 +164,13 @@ local UNIVERSE_VERIFIED = (game.GameId == 10771959469)
 local BUILD_VERIFIED = false
 do
 	if PLACE_ENTRY then
-		BUILD_VERIFIED = (PLACE_ENTRY.version == nil) or (game.PlaceVersion == PLACE_ENTRY.version)
+		if PLACE_ENTRY.version == nil then
+			BUILD_VERIFIED = true
+		elseif PLACE_ENTRY.minVersion then
+			BUILD_VERIFIED = (game.PlaceVersion >= PLACE_ENTRY.minVersion) and (game.PlaceVersion <= PLACE_ENTRY.version)
+		else
+			BUILD_VERIFIED = (game.PlaceVersion == PLACE_ENTRY.version)
+		end
 	end
 	if not UNIVERSE_VERIFIED then
 		warn(("[Fluffy Calamity] Universe mismatch: GameId=%s PlaceId=%s (expected GameId=10771959469)"):format(
@@ -188,7 +194,7 @@ end
 local AC_LIMITS = {
 	gameId = 10771959469,
 	gameplayPlaceId = 92364864530407,
-	verifiedPlaceVersion = 1301,
+	verifiedPlaceVersion = 1305,
 	networker = {
 		maxFrameVirtualBytes = 8000,
 		minCallVirtualBytes  = 800, -- >10 raw FireServer calls/frame triggers "Flood"
@@ -199,7 +205,8 @@ local AC_LIMITS = {
 		baseParryWindowSec    = 0.30,  -- Base raise-guard parry window
 		perfectParryWindowSec = 0.10,  -- Guard.Knobs.PerfectWindow (first 100ms = guardbreak)
 		defReadScale          = 1.40,  -- SkillTree def_read (+40% parry window)
-		chainReadScale        = 2.00,  -- Guard.Knobs.Chain (10s after Perfect Parry)
+		heavenlyParryBonus    = 0.25,  -- Config.Heavenly.Passives.Parry (+25% when Energy == "none")
+		chainReadScale        = 2.00,  -- Guard.Knobs.Chain (next parry within 10s after Perfect Parry)
 		riposteMissScale      = 1.50,  -- Keystones ks_counter (50% longer miss lockout)
 		parryMissCooldownSec  = 0.55,  -- Conservative post-drop/miss guard cooldown estimate
 		minHoldSec            = 0.14,  -- Minimum block hold to cover server tick + HitLength (0.08s)
@@ -353,7 +360,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "1.0",
+	Version            = "1.1",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -394,7 +401,7 @@ local S = {
 		pingComp          = true,
 		pingWeight        = 0.92,
 		holdMs            = 195,
-		extraRange        = 4.2,
+		extraRange        = 2.2,
 		range             = 52,
 		-- Clean buyer-friendly target groups
 		parryPlayers      = true,
@@ -568,7 +575,23 @@ end
 ClientCtx.regConn = regConn
 
 local function regTask(th)
-	if th then table.insert(ClientCtx.Threads, th) end
+	if th then
+		local list = ClientCtx.Threads
+		if #list >= 128 then
+			local writeIdx = 0
+			for i = 1, #list do
+				local cur = list[i]
+				if cur and coroutine.status(cur) ~= "dead" then
+					writeIdx = writeIdx + 1
+					list[writeIdx] = cur
+				end
+			end
+			for i = #list, writeIdx + 1, -1 do
+				list[i] = nil
+			end
+		end
+		list[#list + 1] = th
+	end
 	return th
 end
 ClientCtx.regTask = regTask
@@ -605,36 +628,77 @@ end
 ClientCtx.notify = notify
 
 local smoothPingMs = 55
+local smoothWireRttMs = 55
+local pingInitialized = false
 local lastPingRead = 0
-local function getPingMs()
+local function refreshPingSamples()
 	local t = os.clock()
-	if t - lastPingRead >= 0.25 then
-		lastPingRead = t
-		local rawMs = nil
-		pcall(function()
-			local net = Stats:FindFirstChild("Network")
-			local srv = net and net:FindFirstChild("ServerStatsItem")
-			local dp = srv and srv:FindFirstChild("Data Ping")
-			if dp and type(dp.GetValue) == "function" then
-				local v = tonumber(dp:GetValue())
-				if v and v > 0 and v < 2000 then rawMs = v end
-			end
-		end)
-		if not rawMs then
-			pcall(function()
-				local v = LocalPlayer:GetNetworkPing()
-				if type(v) == "number" and v > 0 and v < 2 then
-					rawMs = v * 1000
-				end
-			end)
+	if (t - lastPingRead) < 0.25 and pingInitialized then
+		return
+	end
+	lastPingRead = t
+	local dataPingMs = nil
+	local wireRttMs = nil
+	pcall(function()
+		local net = Stats:FindFirstChild("Network")
+		local srv = net and net:FindFirstChild("ServerStatsItem")
+		local dp = srv and srv:FindFirstChild("Data Ping")
+		if dp and type(dp.GetValue) == "function" then
+			local v = tonumber(dp:GetValue())
+			if v and v > 0 and v < 2000 then dataPingMs = v end
 		end
-		if rawMs then
-			smoothPingMs = smoothPingMs * 0.7 + rawMs * 0.3
+	end)
+	pcall(function()
+		-- LocalPlayer:GetNetworkPing() returns one-way latency in seconds -> RTT ms = v * 2000
+		local v = LocalPlayer:GetNetworkPing()
+		if type(v) == "number" and v > 0 and v < 2 then
+			wireRttMs = v * 2000
+		end
+	end)
+
+	local effectiveMs = nil
+	if wireRttMs and dataPingMs then
+		-- Clamp Data Ping replication-queue inflation against true wire RTT (+25% + 12ms server tick margin)
+		effectiveMs = math.min(dataPingMs, wireRttMs * 1.25 + 12)
+	elseif wireRttMs then
+		effectiveMs = wireRttMs
+	elseif dataPingMs then
+		effectiveMs = dataPingMs
+	end
+
+	if effectiveMs then
+		if not pingInitialized then
+			smoothPingMs = effectiveMs
+			smoothWireRttMs = wireRttMs or effectiveMs
+			pingInitialized = true
+		else
+			smoothPingMs = smoothPingMs * 0.65 + effectiveMs * 0.35
+			if wireRttMs then
+				smoothWireRttMs = smoothWireRttMs * 0.65 + wireRttMs * 0.35
+			else
+				smoothWireRttMs = smoothPingMs
+			end
 		end
 	end
+end
+
+local function getPingMs()
+	refreshPingSamples()
 	return math.clamp(math.floor(smoothPingMs + 0.5), 10, 800)
 end
 ClientCtx.getPingMs = getPingMs
+
+local function getWireRttMs()
+	refreshPingSamples()
+	return math.clamp(math.floor(smoothWireRttMs + 0.5), 10, 800)
+end
+ClientCtx.getWireRttMs = getWireRttMs
+
+local function getOneWayPingSec()
+	refreshPingSamples()
+	return math.clamp(smoothWireRttMs * 0.0005, 0.005, 0.40)
+end
+ClientCtx.getOneWayPingSec = getOneWayPingSec
 
 function ClientCtx.applyPerf()
 	pcall(function()

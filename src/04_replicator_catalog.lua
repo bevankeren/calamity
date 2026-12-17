@@ -1,13 +1,14 @@
 -- ============================================================================
--- FLUFFY (CALAMITY) — 04 VISUALPACKET REPLICATOR & PROJECTILE CATALOG (v1295)
+-- FLUFFY (CALAMITY) — 04 VISUALPACKET REPLICATOR & PROJECTILE CATALOG (v1305)
 -- Maps ReplicatedStorage.Utilities.Visuals.Replicator.* modules & Props phases
--- to deterministic windups, 3D projectile trajectories, AoEs, and cancel signals.
+-- to deterministic windups, 3D projectile trajectories, AoEs, counters & cancels.
+-- Supports per-Index `branches` & `byKind` dispatch so multi-mechanic modules
+-- never spawn phantom threats on non-attack/post-hit VFX indices.
 -- ============================================================================
 local ReplicatorCatalog = {}
 ClientCtx.ReplicatorCatalog = ReplicatorCatalog
 
 do
-	-- Extract normalized key after "Replicator." (e.g. "Abilities/Shrine/Dismantle" or "Weapons/Bow/Arrow")
 	local pathCache = setmetatable({}, { __mode = "k" })
 
 	function ReplicatorCatalog.keyOf(visualModule)
@@ -19,8 +20,6 @@ do
 		if not sub then return nil end
 		sub = sub:gsub("%.", "/")
 		sub = sub:gsub("/init$", "")
-		-- Normalize Roblox Instance folder spaces (e.g. "Ten Shadows" -> "Ten-Shadows",
-		-- "Blood Manipulation" -> "Blood-Manipulation") to match canonical SPECS keys.
 		if not ReplicatorCatalog.SPECS[sub] then
 			local hyph = sub:gsub("%s+", "-")
 			if ReplicatorCatalog.SPECS[hyph] then
@@ -31,11 +30,12 @@ do
 		return sub
 	end
 
-	-- Extract true attacker/caster Model from Silhouette.ByRoles fields.
-	-- IMPORTANT: Never treat Props.Victim / Props.Target / Props.Model as attacker when targeting us!
+	-- Extract true attacker/caster Model from Props.
+	-- IMPORTANT: Check Caster & Attacker BEFORE Character because Shadows.luau
+	-- (Erupt/Clamp/Devour/Crush), SpearPierce.luau & Combat/Hits.luau pass the VICTIM in Character!
 	function ReplicatorCatalog.attackerOf(props)
 		if type(props) ~= "table" then return nil end
-		for _, k in ipairs({ "Character", "Caster", "Attacker", "Owner" }) do
+		for _, k in ipairs({ "Caster", "Attacker", "Owner", "Character" }) do
 			local v = props[k]
 			if typeof(v) == "Instance" and v:IsA("Model") then
 				return v
@@ -50,10 +50,22 @@ do
 				return plr.Character
 			end
 		end
-		-- Summon body fallback ONLY when no Victim/Target override collides with Body
-		local body = props.Body
-		if typeof(body) == "Instance" and body:IsA("Model") and body ~= props.Victim and body ~= props.Target then
-			return body
+		for _, k in ipairs({ "Body", "Model" }) do
+			local v = props[k]
+			if typeof(v) == "Instance" and v:IsA("Model") and v ~= props.Victim and v ~= props.Target then
+				return v
+			end
+		end
+		return nil
+	end
+
+	function ReplicatorCatalog.bodyOf(props)
+		if type(props) ~= "table" then return nil end
+		for _, k in ipairs({ "Body", "Model" }) do
+			local v = props[k]
+			if typeof(v) == "Instance" and v:IsA("Model") and v ~= props.Victim and v ~= props.Target then
+				return v
+			end
 		end
 		return nil
 	end
@@ -66,6 +78,12 @@ do
 				return v
 			end
 		end
+		-- When Caster/Attacker is explicitly set alongside Character, Character is often the victim
+		if (props.Caster ~= nil or props.Attacker ~= nil) and typeof(props.Character) == "Instance" and props.Character:IsA("Model") then
+			if props.Character ~= props.Caster and props.Character ~= props.Attacker then
+				return props.Character
+			end
+		end
 		return nil
 	end
 
@@ -74,9 +92,25 @@ do
 		if type(props.By) == "number" and myUserId and props.By == myUserId then
 			return true
 		end
-		for _, k in ipairs({ "Character", "Caster", "Attacker", "Owner" }) do
-			if props[k] ~= nil and myChar and props[k] == myChar then
-				return true
+		-- If explicit Caster/Attacker/Owner exists, judge authorship ONLY from those fields
+		-- (so Shadows Erupt/Clamp/Devour with Caster=Enemy, Character=LocalPlayer is NOT dropped!)
+		if props.Caster ~= nil or props.Attacker ~= nil or props.Owner ~= nil then
+			for _, k in ipairs({ "Caster", "Attacker", "Owner" }) do
+				if props[k] ~= nil and myChar and props[k] == myChar then
+					return true
+				end
+			end
+			return false
+		end
+		if props.Character ~= nil and myChar and props.Character == myChar then
+			return true
+		end
+		for _, k in ipairs({ "Body", "Model" }) do
+			local m = props[k]
+			if typeof(m) == "Instance" and m:IsA("Model") and myUserId then
+				if m:GetAttribute("SummonOf") == myUserId or m:GetAttribute("FullOf") == myUserId then
+					return true
+				end
 			end
 		end
 		return false
@@ -84,7 +118,6 @@ do
 
 	-- Universal cancel/fizzle/end check on Props
 	-- NOTE: Do NOT put [0] here because skills like BulletBarrage & Upkick use Index=0 as startup!
-	-- Skills that use Index=0 as cancel explicitly declare [0] = true in their spec.endIdx.
 	local UNIVERSAL_CANCEL_IDX = {
 		["Off"]     = true,
 		["Cancel"]  = true,
@@ -98,7 +131,7 @@ do
 
 	function ReplicatorCatalog.isUniversalCancel(props)
 		if type(props) ~= "table" then return false end
-		if props.Cancel == true or props.Fizzled == true then return true end
+		if props.Cancel == true or props.Fizzled == true or props.Fizzle == true then return true end
 		local idx = props.Index
 		if idx ~= nil and UNIVERSAL_CANCEL_IDX[idx] == true then
 			return true
@@ -106,149 +139,329 @@ do
 		return false
 	end
 
-	-- Verified Replicator Specifications (100% aligned with PlaceVersion 1295 Composite dump)
-	-- kind:
-	--   "feint"       -> cancels all active melee/windup threats from attacker
-	--   "outcome"     -> server combat outcome signal (Parry, PerfectDodge, Hits)
-	--   "lockon"      -> ranged target lock telegraph (Props.Victim, Props.Time)
-	--   "indicator"   -> generic server glint / red critical flash
-	--   "projectile"  -> 3D moving projectile / wave / beam with speed & radius
-	--   "beam"        -> instant/delayed linear beam from Origin/From along Direction/To
-	--   "aoe"         -> spherical / cylindrical burst around Center/At/To or Attacker
-	--   "melee_tele"  -> phased melee/heavy/grab skill telegraph
+	-- Verified Replicator Specifications (100% audited against PlaceVersion 1295/1305)
 	ReplicatorCatalog.SPECS = {
-		-- Core Combat Signals
+		-- ====================================================================
+		-- CORE COMBAT SIGNALS & OUTCOMES
+		-- ====================================================================
 		["Combat/Feint"]        = { kind = "feint" },
 		["Combat/Parry"]        = { kind = "outcome", outcome = "PARRY" },
+		["Combat/GuardFX"]      = { kind = "outcome", outcome = "GUARD_FX" },
 		["Combat/PerfectDodge"] = { kind = "outcome", outcome = "PERFECT_DODGE" },
 		["Combat/Hits"]         = { kind = "outcome", outcome = "HIT" },
+		["Combat/SpearPierce"]  = { kind = "ignore" },
+		["Combat/BeamClash"]    = { kind = "ignore" },
 		["Combat/Indicator"]    = { kind = "indicator", critDelay = 0.36, normalDelay = 0.27, critReach = 12.0, normalReach = 9.0 },
 		["Combat/ChargedPunch"] = {
 			kind = "melee_tele", src = "Combat:ChargedPunch",
-			windupIdx = { Charge = 0.44 }, strikeIdx = { Release = 0.08 }, endIdx = { End = true, Hit = true },
-			reach = 10.0, radius = 8.0, shape = "lane", resp = "parry", guardbreak = true,
+			-- Do NOT pre-parry Index="Charge" (held up to 5s); trigger on Ready/Release only
+			branches = {
+				Charge  = { kind = "ignore" },
+				Ready   = { kind = "melee_tele", delay = 0.22, reach = 10.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				Release = { kind = "melee_tele", delay = 0.08, reach = 10.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				End     = { kind = "cancel" },
+				Hit     = { kind = "cancel" },
+			},
+		},
+		["Combat/AirCombo"] = {
+			kind = "melee_tele", src = "Combat:AirCombo",
+			branches = {
+				Kick   = { kind = "melee_tele", delay = 0.24, reach = 14.0, width = 7.5, shape = "lane", resp = "parry", aerialDive = true },
+				Spike  = { kind = "melee_tele", delay = 0.22, reach = 16.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true, aerialDive = true },
+				Launch = { kind = "ignore" },
+				Follow = { kind = "ignore" },
+				Dash   = { kind = "ignore" },
+				Land   = { kind = "cancel" },
+				End    = { kind = "cancel" },
+			},
 		},
 
-		-- Ranged Weapon Lock-Ons & Projectiles
+		-- ====================================================================
+		-- WEAPONS (LOCK-ONS, PROJECTILES, HEAVIES & RUN ATTACKS)
+		-- ====================================================================
 		["Weapons/Bow/Target"] = {
-			kind = "lockon", src = "Bow:AimLock", defaultTime = 0.25, range = 140, radius = 4.5, resp = "parry",
+			kind = "lockon", src = "Bow:AimLock", defaultTime = 0.25, range = 210, radius = 4.5, resp = "parry",
+			flightSpeed = 190,
 		},
 		["Weapons/Glock/Target"] = {
 			kind = "lockon", src = "Gun:AimLock", defaultTime = 0.25, range = 78, radius = 4.5, resp = "parry",
 		},
 		["Weapons/Glock/Shot"] = {
-			kind = "beam", src = "Glock:Shot", defaultStrike = 0.06, range = 72, radius = 3.8, resp = "parry",
+			kind = "beam", src = "Glock:Shot", defaultStrike = 0.05, range = 72, width = 4.5, resp = "parry",
+			snapLockon = "Weapons/Glock/Target", ignoreWallHit = true, useToRange = true,
 		},
 		["Weapons/DualPistols/Shot"] = {
-			kind = "beam", src = "DualPistols:Shot", defaultStrike = 0.06, range = 78, radius = 3.8, resp = "parry",
+			kind = "beam", src = "DualPistols:Shot", defaultStrike = 0.05, range = 78, width = 4.5, resp = "parry",
+			snapLockon = "Weapons/Glock/Target", ignoreWallHit = true, useToRange = true,
 		},
 		["Weapons/Bow/Arrow"] = {
 			kind = "projectile", src = "Bow:Arrow",
 			windupIdx = { Draw = 0.72 }, launchIdx = { Loose = true },
-			endIdx = { Stick = true, Pierce = true, Glance = true, Cancel = true },
-			speed = 190, range = 145, radius = 3.2, resp = "parry",
+			-- Never cancel on Pierce (Shot3/Power pierce victims!); Stick/Glance cancel by Props.Id; Cancel cancels Draw only
+			endIdx = { Stick = true, Glance = true },
+			windupCancelIdx = { Cancel = true },
+			snapLockon = "Weapons/Bow/Target",
+			speed = 190, range = 145, radius = 3.2, gravity = 14, resp = "parry",
 		},
 		["Weapons/ThrownTool"] = {
 			kind = "projectile", src = "Weapon:ThrownTool",
-			endIdx = { Caught = true },
-			speed = 150, range = 95, radius = 3.6, resp = "parry",
+			launchIdx = { Out = true, Back = true },
+			endIdx = { Caught = true, Off = true },
+			speed = 150, range = 46, radius = 2.6, resp = "parry",
+			special = "thrown_tool",
 		},
 		["Weapons/Kamutoke/Heavy"] = {
 			kind = "beam", src = "Kamutoke:HeavyLightning",
-			windupIdx = { Start = 0.32 }, strikeIdx = { Flash = 0.13, Strike = 0.06 }, endIdx = { Cancel = true },
-			range = 42, radius = 5.5, resp = "parry", guardbreak = true,
+			branches = {
+				Start   = { kind = "beam", delay = 0.48, timeField = "FlashAt", usePropsTime = true, range = 42, width = 6.5, resp = "parry", guardbreak = true },
+				Flash   = { kind = "beam", delay = 0.13, usePropsTime = true, useToRange = true, range = 42, width = 6.5, resp = "parry", guardbreak = true },
+				Strike  = { kind = "ignore" },
+				Pass    = { kind = "ignore" },
+				Parried = { kind = "cancel" },
+				Whiff   = { kind = "cancel" },
+				Cancel  = { kind = "cancel" },
+			},
 		},
 		["Weapons/Kamutoke/Rain"] = {
 			kind = "aoe", src = "Kamutoke:RainBolt",
-			windupIdx = { Raise = 0.30 }, strikeIdx = { Bolt = 0.14 },
-			radius = 7.5, resp = "parry",
+			-- Raise is variable hold up to 8s -> ignore; Bolt is unblockable strike at Props.At
+			branches = {
+				Raise = { kind = "ignore" },
+				Bolt  = { kind = "aoe", delay = 0.12, usePropsToAsCenter = true, radius = 7.5, resp = "dodge", blockBypass = true },
+			},
 		},
 		["Weapons/Axe/Heavy"] = {
 			kind = "melee_tele", src = "Axe:Heavy",
-			windupIdx = { Start = 0.48, Glint = 0.22 }, strikeIdx = { Step = 0.14 }, endIdx = { Impact = true, Struck = true },
-			reach = 11.5, radius = 8.5, shape = "lane", resp = "parry", guardbreak = true,
+			branches = {
+				Start  = { kind = "melee_tele", delay = 0.817, reach = 11.5, width = 9.0, shape = "lane", resp = "parry", guardbreak = true },
+				Glint  = { kind = "melee_tele", delay = 0.117, reach = 11.5, width = 9.0, shape = "lane", resp = "parry", guardbreak = true },
+				Step   = { kind = "melee_tele", delay = 0.14,  reach = 11.5, width = 9.0, shape = "lane", resp = "parry", guardbreak = true },
+				Impact = { kind = "ignore" },
+				Struck = { kind = "ignore" },
+			},
 		},
 		["Weapons/Katana/Heavy"] = {
 			kind = "melee_tele", src = "Katana:Heavy",
-			windupIdx = { Start = 0.45 }, strikeIdx = { Step = 0.15 }, endIdx = { Struck = true },
-			reach = 13.0, radius = 9.0, shape = "lane", resp = "parry", guardbreak = true,
+			branches = {
+				Start  = { kind = "melee_tele", delay = 0.510, special = "katana_heavy", reach = 12.5, width = 11.0, shape = "lane", resp = "parry", guardbreak = true },
+				Step   = { kind = "melee_tele", delay = 0.12,  reach = 12.5, width = 11.0, shape = "lane", resp = "parry", guardbreak = true },
+				Struck = { kind = "ignore" },
+			},
 		},
 		["Weapons/PlayfulCloud/Cloudburst"] = {
 			kind = "melee_tele", src = "PlayfulCloud:Cloudburst",
-			windupIdx = { Start = 0.36 }, strikeIdx = { Flash = 0.12 }, endIdx = { Smack = true, Struck = true, Off = true },
-			reach = 15.0, radius = 8.5, shape = "lane", resp = "parry", guardbreak = true,
+			branches = {
+				Start  = { kind = "melee_tele", delay = 0.60, timeField = "Hit", usePropsTime = true, reach = 14.5, width = 8.5, shape = "lane", resp = "parry" },
+				Flash  = { kind = "melee_tele", delay = 0.14, usePropsTime = true, usePropsToAsCenter = true, reach = 14.5, width = 8.5, shape = "lane", resp = "parry" },
+				Smack  = { kind = "ignore" },
+				Struck = { kind = "ignore" },
+				Off    = { kind = "cancel" },
+			},
 		},
 		["Weapons/PlayfulCloud/Heavy"] = {
 			kind = "melee_tele", src = "PlayfulCloud:Heavy",
-			windupIdx = { Start = 0.42 }, strikeIdx = { Crack = 0.14 }, endIdx = { Struck = true },
-			reach = 13.5, radius = 8.5, shape = "lane", resp = "parry", guardbreak = true,
+			branches = {
+				Start  = { kind = "melee_tele", delay = 0.90, paceBase = 0.90, reach = 12.5, width = 8.5, shape = "lane", resp = "parry", guardbreak = true },
+				Crack  = { kind = "ignore" },
+				Struck = { kind = "ignore" },
+			},
 		},
 		["Weapons/ThousandMiles/Heavy"] = {
 			kind = "melee_tele", src = "ThousandMiles:Heavy",
-			endIdx = { Miss = true }, defaultStrike = 0.38,
-			reach = 22.0, radius = 8.5, shape = "ray", resp = "parry", guardbreak = true,
-		},
-		["Weapons/SplitSoul/Tear"] = {
-			kind = "projectile", src = "SplitSoul:Tear",
-			defaultLaunch = true, speed = 160, range = 65, radius = 5.5, resp = "parry", blockBypass = true,
+			branches = {
+				Start   = { kind = "melee_tele", delay = 0.383, reach = 21.5, width = 7.5, shape = "ray", resp = "parry", guardbreak = true },
+				Lash    = { kind = "melee_tele", delay = 0.12, timeField = "T", usePropsTime = true, reach = 21.5, width = 7.5, shape = "ray", resp = "parry", guardbreak = true },
+				Caught  = { kind = "ignore" },
+				Cut     = { kind = "ignore" },
+				Struck  = { kind = "ignore" },
+				Miss    = { kind = "cancel", cancelTrackFollowups = true },
+				Release = { kind = "cancel", cancelTrackFollowups = true },
+			},
 		},
 		["Weapons/Rapier/Heavy"] = {
 			kind = "melee_tele", src = "Rapier:Heavy",
-			windupIdx = { Start = 0.32 }, strikeIdx = { Step = 0.12 }, endIdx = { Struck = true },
-			reach = 11.5, radius = 6.0, shape = "lane", resp = "parry", guardbreak = true,
+			branches = {
+				Start  = { kind = "melee_tele", delay = 0.484, paceBase = 0.383, reach = 11.5, width = 9.0, shape = "lane", resp = "parry", guardbreak = true },
+				Step   = { kind = "melee_tele", delay = 0.083, reach = 11.5, width = 9.0, shape = "lane", resp = "parry", guardbreak = true },
+				Struck = { kind = "ignore" },
+			},
 		},
 		["Weapons/Rapier/Barrage"] = {
 			kind = "melee_tele", src = "Rapier:Barrage",
-			windupIdx = { Start = 0.24 }, strikeIdx = { Step = 0.12 }, endIdx = { Struck = true },
-			reach = 11.0, radius = 6.0, shape = "lane", resp = "parry",
+			branches = {
+				Start  = { kind = "melee_tele", delay = 0.25, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
+				Step   = { kind = "melee_tele", delay = 0.12, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
+				Struck = { kind = "ignore" },
+			},
 		},
 		["Weapons/SplitSoul/Heavy"] = {
 			kind = "melee_tele", src = "SplitSoul:Heavy",
-			windupIdx = { Start = 0.48 }, strikeIdx = { Step = 0.15, Cut = 0.08 }, endIdx = { Struck = true },
-			reach = 12.0, radius = 8.5, shape = "lane", resp = "parry", guardbreak = true,
+			branches = {
+				Start  = { kind = "melee_tele", delay = 0.625, paceBase = 0.50, reach = 12.0, width = 9.0, shape = "lane", resp = "parry" },
+				Step   = { kind = "melee_tele", delay = 0.15,  reach = 12.0, width = 9.0, shape = "lane", resp = "parry" },
+				Cut    = { kind = "ignore" },
+				Struck = { kind = "ignore" },
+			},
 		},
 		["Weapons/Tanto/Heavy"] = {
 			kind = "melee_tele", src = "Tanto:Heavy",
-			windupIdx = { Start = 0.38 }, strikeIdx = { Step = 0.14 }, endIdx = { Struck = true },
-			reach = 10.5, radius = 6.5, shape = "lane", resp = "parry", guardbreak = true,
+			branches = {
+				Start  = { kind = "melee_tele", delay = 0.825, paceBase = 0.99, defaultPace = 1.2, reach = 10.5, width = 6.5, shape = "lane", resp = "parry", guardbreak = true },
+				Step   = { kind = "melee_tele", delay = 0.14,  reach = 10.5, width = 6.5, shape = "lane", resp = "parry", guardbreak = true },
+				Struck = { kind = "ignore" },
+			},
 		},
 		["Weapons/RunAttack"] = {
 			kind = "melee_tele", src = "Weapon:RunAttack",
-			windupIdx = { [1] = 0.22 }, endIdx = { [2] = true },
-			reach = 13.5, radius = 7.5, shape = "lane", resp = "parry",
+			branches = {
+				[1]      = { kind = "melee_tele", delay = 0.25, timeField = "Arrive", usePropsTime = true, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
+				_default = { kind = "melee_tele", delay = 0.25, timeField = "Arrive", usePropsTime = true, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
+				[2]      = { kind = "ignore" },
+			},
+		},
+		["Weapons/Fist/FistRun"] = {
+			kind = "melee_tele", src = "Fist:RunAttack",
+			branches = {
+				[1]      = { kind = "melee_tele", delay = 0.25, timeField = "Arrive", usePropsTime = true, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
+				_default = { kind = "melee_tele", delay = 0.25, timeField = "Arrive", usePropsTime = true, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
+				[2]      = { kind = "ignore" },
+			},
+		},
+		["Weapons/Feral/FistRun"] = {
+			kind = "melee_tele", src = "Feral:RunAttack",
+			branches = {
+				[1]      = { kind = "melee_tele", delay = 0.25, timeField = "Arrive", usePropsTime = true, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
+				_default = { kind = "melee_tele", delay = 0.25, timeField = "Arrive", usePropsTime = true, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
+				[2]      = { kind = "ignore" },
+			},
+		},
+		["Weapons/Fist/FistAerial"] = {
+			kind = "melee_tele", src = "Fist:Aerial",
+			branches = {
+				Start    = { kind = "melee_tele", delay = 0.45, timeField = "Hang", usePropsTime = true, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				Spin     = { kind = "melee_tele", delay = 0.28, timeField = "Flight", usePropsTime = true, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				_default = { kind = "melee_tele", delay = 0.28, timeField = "Flight", usePropsTime = true, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				Hit      = { kind = "cancel" },
+				Whiff    = { kind = "cancel" },
+			},
+		},
+		["Weapons/Fist/FistAerialDown"] = {
+			kind = "melee_tele", src = "Fist:AerialDown",
+			branches = {
+				Start    = { kind = "melee_tele", delay = 0.45, timeField = "Hang", usePropsTime = true, reach = 24.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				Spin2    = { kind = "melee_tele", delay = 0.26, timeField = "Fly", usePropsTime = true, reach = 24.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				_default = { kind = "melee_tele", delay = 0.26, timeField = "Fly", usePropsTime = true, reach = 24.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				Hit      = { kind = "cancel" },
+				Whiff    = { kind = "cancel" },
+			},
+		},
+		["Weapons/Feral/FistAerial"] = {
+			kind = "melee_tele", src = "Feral:Aerial",
+			branches = {
+				Start    = { kind = "melee_tele", delay = 0.45, timeField = "Hang", usePropsTime = true, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				Spin     = { kind = "melee_tele", delay = 0.28, timeField = "Flight", usePropsTime = true, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				_default = { kind = "melee_tele", delay = 0.28, timeField = "Flight", usePropsTime = true, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				Hit      = { kind = "cancel" },
+				Whiff    = { kind = "cancel" },
+			},
+		},
+		["Weapons/Feral/FistAerialDown"] = {
+			kind = "melee_tele", src = "Feral:AerialDown",
+			branches = {
+				Start    = { kind = "melee_tele", delay = 0.45, timeField = "Hang", usePropsTime = true, reach = 24.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				Spin2    = { kind = "melee_tele", delay = 0.26, timeField = "Fly", usePropsTime = true, reach = 24.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				_default = { kind = "melee_tele", delay = 0.26, timeField = "Fly", usePropsTime = true, reach = 24.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				Hit      = { kind = "cancel" },
+				Whiff    = { kind = "cancel" },
+			},
+		},
+		["Weapons/Fist/FistCritical"]  = { kind = "ignore" },
+		["Weapons/Feral/FistCritical"] = { kind = "ignore" },
+		["Weapons/SplitSoul/Tear"]     = { kind = "ignore" },
+		["World/Trees"] = {
+			kind = "projectile", src = "World:TreeThrow",
+			branches = {
+				Hold           = { kind = "ignore" },
+				Throw          = { kind = "projectile", speed = 120, range = 140, radius = 6.5, gravity = 55, resp = "parry" },
+				Fling          = { kind = "projectile", speed = 120, range = 160, radius = 6.5, gravity = 62, resp = "parry" },
+				Hit            = { kind = "ignore" },
+				Fall           = { kind = "ignore" },
+				Break          = { kind = "ignore" },
+				Shatter        = { kind = "ignore" },
+				ContainerBreak = { kind = "ignore" },
+			},
 		},
 
-		-- Limitless
+		-- ====================================================================
+		-- LIMITLESS
+		-- ====================================================================
 		["Abilities/Limitless/ReversalRed"] = {
 			kind = "projectile", src = "Limitless:ReversalRed",
-			windupIdx = { [1] = 0.45 }, launchIdx = { [2] = true }, steerIdx = { [4] = true, [5] = true },
-			endIdx = { [0] = true, [3] = true },
+			-- Index=1 uses Props.Charge (0.77s), Index=2 may be Blast=true instant line or flying orb,
+			-- Index=4 is Turn (Origin/Direction/Range), Index=5 is HomingRed Shift (S/V only — NEVER teleport to caster!),
+			-- Index=3 is Burst (Through=true -> ~0.52s delayed HollowPurple pop)
+			windupIdx = { [1] = 0.77 }, launchIdx = { [2] = true }, steerIdx = { [4] = true },
+			endIdx = { [0] = true },
+			special = "reversal_red",
 			speed = 190, range = 240, radius = 5.8, resp = "parry", guardbreak = true,
 		},
 		["Abilities/Limitless/HollowPurple"] = {
 			kind = "projectile", src = "Limitless:HollowPurple",
-			windupIdx = { [1] = 0.80 }, launchIdx = { [2] = true }, steerIdx = { [4] = true },
-			endIdx = { [0] = true, [3] = true },
+			windupIdx = { [1] = 1.00 }, launchIdx = { [2] = true }, steerIdx = { [4] = true },
+			endIdx = { [0] = true },
+			special = "hollow_purple",
 			speed = 120, range = 205, radius = 10.5, resp = "dodge", unparryable = true, preferLateral = true,
 		},
 		["Abilities/Limitless/LapseBlue"] = {
 			kind = "aoe", src = "Limitless:LapseBlue",
-			windupIdx = { [1] = 0.34, [8] = 0.55 }, strikeIdx = { [2] = 0.12, [5] = 0.08 },
-			endIdx = { [0] = true, [3] = true },
-			radius = 15.0, resp = "parry", blockBypass = true,
+			branches = {
+				[0]  = { kind = "cancel" },
+				[1]  = { kind = "ignore" }, -- gather has no Position
+				[2]  = { kind = "aoe", delay = 0.14, radius = 15.0, resp = "parry", blockBypass = true },
+				[3]  = { kind = "aoe", delay = 0.08, radius = 15.0, resp = "parry", blockBypass = true, guardbreak = true }, -- collapse!
+				[4]  = { kind = "ignore" }, -- move update handled via special if needed
+				[5]  = { kind = "ignore" }, -- pulled has no Position
+				[6]  = { kind = "aoe", delay = 0.34, timeField = "Pull", usePropsTime = true, radius = 15.0, resp = "parry", blockBypass = true },
+				[7]  = { kind = "ignore" },
+				[8]  = { kind = "aoe", delay = 0.60, usePropsTime = true, radius = 15.0, resp = "parry", blockBypass = true },
+				[9]  = { kind = "aoe", delay = 0.30, usePropsTime = true, radius = 10.0, onlyIfVictim = true, resp = "parry" },
+				[10] = { kind = "cancel" }, -- slip fizzle
+			},
 		},
 		["Abilities/Limitless/UnlimitedVoid"] = {
 			kind = "aoe", src = "Domain:UnlimitedVoid",
-			windupIdx = { [1] = 0.38 }, strikeIdx = { [3] = 0.08 },
-			radius = 40.0, resp = "dodge", unparryable = true,
+			branches = {
+				[0] = { kind = "cancel" },
+				[1] = { kind = "aoe", delay = 0.40, timeField = "Expand", usePropsTime = true, radius = 70.0, resp = "dodge", unparryable = true, isDomain = true },
+				[2] = { kind = "ignore" },
+				[3] = { kind = "aoe", delay = 0.08, radius = 40.0, resp = "dodge", unparryable = true },
+			},
 		},
 		["Abilities/Limitless/VoidRun"] = {
 			kind = "melee_tele", src = "Limitless:VoidRun",
-			windupIdx = { Run = 0.22 }, strikeIdx = { Snatch = 0.10 }, endIdx = { End = true },
-			reach = 14.0, radius = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true,
+			-- Never dodge off Index="Run" (5s sprint with no attack); Snatch is blink strike
+			branches = {
+				Run    = { kind = "ignore" },
+				Snatch = { kind = "melee_tele", delay = 0.09, timeField = "Blink", usePropsTime = true, reach = 14.0, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+				End    = { kind = "cancel" },
+			},
 		},
+		["Abilities/Limitless/Infinity"] = {
+			kind = "aoe", src = "Limitless:InfinityPush",
+			branches = {
+				[0] = { kind = "cancel" },
+				[1] = { kind = "aoe", delay = 0.16, radius = 14.0, requirePropTrue = "Wide", resp = "dodge" },
+				[2] = { kind = "ignore" },
+				[3] = { kind = "ignore" },
+				[4] = { kind = "ignore" },
+			},
+		},
+		["Abilities/Limitless/Teleport"]  = { kind = "ignore" },
+		["Abilities/Limitless/RedBubble"] = { kind = "ignore" },
 
-		-- Shrine (Dismantle flies at Speed=900 near-hitscan — parry off Index=1 windup + dist/900!)
+		-- ====================================================================
+		-- SHRINE & SUKUNA
+		-- ====================================================================
 		["Abilities/Shrine/Dismantle"] = {
 			kind = "projectile", src = "Shrine:Dismantle",
 			windupIdx = { [1] = 0.26 }, windupReach = 92, launchIdx = { [2] = true },
@@ -257,424 +470,1208 @@ do
 		},
 		["Abilities/Shrine/WebDismantle"] = {
 			kind = "projectile", src = "Shrine:WebDismantle",
-			windupIdx = { [1] = 0.30 }, windupReach = 92, launchIdx = { [2] = true, [5] = true },
-			endIdx = { [0] = true },
-			speed = 650, range = 120, radius = 11.0, resp = "parry",
+			branches = {
+				[0] = { kind = "cancel" },
+				[1] = { kind = "projectile", isWindup = true, delay = 0.63, timeField = "Launch", windupReach = 92, speed = 175, range = 120, radius = 9.0, resp = "parry" },
+				[2] = { kind = "projectile", isLaunch = true, special = "web_strands", speed = 175, range = 120, radius = 9.0, resp = "parry" },
+				[3] = { kind = "cancel" },
+				[4] = { kind = "ignore" },
+				[5] = { kind = "aoe", delay = 0.16, radius = 10.0, resp = "parry" }, -- cage stationary AoE at Center!
+			},
 		},
 		["Abilities/Shrine/Cleave"] = {
 			kind = "aoe", src = "Shrine:Cleave",
-			windupIdx = { [1] = 0.24 }, strikeIdx = { [2] = 0.10, [3] = 0.10, [5] = 0.12, [7] = 0.12, [8] = 0.16 },
-			endIdx = { [0] = true },
-			radius = 16.0, resp = "parry",
+			branches = {
+				[0] = { kind = "cancel" },
+				[1] = { kind = "aoe", delay = 0.24, radius = 12.0, resp = "parry" },
+				[2] = { kind = "melee_tele", delay = 0.15, usePropsTime = true, usePropsToAsCenter = true, reach = 14.0, width = 8.0, shape = "lane", resp = "parry" },
+				[3] = { kind = "aoe", delay = 0.2667, timeField = "Final", usePropsTime = true, radius = 12.0, onlyIfVictim = true, resp = "parry", guardbreak = true },
+				[5] = { kind = "ignore" }, -- killingBlow cosmetic
+				[6] = { kind = "cancel" }, -- parried cancel
+				[7] = { kind = "aoe", delay = 0.2667, radius = 12.0, onlyIfVictim = true, resp = "parry", guardbreak = true },
+				[8] = { kind = "aoe", delay = 0.36, timeField = "At", radius = 24.0, resp = "parry", groundOnly = true }, -- Spiderweb (airborne safe)
+				[9] = { kind = "ignore" },
+			},
 		},
 		["Abilities/Shrine/Fuga"] = {
 			kind = "projectile", src = "Shrine:Fuga",
-			windupIdx = { [1] = 0.65 }, launchIdx = { [2] = true },
-			endIdx = { [0] = true, [3] = true },
-			speed = 185, range = 180, radius = 12.0, resp = "dodge", guardbreak = true, preferLateral = true,
+			-- Index=1 draw takes up to 9.4s -> NEVER false-dodge during draw; fire on Index=2 launch or 9/10/11/12 bursts
+			branches = {
+				[0]  = { kind = "cancel" },
+				[1]  = { kind = "ignore" },
+				[2]  = { kind = "projectile", isLaunch = true, speed = 170, range = 280, radius = 12.0, resp = "dodge", guardbreak = true, preferLateral = true },
+				[3]  = { kind = "cancel" },
+				[6]  = { kind = "ignore" },
+				[8]  = { kind = "ignore" },
+				[9]  = { kind = "aoe", special = "fuga_rain", delay = 0.35, radius = 14.0, resp = "dodge", guardbreak = true },
+				[10] = { kind = "aoe", delay = 0.14, radius = 12.0, resp = "dodge", guardbreak = true },
+				[11] = { kind = "aoe", delay = 0.14, radius = 20.0, resp = "dodge", guardbreak = true },
+				[12] = { kind = "aoe", delay = 0.12, radius = 16.0, resp = "dodge", guardbreak = true },
+			},
 		},
 		["Abilities/Shrine/WorldCuttingSlash"] = {
 			kind = "beam", src = "Shrine:WorldCuttingSlash",
-			windupIdx = { [1] = 0.45 }, strikeIdx = { [3] = 0.30 }, endIdx = { [0] = true },
-			range = 135, radius = 7.0, resp = "dodge", unparryable = true, preferLateral = true,
+			-- Index=1 is 2.2s chant, Index=3 is live aiming thread -> trigger on Index=2 cut (plus Channel A 96562267312965/81370721796051)
+			branches = {
+				[0] = { kind = "cancel" },
+				[1] = { kind = "ignore" },
+				[2] = { kind = "beam", delay = 0.05, useToRange = true, range = 250, width = 12.0, resp = "dodge", unparryable = true, preferLateral = true },
+				[3] = { kind = "ignore" },
+			},
 		},
 		["Abilities/Shrine/MalevolentShrine"] = {
 			kind = "aoe", src = "Domain:MalevolentShrine",
-			windupIdx = { [1] = 0.45 },
-			radius = 45.0, resp = "dodge", unparryable = true,
+			branches = {
+				[0] = { kind = "cancel" },
+				[1] = { kind = "aoe", delay = 0.50, timeField = "Expand", usePropsTime = true, radius = 132.0, resp = "dodge", unparryable = true, isDomain = true },
+				[2] = { kind = "ignore" },
+			},
 		},
 
-		-- Blood Manipulation
+		-- ====================================================================
+		-- BLOOD MANIPULATION (CHOSO)
+		-- ====================================================================
 		["Abilities/Blood-Manipulation/PiercingBlood"] = {
 			kind = "beam", src = "BloodManipulation:PiercingBlood",
-			windupIdx = { Gather = 0.95, Converge = 0.95 }, strikeIdx = { Fire = 0.08, Sweep = 0.10 },
-			endIdx = { Off = true, Release = true },
-			range = 105, radius = 4.8, resp = "dodge", unparryable = true, preferLateral = true,
+			branches = {
+				Gather  = { kind = "beam", delay = 0.97, usePropsTime = true, range = 200, width = 8.0, resp = "dodge", unparryable = true, preferLateral = true },
+				Fire    = { kind = "beam", delay = 0.04, range = 200, width = 8.0, resp = "dodge", unparryable = true, preferLateral = true },
+				Bend    = { kind = "beam", delay = 0.04, range = 200, width = 8.0, resp = "dodge", unparryable = true, preferLateral = true },
+				Cross   = { kind = "ignore" },
+				Off     = { kind = "cancel" },
+				Release = { kind = "cancel" },
+			},
 		},
 		["Abilities/Blood-Manipulation/SlicingExorcism"] = {
 			kind = "projectile", src = "BloodManipulation:SlicingExorcism",
-			endIdx = { Parried = true, Spent = true, Stop = true },
-			defaultLaunch = true, speed = 175, range = 100, radius = 5.2, resp = "parry",
+			branches = {
+				Wind    = { kind = "ignore" },
+				Whip    = { kind = "projectile", isWindup = true, delay = 0.067, windupReach = 18, speed = 175, range = 100, radius = 5.2, resp = "parry" },
+				Blade   = { kind = "projectile", isLaunch = true, speed = 175, range = 100, radius = 5.2, resp = "parry" },
+				Turn    = { kind = "projectile", isSteer = true,  speed = 175, range = 100, radius = 5.2, resp = "parry" },
+				Cut     = { kind = "ignore" },
+				Stop    = { kind = "cancel", cancelByIdOnly = true },
+				Parried = { kind = "cancel", cancelByIdOnly = true },
+				Spent   = { kind = "cancel", cancelByIdOnly = true },
+			},
 		},
 		["Abilities/Blood-Manipulation/BloodMeteorite"] = {
 			kind = "projectile", src = "BloodManipulation:BloodMeteorite",
-			endIdx = { Land = true, Unorbit = true },
-			defaultLaunch = true, speed = 135, range = 90, radius = 4.8, resp = "parry",
+			branches = {
+				Start   = { kind = "ignore" },
+				Orbit   = { kind = "ignore" },
+				Unorbit = { kind = "ignore" },
+				Shot    = { kind = "projectile", isLaunch = true, speed = 135, range = 90, radius = 4.8, resp = "parry" },
+				Steer   = { kind = "projectile", isSteer = true,  speed = 135, range = 90, radius = 4.8, resp = "parry" },
+				Land    = { kind = "cancel", cancelByIdOnly = true },
+				End     = { kind = "cancel" },
+			},
 		},
 		["Abilities/Blood-Manipulation/Supernova"] = {
 			kind = "aoe", src = "BloodManipulation:Supernova",
-			windupIdx = { Gather = 0.36 }, endIdx = { Off = true },
-			defaultStrike = 0.16, radius = 16.0, resp = "parry", blockBypass = true,
+			branches = {
+				Gather = { kind = "ignore" }, -- 1.7s..5s variable hold
+				King   = { kind = "aoe", delay = 0.38, usePropsToAsCenter = true, radius = 54.0, resp = "parry", blockBypass = true },
+				Burst  = { kind = "aoe", delay = 0.06, radius = 54.0, resp = "parry", special = "supernova_burst" },
+				Off    = { kind = "cancel" },
+			},
 		},
 		["Abilities/Blood-Manipulation/CrimsonBinding"] = {
 			kind = "aoe", src = "BloodManipulation:CrimsonBinding",
-			defaultStrike = 0.36, radius = 7.5, resp = "dodge", blockBypass = true, isGrab = true,
+			branches = {
+				Wind    = { kind = "ignore" },
+				Throw   = { kind = "projectile", isLaunch = true, special = "pack_throw", speed = 95, range = 60, radius = 5.5, resp = "parry" },
+				Land    = { kind = "ignore", special = "pack_land" },
+				Clench  = { kind = "aoe", delay = 0.09, usePropsTime = true, special = "pack_clench", radius = 9.0, resp = "parry" },
+				Burst   = { kind = "aoe", delay = 0.05, radius = 9.0, resp = "parry" },
+				Parried = { kind = "cancel", cancelByIdOnly = true },
+				Held    = { kind = "ignore" },
+				Torn    = { kind = "ignore" },
+				Barb    = { kind = "ignore" },
+				Free    = { kind = "ignore" },
+				Off     = { kind = "cancel" },
+			},
 		},
 		["Abilities/Blood-Manipulation/BloodEdge"] = {
 			kind = "melee_tele", src = "BloodManipulation:BloodEdge",
-			strikeIdx = { Cut = 0.14 }, endIdx = { Stop = true },
-			reach = 12.0, radius = 7.5, shape = "lane", resp = "parry",
+			branches = {
+				Start = { kind = "melee_tele", delay = 0.145, paceBase = 0.145, defaultPace = 1.1, reach = 12.0, width = 7.5, shape = "lane", resp = "parry" },
+				Cut   = { kind = "ignore" }, -- post-hit outcome VFX
+				Stop  = { kind = "cancel" },
+				End   = { kind = "cancel" },
+			},
 		},
 
-		-- Disaster Flames & Disaster Plants (FireBlast: Index=1 is 0.84s windup, Index=2 is projectile launch!)
+		-- ====================================================================
+		-- DISASTER FLAMES (JOGO) & DISASTER PLANTS (HANAMI)
+		-- ====================================================================
 		["Abilities/Disaster-Flames/FireBlast"] = {
 			kind = "projectile", src = "DisasterFlames:FireBlast",
 			windupIdx = { [1] = 0.84 }, windupReach = 24, launchIdx = { [2] = true },
-			endIdx = { [0] = true, [3] = true, [8] = true },
-			speed = 145, range = 125, radius = 8.5, resp = "parry",
+			-- Never cancel live projectiles on [8] (lodged linger) or [7] (ignite)
+			endIdx = { [0] = true, [3] = true },
+			speed = 135, range = 110, radius = 8.5, resp = "parry",
 		},
 		["Abilities/Disaster-Flames/EmberInsects"] = {
 			kind = "projectile", src = "DisasterFlames:EmberInsects",
-			windupIdx = { Cast = 0.34 }, launchIdx = { Loose = true },
-			endIdx = { Fizzle = true, Dud = true, Boom = true },
-			speed = 95, range = 90, radius = 5.5, resp = "parry",
+			branches = {
+				Cast   = { kind = "ignore" }, -- 0.72s hold
+				Loose  = { kind = "projectile", isLaunch = true, speed = 95, range = 90, radius = 5.5, resp = "dodge", homing = true },
+				Step   = { kind = "ignore", special = "insects_step" },
+				Scream = { kind = "aoe", delay = 0.18, radius = 10.0, resp = "dodge" },
+				Boom   = { kind = "aoe", delay = 0.06, radius = 10.0, resp = "dodge" },
+				Sting  = { kind = "ignore" },
+				Fizzle = { kind = "cancel", cancelByIdOnly = true },
+				Dud    = { kind = "cancel", cancelByIdOnly = true },
+			},
 		},
 		["Abilities/Disaster-Flames/HeatedBurst"] = {
 			kind = "melee_tele", src = "DisasterFlames:HeatedBurst",
-			windupIdx = { [1] = 0.30, [2] = 0.18 }, strikeIdx = { [4] = 0.08 },
-			reach = 15.0, radius = 9.0, shape = "lane", resp = "parry",
+			branches = {
+				[0] = { kind = "cancel" },
+				[1] = { kind = "melee_tele", delay = 0.30, reach = 15.0, width = 9.0, shape = "lane", resp = "parry" },
+				[2] = { kind = "melee_tele", delay = 0.13, usePropsTime = true, useToRange = true, reach = 18.0, width = 9.0, shape = "lane", resp = "parry" },
+				[3] = { kind = "ignore" }, -- hold on caught victim
+				[4] = { kind = "ignore" }, -- bam fires at detonation
+				[5] = { kind = "cancel" },
+				[6] = { kind = "cancel" },
+			},
 		},
 		["Abilities/Disaster-Flames/VolcanicHail"] = {
 			kind = "aoe", src = "DisasterFlames:VolcanicHail",
-			windupIdx = { [1] = 0.45, [2] = 0.32 }, strikeIdx = { [3] = 0.18, [6] = 0.14 }, endIdx = { [0] = true, [5] = true },
-			radius = 11.5, resp = "dodge",
+			branches = {
+				[0] = { kind = "cancel", cancelByIdOnly = true },
+				[1] = { kind = "ignore" }, -- cone rise
+				[2] = { kind = "aoe", delay = 0.42, usePropsTime = true, radius = 11.5, resp = "dodge" },
+				[3] = { kind = "aoe", special = "volcanic_bombs", delay = 1.20, radius = 9.0, resp = "dodge" },
+				[5] = { kind = "ignore" }, -- cone cool (do NOT cancel airborne bombs!)
+				[6] = { kind = "aoe", delay = 0.04, radius = 8.0, resp = "dodge" },
+				[7] = { kind = "beam", delay = 0.12, useToRange = true, range = 40, width = 8.0, resp = "dodge" },
+			},
 		},
 		["Abilities/Disaster-Flames/MeteorRide"] = {
 			kind = "projectile", src = "DisasterFlames:MaximumMeteor",
-			windupIdx = { [1] = 0.80 }, launchIdx = { [4] = true }, endIdx = { [0] = true },
-			speed = 85, range = 160, radius = 22.0, resp = "dodge", guardbreak = true,
+			branches = {
+				[0] = { kind = "cancel", cancelByIdOnly = true },
+				[1] = { kind = "ignore" }, -- airborne invuln form (1.7s)
+				[2] = { kind = "aoe", delay = 1.0, usePropsTime = true, usePropsToAsCenter = true, special = "meteor_ride", radius = 18.0, resp = "dodge", guardbreak = true },
+				[3] = { kind = "ignore" }, -- swing windup
+				[4] = { kind = "aoe", delay = 0.8, usePropsTime = true, usePropsToAsCenter = true, special = "meteor_ride", radius = 18.0, resp = "dodge", guardbreak = true },
+			},
 		},
 		["Abilities/Disaster-Flames/CoffinoftheIronMountain"] = {
 			kind = "aoe", src = "Domain:CoffinoftheIronMountain",
-			windupIdx = { [1] = 0.45 }, strikeIdx = { [2] = 0.12 }, endIdx = { [0] = true },
-			radius = 38.0, resp = "dodge", unparryable = true,
+			branches = {
+				[0] = { kind = "cancel" },
+				[1] = { kind = "aoe", delay = 0.40, timeField = "Expand", usePropsTime = true, radius = 65.0, resp = "dodge", unparryable = true, isDomain = true },
+				[2] = { kind = "ignore" },
+			},
 		},
 		["Abilities/Disaster-Plants/Plants"] = {
-			kind = "projectile", src = "DisasterPlants:Attack",
-			windupIdx = { SeaCharge = 0.50 }, launchIdx = { Buds = true, Roots = true, SeaFire = true },
-			endIdx = { BudsOff = true, FieldEnd = true, GuardEnd = true },
-			speed = 90, range = 75, radius = 7.5, resp = "parry",
+			kind = "aoe", src = "DisasterPlants:Attack",
+			branches = {
+				Preload   = { kind = "ignore" },
+				Roots     = { kind = "aoe", special = "plants_roots", delay = 0.40, radius = 8.5, resp = "parry" },
+				Buds      = { kind = "projectile", special = "plants_buds", speed = 90, range = 70, radius = 5.5, resp = "parry" },
+				BudHit    = { kind = "cancel", cancelByIdOnly = true },
+				Latch     = { kind = "ignore" },
+				BudOff    = { kind = "ignore" },
+				BudsOff   = { kind = "ignore" },
+				Field     = { kind = "ignore" },
+				FieldEnd  = { kind = "ignore" },
+				Seed      = { kind = "aoe", delay = 0.50, usePropsTime = true, usePropsToAsCenter = true, radius = 8.0, resp = "parry" },
+				Guard     = { kind = "counter", duration = 1.4 },
+				GuardEnd  = { kind = "counter", clear = true },
+				Answer    = { kind = "aoe", delay = 0.15, radius = 9.0, resp = "parry" },
+				SeaCharge = { kind = "ignore" }, -- 1.9s charge before SeaLock/SeaFire
+				SeaLock   = { kind = "beam", delay = 0.60, range = 100, width = 7.5, resp = "dodge", preferLateral = true },
+				SeaFire   = { kind = "beam", delay = 0.05, range = 100, width = 7.2, resp = "dodge", preferLateral = true },
+				Tear      = { kind = "ignore" },
+				Flare     = { kind = "ignore" },
+				Awaken    = { kind = "ignore" },
+			},
 		},
 
-		-- Cursed Energy Discharge
+		-- ====================================================================
+		-- CURSED ENERGY DISCHARGE
+		-- ====================================================================
 		["Abilities/Cursed-Energy-Discharge/Discharge"] = {
 			kind = "projectile", src = "CEDischarge:Blast",
-			windupIdx = { Gather = 0.44, SplitReady = 0.32 },
-			launchIdx = { Fire = true, Shot = true, Split = true, SplitBarrage = true, SplitRain = true },
-			endIdx = { Off = true, ShotHit = true, SplitOff = true },
-			speed = 175, range = 130, radius = 6.0, resp = "parry", guardbreak = true,
+			branches = {
+				Gather         = { kind = "ignore" },
+				SplitReady     = { kind = "ignore" },
+				SplitHold      = { kind = "ignore" },
+				Press          = { kind = "ignore" },
+				Stored         = { kind = "ignore" },
+				Unpressed      = { kind = "ignore" },
+				Spent          = { kind = "ignore" },
+				PunchReady     = { kind = "ignore" },
+				Pressure       = { kind = "ignore" },
+				PunchSpent     = { kind = "ignore" },
+				Struck         = { kind = "ignore" },
+				SplitHit       = { kind = "ignore" },
+				SplitAim       = { kind = "ignore" },
+				SplitBend      = { kind = "ignore" },
+				Shot           = { kind = "projectile", isLaunch = true, speed = 175, range = 130, radius = 5.5, resp = "parry", homing = true },
+				Fire           = { kind = "beam", delay = 0.05, useToRange = true, range = 140, width = 7.0, resp = "parry", guardbreak = true },
+				Split          = { kind = "projectile", isLaunch = true, speed = 190, range = 120, radius = 4.5, resp = "parry" },
+				SplitBarrage   = { kind = "projectile", special = "ced_ways", speed = 230, range = 34, radius = 3.5, resp = "parry" },
+				SplitRain      = { kind = "aoe", special = "ced_rain", delay = 0.36, radius = 7.0, resp = "parry" },
+				SplitRainSweep = { kind = "aoe", special = "ced_rain", delay = 0.30, radius = 7.0, resp = "parry" },
+				Cluster        = { kind = "aoe", special = "ced_cluster", delay = 0.15, radius = 4.0, resp = "parry" },
+				ShotHit        = { kind = "cancel", cancelByIdOnly = true },
+				BeamEnd        = { kind = "cancel", cancelByIdOnly = true },
+				SplitBeamEnd   = { kind = "cancel", cancelByIdOnly = true },
+				SplitCut       = { kind = "cancel" },
+				SplitOff       = { kind = "cancel" },
+				Off            = { kind = "cancel" },
+			},
 		},
 		["Abilities/Cursed-Energy-Discharge/Sweep"] = {
 			kind = "projectile", src = "CEDischarge:GraniteSweep",
-			windupIdx = { Gather = 0.44 }, launchIdx = { Wave = true }, endIdx = { Off = true },
-			speed = 150, range = 95, radius = 9.5, resp = "parry", guardbreak = true,
+			branches = {
+				Gather = { kind = "ignore" }, -- 0.6..1.5s hold
+				Wave   = { kind = "projectile", isLaunch = true, speed = 150, range = 70, radius = 10.5, resp = "parry" },
+				Struck = { kind = "ignore" },
+				Off    = { kind = "cancel" },
+			},
 		},
-		["Abilities/Cursed-Energy-Discharge/Recoil"] = {
-			kind = "projectile", src = "CEDischarge:Recoil",
-			launchIdx = { Recoil = true },
-			speed = 72, range = 48, radius = 5.5, resp = "parry",
-		},
+		["Abilities/Cursed-Energy-Discharge/Recoil"] = { kind = "ignore" },
 		["Abilities/Cursed-Energy-Discharge/Charge"] = {
 			kind = "melee_tele", src = "CEDischarge:ShoulderCharge",
-			windupIdx = { Go = 0.25 }, strikeIdx = { Punch = 0.10, Blow = 0.10 },
-			reach = 16.0, radius = 8.0, shape = "lane", resp = "parry",
+			branches = {
+				Go    = { kind = "melee_tele", delay = 0.25, usePropsTime = true, reach = 16.0, width = 8.0, shape = "lane", resp = "parry" },
+				Punch = { kind = "melee_tele", delay = 0.12, usePropsTime = true, reach = 11.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				Blow  = { kind = "ignore" },
+				Catch = { kind = "ignore" },
+				Clash = { kind = "ignore" },
+				Hit   = { kind = "cancel" },
+				End   = { kind = "cancel" },
+			},
 		},
 
-		-- Cursed Spirit Manipulation
+		-- ====================================================================
+		-- CURSED SPIRIT MANIPULATION & BOOGIE WOOGIE
+		-- ====================================================================
 		["Abilities/Cursed-Spirit-Manipulation/Curses"] = {
-			kind = "projectile", src = "CSM:SummonCurse",
-			windupIdx = { Form = 0.40 }, launchIdx = { Portal = true, Uzumaki = true },
-			endIdx = { Fade = true, Return = true },
-			speed = 70, range = 160, radius = 8.0, resp = "parry",
+			kind = "projectile", src = "CSM:MiniUzumaki",
+			-- Only Index="Uzumaki" launches a projectile (with 0.45s delay); Form/Portal/etc. are non-attacks!
+			branches = {
+				Uzumaki      = { kind = "projectile", isLaunch = true, delayOffset = 0.45, speed = 70, range = 160, radius = 8.0, ignorePropSize = true, resp = "parry" },
+				UzumakiBurst = { kind = "cancel", cancelByIdOnly = true },
+				Form         = { kind = "ignore" },
+				Portal       = { kind = "ignore" },
+				Fade         = { kind = "ignore" },
+				Return       = { kind = "ignore" },
+				Swallow      = { kind = "ignore" },
+				Drop         = { kind = "ignore" },
+				Burst        = { kind = "ignore" },
+				Land         = { kind = "ignore" },
+				Dust         = { kind = "ignore" },
+			},
 		},
 		["Abilities/Cursed-Spirit-Manipulation/Uzumaki"] = {
 			kind = "projectile", src = "CSM:MaximumUzumaki",
-			endIdx = { Fizzle = true },
-			defaultLaunch = true, speed = 170, range = 120, radius = 13.0, resp = "dodge", guardbreak = true, preferLateral = true,
+			branches = {
+				Form   = { kind = "ignore" }, -- 1.8s gather
+				Loose  = { kind = "projectile", isLaunch = true, speed = 170, range = 120, radius = 9.0, resp = "dodge", guardbreak = true, preferLateral = true },
+				Burst  = { kind = "cancel", cancelByIdOnly = true },
+				Fizzle = { kind = "cancel" },
+			},
 		},
+		["Abilities/Boogie-Woogie/Swap"]    = { kind = "ignore" },
+		["Abilities/Boogie-Woogie/Revised"] = { kind = "ignore" },
 
-		-- Technique Extinguishment (Angel: Crosses spawns 5 staggered crosses +5st Y; never cancel whole volley on Stick/End!)
+		-- ====================================================================
+		-- TECHNIQUE EXTINGUISHMENT (ANGEL)
+		-- ====================================================================
 		["Abilities/Technique-Extinguishment/Angel/Crosses"] = {
 			kind = "projectile", src = "Extinguishment:CrossesOfLight",
-			windupIdx = { Cast = 0.44 }, windupReach = 46, launchIdx = { Cross = true, Rain = true },
-			endIdx = { Cancel = true },
-			speed = 165, range = 76, radius = 9.5, tallCylinder = true, resp = "parry",
+			branches = {
+				Cast   = { kind = "projectile", isWindup = true, delay = 0.44, windupReach = 46, speed = 165, range = 74, radius = 3.5, tallCylinder = true, resp = "parry" },
+				Cross  = { kind = "projectile", isLaunch = true, speed = 165, range = 74, radius = 3.5, tallCylinder = true, resp = "parry" },
+				Rain   = { kind = "aoe", special = "crosses_rain", delay = 0.46, radius = 16.0, resp = "dodge", unparryable = true },
+				RainAt = { kind = "ignore", special = "crosses_rain_steer" },
+				Stick  = { kind = "cancel", cancelByIdOnly = true },
+				End    = { kind = "cancel", cancelByIdOnly = true },
+				Cancel = { kind = "cancel", cancelWindupOnly = true },
+			},
 		},
 		["Abilities/Technique-Extinguishment/Angel/Judgement"] = {
 			kind = "projectile", src = "Extinguishment:JudgementCross",
 			windupIdx = { Build = 0.80, Seize = 0.18 }, launchIdx = { Loose = true },
-			endIdx = { End = true },
-			speed = 150, range = 94, radius = 5.0, resp = "parry", guardbreak = true,
+			endIdx = { Cancel = true },
+			windupCancelIdx = { Release = true },
+			speed = 150, range = 95, radius = 4.2, resp = "parry", guardbreak = true,
 		},
 		["Abilities/Technique-Extinguishment/Angel"] = {
 			kind = "aoe", src = "Extinguishment:JacobsLadder",
-			windupIdx = { Charge = 0.42 }, strikeIdx = { Unleash = 0.14, Flight = 0.18 },
-			endIdx = { Cancel = true, Reset = true },
-			radius = 12.0, resp = "dodge", unparryable = true,
-		},
-		["Abilities/Technique-Extinguishment/Angel/Unseal"] = {
-			kind = "aoe", src = "Extinguishment:Unseal",
-			windupIdx = { Light = 0.22 }, strikeIdx = { Palm = 0.14, Strike = 0.16 },
-			radius = 9.0, resp = "parry",
+			branches = {
+				Charge    = { kind = "ignore" }, -- up to 20..30s trumpet hold
+				Unleash   = { kind = "aoe", special = "jacobs_ladder", delay = 1.00, usePropsToAsCenter = true, radius = 16.0, resp = "dodge", unparryable = true },
+				Steer     = { kind = "ignore", special = "jacobs_ladder_steer" },
+				Flight    = { kind = "melee_tele", delay = 0.20, usePropsTime = true, reach = 16.0, width = 7.5, shape = "lane", resp = "parry", ignoreIfPropTrue = "Quiet" },
+				Cruise    = { kind = "ignore" },
+				Ready     = { kind = "ignore" },
+				Feathers  = { kind = "ignore" },
+				Erase     = { kind = "ignore" },
+				Lock      = { kind = "ignore" },
+				FlightHit = { kind = "ignore" },
+				Cancel    = { kind = "cancel" },
+				Reset     = { kind = "cancel" },
+			},
 		},
 
-		-- Rika (includes RikaCrush [10] unparryable grab, Tree1126 & AuthenticMutualLove)
+		-- ====================================================================
+		-- RIKA (YUTA OKKOTSU)
+		-- ====================================================================
 		["Abilities/Rika/PureLove"] = {
-			kind = "projectile", src = "Rika:PureLoveBeam",
-			windupIdx = { Gather = 0.58 }, launchIdx = { Fire = true },
-			endIdx = { Off = true, BeamEnd = true },
-			speed = 210, range = 155, radius = 9.0, resp = "dodge", unparryable = true, guardbreak = true, preferLateral = true,
+			kind = "beam", src = "Rika:PureLoveBeam",
+			branches = {
+				Gather  = { kind = "ignore" }, -- 2.0..3.6s hold with no direction
+				Fire    = { kind = "beam", delay = 0.08, useToRange = true, range = 160, width = 9.0, resp = "dodge", unparryable = true, guardbreak = true, preferLateral = true },
+				Dust    = { kind = "ignore" },
+				Struck  = { kind = "ignore" },
+				Off     = { kind = "cancel", cancelByIdOnly = true },
+				BeamEnd = { kind = "cancel", cancelByIdOnly = true },
+			},
 		},
 		["Abilities/Rika/Rika"] = {
 			kind = "aoe", src = "Rika:Strike",
-			strikeIdx = { [2] = 0.28, [3] = 0.42, [4] = 0.40, [10] = 0.54, [23] = 0.36, [24] = 0.36, [25] = 0.40, [26] = 0.42 },
-			unparryIdx = { [10] = true, [23] = true, [24] = true, [25] = true, [26] = true },
-			endIdx = { [0] = true, [15] = true },
-			radius = 15.0, resp = "dodge", unparryable = true, blockBypass = true, isGrab = true,
-		},
-		["Abilities/Rika/Rika/Tree1126"] = {
-			kind = "aoe", src = "Rika:ManifestArsenal",
-			strikeIdx = { [23] = 0.35, [24] = 0.35, [25] = 0.42, [26] = 0.45 },
-			radius = 24.0, resp = "dodge", unparryable = true,
+			branches = {
+				[0]  = { kind = "cancel" },
+				[2]  = { kind = "aoe", delay = 0.28, special = "rika_roar", radius = 12.0, resp = "parry" },
+				[3]  = { kind = "melee_tele", delay = 0.42, reach = 15.0, width = 10.5, shape = "cone", resp = "parry", guardbreak = true },
+				[4]  = { kind = "melee_tele", delay = 0.42, reach = 12.5, width = 9.5, shape = "cone", resp = "parry" },
+				[10] = { kind = "aoe", delay = 0.58, radius = 11.0, resp = "dodge", blockBypass = true, isGrab = true },
+				[11] = { kind = "cancel" },
+				[13] = { kind = "cancel" },
+				[14] = { kind = "cancel" },
+				[15] = { kind = "cancel" },
+				[25] = { kind = "melee_tele", special = "rika_megaphone", delay = 0.55, reach = 42.0, width = 16.0, shape = "cone", resp = "dodge", unparryable = true },
+			},
 		},
 		["Abilities/Rika/AuthenticMutualLove"] = {
 			kind = "aoe", src = "Domain:AuthenticMutualLove",
-			windupIdx = { [1] = 0.45 }, strikeIdx = { [2] = 0.14 }, endIdx = { [0] = true },
-			radius = 38.0, resp = "dodge", unparryable = true,
+			branches = {
+				[0] = { kind = "cancel" },
+				[1] = { kind = "aoe", delay = 0.40, timeField = "Expand", usePropsTime = true, radius = 65.0, resp = "dodge", unparryable = true, isDomain = true },
+				[2] = { kind = "ignore" },
+			},
 		},
 
-		-- Ten Shadows
+		-- ====================================================================
+		-- TEN SHADOWS
+		-- ====================================================================
 		["Abilities/Ten-Shadows/Flood"] = {
 			kind = "projectile", src = "TenShadows:PiercingWater",
-			windupIdx = { Charge = 0.42 }, launchIdx = { Fire = true }, endIdx = { Hit = true },
+			windupIdx = { Charge = 0.58 }, windupReach = 70, launchIdx = { Fire = true },
+			-- Never cancel on Hit (piercing jet hits multiple targets); Cut/Off cancel
+			endIdx = { Cut = true, Off = true },
 			speed = 380, range = 110, radius = 4.8, resp = "parry",
 		},
 		["Abilities/Ten-Shadows/PiercingOx"] = {
 			kind = "projectile", src = "TenShadows:PiercingOx",
-			windupIdx = { Paw = 0.42, Lane = 0.38 }, launchIdx = { Charge = true },
-			endIdx = { End = true, Wall = true, Hit = true },
-			speed = 70, range = 95, radius = 6.5, resp = "dodge", guardbreak = true, preferLateral = true,
+			branches = {
+				Paw    = { kind = "ignore" },
+				Lane   = { kind = "melee_tele", delay = 0.80, usePropsTime = true, reach = 90.0, width = 12.0, shape = "lane", resp = "dodge", guardbreak = true, preferLateral = true },
+				Charge = { kind = "projectile", isLaunch = true, speed = 78, range = 90, radius = 6.5, accel = 0.25, accelStart = 0.35, resp = "dodge", guardbreak = true, preferLateral = true },
+				Hit    = { kind = "ignore" },
+				Wall   = { kind = "ignore" },
+				End    = { kind = "cancel", cancelByIdOnly = true },
+				Dazed  = { kind = "cancel", cancelByIdOnly = true },
+			},
 		},
 		["Abilities/Ten-Shadows/Nue"] = {
 			kind = "aoe", src = "TenShadows:Nue",
-			windupIdx = { Out = 0.44, Charge = 0.68 },
-			strikeIdx = { Dive = 0.28, Swoop = 0.22, Gust = 0.16, Sky = 0.16 },
-			endIdx = { Vanish = true, Land = true, Killed = true, Release = true },
-			usePropsTime = true, usePropsToAsCenter = true,
-			radius = 16.5, resp = "parry",
+			branches = {
+				Out       = { kind = "ignore" }, -- caster summon spawn
+				Swoop     = { kind = "ignore" }, -- NueRide mount pickup
+				Charge    = { kind = "aoe", delay = 0.70, usePropsTime = true, radius = 16.5, resp = "parry" },
+				Dive      = { kind = "aoe", delay = 0.28, usePropsTime = true, usePropsToAsCenter = true, radius = 16.0, resp = "parry", aerialDive = true },
+				Gust      = { kind = "melee_tele", delay = 0.16, reach = 36.0, width = 14.0, shape = "cone", resp = "parry" },
+				Sky       = { kind = "aoe", delay = 0.16, radius = 14.0, resp = "parry" },
+				Bolt      = { kind = "beam", delay = 0.06, useToRange = true, range = 160, width = 6.0, resp = "parry" },
+				Discharge = { kind = "ignore" },
+				Vanish    = { kind = "cancel" },
+				Killed    = { kind = "cancel" },
+				Land      = { kind = "ignore" },
+				Release   = { kind = "ignore" },
+			},
 		},
 		["Abilities/Ten-Shadows/Toad"] = {
 			kind = "melee_tele", src = "TenShadows:ToadTongue",
-			strikeIdx = { Grab = 0.20, Lash = 0.18 }, endIdx = { Release = true },
-			reach = 28.0, radius = 5.5, shape = "ray", resp = "dodge", blockBypass = true, isGrab = true,
+			branches = {
+				Grab    = { kind = "melee_tele", delay = 0.231, special = "toad_anim", animHit = 0.48, defFrom = 0.18, defSpd = 1.3, reach = 22.0, width = 6.5, shape = "ray", resp = "dodge", blockBypass = true, isGrab = true },
+				Lash    = { kind = "melee_tele", delay = 0.167, special = "toad_anim", animHit = 0.36, defFrom = 0.16, defSpd = 1.2, reach = 22.0, width = 7.5, shape = "ray", resp = "parry" },
+				Release = { kind = "cancel" },
+				Rise    = { kind = "ignore" },
+				Held    = { kind = "ignore" },
+				Snap    = { kind = "ignore" },
+				Yank    = { kind = "ignore" },
+				Croak   = { kind = "ignore" },
+				Land    = { kind = "ignore" },
+			},
 		},
 		["Abilities/Ten-Shadows/Shadows"] = {
 			kind = "aoe", src = "TenShadows:Shikigami",
-			windupIdx = { Telegraph = 0.34, BurrowRun = 0.34 },
-			strikeIdx = {
-				Bite = 0.22, Rend = 0.22, Kick = 0.18, Erupt = 0.20, Drop = 0.26,
-				Stomp = 0.28, Spray = 0.24, Quake = 0.26, Slice = 0.20, Crush = 0.26,
+			branches = {
+				Telegraph = { kind = "aoe", delay = 0.70, usePropsTime = true, radius = 11.5, resp = "dodge", blockBypass = true, isGrab = true },
+				BurrowRun = { kind = "aoe", delay = 0.34, usePropsTime = true, usePropsToAsCenter = true, radius = 10.0, resp = "parry" },
+				Dash      = { kind = "melee_tele", delay = 0.20, usePropsTime = true, usePropsToAsCenter = true, reach = 12.0, width = 7.5, shape = "lane", resp = "parry" },
+				Erupt     = { kind = "aoe", delay = 0.14, radius = 11.5, resp = "parry" },
+				Drop      = { kind = "aoe", delay = 0.80, usePropsTime = true, radius = 26.0, resp = "parry", guardbreak = true },
+				Spray     = { kind = "melee_tele", delay = 0.24, reach = 46.0, width = 16.0, shape = "cone", resp = "parry" },
+				Zone      = { kind = "aoe", delay = 0.80, usePropsTime = true, special = "shadows_zone", radius = 12.0, resp = "parry" },
+				Lane      = { kind = "melee_tele", delay = 0.80, usePropsTime = true, reach = 90.0, width = 12.0, shape = "lane", resp = "dodge", guardbreak = true, preferLateral = true },
+				Launch    = { kind = "projectile", isLaunch = true, speed = 150, range = 80, radius = 5.0, resp = "parry" },
+				Sink      = { kind = "cancel" },
+				Die       = { kind = "cancel" },
+				-- Post-hit / gore VFX: NEVER parry Bite/Rend/Claw/Stomp/Quake/Slice/Crush/Clamp/Shake/Throw/Burrow/Devour!
+				Bite      = { kind = "ignore" },
+				Rend      = { kind = "ignore" },
+				Claw      = { kind = "ignore" },
+				Kick      = { kind = "ignore" },
+				Stomp     = { kind = "ignore" },
+				Quake     = { kind = "ignore" },
+				Slice     = { kind = "ignore" },
+				Crush     = { kind = "ignore" },
+				Clamp     = { kind = "ignore" },
+				Devour    = { kind = "ignore" },
+				Shake     = { kind = "ignore" },
+				Throw     = { kind = "ignore" },
+				Burrow    = { kind = "ignore" },
+				Stir      = { kind = "ignore" },
+				StirEnd   = { kind = "ignore" },
 			},
-			radius = 11.5, resp = "parry",
 		},
 		["Abilities/Ten-Shadows/Mahoraga"] = {
 			kind = "aoe", src = "TenShadows:MahoragaSummon",
-			windupIdx = { Begin = 0.50 }, strikeIdx = { Collapse = 0.20, Break = 0.18 },
-			radius = 20.0, resp = "dodge",
+			branches = {
+				Begin    = { kind = "ignore", special = "maho_ritual_begin" }, -- 6.2s ritual hold
+				Break    = { kind = "aoe", delay = 0.18, special = "maho_ritual_break", radius = 34.0, resp = "dodge" },
+				Collapse = { kind = "cancel" },
+				End      = { kind = "cancel" },
+				Rise     = { kind = "ignore" },
+				Sink     = { kind = "ignore" },
+			},
 		},
 		["Abilities/Ten-Shadows/RoundDeer"] = {
 			kind = "aoe", src = "TenShadows:RoundDeer",
-			strikeIdx = { Sweep = 0.24, Crack = 0.22 }, endIdx = { Disperse = true },
-			radius = 10.5, resp = "parry",
+			branches = {
+				Sweep    = { kind = "melee_tele", delay = 0.24, reach = 13.0, width = 10.0, shape = "cone", resp = "parry" },
+				Crack    = { kind = "aoe", delay = 0.22, radius = 7.0, resp = "parry" },
+				Disperse = { kind = "ignore" },
+				Brace    = { kind = "ignore" },
+				Channel  = { kind = "ignore" },
+			},
 		},
 		["Abilities/Ten-Shadows/ShadowGarden"] = {
 			kind = "aoe", src = "Domain:ChimeraShadowGarden",
-			windupIdx = { Sign = 0.42 },
-			strikeIdx = { Flood = 0.25, Double = 0.22, Dive = 0.24, Overhead = 0.26 },
-			endIdx = { Cancel = true, Fake = true },
-			radius = 36.0, resp = "dodge", unparryable = true,
+			branches = {
+				Sign     = { kind = "ignore" }, -- SureHit = "None"
+				Flood    = { kind = "aoe", delay = 0.25, radius = 50.0, resp = "dodge", unparryable = true },
+				Double   = { kind = "aoe", special = "sg_double", delay = 0.42, radius = 12.0, onlyIfVictim = true, resp = "parry" },
+				Rise     = { kind = "aoe", delay = 0.22, radius = 10.0, onlyIfVictim = true, resp = "parry" },
+				Dive     = { kind = "ignore" },
+				Overhead = { kind = "ignore" },
+				Fake     = { kind = "ignore" },
+				Cancel   = { kind = "cancel" },
+			},
 		},
 		["Abilities/Ten-Shadows/ShadowSwim"] = {
 			kind = "aoe", src = "TenShadows:ShadowSwim",
-			strikeIdx = { Rise = 0.22, Geyser = 0.22 },
-			radius = 8.5, resp = "parry",
+			branches = {
+				Rise   = { kind = "ignore" },
+				Geyser = { kind = "aoe", delay = 0.22, radius = 7.0, resp = "parry" },
+			},
 		},
 		["Abilities/Ten-Shadows/Upgrades"] = {
 			kind = "aoe", src = "TenShadows:TotalityStrike",
-			strikeIdx = { Totality = 0.24, BloodFalls = 0.26, ToadSlam = 0.26 },
-			radius = 15.0, resp = "parry", guardbreak = true,
+			branches = {
+				Totality   = { kind = "aoe", delay = 0.15, radius = 14.0, resp = "parry", guardbreak = true },
+				BloodFalls = { kind = "ignore" },
+				ToadSlam   = { kind = "ignore" },
+				ToadRescue = { kind = "ignore" },
+				Splash     = { kind = "ignore" },
+			},
 		},
 
-		-- Axe, Cursed, Boogie Woogie, Projection, Katana, Strength & TreeSkills
+		-- ====================================================================
+		-- AXE, INVERTED SPEAR, CURSED, PROJECTION SORCERY
+		-- ====================================================================
 		["Abilities/Axe/ClawSlam"] = {
 			kind = "melee_tele", src = "Axe:ClawSlam",
-			windupIdx = { Start = 0.44, Step = 0.18 }, endIdx = { Whiff = true, Off = true },
-			reach = 12.0, radius = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true,
+			branches = {
+				Start  = { kind = "melee_tele", delay = 0.81, reach = 12.0, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+				Step   = { kind = "melee_tele", delay = 0.14, reach = 12.0, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+				Catch  = { kind = "cancel" },
+				Ground = { kind = "cancel" },
+				Drag   = { kind = "cancel" },
+				Slam   = { kind = "cancel" },
+				Rise   = { kind = "cancel" },
+				Whiff  = { kind = "cancel" },
+				Off    = { kind = "cancel" },
+			},
 		},
-		["Abilities/Boogie-Woogie/Swap"] = {
-			kind = "feint", src = "BoogieWoogie:Swap",
+		["Abilities/InvertedSpear/ChainsOfHeaven"] = {
+			kind = "projectile", src = "InvertedSpear:ChainsOfHeaven",
+			windupIdx = { Coil = 0.25 }, windupReach = 34, launchIdx = { Throw = true },
+			endIdx = { Catch = true, Turn = true, Release = true },
+			speed = 210, range = 30, radius = 4.2, resp = "parry", blockBypass = true,
 		},
 		["Abilities/Cursed/NewShadow"] = {
 			kind = "aoe", src = "Cursed:NewShadowDraw",
-			windupIdx = { Sheathe = 0.30 }, defaultStrike = 0.22,
-			radius = 14.0, resp = "parry",
-		},
-		["Abilities/TreeSkills"] = {
-			kind = "melee_tele", src = "SkillTree:ActiveMove",
-			windupIdx = { Gather = 0.34, Step = 0.18 },
-			strikeIdx = { Strike = 0.14, Burst = 0.16, Loose = 0.16, Throw = 0.18, Pull = 0.18 },
-			reach = 16.0, radius = 9.0, shape = "lane", resp = "parry",
+			-- Sheathe / Stand / Narrow / Reform / Off END the stance! Never false-parry Sheathe!
+			branches = {
+				Form     = { kind = "counter", duration = 1.8 },
+				HazyForm = { kind = "counter", duration = 1.8 },
+				Tell     = { kind = "aoe", delay = 0.22, radius = 14.0, resp = "parry" },
+				Reflex   = { kind = "aoe", delay = 0.14, radius = 14.0, resp = "parry" },
+				Draw     = { kind = "aoe", special = "newshadow_draw", delay = 0.08, radius = 14.0, resp = "parry" },
+				Evening  = { kind = "aoe", special = "newshadow_draw", delay = 0.08, radius = 16.0, resp = "parry" },
+				Forward  = { kind = "melee_tele", delay = 0.12, useToRange = true, reach = 16.0, width = 8.0, shape = "lane", resp = "parry" },
+				Hazy     = { kind = "melee_tele", delay = 0.12, useToRange = true, reach = 16.0, width = 8.0, shape = "lane", resp = "parry" },
+				Cut      = { kind = "ignore" },
+				Settle   = { kind = "ignore" },
+				Sheathe  = { kind = "counter", clear = true },
+				Stand    = { kind = "counter", clear = true },
+				Narrow   = { kind = "counter", clear = true },
+				Reform   = { kind = "counter", clear = true },
+				Off      = { kind = "cancel" },
+			},
 		},
 		["Abilities/Projection-Sorcery/TimeCellMoonPalace"] = {
 			kind = "aoe", src = "Domain:TimeCellMoonPalace",
-			windupIdx = { [1] = 0.22 }, strikeIdx = { [2] = 0.10 }, endIdx = { [0] = true },
-			radius = 38.0, resp = "dodge", unparryable = true,
-		},
-		["Abilities/Projection-Sorcery/AirFrames"] = {
-			kind = "melee_tele", src = "Projection:AirFrames",
-			defaultStrike = 0.18, reach = 12.0, radius = 7.0, shape = "lane", resp = "parry",
-		},
-		["Abilities/Projection-Sorcery/FrameBarrage"] = {
-			kind = "melee_tele", src = "Projection:FrameBarrage",
-			defaultStrike = 0.14, reach = 10.0, radius = 7.0, shape = "lane", resp = "parry",
-		},
-		["Abilities/Katana/RendingMoon"] = {
-			kind = "melee_tele", src = "Katana:RendingMoon",
-			defaultStrike = 0.32, reach = 16.0, radius = 8.0, shape = "lane", resp = "parry", guardbreak = true,
-		},
-		["Abilities/Strength/DivergentFist"] = {
-			kind = "melee_tele", src = "Strength:DivergentFist",
-			windupIdx = { Gather = 0.30 }, endIdx = { Whiff = true, Off = true },
-			reach = 10.0, radius = 7.0, shape = "lane", resp = "parry",
-		},
-		["Abilities/Strength/HookShot"] = {
-			kind = "melee_tele", src = "Strength:HookShot",
-			defaultStrike = 0.24, reach = 26.0, radius = 6.0, shape = "ray", resp = "dodge", blockBypass = true, isGrab = true,
-		},
-		["Abilities/Strength/Repress"] = {
-			kind = "melee_tele", src = "Strength:Repress",
-			defaultStrike = 0.28, reach = 11.0, radius = 7.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true,
-		},
-		["Abilities/Strength/DropKick"] = {
-			kind = "melee_tele", src = "Strength:DropKick",
-			endIdx = { Impact = true, Wall = true, Skid = true, End = true },
-			defaultStrike = 0.26, reach = 18.0, radius = 7.5, shape = "lane", resp = "parry", guardbreak = true,
-		},
-		["Abilities/Strength/TripleKick"] = {
-			kind = "melee_tele", src = "Strength:TripleKick",
-			windupIdx = { Start = 0.44 }, strikeIdx = { Kick = 0.04 }, endIdx = { Off = true },
-			reach = 11.5, radius = 7.5, shape = "lane", resp = "parry",
-		},
-		["Abilities/Strength/BulletBarrage"] = {
-			kind = "melee_tele", src = "Strength:BulletBarrage",
-			windupIdx = { [0] = 0.45 }, strikeIdx = { [1] = 0.05 },
-			reach = 11.5, radius = 7.5, shape = "lane", resp = "parry",
-		},
-		["Abilities/Strength/Upkick"] = {
-			kind = "melee_tele", src = "Strength:Upkick",
-			windupIdx = { [0] = 0.34, [1] = 0.34 }, strikeIdx = { [2] = 0.05, [3] = 0.06 },
-			reach = 12.0, radius = 7.5, shape = "lane", resp = "parry",
-		},
-		["CurseUsers/Tear"] = {
-			kind = "projectile", src = "CurseUser:TearSlash",
-			defaultLaunch = true, speed = 150, range = 75, radius = 5.5, resp = "parry",
-		},
-		["CurseUsers/Tell"] = {
-			kind = "indicator", critDelay = 0.35, normalDelay = 0.30, critReach = 14.0, normalReach = 11.0,
-		},
-
-		-- Inverted Spear & Projection Sorcery & Strength Projectiles
-		["Abilities/InvertedSpear/ChainsOfHeaven"] = {
-			kind = "projectile", src = "InvertedSpear:ChainsOfHeaven",
-			windupIdx = { Coil = 0.25 }, defaultLaunch = true,
-			speed = 210, range = 85, radius = 4.2, resp = "parry", blockBypass = true,
+			-- NEVER dodge on Index=2 (DomainTitle.Open -> dodging inside active TCMP triggers 24-frame SureHit HP drain!)
+			branches = {
+				[0] = { kind = "cancel", cancelByIdOnly = true },
+				[1] = { kind = "aoe", delay = 0.40, timeField = "Expand", usePropsTime = true, radius = 65.0, resp = "dodge", unparryable = true, isDomain = true },
+				[2] = { kind = "ignore" },
+			},
 		},
 		["Abilities/Projection-Sorcery/FrameRush"] = {
 			kind = "melee_tele", src = "Projection:FrameRush",
-			windupIdx = { Start = 0.28 }, endIdx = { End = true },
-			reach = 22.0, radius = 7.0, shape = "lane", resp = "parry", blockBypass = true,
+			branches = {
+				Start = { kind = "ignore" }, -- 4.2s run duration
+				Ghost = { kind = "melee_tele", delay = 0.30, usePropsTime = true, reach = 12.0, width = 7.0, shape = "lane", resp = "parry", blockBypass = true },
+				Boom  = { kind = "aoe", delay = 0.10, radius = 9.0, resp = "parry", blockBypass = true },
+				Stack = { kind = "ignore" },
+				Turn  = { kind = "ignore" },
+				Break = { kind = "ignore" },
+				Slide = { kind = "cancel" },
+				Crash = { kind = "cancel" },
+				Pass  = { kind = "cancel" },
+				Lock  = { kind = "cancel" },
+				Rule  = { kind = "cancel" },
+				End   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Projection-Sorcery/FrameBarrage"] = {
+			kind = "melee_tele", src = "Projection:FrameBarrage",
+			branches = {
+				Lunge  = { kind = "ignore" },
+				Reach  = { kind = "melee_tele", delay = 0.14, usePropsTime = true, reach = 10.5, width = 7.0, shape = "lane", resp = "parry", blockBypass = true },
+				Begin  = { kind = "cancel" },
+				Blow   = { kind = "ignore" },
+				Freeze = { kind = "ignore" },
+				Break  = { kind = "ignore" },
+				Whiff  = { kind = "cancel" },
+				End    = { kind = "cancel" },
+			},
 		},
 		["Abilities/Projection-Sorcery/AfterimageRing"] = {
-			kind = "aoe", src = "Projection:AfterimageRing",
-			defaultStrike = 0.14, radius = 9.0, resp = "parry", blockBypass = true,
+			kind = "melee_tele", src = "Projection:AfterimageRing",
+			branches = {
+				Lunge  = { kind = "ignore" },
+				Reach  = { kind = "melee_tele", delay = 0.14, usePropsTime = true, reach = 10.5, width = 7.0, shape = "lane", resp = "parry", blockBypass = true },
+				Begin  = { kind = "cancel" },
+				Blow   = { kind = "ignore" },
+				Freeze = { kind = "ignore" },
+				Break  = { kind = "ignore" },
+				Swap   = { kind = "ignore" },
+				Whiff  = { kind = "cancel" },
+				End    = { kind = "cancel" },
+			},
+		},
+		["Abilities/Projection-Sorcery/AirFrames"] = {
+			kind = "melee_tele", src = "Projection:AirFrames",
+			branches = {
+				Wind  = { kind = "ignore" },
+				Dash  = { kind = "ignore" },
+				Gone  = { kind = "ignore" },
+				Burst = { kind = "ignore" }, -- fires ON shatter with Hit already resolved
+				Punch = { kind = "melee_tele", delay = 0.14, reach = 8.0, width = 6.5, shape = "lane", resp = "parry" },
+			},
+		},
+
+		-- ====================================================================
+		-- KATANA, TANTO, STRENGTH, GENERAL & TREESKILLS
+		-- ====================================================================
+		["Abilities/Katana/BattoDraw"] = {
+			kind = "melee_tele", src = "Katana:BattoDraw",
+			branches = {
+				Stance = { kind = "melee_tele", delay = 0.70, usePropsTime = true, reach = 18.0, width = 8.0, shape = "lane", resp = "parry" },
+				Set    = { kind = "melee_tele", delay = 0.24, reach = 18.0, width = 8.0, shape = "lane", resp = "parry" },
+				Draw   = { kind = "melee_tele", delay = 0.16, usePropsToAsCenter = true, reach = 18.0, width = 8.0, shape = "lane", resp = "parry" },
+				Open   = { kind = "ignore" },
+				Slide  = { kind = "cancel" },
+				Off    = { kind = "cancel" },
+			},
+		},
+		["Abilities/Katana/EveningMoon"] = {
+			kind = "projectile", src = "Katana:EveningMoon",
+			branches = {
+				Start = { kind = "projectile", isWindup = true, delay = 0.32, windupReach = 14, speed = 155, range = 65, radius = 5.5, resp = "parry" },
+				Wave  = { kind = "projectile", isLaunch = true, speed = 155, range = 65, radius = 5.5, resp = "parry" },
+				Cut   = { kind = "ignore" },
+				End   = { kind = "cancel", cancelByIdOnly = true },
+				Off   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Katana/RendingMoon"] = {
+			kind = "melee_tele", src = "Katana:RendingMoon",
+			branches = {
+				Coil   = { kind = "melee_tele", delay = 0.60, usePropsTime = true, reach = 13.0, width = 13.0, shape = "circle", resp = "parry", guardbreak = true },
+				Set    = { kind = "melee_tele", delay = 0.18, reach = 13.0, width = 13.0, shape = "circle", resp = "parry", guardbreak = true },
+				Sweep  = { kind = "melee_tele", delay = 0.12, reach = 13.0, width = 13.0, shape = "circle", resp = "parry", guardbreak = true },
+				Hit    = { kind = "aoe", delay = 0.06, radius = 13.0, resp = "parry" },
+				Gash   = { kind = "melee_tele", delay = 0.14, reach = 18.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				Struck = { kind = "ignore" },
+				Open   = { kind = "ignore" },
+				Off    = { kind = "cancel" },
+			},
+		},
+		["Abilities/Katana/MoonGuard"] = {
+			kind = "counter", src = "Katana:MoonGuard",
+			branches = {
+				Stance = { kind = "counter", duration = 0.85 },
+				Turn   = { kind = "melee_tele", delay = 0.22, reach = 12.0, width = 8.0, shape = "lane", resp = "parry", clearCounter = true },
+				Cut    = { kind = "ignore" },
+				Off    = { kind = "counter", clear = true },
+			},
+		},
+		["Abilities/Katana/FullMoon"] = {
+			kind = "melee_tele", src = "Katana:FullMoon",
+			branches = {
+				Start = { kind = "melee_tele", delay = 0.36, reach = 12.0, width = 9.0, shape = "cone", resp = "parry" },
+				Catch = { kind = "ignore" },
+				Cut   = { kind = "ignore" },
+				Off   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Katana/RisingCut"] = {
+			kind = "melee_tele", src = "Katana:RisingCut",
+			branches = {
+				Start = { kind = "melee_tele", delay = 0.34, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
+				Swing = { kind = "ignore" },
+				Rise  = { kind = "ignore" },
+				Over  = { kind = "ignore" },
+				Cut   = { kind = "ignore" },
+				Crash = { kind = "aoe", delay = 0.14, radius = 10.0, resp = "parry" },
+				Off   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Katana/ThreeStroke"] = {
+			kind = "melee_tele", src = "Katana:ThreeStroke",
+			branches = {
+				Start  = { kind = "melee_tele", delay = 0.38, reach = 12.5, width = 8.0, shape = "lane", resp = "parry" },
+				Stroke = { kind = "ignore" },
+				Struck = { kind = "ignore" },
+				Off    = { kind = "cancel" },
+			},
+		},
+		["Abilities/Katana/WhirlingCut"] = {
+			kind = "aoe", src = "Katana:WhirlingCut",
+			branches = {
+				Start  = { kind = "aoe", delay = 0.38, radius = 11.5, resp = "parry" },
+				Cut    = { kind = "ignore" },
+				Struck = { kind = "ignore" },
+				Off    = { kind = "cancel" },
+			},
+		},
+		["Abilities/Tanto/ViperFang"] = {
+			kind = "melee_tele", src = "Tanto:ViperFang",
+			branches = {
+				Start  = { kind = "melee_tele", delay = 0.34, reach = 15.0, width = 6.5, shape = "lane", resp = "parry" },
+				Lunge  = { kind = "melee_tele", delay = 0.17, reach = 18.0, width = 6.5, shape = "lane", resp = "parry" },
+				Thrust = { kind = "ignore" },
+				Bite   = { kind = "ignore" },
+				Off    = { kind = "cancel" },
+			},
+		},
+		["Abilities/Tanto/ShadeStep"] = {
+			kind = "melee_tele", src = "Tanto:ShadeStep",
+			branches = {
+				Start = { kind = "ignore" },
+				Step  = { kind = "melee_tele", delay = 0.15, reach = 14.0, width = 14.0, shape = "circle", resp = "parry", blockBypass = true },
+				Stab  = { kind = "ignore" },
+				Off   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Tanto/BladeFlurry"] = {
+			kind = "melee_tele", src = "Tanto:BladeFlurry",
+			branches = {
+				Start = { kind = "melee_tele", delay = 0.28, reach = 10.5, width = 6.5, shape = "lane", resp = "parry" },
+				Blink = { kind = "melee_tele", delay = 0.14, reach = 10.5, width = 6.5, shape = "lane", resp = "parry" },
+				Cut   = { kind = "ignore" },
+				Off   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/DivergentFist"] = {
+			kind = "melee_tele", src = "Strength:DivergentFist",
+			branches = {
+				Gather = { kind = "melee_tele", delay = 0.36, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
+				Whip   = { kind = "melee_tele", delay = 0.12, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
+				Land   = { kind = "ignore", special = "divergent_land" },
+				Second = { kind = "melee_tele", delay = 0.10, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", blockBypass = true, guardbreak = true },
+				Whiff  = { kind = "cancel" },
+				Off    = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/HookShot"] = {
+			kind = "melee_tele", src = "Strength:HookShot",
+			branches = {
+				[1] = { kind = "melee_tele", delay = 0.24, reach = 26.0, width = 6.0, shape = "ray", resp = "dodge", blockBypass = true, isGrab = true },
+				[2] = { kind = "cancel" },
+				[3] = { kind = "ignore" },
+				[4] = { kind = "ignore" },
+				[5] = { kind = "ignore" },
+			},
+		},
+		["Abilities/Strength/Repress"] = {
+			kind = "melee_tele", src = "Strength:Repress",
+			branches = {
+				[1]  = { kind = "cancel" }, -- post-grab catch
+				[-1] = { kind = "ignore" },
+				[-2] = { kind = "ignore" },
+				[2]  = { kind = "ignore" },
+				[3]  = { kind = "ignore" },
+				[4]  = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/DropKick"] = {
+			kind = "melee_tele", src = "Strength:DropKick",
+			branches = {
+				Crouch = { kind = "melee_tele", delay = 0.28, reach = 18.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				Launch = { kind = "melee_tele", delay = 0.22, reach = 18.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				Impact = { kind = "cancel" },
+				Wall   = { kind = "cancel" },
+				Skid   = { kind = "cancel" },
+				End    = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/TripleKick"] = {
+			kind = "melee_tele", src = "Strength:TripleKick",
+			branches = {
+				Start = { kind = "melee_tele", delay = 0.44, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
+				Kick  = { kind = "ignore" }, -- fires ON hit
+				Off   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/BulletBarrage"] = {
+			kind = "melee_tele", src = "Strength:BulletBarrage",
+			branches = {
+				[0] = { kind = "melee_tele", delay = 0.45, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
+				[1] = { kind = "ignore" },
+			},
+		},
+		["Abilities/Strength/Upkick"] = {
+			kind = "melee_tele", src = "Strength:Upkick",
+			branches = {
+				[0]  = { kind = "ignore" },
+				[1]  = { kind = "melee_tele", delay = 0.34, reach = 12.0, width = 7.5, shape = "lane", resp = "parry" },
+				[2]  = { kind = "ignore" },
+				[-2] = { kind = "ignore" },
+				[3]  = { kind = "ignore" },
+				[4]  = { kind = "ignore" },
+			},
 		},
 		["Abilities/Strength/StoneThrow"] = {
 			kind = "projectile", src = "Strength:StoneThrow",
 			windupIdx = { Start = 0.32, Kick = 0.18 }, launchIdx = { Throw = true },
-			endIdx = { Drop = true, Land = true },
-			speed = 140, range = 90, radius = 5.5, resp = "parry",
+			endIdx = { Drop = true, Land = true, Taken = true },
+			speed = 140, range = 90, radius = 5.5, gravity = 40, resp = "parry",
 		},
 		["Abilities/Strength/Uproot"] = {
 			kind = "projectile", src = "Strength:Uproot",
-			defaultLaunch = true, speed = 125, range = 80, radius = 6.0, resp = "parry", guardbreak = true,
+			windupIdx = { Tear = 0.32 }, launchIdx = { Throw = true },
+			endIdx = { Crash = true, Drop = true },
+			speed = 125, range = 150, radius = 6.0, gravity = 45, resp = "parry", guardbreak = true,
 		},
-		["Abilities/Katana/BattoDraw"] = {
-			kind = "melee_tele", src = "Katana:BattoDraw",
-			defaultStrike = 0.34, reach = 18.0, radius = 8.0, shape = "lane", resp = "parry",
+		["Abilities/Strength/Aftershock"] = {
+			kind = "aoe", src = "Strength:Aftershock",
+			branches = {
+				Start = { kind = "aoe", delay = 0.42, radius = 13.0, resp = "parry", blockBypass = true, guardbreak = true },
+				Dash  = { kind = "ignore" },
+				Land  = { kind = "ignore" },
+				Pulse = { kind = "aoe", delay = 0.16, radius = 13.0, resp = "parry", blockBypass = true },
+				Off   = { kind = "cancel" },
+			},
 		},
-		["Abilities/Katana/EveningMoon"] = {
-			kind = "projectile", src = "Katana:EveningMoon",
-			endIdx = { End = true }, defaultLaunch = true,
-			speed = 155, range = 65, radius = 5.5, resp = "parry",
+		["Abilities/Strength/CounterKick"] = {
+			kind = "counter", src = "Strength:CounterKick",
+			branches = {
+				Stance = { kind = "counter", duration = 1.05 },
+				Turn   = { kind = "melee_tele", delay = 0.22, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", clearCounter = true, onlyIfVictim = true },
+				Blow   = { kind = "melee_tele", delay = 0.14, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", onlyIfVictim = true },
+				Off    = { kind = "counter", clear = true },
+			},
+		},
+		["Abilities/Strength/AxeKick"] = {
+			kind = "melee_tele", src = "Strength:AxeKick",
+			branches = {
+				Start = { kind = "melee_tele", delay = 0.44, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				Rise  = { kind = "ignore" },
+				Hit   = { kind = "cancel" },
+				Off   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/BarrageSlam"] = {
+			kind = "melee_tele", src = "Strength:BarrageSlam",
+			branches = {
+				Start    = { kind = "melee_tele", delay = 0.32, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
+				AirStart = { kind = "melee_tele", delay = 0.30, reach = 11.5, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+				Step     = { kind = "ignore" },
+				Blow     = { kind = "ignore" },
+				Final    = { kind = "aoe", delay = 0.10, radius = 11.0, resp = "parry", guardbreak = true },
+				AirGrab  = { kind = "cancel" },
+				AirSlam  = { kind = "ignore" },
+				AirLand  = { kind = "ignore" },
+				Off      = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/CycloneSweep"] = {
+			kind = "aoe", src = "Strength:CycloneSweep",
+			branches = {
+				Start = { kind = "aoe", delay = 0.36, radius = 11.0, resp = "parry" },
+				Spin  = { kind = "ignore" },
+				Tick  = { kind = "aoe", delay = 0.14, radius = 11.0, resp = "parry" },
+				End   = { kind = "cancel" },
+				Off   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/DropDownKick"] = {
+			kind = "melee_tele", src = "Strength:DropDownKick",
+			branches = {
+				Start = { kind = "melee_tele", delay = 0.25, reach = 10.5, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+				Flip  = { kind = "cancel" },
+				Heel  = { kind = "ignore" },
+				Whiff = { kind = "cancel" },
+				Off   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/FistStorm"] = {
+			kind = "melee_tele", src = "Strength:FistStorm",
+			branches = {
+				Start = { kind = "melee_tele", delay = 0.14, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
+				Punch = { kind = "ignore" },
+				Pop   = { kind = "ignore" },
+				Off   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/Flurry"] = {
+			kind = "melee_tele", src = "Strength:Flurry",
+			branches = {
+				Start  = { kind = "melee_tele", delay = 0.35, reach = 11.0, width = 7.5, shape = "lane", resp = "parry" },
+				Grab   = { kind = "cancel" },
+				Beat   = { kind = "ignore" },
+				Launch = { kind = "ignore" },
+				Final  = { kind = "ignore" },
+			},
+		},
+		["Abilities/Strength/Piledriver"] = {
+			kind = "melee_tele", src = "Strength:Piledriver",
+			branches = {
+				Start = { kind = "melee_tele", delay = 0.30, reach = 9.5, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+				Grab  = { kind = "cancel" },
+				Pause = { kind = "ignore" },
+				Slam  = { kind = "ignore" },
+				Whiff = { kind = "cancel" },
+				Done  = { kind = "cancel" },
+				Off   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/RendingPalm"] = {
+			kind = "melee_tele", src = "Strength:RendingPalm",
+			branches = {
+				Charge = { kind = "melee_tele", delay = 0.45, usePropsTime = true, reach = 13.0, width = 10.0, shape = "cone", resp = "parry", guardbreak = true },
+				Dash   = { kind = "ignore" },
+				Blast  = { kind = "ignore" },
+				Off    = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/Skyfall"] = {
+			kind = "melee_tele", src = "Strength:Skyfall",
+			branches = {
+				Start = { kind = "melee_tele", delay = 0.36, reach = 14.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+				Blink = { kind = "melee_tele", delay = 0.16, reach = 14.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+				Grab  = { kind = "cancel" },
+				Slam  = { kind = "ignore" },
+				Whiff = { kind = "cancel" },
+				Off   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/Snapback"] = {
+			kind = "melee_tele", src = "Strength:Snapback",
+			branches = {
+				Start  = { kind = "melee_tele", delay = 0.36, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
+				Swing  = { kind = "ignore" },
+				Launch = { kind = "ignore" },
+				Yank   = { kind = "ignore" },
+				Slam   = { kind = "ignore" },
+				Off    = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/Suplex"] = {
+			kind = "melee_tele", src = "Strength:Suplex",
+			branches = {
+				Start = { kind = "melee_tele", delay = 0.34, reach = 9.5, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+				Grab  = { kind = "cancel" },
+				Pause = { kind = "ignore" },
+				Slam  = { kind = "ignore" },
+				Whiff = { kind = "cancel" },
+				Done  = { kind = "cancel" },
+				Off   = { kind = "cancel" },
+			},
+		},
+		["Abilities/Strength/TurboCombo"] = {
+			kind = "melee_tele", src = "Strength:TurboCombo",
+			branches = {
+				Start = { kind = "melee_tele", delay = 0.34, reach = 9.5, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+				Grab  = { kind = "cancel" },
+				Beat  = { kind = "ignore" },
+				Slam  = { kind = "ignore" },
+				Final = { kind = "ignore" },
+				Off   = { kind = "cancel" },
+			},
 		},
 		["Abilities/General/Burst"] = {
 			kind = "aoe", src = "General:Burst",
-			defaultStrike = 0.18, radius = 14.0, resp = "parry",
+			branches = {
+				Start = { kind = "aoe", delay = 0.40, usePropsTime = true, radius = 13.0, resp = "parry" },
+				Wave  = { kind = "cancel" },
+			},
 		},
 		["Abilities/General/Rush"] = {
 			kind = "melee_tele", src = "General:Rush",
-			defaultStrike = 0.26, reach = 16.0, radius = 7.5, shape = "lane", resp = "parry",
+			branches = {
+				Start = { kind = "melee_tele", delay = 0.28, reach = 16.0, width = 7.5, shape = "lane", resp = "parry" },
+				Go    = { kind = "melee_tele", delay = 0.24, reach = 16.0, width = 7.5, shape = "lane", resp = "parry" },
+				Catch = { kind = "cancel" },
+				Throw = { kind = "cancel" },
+				Wall  = { kind = "cancel" },
+				Guard = { kind = "cancel" },
+				Skid  = { kind = "cancel" },
+				End   = { kind = "cancel" },
+			},
+		},
+		["Abilities/TreeSkills"] = {
+			kind = "melee_tele", src = "SkillTree:ActiveMove",
+			byKind = {
+				Meteor = {
+					kind = "aoe", src = "TreeSkill:Meteor",
+					branches = {
+						Throw = { kind = "aoe", delay = 1.40, usePropsTime = true, radius = 18.0, resp = "dodge", guardbreak = true },
+						Land  = { kind = "cancel" },
+					},
+				},
+				Insects = {
+					kind = "projectile", src = "TreeSkill:Insects",
+					branches = {
+						Loose  = { kind = "projectile", isLaunch = true, speed = 95, range = 90, radius = 5.5, resp = "dodge", homing = true },
+						Step   = { kind = "ignore" },
+						Strike = { kind = "cancel", cancelByIdOnly = true },
+					},
+				},
+				Uzumaki = {
+					kind = "projectile", src = "TreeSkill:Uzumaki",
+					branches = {
+						Gather = { kind = "ignore" },
+						Loose  = { kind = "projectile", isLaunch = true, speed = 170, range = 120, radius = 9.0, resp = "dodge", guardbreak = true, preferLateral = true },
+						Burst  = { kind = "cancel", cancelByIdOnly = true },
+					},
+				},
+				Leap = {
+					kind = "aoe", src = "TreeSkill:Leap",
+					branches = {
+						Pull = { kind = "aoe", delay = 0.80, usePropsTime = true, usePropsToAsCenter = true, radius = 14.0, resp = "parry" },
+						Land = { kind = "ignore" },
+					},
+				},
+				Queen   = { kind = "ignore" },
+				Binding = { kind = "ignore" },
+			},
 		},
 
-		-- Bosses, Curses & Mammoth Encounters
+		-- ====================================================================
+		-- BOSSES, CURSES & MAMMOTH ENCOUNTERS
+		-- ====================================================================
 		["Bosses/Ogi"] = {
-			kind = "projectile", src = "Boss_Ogi:BlazeSlash",
-			endIdx = { ExtendEnd = true }, defaultLaunch = true,
-			speed = 75, range = 24, radius = 12.0, resp = "parry", guardbreak = true,
+			kind = "melee_tele", src = "Boss_Ogi",
+			branches = {
+				DrawSet     = { kind = "melee_tele", delay = 0.34, reach = 16.0, width = 8.0, shape = "lane", resp = "parry" },
+				Draw        = { kind = "melee_tele", delay = 0.14, useToRange = true, reach = 18.0, width = 8.0, shape = "lane", resp = "parry" },
+				ThrustSet   = { kind = "melee_tele", delay = 0.34, reach = 18.0, width = 7.0, shape = "lane", resp = "parry" },
+				ThrustGlint = { kind = "melee_tele", delay = 0.16, reach = 18.0, width = 7.0, shape = "lane", resp = "parry" },
+				Thrust      = { kind = "melee_tele", delay = 0.12, useToRange = true, reach = 18.0, width = 7.0, shape = "lane", resp = "parry" },
+				ExtendSet   = { kind = "ignore" },
+				Extend      = { kind = "projectile", isLaunch = true, speed = 75, range = 17, radius = 6.5, resp = "parry", guardbreak = true },
+				ExtendEnd   = { kind = "cancel", cancelByIdOnly = true },
+				SurgeSet    = { kind = "aoe", delay = 0.32, radius = 8.5, resp = "parry" },
+				Surge       = { kind = "aoe", delay = 0.10, radius = 8.5, resp = "parry" },
+				FullSet     = { kind = "aoe", delay = 0.42, radius = 15.0, resp = "parry", guardbreak = true },
+				Full        = { kind = "aoe", delay = 0.10, radius = 15.0, resp = "parry", guardbreak = true },
+				Open        = { kind = "ignore" },
+				ExtendCut   = { kind = "ignore" },
+				SurgeHit    = { kind = "ignore" },
+				Struck      = { kind = "ignore" },
+				Snap        = { kind = "ignore" },
+				Wall        = { kind = "ignore" },
+			},
 		},
 		["Bosses/Toji"] = {
 			kind = "melee_tele", src = "Boss_Toji:Blitz",
-			windupIdx = { Vanish = 0.16, Phase = 0.16, Swap = 0.16 }, strikeIdx = { Stab = 0.10 },
-			reach = 15.0, radius = 9.0, shape = "circle", resp = "parry", blockBypass = true,
+			-- Swap is weapon-draw VFX, Stab is post-hit VFX, Phase is instant visual -> track Vanish arrival at To!
+			branches = {
+				Vanish = { kind = "melee_tele", delay = 0.12, usePropsToAsCenter = true, reach = 14.0, width = 14.0, shape = "circle", resp = "parry" },
+				Swap   = { kind = "ignore" },
+				Phase  = { kind = "ignore" },
+				Stab   = { kind = "ignore" },
+			},
 		},
 		["Bosses/Mahoraga"] = {
 			kind = "aoe", src = "Boss_Mahoraga:Strike",
-			windupIdx = { Raise = 0.40, Lunge = 0.34 },
-			strikeIdx = { Slash = 0.16, Wave = 0.22, Stamp = 0.18, Smash = 0.18 },
-			usePropsTime = true,
-			radius = 18.5, resp = "parry", guardbreak = true,
+			branches = {
+				Draw    = { kind = "melee_tele", delay = 0.21, reach = 15.0, width = 10.0, shape = "cone", resp = "parry" },
+				Raise   = { kind = "aoe", delay = 0.40, usePropsTime = true, radius = 16.0, resp = "parry", guardbreak = true },
+				Lunge   = { kind = "melee_tele", delay = 0.34, usePropsTime = true, reach = 18.0, width = 10.0, shape = "lane", resp = "parry", guardbreak = true },
+				Slash   = { kind = "melee_tele", delay = 0.16, usePropsTime = true, reach = 15.0, width = 10.0, shape = "cone", resp = "parry" },
+				Cut     = { kind = "melee_tele", delay = 0.16, reach = 14.0, width = 10.0, shape = "lane", resp = "parry" },
+				Wave    = { kind = "projectile", isLaunch = true, speed = 122, range = 30, radius = 6.0, resp = "parry", guardbreak = true },
+				Stamp   = { kind = "aoe", delay = 0.18, radius = 16.0, resp = "parry", guardbreak = true },
+				Smash   = { kind = "ignore" }, -- fires post-hit / whiff
+				Deflect = { kind = "ignore" },
+				Catch   = { kind = "ignore" },
+				Rise    = { kind = "ignore" },
+				Fall    = { kind = "ignore" },
+				Skid    = { kind = "ignore" },
+				Pursue  = { kind = "ignore" },
+			},
 		},
 		["Curses/Beasts"] = {
-			kind = "aoe", src = "Curse:BeastStrike",
-			defaultStrike = 0.28, radius = 11.5, resp = "parry",
-		},
-		["Curses/Vengeful/Pillar"] = {
-			kind = "aoe", src = "Vengeful:Pillar",
-			defaultStrike = 0.35, radius = 12.0, resp = "dodge",
+			kind = "aoe", src = "Curse:Beast",
+			-- Whitelist ONLY true pre-hit telegraphs & projectiles; ignore all post-hit / ambient / death / grab VFX!
+			branches = {
+				Rear    = { kind = "aoe", delay = 0.40, radius = 9.0, resp = "parry" },
+				Lunge   = { kind = "melee_tele", delay = 0.14, reach = 13.0, width = 7.0, shape = "lane", resp = "parry" },
+				Dive    = { kind = "melee_tele", delay = 0.12, reach = 13.0, width = 7.0, shape = "lane", resp = "parry", aerialDive = true },
+				Crouch  = { kind = "aoe", delay = 0.76, radius = 8.5, resp = "parry" },
+				Leap    = { kind = "aoe", delay = 0.44, radius = 8.5, resp = "parry", aerialDive = true },
+				Windup  = { kind = "melee_tele", delay = 0.36, reach = 12.0, width = 7.5, shape = "lane", resp = "parry" },
+				Rush    = { kind = "projectile", isLaunch = true, speed = 62, range = 30, radius = 4.5, resp = "parry" },
+				Spit    = { kind = "projectile", isLaunch = true, special = "from_to_proj", speed = 70, range = 45, radius = 3.5, resp = "parry" },
+				Web     = { kind = "projectile", isLaunch = true, special = "from_to_proj", speed = 80, range = 34, radius = 3.5, resp = "parry" },
+				Wave    = { kind = "projectile", isLaunch = true, special = "from_to_proj", speed = 100, range = 35, radius = 6.0, resp = "parry" },
+				Charge  = { kind = "melee_tele", delay = 0.24, reach = 18.0, width = 9.0, shape = "lane", resp = "parry" },
+				Guard   = { kind = "counter", duration = 1.60 },
+				Down    = { kind = "cancel" },
+				Break   = { kind = "ignore" },
+				Screech = { kind = "ignore" },
+				Pool    = { kind = "ignore" },
+				Bite    = { kind = "ignore" },
+				Nip     = { kind = "ignore" },
+				Slash   = { kind = "ignore" },
+				Slam    = { kind = "ignore" },
+				Thrash  = { kind = "ignore" },
+				Pounce  = { kind = "ignore" },
+				Whip    = { kind = "ignore" },
+				Splat   = { kind = "ignore" },
+				WebHit  = { kind = "ignore" },
+				Webbed  = { kind = "ignore" },
+				Coil    = { kind = "ignore" },
+				Squeeze = { kind = "ignore" },
+				Release = { kind = "ignore" },
+				Deflect = { kind = "ignore" },
+				Turn    = { kind = "ignore" },
+				Phase   = { kind = "ignore" },
+				Rise    = { kind = "ignore" },
+				Fall    = { kind = "ignore" },
+				Draw    = { kind = "ignore" },
+				Punch   = { kind = "ignore" },
+				Hook    = { kind = "ignore" },
+				Upper   = { kind = "ignore" },
+				Hammer  = { kind = "ignore" },
+				Sword   = { kind = "ignore" },
+				Burst   = { kind = "ignore" },
+			},
 		},
 		["Encounters/IceSerpent"] = {
 			kind = "aoe", src = "Encounter_IceSerpent",
-			windupIdx = { Crack = 0.45, Breach = 0.38 },
-			strikeIdx = { Plunge = 0.22, Shard = 0.24, IceQuake = 0.28, Sweep = 0.25, Crash = 0.25 },
-			radius = 22.0, resp = "dodge", guardbreak = true,
+			branches = {
+				Crack    = { kind = "aoe", delay = 1.00, usePropsTime = true, radius = 24.0, resp = "dodge", guardbreak = true },
+				Hole     = { kind = "aoe", delay = 1.00, usePropsTime = true, radius = 16.0, resp = "dodge", guardbreak = true },
+				Shard    = { kind = "aoe", delay = 0.70, usePropsTime = true, usePropsToAsCenter = true, radius = 10.0, resp = "dodge" },
+				IceQuake = { kind = "aoe", delay = 0.24, radius = 40.0, resp = "dodge", guardbreak = true },
+				Crash    = { kind = "melee_tele", delay = 0.22, useToRange = true, reach = 40.0, width = 26.0, shape = "lane", resp = "dodge", guardbreak = true },
+				Floes    = { kind = "aoe", delay = 1.00, usePropsTime = true, radius = 85.0, resp = "dodge", guardbreak = true },
+				Plunge   = { kind = "aoe", delay = 0.20, radius = 14.0, resp = "dodge" },
+				Sweep    = { kind = "aoe", delay = 0.22, radius = 14.0, resp = "dodge" },
+				Breach   = { kind = "ignore" },
+				ShardHit = { kind = "ignore" },
+				Path     = { kind = "ignore" },
+			},
 		},
 		["Encounters/Mammoth"] = {
 			kind = "aoe", src = "Encounter_Centipede",
-			windupIdx = { Heave = 0.42, Rumble = 0.40 },
-			strikeIdx = { Quake = 0.28, Dive = 0.25, Erupt = 0.24, Impact = 0.15 },
-			radius = 22.0, resp = "dodge", guardbreak = true,
+			branches = {
+				Rumble = { kind = "aoe", delay = 1.40, usePropsTime = true, radius = 22.0, resp = "dodge", guardbreak = true },
+				Heave  = { kind = "aoe", delay = 0.24, radius = 30.0, resp = "dodge", guardbreak = true },
+				Dive   = { kind = "aoe", delay = 0.20, radius = 14.0, resp = "dodge", guardbreak = true },
+				Erupt  = { kind = "aoe", delay = 0.16, radius = 16.0, resp = "dodge", guardbreak = true },
+				Impact = { kind = "aoe", delay = 0.12, radius = 12.0, resp = "dodge", ignoreIfPropTrue = "Small" },
+				Quake  = { kind = "ignore" }, -- 3.6s intro tremor
+				Fly    = { kind = "ignore" },
+				Roar   = { kind = "ignore" },
+				Enrage = { kind = "ignore" },
+				Breath = { kind = "ignore" },
+				Mend   = { kind = "ignore" },
+				Sound  = { kind = "ignore" },
+			},
 		},
 		["Encounters/ReaperMantis"] = {
 			kind = "aoe", src = "Encounter_ReaperMantis",
-			windupIdx = { Windup = 0.42, Crouch = 0.36 },
-			strikeIdx = { Reap = 0.22, Cut = 0.18, Scythe = 0.22, Charge = 0.20, Burst = 0.20, Throw = 0.24 },
-			radius = 20.0, resp = "parry", guardbreak = true,
+			branches = {
+				Windup = { kind = "aoe", delay = 0.42, radius = 28.0, resp = "parry" },
+				Crouch = { kind = "melee_tele", delay = 0.36, reach = 60.0, width = 14.0, shape = "lane", resp = "parry", guardbreak = true },
+				Charge = { kind = "projectile", isLaunch = true, special = "len_time_proj", speed = 75, range = 60, radius = 9.0, resp = "parry", guardbreak = true },
+				Reap   = { kind = "melee_tele", delay = 0.18, reach = 36.0, width = 26.0, shape = "cone", resp = "parry", guardbreak = true },
+				Scythe = { kind = "melee_tele", delay = 0.16, useToRange = true, reach = 30.0, width = 10.0, shape = "ray", resp = "parry", guardbreak = true },
+				Uproot = { kind = "aoe", delay = 0.16, radius = 18.0, resp = "parry", guardbreak = true },
+				Skid   = { kind = "cancel" },
+				Rustle = { kind = "ignore" },
+				Cut    = { kind = "ignore" }, -- tree cutting FX
+				Burst  = { kind = "ignore" },
+				Throw  = { kind = "ignore" },
+			},
 		},
 		["Encounters/SpiderMother"] = {
 			kind = "aoe", src = "Encounter_SpiderMother",
-			windupIdx = { Tremble = 0.40, Leap = 0.42 },
-			strikeIdx = { Glob = 0.26, Web = 0.24, Slam = 0.24, Drop = 0.22 },
-			radius = 18.0, resp = "dodge", guardbreak = true,
+			branches = {
+				Tremble = { kind = "aoe", delay = 1.00, usePropsTime = true, radius = 18.0, resp = "dodge", guardbreak = true },
+				Glob    = { kind = "aoe", delay = 0.70, usePropsTime = true, usePropsToAsCenter = true, radius = 12.0, resp = "dodge" },
+				Leap    = { kind = "ignore" }, -- takeoff dust at origin
+				Slam    = { kind = "ignore" }, -- post-impact VFX (Channel A 118900049975677 handles Slam)
+				Drop    = { kind = "ignore" }, -- post-impact VFX (Channel A 106802717844798 handles Pounce Land)
+				Web     = { kind = "ignore" }, -- persistent floor web zone
+				Silk    = { kind = "ignore" },
+				Out     = { kind = "ignore" },
+				Rooted  = { kind = "ignore" },
+				Sac     = { kind = "ignore" },
+				Hatch   = { kind = "ignore" },
+				Wall    = { kind = "ignore" },
+				Shriek  = { kind = "ignore" },
+			},
 		},
 	}
 end
