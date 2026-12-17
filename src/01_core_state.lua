@@ -73,6 +73,10 @@ end
 do
 	local names = {
 		CalamityThreatHud = true,
+		CalamityThreatHud_ESP = true,
+		CalamityEspOverlay = true,
+		CalamityQuestOverlay = true,
+		CalamityQuestWorld = true,
 		CalamityHitboxViz = true,
 		CalamityLowPowerOverlay = true,
 		FluffyVersionWarning = true,
@@ -270,7 +274,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version          = "1.1",
+	Version          = "1.2",
 	Edition          = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
 	AllowAutoQTE     = true,      -- Automatically forced false in main_free.lua
 	UniverseVerified = UNIVERSE_VERIFIED,
@@ -299,38 +303,46 @@ local S = {
 	parry = {
 		enabled           = false,
 		mode              = "Smart (Parry+Dodge)", -- "Smart (Parry+Dodge)" | "Parry Only" | "Dodge Only"
-		parryChance       = 100,                   -- 1..100% per-threat activation roll
-		aimPerfectParry   = true,                  -- Aim inside first 100ms PerfectWindow
-		humanizerJitterMs = 12,                    -- 0..40ms random timing jitter
-		feintOwnSwing     = true,                  -- Auto M2-feint own windup before emergency Parry/Dodge
-		directionalRoll   = true,                  -- Roll laterally ("A"/"D") or back ("S") instead of neutral dash
-		cancelOnFeint     = true,                  -- Drop guard immediately when attacker feints/cancels
-		respectCounters   = true,                  -- Never false-parry CounterKick.Stance / MoonGuard.Pose
-		parryPlayers      = true,
-		parryNpcs         = true,                  -- Kaisen sorcerers, curse users, guards
-		parryCurses       = true,                  -- Curse spirits & mammoth encounters
-		parryShikigami    = true,                  -- Ten Shadows, Rika, Mahoraga
-		parryProjectiles  = true,                  -- Arrows, bullets, slashes, beams, thrown tools
-		parryAoE          = true,                  -- Domain/AoE bursts & ground eruptions
-		range             = 45,                    -- Melee/midrange scan buffer (+projectile dynamic range up to 260)
+		parryChance       = 100,                   -- 1..100% activation chance
+		leadMs            = 18,                    -- Timing offset (-25..+60ms)
+		-- Built-in automatic combat intelligence (always enforced, no UI bloat)
+		aimPerfectParry   = true,
+		humanizerJitterMs = 10,
+		feintOwnSwing     = true,
+		directionalRoll   = true,
+		cancelOnFeint     = true,
+		respectCounters   = true,
 		pingComp          = true,
 		pingWeight        = 0.92,
-		leadMs            = 18,                    -- Extra frame/dispatch lead in ms
-		holdMs            = 165,                   -- Block hold duration in ms
-		extraRange        = 2.5,                   -- Hitbox safety padding in studs
-		showHitboxes      = false,                 -- 3D Hitbox Visualizer in CoreGui
-		threatHud         = false,                 -- Compact floating threat & posture HUD
-		notifyResponse    = false,                 -- Toast alerts on parry/dodge
+		holdMs            = 165,
+		extraRange        = 2.5,
+		range             = 48,
+		-- Clean buyer-friendly target groups
+		parryPlayers      = true,
+		parryNpcs         = true,
+		parryCurses       = true,
+		parryShikigami    = true,
+		parryProjectiles  = true,
+		parryAoE          = true,
+		showHitboxes      = false,
+		threatHud         = false,
+		notifyResponse    = false,
 	},
 	qte = {
-		autoClash       = false, -- ClashChant (SwordClash, FistClash, BeamClash)
-		clashMinMs      = 145,   -- Clamped >= 135ms (server Least = 110ms)
-		clashMaxMs      = 210,
-		autoVeilChant   = false, -- VeilChant ({Z, X, C})
-		veilMinMs       = 140,
-		veilMaxMs       = 205,
-		autoMomentum    = false, -- MomentumQTE (server-synced beat trigger)
-		momentumOffsetMs = 68,   -- Offset inside MomentumFor window (default 350ms)
+		autoClash        = false,
+		clashMinMs       = 145,
+		clashMaxMs       = 205,
+		autoVeilChant    = false,
+		veilMinMs        = 140,
+		veilMaxMs        = 200,
+		autoMomentum     = false,
+		momentumOffsetMs = 68,
+	},
+	quest = {
+		enabled      = false,                      -- Master Quest Arrow & Waypoint toggle
+		mode         = "Active Quest & Mission",   -- "Active Quest & Mission" | "Tracked Quest Only" | "All Active Quests" | "Nearby Quest Givers"
+		showTrail    = true,                       -- Renders 3D trail path steps & end goal for residue/footprint quests
+		showBeacon   = true,                       -- Renders 3D world waypoint pillar at destination
 	},
 	guard = {
 		staffGuard  = true,
@@ -338,11 +350,18 @@ local S = {
 		antiAfk     = true,
 	},
 	esp = {
-		combatInfo   = false, -- Lightweight read-only Enemy Posture / Weapon / Unsensed / Counter tag
-		maxDistance  = 350,
+		enabled      = false,
+		maxDistance  = 650,
 		showPlayers  = true,
-		showBosses   = true,
-		showUnsensed = true,  -- Highlights Toji / MakiAwakened (Energy == "none") invisible to in-game Sense
+		showBosses   = true, -- Bosses, Sorcerers & Curse Users
+		showCurses   = true, -- Curse Spirits & Summons
+		showLoot     = true, -- Loot Bags, Dropped Items/Yen, Cursed Tools, Domain Shards
+		showShrines  = false,
+		showBars     = true, -- Visual Health & Posture bars
+		showWeapon   = true,
+		showAlerts   = true, -- [COUNTER] & [STEALTH] warnings
+		showBoxes    = true, -- Crisp 2D bounding boxes
+		showChams    = false, -- Subtle character Highlight chams
 	},
 	perf = {
 		lowPower  = false,
@@ -481,7 +500,8 @@ function ClientCtx.Unload(opts)
 	S.qte.autoClash = false
 	S.qte.autoVeilChant = false
 	S.qte.autoMomentum = false
-	S.esp.combatInfo = false
+	S.quest.enabled = false
+	S.esp.enabled = false
 	pcall(function() RunService:Set3dRenderingEnabled(true) end)
 	pcall(function() if type(setfpscap) == "function" then setfpscap(0) end end)
 	for i = #ClientCtx.Cleanups, 1, -1 do

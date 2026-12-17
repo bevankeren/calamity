@@ -343,9 +343,30 @@ def verify_bundles() -> None:
     if not re.search(r'Edition\s*=\s*"Free"', free_txt) or not re.search(r"AllowAutoQTE\s*=\s*false", free_txt):
         fail("main_free.lua missing Edition='Free' / AllowAutoQTE=false")
 
+    # Buyer-grade UI anti-reveal check: ensure 10_ui_builder.lua never leaks internal module/remote names
+    ui_txt = (SRC / "10_ui_builder.lua").read_text(encoding="utf-8")
+    ui_code = strip_comments(ui_txt)
+    leaked_terms = [
+        "VisualPacket",
+        "Replicator",
+        "PlaceVersion",
+        "WeaponStats",
+        "Guard.Knobs",
+        "ks_counter",
+        "SwordClash.Least",
+        "GetServerTimeNow",
+        "819859458",
+        "HR/NO-CE",
+        "Schema v5",
+        "CoreGui",
+    ]
+    for term in leaked_terms:
+        if term in ui_code:
+            fail(f"Technical/internal term leaked in buyer UI (10_ui_builder.lua): {term}")
+
     ok(
         f"Bundles verified: main.lua ({len(main_txt):,} B) & main_free.lua ({len(free_txt):,} B) — "
-        "0 hooks, 0 unused-remote calls, strict CoreGui/gethui parenting"
+        "0 hooks, 0 unused-remote calls, 0 technical UI leaks"
     )
 
 

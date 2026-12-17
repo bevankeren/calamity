@@ -6,7 +6,7 @@
   - **Pre-Release Reference (`EA PlaceVersion = 12`)**: 35 script dari lobby `CALAMITY EA` (`PlaceId = 86116326628319`, `GameId = 10787103821`) tersimpan di `audits/ea_v12_dump/` dan dirangkum di `audits/PRE_RELEASE_COMBAT_AUDIT.md`.
   - **Live Release Reference (`PlaceVersion = 1295`)**: Dump penuh `100%` **Composite** (`2,140` script `.luau`, `0` Fission, `0` gagal decompile, `30,508,374` bytes) dari `StandardServer` `Game` (`PlaceId = 92364864530407`, `GameId = 10771959469`, `JobId = fe4a975e-1864-493f-8534-a56038e6e6fa`) tersimpan di `C:\Users\bevan\Downloads\calamity\scripts-Game-kaerinark-20261216T232804Z`.
   - Audit arsitektur lengkap live build (`PlaceVersion = 1295`) telah didokumentasikan dan disinkronkan nomor barisnya terhadap dump Composite terbaru di `audits/LIVE_V1295_ARCHITECTURE_AUDIT.md`.
-  - **Implementasi `Fluffy Calamity v1.0` (`src/01..10`, `main.lua`, `main_free.lua`, `loader.lua`, `loader_free.lua`, `tests/test_defense_matrix.py`)**: Selesai dibangun (`5,169` baris, `Block check: OK`), lulus penuh matriks uji terisolasi Python + Luau VM, dan terverifikasi live pada client `PlaceId = 92364864530407` (`PlaceVersion = 1295`).
+  - **Implementasi `Fluffy Calamity v1.2` (`src/01..10`, `main.lua`, `main_free.lua`, `loader.lua`, `loader_free.lua`, `tests/test_defense_matrix.py`)**: Selesai dibangun (`6,235` baris, `Block check: OK`), UI telah dirampingkan ke 3 tab buyer-friendly tanpa istilah teknis (`15` toggle inti; semua logika combat pintar built-in), ditambah **Quest Arrow + 3D Trail Navigator** dan **2D Box/Bar/Chams/Loot ESP**, terverifikasi live pada client `PlaceId = 92364864530407` (`PlaceVersion = 1295`) dan ter-push ke `origin/main` (`bevankeren/calamity`).
 
 ## 2. Measured Facts vs Missing Live Inputs
 
