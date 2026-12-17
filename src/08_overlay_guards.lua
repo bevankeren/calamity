@@ -14,6 +14,7 @@ local Movement = {
 	tweenLabel       = "",
 	tweenStatus      = "Idle",
 	bossSummary      = "Scanning bosses...",
+	bossDetailLines  = "Checking boss timers...",
 	destinationNames = { "[Quest] Current Objective" },
 	destinationMap   = {},
 }
@@ -31,6 +32,7 @@ do (function()
 	local Minigames   = ClientCtx.Minigames
 
 	local MissionMarkersMod = nil
+	local MissionPickupMod = nil
 	local StoryMod = nil
 	local WallSweepMod = nil
 	local FoodMod = nil
@@ -40,8 +42,13 @@ do (function()
 	pcall(function()
 		local vis = ReplicatedStorage:FindFirstChild("Utilities")
 			and ReplicatedStorage.Utilities:FindFirstChild("Visuals")
-		if vis and vis:FindFirstChild("MissionMarkers") then
-			MissionMarkersMod = require(vis.MissionMarkers)
+		if vis then
+			if vis:FindFirstChild("MissionMarkers") then
+				MissionMarkersMod = require(vis.MissionMarkers)
+			end
+			if vis:FindFirstChild("MissionPickup") then
+				MissionPickupMod = require(vis.MissionPickup)
+			end
 		end
 	end)
 	pcall(function()
@@ -611,40 +618,89 @@ do (function()
 
 		local mode = S.quest.mode or "Active Quest & Mission"
 
-		-- 1. Active Mission / Dungeon Pins (MissionMarkers.State())
-		if mode ~= "Nearby Quest Givers" and MissionMarkersMod and type(MissionMarkersMod.State) == "function" then
-			local okSt, st = pcall(MissionMarkersMod.State)
-			if okSt and type(st) == "table" and st.on == true and type(st.pins) == "table" then
-				local missionCandidates = {}
-				for _, pin in ipairs(st.pins) do
-					if type(pin) == "table" then
-						local pPos = (typeof(pin.Model) == "Instance" and getModelPos(pin.Model))
-							or (typeof(pin.At) == "Vector3" and pin.At)
-							or nil
-						if pPos then
-							local kind = tostring(pin.Kind or "onward")
-							missionCandidates[#missionCandidates + 1] = {
-								pos   = pPos,
-								title = tostring(pin.Name or (st.job and st.job.Title) or "Mission Target"),
-								sub   = tostring(pin.Sub or kind:gsub("^%l", string.upper)),
-								kind  = kind,
-								rank  = MISSION_KIND_RANK[kind] or 8,
-								dist  = (pPos - myPos).Magnitude,
-								color = KIND_COLORS[kind] or KIND_COLORS.onward,
-							}
+		-- 0. Waiting Mission Pickup Car (MissionPickup._cars -> exact Park.Position / PickupZone)
+		if mode ~= "Nearby Quest Givers" and MissionPickupMod and type(MissionPickupMod._cars) == "table" then
+			for _, car in pairs(MissionPickupMod._cars) do
+				if type(car) == "table" and car.mine == true and not car.boardAt and not car.leaving and not car.gone then
+					local parkPos = (car.pin and typeof(car.pin.base) == "Vector3" and car.pin.base)
+						or (car.plan and typeof(car.plan.Park) == "CFrame" and car.plan.Park.Position)
+					if parkPos then
+						activeQuestPins[#activeQuestPins + 1] = {
+							pos       = parkPos,
+							title     = "Your Ride",
+							sub       = "Step into pickup circle to depart",
+							kind      = "onward",
+							color     = KIND_COLORS.onward,
+							isPrimary = true,
+						}
+						if mode ~= "All Active Quests" then
+							return
 						end
 					end
 				end
+			end
+		end
+
+		-- 1. Active Mission / Dungeon Targets (MissionMarkers.State().targets — verified v1301 schema)
+		if mode ~= "Nearby Quest Givers" and MissionMarkersMod and type(MissionMarkersMod.State) == "function" then
+			local okSt, st = pcall(MissionMarkersMod.State)
+			if okSt and type(st) == "table" and st.on == true and type(st.targets) == "table" then
+				local missionCandidates = {}
+				for _, t in ipairs(st.targets) do
+					if type(t) == "table" and typeof(t.at) == "Vector3" and t.own == true then
+						local kind = tostring(t.kind or "onward")
+						missionCandidates[#missionCandidates + 1] = {
+							pos     = t.at,
+							title   = tostring((t.name and t.name ~= "" and t.name) or st.job or "Mission Target"),
+							sub     = tostring((t.sub and t.sub ~= "" and t.sub) or kind:gsub("^%l", string.upper)),
+							kind    = kind,
+							tracked = (t.tracked == true),
+							rank    = MISSION_KIND_RANK[kind] or 8,
+							dist    = (t.at - myPos).Magnitude,
+							color   = KIND_COLORS[kind] or KIND_COLORS.onward,
+						}
+					end
+				end
 				table.sort(missionCandidates, function(a, b)
+					if a.tracked ~= b.tracked then return a.tracked end
 					if a.rank ~= b.rank then return a.rank < b.rank end
 					return a.dist < b.dist
 				end)
 				for i = 1, math.min(#missionCandidates, 4) do
 					local c = missionCandidates[i]
-					c.isPrimary = (i == 1)
+					c.isPrimary = (#activeQuestPins == 0 and i == 1)
 					activeQuestPins[#activeQuestPins + 1] = c
 				end
 				if #activeQuestPins > 0 and mode ~= "All Active Quests" then
+					return
+				end
+			end
+		end
+
+		-- 1b. Active Clan Work objective / residue trail (PlayerScripts/ClanWork.luau)
+		if mode ~= "Nearby Quest Givers" and LocalPlayer:GetAttribute("ClanJob") ~= nil then
+			local clanExtra = MissionMarkersMod and type(MissionMarkersMod.Extra) == "table" and MissionMarkersMod.Extra["clan_work"] or nil
+			local cPos = clanExtra and (getModelPos(clanExtra.model) or (typeof(clanExtra.base) == "Vector3" and clanExtra.base)) or nil
+			if not cPos then
+				local rawTrail = LocalPlayer:GetAttribute("ClanJobTrail")
+				if type(rawTrail) == "string" and rawTrail ~= "" then
+					local okT, pts = pcall(HttpService.JSONDecode, HttpService, rawTrail)
+					if okT and type(pts) == "table" and #pts > 0 then
+						cPos = vecFromArr(pts[#pts])
+					end
+				end
+			end
+			if cPos then
+				local kind = (clanExtra and tostring(clanExtra.kind or "search")) or "search"
+				activeQuestPins[#activeQuestPins + 1] = {
+					pos       = cPos,
+					title     = tostring((clanExtra and clanExtra.name) or "Clan Work"),
+					sub       = tostring((clanExtra and clanExtra.sub) or "Active clan task"),
+					kind      = kind,
+					color     = KIND_COLORS[kind] or KIND_COLORS.search,
+					isPrimary = (#activeQuestPins == 0),
+				}
+				if mode ~= "All Active Quests" then
 					return
 				end
 			end
@@ -1485,11 +1541,42 @@ do (function()
 
 	-- Noclip & WallSweep state management (restores 100% cleanly on toggle-off / respawn / unload)
 	local savedCanCollide = setmetatable({}, { __mode = "k" })
+	local cachedChar = nil
+	local cachedCharParts = {}
+	local cachedCharConns = {}
 	local noclipActiveNow = false
 	local wallSweepOverridden = false
 	local wallSweepOrigOn = true
 	local softLandUntil = 0
 	local tweenState = nil -- { targetEntry, shortLabel }
+
+	local function bindCachedCharParts(ch)
+		if cachedChar == ch then return end
+		for _, c in ipairs(cachedCharConns) do pcall(function() c:Disconnect() end) end
+		table.clear(cachedCharConns)
+		table.clear(cachedCharParts)
+		cachedChar = ch
+		if not ch then return end
+		for _, d in ipairs(ch:GetDescendants()) do
+			if d:IsA("BasePart") then
+				cachedCharParts[#cachedCharParts + 1] = d
+			end
+		end
+		local cAdd = regConn(ch.DescendantAdded:Connect(function(d)
+			if cachedChar == ch and d:IsA("BasePart") then
+				cachedCharParts[#cachedCharParts + 1] = d
+			end
+		end))
+		local cRem = regConn(ch.DescendantRemoving:Connect(function(d)
+			if cachedChar == ch and d:IsA("BasePart") then
+				local idx = table.find(cachedCharParts, d)
+				if idx then table.remove(cachedCharParts, idx) end
+				savedCanCollide[d] = nil
+			end
+		end))
+		cachedCharConns[1] = cAdd
+		cachedCharConns[2] = cRem
+	end
 
 	local function restoreCharacterCollision()
 		for part, orig in pairs(savedCanCollide) do
@@ -1503,6 +1590,24 @@ do (function()
 			wallSweepOverridden = false
 		end
 		noclipActiveNow = false
+	end
+
+	-- Safely lifts character back above terrain/floor after dismounting "Stay Below"
+	function Movement.snapAboveFloor(ch, hrp, liftStuds)
+		if not ch or not hrp then return end
+		local rp = RaycastParams.new()
+		rp.FilterType = Enum.RaycastFilterType.Exclude
+		rp.FilterDescendantsInstances = { ch }
+		local cur = hrp.Position
+		local probeTop = cur + Vector3.new(0, math.max(tonumber(liftStuds) or 10, 8) + 4, 0)
+		local res = Workspace:Raycast(probeTop, Vector3.new(0, -(math.max(tonumber(liftStuds) or 10, 8) + 10), 0), rp)
+		local safeY = (res and (res.Position.Y + 3.4)) or (cur.Y + (tonumber(liftStuds) or 7))
+		if safeY > cur.Y then
+			hrp.CFrame = CFrame.new(cur.X, safeY, cur.Z) * (hrp.CFrame - hrp.CFrame.Position)
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+		end
+		softLandUntil = math.max(softLandUntil, os.clock() + 0.65)
 	end
 
 	function Movement.stopTween(reason)
@@ -1683,8 +1788,14 @@ do (function()
 
 		local bosses = (JournalMod and type(JournalMod.Bosses) == "table") and JournalMod.Bosses or {}
 		local readyNames = {}
+		local detailLines = {}
 		local soonestText = nil
 		local soonestSec = math.huge
+
+		local function fmtClock(sec)
+			local s = math.max(0, math.ceil(sec))
+			return ("%d:%02d"):format(math.floor(s / 60), s % 60)
+		end
 
 		for _, b in ipairs(bosses) do
 			local key = string.lower(tostring(b.Key or ""))
@@ -1750,16 +1861,31 @@ do (function()
 					fullReward = fullReward,
 				}
 
+				local statusTag
+				if sealed then
+					statusTag = "In Fight (Busy)"
+				elseif waitSec > 0 then
+					statusTag = "Respawn " .. fmtClock(waitSec)
+				elseif not fullReward then
+					statusTag = "Up · Reward CD " .. fmtClock(payWait)
+				else
+					statusTag = "READY"
+				end
+				detailLines[#detailLines + 1] = ("%s: %s"):format(bName, statusTag)
+
 				if isUp and fullReward then
 					readyNames[#readyNames + 1] = bName
 				elseif waitSec > 0 and waitSec < soonestSec then
 					soonestSec = waitSec
-					local s = math.ceil(waitSec)
-					soonestText = ("%s in %d:%02d"):format(bName, math.floor(s / 60), s % 60)
+					soonestText = ("%s in %s"):format(bName, fmtClock(waitSec))
+				elseif not fullReward and payWait > 0 and payWait < soonestSec then
+					soonestSec = payWait
+					soonestText = ("%s reward in %s"):format(bName, fmtClock(payWait))
 				end
 			end
 		end
 
+		Movement.bossDetailLines = (#detailLines > 0) and table.concat(detailLines, "\n") or "No boss data found."
 		if #readyNames > 0 then
 			Movement.bossSummary = "Boss Ready: " .. table.concat(readyNames, ", ")
 		elseif soonestText then
@@ -1784,8 +1910,10 @@ do (function()
 				WallSweepMod.K.On = false
 				wallSweepOverridden = true
 			end
-			for _, part in ipairs(ch:GetDescendants()) do
-				if part:IsA("BasePart") then
+			bindCachedCharParts(ch)
+			for i = 1, #cachedCharParts do
+				local part = cachedCharParts[i]
+				if part and part.Parent then
 					if savedCanCollide[part] == nil then
 						savedCanCollide[part] = part.CanCollide
 					end

@@ -7,6 +7,9 @@
 local Automation = {
 	status          = "Idle",
 	activeTask      = "None",
+	queueNote       = "Queue idle",
+	jobSummary      = "Clocked out — no active job",
+	raidSummary     = "Outside raid",
 	unlockingShrine = false,
 	stats = {
 		kills       = 0,
@@ -33,6 +36,19 @@ do (function()
 	local Minigames   = ClientCtx.Minigames
 	local Movement    = ClientCtx.Movement
 	local rng         = Random.new()
+	local okVim, VIM  = pcall(function() return game:GetService("VirtualInputManager") end)
+	if not okVim then VIM = nil end
+
+	local function tapKeyCodeSafe(kc)
+		if not VIM or not kc then return false end
+		local ok = pcall(function()
+			VIM:SendKeyEvent(true, kc, false, game)
+			task.delay(0.05, function()
+				pcall(function() VIM:SendKeyEvent(false, kc, false, game) end)
+			end)
+		end)
+		return ok
+	end
 
 	local ShrineMod        = nil
 	local RaidsMod         = nil
@@ -119,11 +135,13 @@ do (function()
 	local lastEatAt         = 0
 	local lastSimpleDomAt   = 0
 
-	local postKillLootUntil = 0
-	local lowHpRetreating   = false
-	local chargingCeNow     = false
+	local postKillLootUntil  = 0
+	local lowHpRetreating    = false
+	local chargingCeNow      = false
+	local underneathActive   = false
+	local activePromptHoldTo = 0
 
-	-- Phone / Raid / Bounty / Shrine state
+	-- Phone / Pickup Car / Mission / Raid / Bounty / Shrine state
 	local lastPhoneClockAt  = 0
 	local lastPhoneAnswerAt = 0
 	local phoneRingPending  = false
@@ -135,6 +153,36 @@ do (function()
 	local shrineBusy        = false
 	local shrineBackoffTo   = 0
 	local cappedAtStatCap   = -1
+
+	local missionState = {
+		active          = false,
+		traveling       = false,
+		completePending = false,
+		jobId           = nil,
+		place           = nil,
+		phase           = "investigate",
+		stage           = 1,
+		rows            = {},
+		rawPins         = {},
+		friendlyModels  = setmetatable({}, { __mode = "k" }),
+		pendingTalk     = nil,
+		askedTalks      = {},
+		pickupCar       = nil,
+		lastTalkAdvance = 0,
+	}
+
+	local function dismountUnderneathIfNeeded(myChar, myHrp)
+		if underneathActive then
+			underneathActive = false
+			local ch, hrp = myChar, myHrp
+			if not ch or not hrp then
+				ch, hrp = GameAdapter.getLocalCharacter()
+			end
+			if ch and hrp and type(Movement.snapAboveFloor) == "function" then
+				Movement.snapAboveFloor(ch, hrp, math.clamp(tonumber(S.farm.distance) or 7, 5, 10) + 3)
+			end
+		end
+	end
 
 	local function stopChargingCe()
 		if chargingCeNow then
@@ -157,10 +205,12 @@ do (function()
 	local function haltAllAutomation(statusMsg)
 		stopChargingCe()
 		leaveShrineIfOwned()
+		dismountUnderneathIfNeeded()
 		resetInstaKillState()
 		Movement.setFarmDriving(false)
 		lowHpRetreating = false
 		engagedTarget = nil
+		activePromptHoldTo = 0
 		if statusMsg then
 			Automation.status = statusMsg
 		end
@@ -305,57 +355,236 @@ do (function()
 			end))
 		end
 
-		-- Phone incoming call listener (EC-052, EC-053)
-		local missionEv = getRemote("MissionEvent", "RemoteEvent")
-		local missionAct = getRemote("MissionAction", "RemoteEvent")
-		local function handlePhoneCall()
-			if phoneRingPending or not S.farm.enabled or ClientCtx.StaffPaused then return end
-			if not (S.farm.activities and S.farm.activities["Phone & Career Jobs"]) then return end
-			local now = os.clock()
-			if now - lastPhoneAnswerAt < 2.0 then return end
-			phoneRingPending = true
-			lastPhoneAnswerAt = now
-			regTask(task.spawn(function()
-				local lim = AC_LIMITS.automation
-				local delaySec = lim.phoneAnswerMinSec + rng:NextNumber() * (lim.phoneAnswerMaxSec - lim.phoneAnswerMinSec)
-				task.wait(delaySec)
-				phoneRingPending = false
-				if not isAliveEpoch() or not S.farm.enabled or ClientCtx.StaffPaused then return end
-				if missionAct then
-					pcall(function() missionAct:FireServer("answer") end)
-					task.wait(0.35)
-					if isAliveEpoch() and S.farm.enabled then
-						pcall(function() missionAct:FireServer("go") end)
-					end
-					task.wait(0.65)
-					if isAliveEpoch() and S.farm.enabled and LocalPlayer:GetAttribute("MissionCover") == true then
-						pcall(function() missionAct:FireServer("black") end)
-						task.wait(0.45)
-						pcall(function() missionAct:FireServer("ready") end)
+		-- Helper: check if "Phone Jobs" is enabled anywhere in S.farm.priority
+		local function isPriorityActivityConfigured(name)
+			local prio = type(S.farm.priority) == "table" and S.farm.priority or {}
+			for i = 1, 6 do
+				if prio[i] == name then return true end
+			end
+			return false
+		end
+
+		-- Rebuild friendly NPC lookup from server mission pins (never swing at witnesses/allies/bodies!)
+		local function rebuildMissionFriendlies(pins)
+			table.clear(missionState.friendlyModels)
+			if type(pins) ~= "table" then return end
+			for _, pin in ipairs(pins) do
+				if type(pin) == "table" and typeof(pin.Model) == "Instance" and pin.Model:IsA("Model") then
+					local k = tostring(pin.Kind or "")
+					if k == "talk" or k == "ally" or k == "help" or k == "body" then
+						missionState.friendlyModels[pin.Model] = true
 					end
 				end
+			end
+		end
+
+		-- Smart Witness / Case dialogue responder (Missions.luau:781-888, Crowd/Case.luau)
+		local missionEv  = getRemote("MissionEvent", "RemoteEvent")
+		local missionAct = getRemote("MissionAction", "RemoteEvent")
+		local pickupEv   = getRemote("PickupEvent", "RemoteEvent")
+
+		local function scheduleMissionTalkResponse(ev)
+			if not S.farm.enabled or ClientCtx.StaffPaused or not missionAct then return end
+			local askId = (type(ev.Ask) == "string" and ev.Ask ~= "") and ev.Ask or nil
+			local choices = (type(ev.Choices) == "table" and #ev.Choices > 0) and ev.Choices or nil
+			local npcName = tostring(ev.Name or "witness")
+			local talkStamp = os.clock()
+			missionState.pendingTalk = { ask = askId, choices = choices, name = npcName, at = talkStamp }
+
+			regTask(task.spawn(function()
+				task.wait(0.38 + rng:NextNumber() * 0.22)
+				if not isAliveEpoch() or not S.farm.enabled or ClientCtx.StaffPaused then return end
+				if not missionState.pendingTalk or missionState.pendingTalk.at ~= talkStamp then return end
+
+				if askId and choices then
+					local bestChoice = nil
+					local bestScore = -999
+					for _, ch in ipairs(choices) do
+						if type(ch) == "table" and ch.Id ~= nil then
+							local cid = tostring(ch.Id)
+							local low = cid:lower()
+							local wordLow = tostring(ch.Word or ""):lower()
+							local seenKey = npcName .. ":" .. cid
+							local already = (missionState.askedTalks[seenKey] == true)
+							local score = 0
+							if low == "leave" or low == "back" or low == "no" then
+								score = -100
+							elseif low == "noproof" or wordLow:find("no proof", 1, true) then
+								score = -50
+							elseif low == "accuse" or low == "yes" then
+								score = already and -30 or 5 -- Gather clues/stories first before accusing
+							elseif low == "more" then
+								score = already and -20 or 15
+							else
+								score = already and -10 or 50 -- Investigative / proof choices first
+							end
+							if score > bestScore then
+								bestScore = score
+								bestChoice = ch
+							end
+						end
+					end
+
+					if bestChoice and tostring(bestChoice.Id):lower() ~= "leave" and bestScore > -80 then
+						local cid = tostring(bestChoice.Id)
+						missionState.askedTalks[npcName .. ":" .. cid] = true
+						pcall(function() missionAct:FireServer("talk", askId, cid) end)
+						return
+					end
+				end
+
+				-- Pure text dialogue or only "leave" left -> advance/close cleanly so ProximityPrompts re-enable
+				if LocalPlayer:GetAttribute("InDialogue") == true then
+					tapKeyCodeSafe(Enum.KeyCode.Q)
+					task.wait(0.18)
+					if LocalPlayer:GetAttribute("InDialogue") == true then
+						tapKeyCodeSafe(Enum.KeyCode.E)
+					end
+				end
+				missionState.pendingTalk = nil
+			end))
+		end
+
+		-- Phone incoming call handler (PlayerScripts/Missions.luau:175-306 -> CallAction:Fire("answer"))
+		local function handlePhoneCall()
+			if phoneRingPending or not S.farm.enabled or ClientCtx.StaffPaused then return end
+			if not isPriorityActivityConfigured("Phone Jobs") then return end
+			local callState = LocalPlayer:GetAttribute("MissionCall")
+			if callState ~= "ringing" and callState ~= "talking" then return end
+			local now = os.clock()
+			if now - lastPhoneAnswerAt < 1.8 then return end
+			phoneRingPending = true
+			lastPhoneAnswerAt = now
+
+			regTask(task.spawn(function()
+				local lim = AC_LIMITS.automation
+				if LocalPlayer:GetAttribute("MissionCall") == "ringing" then
+					local delaySec = lim.phoneAnswerMinSec + rng:NextNumber() * (lim.phoneAnswerMaxSec - lim.phoneAnswerMinSec)
+					task.wait(delaySec)
+					if not isAliveEpoch() or not S.farm.enabled or ClientCtx.StaffPaused then
+						phoneRingPending = false
+						return
+					end
+					-- Prefer Missions.luau's own CallAction BindableEvent so ringtone & UI state sync cleanly!
+					local ps = LocalPlayer:FindFirstChild("PlayerScripts")
+					local mScript = ps and ps:FindFirstChild("Missions")
+					local callAction = mScript and mScript:FindFirstChild("CallAction")
+					if callAction and callAction:IsA("BindableEvent") then
+						pcall(function() callAction:Fire("answer") end)
+					elseif missionAct then
+						pcall(function() missionAct:FireServer("answer") end)
+					end
+					task.wait(0.35)
+				end
+
+				-- While talking, step through lines cleanly via E (Missions.luau MissionPhone binding)
+				-- so Missions.luau itself sends MissionAction("go") and hides the phone UI!
+				local talkStart = os.clock()
+				local taps = 0
+				while isAliveEpoch() and S.farm.enabled and not ClientCtx.StaffPaused
+					and LocalPlayer:GetAttribute("MissionCall") == "talking"
+					and (os.clock() - talkStart) < 4.5
+					and taps < 12
+				do
+					taps = taps + 1
+					tapKeyCodeSafe(Enum.KeyCode.E)
+					task.wait(0.28)
+				end
+
+				-- Fallback only if VIM wasn't available and call is still open in talking state
+				if isAliveEpoch() and S.farm.enabled and LocalPlayer:GetAttribute("MissionCall") == "talking" and missionAct then
+					pcall(function() missionAct:FireServer("go") end)
+				end
+				phoneRingPending = false
 			end))
 		end
 
 		regConn(LocalPlayer:GetAttributeChangedSignal("MissionCall"):Connect(function()
-			if isAliveEpoch() and LocalPlayer:GetAttribute("MissionCall") ~= nil then
+			if not isAliveEpoch() then return end
+			local st = LocalPlayer:GetAttribute("MissionCall")
+			if st == "ringing" or st == "talking" then
 				handlePhoneCall()
 			end
 		end))
+
+		-- MissionEvent.OnClientEvent sends a SINGLE table argument `ev` with `ev.Kind` (verified v1301)
 		if missionEv then
-			regConn(missionEv.OnClientEvent:Connect(function(evKind, data)
-				if not isAliveEpoch() or not S.farm.enabled or ClientCtx.StaffPaused then return end
-				local k = tostring(evKind or (type(data) == "table" and data.K) or ""):lower()
-				if k:find("call", 1, true) or k:find("ring", 1, true) or LocalPlayer:GetAttribute("MissionCall") ~= nil then
-					handlePhoneCall()
-				elseif (k:find("travel", 1, true) or k:find("drive", 1, true) or k:find("cover", 1, true)) and missionAct then
-					task.delay(0.45, function()
-						if isAliveEpoch() and S.farm.enabled then
-							pcall(function() missionAct:FireServer("black") end)
-							task.wait(0.4)
-							pcall(function() missionAct:FireServer("ready") end)
-						end
+			regConn(missionEv.OnClientEvent:Connect(function(ev)
+				if not isAliveEpoch() or type(ev) ~= "table" then return end
+				local kind = tostring(ev.Kind or "")
+				if kind == "Call" then
+					task.delay(0.15, function()
+						if isAliveEpoch() then handlePhoneCall() end
 					end)
+				elseif kind == "Drive" or kind == "Depart" or kind == "Return" then
+					missionState.traveling = true
+					missionState.pendingTalk = nil
+					if kind == "Depart" or kind == "Return" then
+						missionState.rawPins = {}
+						table.clear(missionState.friendlyModels)
+					end
+				elseif kind == "Arrive" then
+					missionState.active = true
+					missionState.traveling = false
+					missionState.completePending = false
+					missionState.jobId = ev.Id or missionState.jobId
+					missionState.place = ev.Place or missionState.place
+					missionState.phase = tostring(ev.Stage or "investigate")
+					missionState.stage = 1
+					missionState.rows = type(ev.List) == "table" and ev.List or {}
+					missionState.rawPins = type(ev.Pins) == "table" and ev.Pins or {}
+					missionState.pendingTalk = nil
+					table.clear(missionState.askedTalks)
+					rebuildMissionFriendlies(missionState.rawPins)
+				elseif kind == "Objectives" then
+					missionState.active = true
+					if type(ev.List) == "table" then missionState.rows = ev.List end
+					if type(ev.Pins) == "table" then
+						missionState.rawPins = ev.Pins
+						rebuildMissionFriendlies(missionState.rawPins)
+					end
+					if type(ev.Stage) == "string" then missionState.phase = ev.Stage end
+				elseif kind == "Stage" then
+					if type(ev.Stage) == "number" then missionState.stage = ev.Stage end
+				elseif kind == "Talk" then
+					scheduleMissionTalkResponse(ev)
+				elseif kind == "Complete" then
+					missionState.completePending = true
+					missionState.rawPins = {}
+					missionState.pendingTalk = nil
+					table.clear(missionState.friendlyModels)
+					lastMissionDoneAt = os.clock()
+				elseif kind == "Failed" or kind == "Home" then
+					missionState.active = false
+					missionState.traveling = false
+					missionState.completePending = false
+					missionState.rawPins = {}
+					missionState.rows = {}
+					missionState.pendingTalk = nil
+					missionState.pickupCar = nil
+					table.clear(missionState.friendlyModels)
+					table.clear(missionState.askedTalks)
+				end
+			end))
+		end
+
+		-- PickupEvent.OnClientEvent mirrors MissionPickup._cars so we ALWAYS catch our ride (verified v1301)
+		if pickupEv then
+			regConn(pickupEv.OnClientEvent:Connect(function(ev)
+				if not isAliveEpoch() or type(ev) ~= "table" then return end
+				if ev.K == "Come" and type(ev.Plan) == "table" and ev.Plan.Lead == LocalPlayer.UserId then
+					missionState.pickupCar = {
+						id      = ev.Plan.Id,
+						plan    = ev.Plan,
+						mine    = true,
+						boardAt = nil,
+						leaving = false,
+						gone    = false,
+					}
+				elseif ev.K == "Board" and missionState.pickupCar and missionState.pickupCar.id == ev.Id then
+					missionState.pickupCar.boardAt = ev.At or os.clock()
+				elseif (ev.K == "Leave" or ev.K == "Gone") and missionState.pickupCar and missionState.pickupCar.id == ev.Id then
+					missionState.pickupCar = nil
 				end
 			end))
 		end
@@ -377,9 +606,9 @@ do (function()
 		end
 		local pingExtra = (ClientCtx.getPingMs() * 0.00055)
 		local yieldWindow = lim.parryYieldEtaSec + pingExtra
-		for _, th in pairs(ParryEngine.threats or {}) do
-			if type(th) == "table" and not th.defended and type(th.impactAt) == "number" then
-				local eta = th.impactAt - now
+		for _, th in pairs(ParryEngine.activeThreats or {}) do
+			if type(th) == "table" and not th.triggered and type(th.hitTime) == "number" then
+				local eta = th.hitTime - now
 				if eta >= -0.06 and eta <= yieldWindow then
 					return true, (th.unparryable and "rolling" or "incoming_attack")
 				end
@@ -453,10 +682,13 @@ do (function()
 			local ok = pcall(firePromptFn, prompt)
 			if ok then return true end
 		end
-		local holdDur = math.clamp(tonumber(prompt.HoldDuration) or 0, 0, 4.0)
+		local holdDur = math.clamp(tonumber(prompt.HoldDuration) or 0, 0, 4.2)
+		if holdDur > 0.05 then
+			activePromptHoldTo = math.max(activePromptHoldTo, now + holdDur + 0.14)
+		end
 		pcall(function()
 			prompt:InputHoldBegin()
-			task.delay(holdDur + 0.06, function()
+			task.delay(holdDur + 0.08, function()
 				if prompt and prompt.Parent then
 					pcall(function() prompt:InputHoldEnd() end)
 				end
@@ -774,7 +1006,24 @@ do (function()
 		local exp = targetBlacklist[model]
 		if exp and now < exp then return false end
 		if Players:GetPlayerFromCharacter(model) ~= nil then return false end -- PvE farm never attacks players (EC-034)
-		if model:GetAttribute("SpawnProtected") == true or model:GetAttribute("Died") == true then return false end
+		if model:GetAttribute("SpawnProtected") == true
+			or model:GetAttribute("Died") == true
+			or model:GetAttribute("Dead") == true
+		then
+			return false
+		end
+
+		-- Strict Mission Civilian / Witness / Escort Ally / Disguised protection (Missions.luau:1004,1211-1214)
+		if model:GetAttribute("Civilian") == true
+			or model:GetAttribute("Witness") == true
+			or model:GetAttribute("Ally") == true
+			or model:GetAttribute("Escort") == true
+			or model:GetAttribute("EscortOf") ~= nil
+			or model:GetAttribute("Disguised") == true
+			or missionState.friendlyModels[model] == true
+		then
+			return false
+		end
 
 		local ownerId = model:GetAttribute("SummonOf") or model:GetAttribute("OwnerId") or model:GetAttribute("OwnerUserId")
 		if ownerId == LocalPlayer.UserId or ownerId == myMissionRunId() then return false end -- EC-032
@@ -1062,26 +1311,42 @@ do (function()
 
 		local desiredPos
 		if downed then
+			dismountUnderneathIfNeeded(myChar, myHrp)
 			desiredPos = tPos - (tCF.LookVector * 3.2) + Vector3.new(0, 0.5, 0)
+		elseif style == "Stay Below" then
+			local backFlat = Vector3.new(tCF.LookVector.X, 0, tCF.LookVector.Z)
+			backFlat = (backFlat.Magnitude > 0.01) and backFlat.Unit or Vector3.new(0, 0, -1)
+			local yOff = math.clamp(distSetting, 4.5, 8.0)
+			local floorMin = (AC_LIMITS.automation.voidFloorY or -180) + 6
+			-- Tiny 0.45-stud horizontal offset prevents CFrame.lookAt vertical singularity while keeping us directly beneath target
+			desiredPos = Vector3.new(
+				tPos.X - backFlat.X * 0.45,
+				math.max(tPos.Y - yOff, floorMin),
+				tPos.Z - backFlat.Z * 0.45
+			)
+			underneathActive = true
 		elseif style == "Hover Above" then
+			dismountUnderneathIfNeeded(myChar, myHrp)
 			desiredPos = tPos + Vector3.new(0, math.clamp(distSetting, 5.0, 7.5), 0) -- EC-040
 		elseif style == "Circle Around" then
+			dismountUnderneathIfNeeded(myChar, myHrp)
 			local ang = now * 1.85
 			desiredPos = tPos + Vector3.new(math.cos(ang) * distSetting, 0.6, math.sin(ang) * distSetting)
 		else
+			dismountUnderneathIfNeeded(myChar, myHrp)
 			desiredPos = (tCF * CFrame.new(0, 0.4, distSetting)).Position
 		end
 
 		local rawDist = (tPos - myHrp.Position).Magnitude
 		if not Movement.isLocalInCombat(myChar) or not (GameAdapter.SafeZone and GameAdapter.SafeZone.At and GameAdapter.SafeZone.At(desiredPos)) then
 			Movement.setFarmDriving(true)
-			local lift = (rawDist > 38) and 22 or 0
+			local lift = (rawDist > 38 and style ~= "Stay Below" and not missionState.active) and 22 or 0
 			Movement.stepTowardPoint(myChar, myHrp, desiredPos, S.move.tweenSpeed, dt, lift, tPos)
 		end
 
-		-- Aim camera gently toward target when Hover Above so server raycast Aim hits vertically (EC-040)
+		-- Aim camera toward target when Hover Above or Stay Below so vertical M1 & skill raycasts connect cleanly
 		local cam = Workspace.CurrentCamera
-		if style == "Hover Above" and rawDist <= 16 and cam and cam.CameraType == Enum.CameraType.Custom then
+		if (style == "Hover Above" or style == "Stay Below") and rawDist <= 16 and cam and cam.CameraType == Enum.CameraType.Custom then
 			pcall(function()
 				cam.CFrame = CFrame.lookAt(cam.CFrame.Position, tPos)
 			end)
@@ -1299,177 +1564,568 @@ do (function()
 		return true
 	end
 
-	local function stepWorldAndMistBosses(myChar, myHrp, dt, now)
-		-- 1. Live spawned Boss entity in Workspace
-		local liveBoss, bHrp, bHp, bMax = scanNearestEnemy(myChar, myHrp.Position, 2500, true, now)
-		if liveBoss and bHrp then
-			return engageEnemy(myChar, myHrp, liveBoss, bHrp, bHp, bMax, dt, now)
-		end
+	Automation.dismountUnderneath = dismountUnderneathIfNeeded
 
-		-- 2. Global BossTimers check for ready Boss with full reward
-		local bosses = Movement.getBossStatuses(false)
-		local bestEntry, bestDist = nil, math.huge
-		for _, b in ipairs(bosses) do
-			if b.isUp and b.fullReward and typeof(b.pos) == "Vector3" then
-				local d = (b.pos - myHrp.Position).Magnitude
-				if d < bestDist then
-					bestDist = d
-					bestEntry = b
+	-- ========================================================================
+	-- BOSS FARM (PER-BOSS FILTER + REWARD COOLDOWN CHECK + WORLD/MIST GATES)
+	-- ========================================================================
+	local function isBossTargetEnabled(nameOrKey)
+		local bt = type(S.farm.bossTargets) == "table" and S.farm.bossTargets or nil
+		if not bt then return true end
+		local low = tostring(nameOrKey or ""):lower()
+		if low == "" then return false end
+		for label, on in pairs(bt) do
+			if on == true then
+				local lLow = tostring(label):lower()
+				if lLow == low or lLow:find(low, 1, true) or low:find(lLow, 1, true) then
+					return true
+				end
+				local firstWord = lLow:match("^(%S+)")
+				if firstWord and #firstWord >= 3 and low:find(firstWord, 1, true) then
+					return true
 				end
 			end
 		end
-		if not bestEntry then return false end
+		return false
+	end
 
-		if bestDist > 10.0 then
+	local function findLiveSelectedBoss(myChar, refPos, now)
+		local bestModel, bestHrp, bestHp, bestMaxHp, bestDist = nil, nil, 0, 100, 2600
+		local candidates = {}
+		local world = Workspace:FindFirstChild("World")
+		local entities = world and world:FindFirstChild("Entities")
+		if entities then
+			for _, m in ipairs(entities:GetChildren()) do candidates[#candidates + 1] = m end
+		end
+		for _, b in ipairs(CollectionService:GetTagged("Boss")) do
+			local bm = b:IsA("Model") and b or (b.Parent and b.Parent:IsA("Model") and b.Parent or nil)
+			if bm then candidates[#candidates + 1] = bm end
+		end
+		for _, m in ipairs(candidates) do
+			local ok, hrp, curHp, maxHp, isBoss = isHostilePvETarget(m, myChar, true, now)
+			if ok and hrp and isBoss then
+				local tag = tostring(m:GetAttribute("Boss") or m:GetAttribute("BossId") or m:GetAttribute("ChallengeBoss") or m.Name)
+				local isMammoth = (m:GetAttribute("Mammoth") ~= nil)
+				if isMammoth or isBossTargetEnabled(tag) then
+					local d = (hrp.Position - refPos).Magnitude
+					if d < bestDist then
+						bestDist = d
+						bestModel = m
+						bestHrp = hrp
+						bestHp = curHp
+						bestMaxHp = maxHp
+					end
+				end
+			end
+		end
+		return bestModel, bestHrp, bestHp, bestMaxHp
+	end
+
+	local function stepBossFarm(myChar, myHrp, dt, now)
+		-- 1. Live spawned matching Boss entity in Workspace
+		local liveBoss, bHrp, bHp, bMax = findLiveSelectedBoss(myChar, myHrp.Position, now)
+		if liveBoss and bHrp then
+			Automation.activeTask = "Boss Farm"
+			return engageEnemy(myChar, myHrp, liveBoss, bHrp, bHp, bMax, dt, now)
+		end
+
+		-- 2. Global BossTimers check filtered by S.farm.bossTargets & S.farm.bossSkipRewardCd
+		local bosses = Movement.getBossStatuses(false)
+		local skipRewardCd = (S.farm.bossSkipRewardCd ~= false)
+		local bestEntry, bestDist = nil, math.huge
+		local anySelected = false
+		for _, b in ipairs(bosses) do
+			if isBossTargetEnabled(b.name) or isBossTargetEnabled(b.key) then
+				anySelected = true
+				local rewardOk = (not skipRewardCd) or b.fullReward
+				if b.isUp and rewardOk and typeof(b.pos) == "Vector3" then
+					local d = (b.pos - myHrp.Position).Magnitude
+					if d < bestDist then
+						bestDist = d
+						bestEntry = b
+					end
+				end
+			end
+		end
+		if not bestEntry then
+			return false, anySelected and "Bosses on cooldown" or "No bosses selected"
+		end
+
+		Automation.activeTask = "Boss Farm"
+		if bestDist > 9.5 then
+			dismountUnderneathIfNeeded(myChar, myHrp)
 			Movement.setFarmDriving(true)
 			Movement.stepTowardPoint(myChar, myHrp, bestEntry.pos + Vector3.new(0, 3.0, 0), S.move.tweenSpeed, dt, 26)
 			Automation.status = ("Heading to %s (%dm)"):format(bestEntry.name, math.floor(bestDist + 0.5))
 			return true
 		end
 
+		dismountUnderneathIfNeeded(myChar, myHrp)
 		Movement.setFarmDriving(false)
-		if bestEntry.gate then
-			local pr = findFirstEnabledPrompt(bestEntry.gate, nil)
-			if pr then
-				triggerPromptSafe(pr, now)
-				Automation.status = "Entering " .. bestEntry.name .. " mist gate..."
+		-- Check Veil MistGate prompt OR WorldBoss challenge NPC prompt (Naoya / Toji / Yuta)
+		local pr = bestEntry.gate and findFirstEnabledPrompt(bestEntry.gate, nil) or nil
+		if not pr then
+			local world = Workspace:FindFirstChild("World")
+			local ents = world and world:FindFirstChild("Entities")
+			if ents then
+				for _, m in ipairs(ents:GetChildren()) do
+					local cb = tostring(m:GetAttribute("ChallengeBoss") or ""):lower()
+					if cb ~= "" and cb == bestEntry.key then
+						pr = findFirstEnabledPrompt(m, nil)
+						if pr then break end
+					end
+				end
+			end
+		end
+		if pr then
+			triggerPromptSafe(pr, now)
+			Automation.status = "Challenging " .. bestEntry.name .. "..."
+			return true
+		end
+		return false, bestEntry.name .. " gate not ready"
+	end
+
+	-- ========================================================================
+	-- PHONE JOBS, PICKUP CAR BOARDING & FULL 6-KIND MISSION BRAIN (v1301)
+	-- ========================================================================
+	local MISSION_KIND_PRIORITY = {
+		help     = 1,
+		exit     = 2,
+		presence = 3,
+		body     = 4,
+		item     = 4,
+		ally     = 4,
+		clue     = 5,
+		search   = 5,
+		talk     = 6,
+		onward   = 7,
+		boss     = 8,
+		seen     = 8,
+		vengeful = 9,
+		curse    = 9,
+	}
+
+	local function getActivePickupCar()
+		if MissionPickupMod and type(MissionPickupMod._cars) == "table" then
+			for _, car in pairs(MissionPickupMod._cars) do
+				if type(car) == "table" and car.mine == true and not car.leaving and not car.gone then
+					return car
+				end
+			end
+		end
+		if missionState.pickupCar and not missionState.pickupCar.leaving and not missionState.pickupCar.gone then
+			return missionState.pickupCar
+		end
+		return nil
+	end
+
+	local function isInActiveMission()
+		if LocalPlayer:GetAttribute("MissionCover") == true or missionState.traveling or missionState.completePending then
+			return true
+		end
+		if MissionMarkers and type(MissionMarkers.State) == "function" then
+			local ok, st = pcall(MissionMarkers.State)
+			if ok and type(st) == "table" and st.on == true and not st.quiet then
 				return true
 			end
+		end
+		if missionState.active and LocalPlayer:GetAttribute("MissionWith") ~= nil then
+			return true
 		end
 		return false
 	end
 
-	local function stepPhoneAndCareerJobs(myChar, myHrp, dt, now)
-		-- 1. Check if MissionPickup car arrived to drive us (EC-054)
-		if MissionPickupMod and type(MissionPickupMod.State) == "function" then
-			local okCar, cars = pcall(MissionPickupMod.State)
-			if okCar and type(cars) == "table" and next(cars) ~= nil then
-				-- Car pickup pin appears in MissionMarkers or World
-				if MissionMarkers and type(MissionMarkers.State) == "function" then
-					local okM, st = pcall(MissionMarkers.State)
-					if okM and type(st) == "table" and type(st.pins) == "table" then
-						for _, pin in ipairs(st.pins) do
-							local pPos = (typeof(pin.Model) == "Instance" and Movement.getModelPos(pin.Model))
-								or (typeof(pin.At) == "Vector3" and pin.At)
-							if pPos and tostring(pin.Name or ""):lower():find("car", 1, true) then
-								Movement.setFarmDriving(true)
-								Movement.stepTowardPoint(myChar, myHrp, pPos + Vector3.new(0, 2.5, 0), S.move.tweenSpeed, dt, 20)
-								Automation.status = "Boarding mission car..."
-								return true
-							end
-						end
+	local function findMissionPromptNear(targetModel, targetPos, maxRadius)
+		local runId = myMissionRunId()
+		local contractRun = LocalPlayer:GetAttribute("ContractRun")
+		local bestPrompt, bestDist = nil, maxRadius or 18
+
+		local function considerPrompt(pr)
+			if not pr or not pr:IsA("ProximityPrompt") or not pr.Enabled then return end
+			if pr:GetAttribute("ShopPrompt") or pr:GetAttribute("ShrinePrompt") or pr:GetAttribute("BountyPrompt") then return end
+			local exp = promptBlacklist[pr]
+			if exp and os.clock() < exp then return end
+			local forAttr = pr:GetAttribute("For")
+			if forAttr ~= nil and forAttr ~= runId and not (pr.Name == "Door" and contractRun == forAttr) then
+				return
+			end
+			local p = Movement.getModelPos(pr.Parent)
+			if not p then return end
+			local d = (p - targetPos).Magnitude
+			local isMissionTagged = (pr:GetAttribute("MissionPrompt") == true)
+			local effD = isMissionTagged and (d * 0.5) or d
+			if d <= (maxRadius or 18) and effD < bestDist then
+				bestDist = effD
+				bestPrompt = pr
+			end
+		end
+
+		if targetModel and targetModel.Parent then
+			for _, d in ipairs(targetModel:GetDescendants()) do considerPrompt(d) end
+			if bestPrompt then return bestPrompt end
+		end
+
+		local world = Workspace:FindFirstChild("World")
+		for _, folder in ipairs({
+			world and world:FindFirstChild("Missions"),
+			world and world:FindFirstChild("Entities"),
+			world and world:FindFirstChild("Interactables"),
+			Workspace:FindFirstChild("Map"),
+		}) do
+			if folder then
+				for _, d in ipairs(folder:GetDescendants()) do
+					if d:IsA("ProximityPrompt") then
+						considerPrompt(d)
+					end
+				end
+			end
+		end
+		return bestPrompt
+	end
+
+	local function collectMissionTargets(myPos)
+		local merged = {}
+		local function addEntry(kind, name, sub, pos, model, sense, tracked, own)
+			if typeof(pos) ~= "Vector3" then return end
+			-- Deduplicate entries pointing to the same spot & kind
+			for _, ex in ipairs(merged) do
+				if ex.kind == kind and (ex.pos - pos).Magnitude < 4.5 then
+					if model and not ex.model then ex.model = model end
+					if sense then ex.sense = true end
+					if tracked then ex.tracked = true end
+					return
+				end
+			end
+			merged[#merged + 1] = {
+				kind    = kind,
+				name    = tostring(name or kind),
+				sub     = tostring(sub or ""),
+				pos     = pos,
+				model   = model,
+				sense   = (sense == true),
+				tracked = (tracked == true),
+				own     = (own ~= false),
+				dist    = (pos - myPos).Magnitude,
+			}
+		end
+
+		-- 1. Raw server pins from MissionEvent (includes hidden pin.Sense == true pins & live Model refs!)
+		local okSrv, srvNow = pcall(Workspace.GetServerTimeNow, Workspace)
+		if not okSrv then srvNow = os.time() end
+		for _, pin in ipairs(missionState.rawPins or {}) do
+			if type(pin) == "table" and type(pin.Kind) == "string" then
+				local expired = (type(pin.Since) == "number" and type(pin.For) == "number" and (srvNow - pin.Since) > pin.For)
+				if not expired then
+					local mdl = (typeof(pin.Model) == "Instance" and pin.Model.Parent and pin.Model:IsA("Model")) and pin.Model or nil
+					local pPos = (mdl and Movement.getModelPos(mdl)) or (typeof(pin.At) == "Vector3" and pin.At) or nil
+					addEntry(pin.Kind, pin.Name, pin.Sub, pPos, mdl, pin.Sense == true, false, true)
+				end
+			end
+		end
+
+		-- 2. Live computed targets from MissionMarkers.State().targets (includes `onward` veil crossings & tracked pin!)
+		if MissionMarkers and type(MissionMarkers.State) == "function" then
+			local okSt, st = pcall(MissionMarkers.State)
+			if okSt and type(st) == "table" and st.on == true and type(st.targets) == "table" then
+				missionState.active = true
+				missionState.phase = tostring(st.phase or missionState.phase)
+				missionState.stage = tonumber(st.stage) or missionState.stage
+				for _, t in ipairs(st.targets) do
+					if type(t) == "table" and t.own == true and typeof(t.at) == "Vector3" then
+						addEntry(tostring(t.kind or "onward"), t.name, t.sub, t.at, nil, false, t.tracked == true, true)
 					end
 				end
 			end
 		end
 
-		-- 2. Active Mission Objectives via MissionMarkers.State() (EC-055..EC-059)
-		if MissionMarkers and type(MissionMarkers.State) == "function" then
-			local okSt, st = pcall(MissionMarkers.State)
-			if okSt and type(st) == "table" and st.on == true and type(st.pins) == "table" and #st.pins > 0 then
-				local carrying = (myChar:GetAttribute("CarryBox") ~= nil)
-					or (myChar:GetAttribute("MissionItem") ~= nil)
-					or (myChar:GetAttribute("Carrying") ~= nil)
-
-				local chosenPin, chosenPos = nil, nil
-				for _, pin in ipairs(st.pins) do
-					local kind = tostring(pin.Kind or "onward")
-					local pPos = (typeof(pin.Model) == "Instance" and Movement.getModelPos(pin.Model))
-						or (typeof(pin.At) == "Vector3" and pin.At)
-					if pPos then
-						if carrying and (kind == "exit" or kind == "onward") then
-							chosenPin, chosenPos = pin, pPos
-							break
-						elseif not chosenPin then
-							chosenPin, chosenPos = pin, pPos
-						end
+		-- 3. CrowdFight disguised Curse User detection (Missions.luau:1214 -> Disguised == true in World.Entities)
+		local world = Workspace:FindFirstChild("World")
+		local ents = world and world:FindFirstChild("Entities")
+		if ents and missionState.active then
+			for _, m in ipairs(ents:GetChildren()) do
+				if m:IsA("Model") and m:GetAttribute("Disguised") == true and m:GetAttribute("Died") ~= true then
+					local p = Movement.getModelPos(m)
+					if p then
+						addEntry("presence", "Masked Curse User", "Sense (J) to expose", p, m, true, true, true)
 					end
 				end
+			end
+		end
 
-				if chosenPin and chosenPos then
-					local kind = tostring(chosenPin.Kind or "onward")
-					local dist = (chosenPos - myHrp.Position).Magnitude
+		return merged
+	end
 
-					-- If we are NOT carrying an injured ally/item, fight nearby mission enemies first (EC-058)
-					if not carrying then
-						local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, chosenPos, 85, false, now)
-						if foe and fHrp then
-							return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
-						end
-					end
+	local function stepPickupCar(myChar, myHrp, dt, now)
+		local car = getActivePickupCar()
+		if not car then return false end
 
-					if dist > 8.5 then
-						Movement.setFarmDriving(true)
-						Movement.stepTowardPoint(myChar, myHrp, chosenPos + Vector3.new(0, 2.8, 0), S.move.tweenSpeed, dt, 22)
-						Automation.status = ("Mission: %s (%dm)"):format(tostring(chosenPin.Name or kind), math.floor(dist + 0.5))
-						return true
-					end
+		Automation.activeTask = "Phone Jobs"
+		dismountUnderneathIfNeeded(myChar, myHrp)
 
-					Movement.setFarmDriving(false)
-					if kind == "presence" and (now - lastSenseAt) >= 3.0 then -- EC-055
-						lastSenseAt = now
-						GameAdapter.tapAction("CursedSense")
-						Automation.status = "Sensing hidden curse..."
-						return true
-					end
+		if car.boardAt ~= nil then
+			Movement.setFarmDriving(false)
+			Automation.status = "Boarding ride to mission..."
+			Automation.jobSummary = "Ride: Boarding & departing..."
+			return true
+		end
 
-					-- Trigger nearby objective ProximityPrompt (clue / search / talk / carry / car)
-					local targetInst = (typeof(chosenPin.Model) == "Instance" and chosenPin.Model) or nil
-					local pr = targetInst and findFirstEnabledPrompt(targetInst, nil)
-					if not pr then
-						local world = Workspace:FindFirstChild("World")
-						for _, folder in ipairs({ world and world:FindFirstChild("Missions"), world and world:FindFirstChild("Interactables") }) do
-							if folder then
-								for _, d in ipairs(folder:GetDescendants()) do
-									if d:IsA("ProximityPrompt") and d.Enabled then
-										local dp = Movement.getModelPos(d.Parent)
-										if dp and (dp - chosenPos).Magnitude <= 16 then
-											pr = d
-											break
-										end
-									end
-								end
-							end
-							if pr then break end
-						end
-					end
-					if pr then
-						triggerPromptSafe(pr, now)
-					elseif (kind == "ally" or kind == "body" or kind == "item") and not carrying then
-						GameAdapter.tapAction("Carry")
-					elseif kind == "talk" then
-						local mAct = getRemote("MissionAction", "RemoteEvent")
-						if mAct and (now - lastPromptAt) >= 0.8 then
-							lastPromptAt = now
-							pcall(function() mAct:FireServer("talk", 1, tostring(chosenPin.Id or "1")) end)
-						end
-					end
-					Automation.status = "Completing mission step: " .. tostring(chosenPin.Name or kind)
+		local parkPos = (car.pin and typeof(car.pin.base) == "Vector3" and car.pin.base)
+			or (car.plan and typeof(car.plan.Park) == "CFrame" and car.plan.Park.Position)
+		if not parkPos then return false end
+
+		local dist = (parkPos - myHrp.Position).Magnitude
+		if dist > 4.8 then
+			Movement.setFarmDriving(true)
+			local lift = (dist > 36) and 20 or 0
+			Movement.stepTowardPoint(myChar, myHrp, parkPos + Vector3.new(0, 2.2, 0), S.move.tweenSpeed, dt, lift)
+			Automation.status = ("Walking to pickup car (%dm)"):format(math.floor(dist + 0.5))
+			Automation.jobSummary = ("Ride parked %dm away — heading to pickup circle"):format(math.floor(dist + 0.5))
+			return true
+		end
+
+		-- Stand cleanly on the ground inside PickupZone so the server fires PickupEvent("Board") & teleports us!
+		Movement.setFarmDriving(false)
+		Movement.armSoftLanding(0.5)
+		Automation.status = "Standing in pickup circle — departing..."
+		Automation.jobSummary = "Ride: Inside pickup circle, waiting for departure..."
+		return true
+	end
+
+	local function stepActiveMission(myChar, myHrp, dt, now)
+		if LocalPlayer:GetAttribute("MissionCover") == true or missionState.traveling then
+			dismountUnderneathIfNeeded(myChar, myHrp)
+			Movement.setFarmDriving(false)
+			Automation.activeTask = "Phone Jobs"
+			Automation.status = "Riding to mission site..."
+			Automation.jobSummary = "In transit to mission..."
+			return true
+		end
+
+		if missionState.completePending then
+			dismountUnderneathIfNeeded(myChar, myHrp)
+			Movement.setFarmDriving(false)
+			Automation.activeTask = "Phone Jobs"
+			Automation.status = "Mission complete — riding back..."
+			Automation.jobSummary = "Job complete — returning to town..."
+			return true
+		end
+
+		if now < activePromptHoldTo then
+			Movement.setFarmDriving(false)
+			Automation.activeTask = "Phone Jobs"
+			Automation.status = "Holding mission interaction..."
+			return true
+		end
+
+		local targets = collectMissionTargets(myHrp.Position)
+		if #targets == 0 then
+			if not isInActiveMission() then return false end
+			-- Active mission with no visible pin right now: clear nearby hostile or pulse CursedSense
+			local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, 160, false, now)
+			if foe and fHrp then
+				Automation.activeTask = "Phone Jobs"
+				Automation.jobSummary = "Job: Clearing area curses"
+				return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
+			end
+			if (now - lastSenseAt) >= 5.0 then
+				lastSenseAt = now
+				GameAdapter.tapAction("CursedSense")
+			end
+			Movement.setFarmDriving(false)
+			Automation.activeTask = "Phone Jobs"
+			Automation.status = "Scanning mission area (Cursed Sense)..."
+			Automation.jobSummary = "Job: Scanning area for objective..."
+			return true
+		end
+
+		Automation.activeTask = "Phone Jobs"
+		local carrying = (myChar:GetAttribute("CarryBox") ~= nil)
+			or (myChar:GetAttribute("MissionItem") ~= nil)
+			or (myChar:GetAttribute("Carrying") ~= nil)
+
+		-- Pick highest-priority mission objective (carrying -> exit FIRST, else help -> presence -> interactables -> combat)
+		table.sort(targets, function(a, b)
+			local pa = MISSION_KIND_PRIORITY[a.kind] or 10
+			local pb = MISSION_KIND_PRIORITY[b.kind] or 10
+			if carrying then
+				if a.kind == "exit" then pa = 0 end
+				if b.kind == "exit" then pb = 0 end
+			end
+			if pa ~= pb then return pa < pb end
+			if a.tracked ~= b.tracked then return a.tracked end
+			return a.dist < b.dist
+		end)
+
+		local target = targets[1]
+		local kind = target.kind
+		local tPos = target.pos
+		local dist = (tPos - myHrp.Position).Magnitude
+		Automation.jobSummary = ("Job [%s]: %s (%dm)"):format(tostring(missionState.phase or "active"), target.name, math.floor(dist + 0.5))
+
+		-- A. Carrying item/body -> go straight to exit drop-off van (NEVER stop to fight while carrying!)
+		if carrying and kind == "exit" then
+			dismountUnderneathIfNeeded(myChar, myHrp)
+			if dist > 5.2 then
+				Movement.setFarmDriving(true)
+				Movement.stepTowardPoint(myChar, myHrp, tPos + Vector3.new(0, 2.2, 0), S.move.tweenSpeed, dt, 0)
+				Automation.status = ("Delivering to van/exit (%dm)"):format(math.floor(dist + 0.5))
+				return true
+			end
+			Movement.setFarmDriving(false)
+			local pr = findMissionPromptNear(target.model, tPos, 14)
+			if pr then triggerPromptSafe(pr, now) end
+			Automation.status = "Delivering objective at exit..."
+			return true
+		end
+
+		-- B. Hidden / Masked target (`presence`, `pin.Sense == true`, or `Disguised` curse user) -> approach & tap J!
+		if kind == "presence" or target.sense then
+			dismountUnderneathIfNeeded(myChar, myHrp)
+			if dist > 14.0 then
+				Movement.setFarmDriving(true)
+				Movement.stepTowardPoint(myChar, myHrp, tPos + Vector3.new(0, 2.4, 0), S.move.tweenSpeed, dt, 0)
+				Automation.status = ("Approaching signal: %s (%dm)"):format(target.name, math.floor(dist + 0.5))
+				return true
+			end
+			Movement.setFarmDriving(false)
+			if LocalPlayer:GetAttribute("CursedSensing") ~= true and (now - lastSenseAt) >= 2.2 then
+				lastSenseAt = now
+				GameAdapter.tapAction("CursedSense")
+			end
+			local pr = findMissionPromptNear(target.model, tPos, 12)
+			if pr then triggerPromptSafe(pr, now) end
+			Automation.status = "Sensing hidden target: " .. target.name
+			return true
+		end
+
+		-- C. Combat objectives (`boss`, `curse`, `vengeful`, `seen`)
+		if kind == "boss" or kind == "curse" or kind == "vengeful" or kind == "seen" then
+			if target.model and target.model.Parent then
+				local okT, tHrp, tHp, tMax = isHostilePvETarget(target.model, myChar, false, now)
+				if okT and tHrp then
+					return engageEnemy(myChar, myHrp, target.model, tHrp, tHp, tMax, dt, now)
+				end
+			end
+			local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, tPos, 110, false, now)
+			if foe and fHrp then
+				return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
+			end
+			-- Move straight to the combat / sighting pin & flush hiding target with CursedSense
+			dismountUnderneathIfNeeded(myChar, myHrp)
+			if dist > 10.0 then
+				Movement.setFarmDriving(true)
+				Movement.stepTowardPoint(myChar, myHrp, tPos + Vector3.new(0, 2.5, 0), S.move.tweenSpeed, dt, 0)
+				Automation.status = ("Hunting %s (%dm)"):format(target.name, math.floor(dist + 0.5))
+				return true
+			end
+			Movement.setFarmDriving(false)
+			if (now - lastSenseAt) >= 3.0 then
+				lastSenseAt = now
+				GameAdapter.tapAction("CursedSense")
+			end
+			Automation.status = "Searching for " .. target.name .. "..."
+			return true
+		end
+
+		-- D. Non-combat interactive objectives (`help`, `body`, `item`, `ally`, `clue`, `search`, `talk`, `onward`, `exit`)
+		-- Only self-defend if an actual hostile mob is right on top of us (<= 18st) and we are not carrying/reviving!
+		if not carrying and kind ~= "help" then
+			local closeFoe, cfHrp, cfHp, cfMax = scanNearestEnemy(myChar, myHrp.Position, 18, false, now)
+			if closeFoe and cfHrp then
+				return engageEnemy(myChar, myHrp, closeFoe, cfHrp, cfHp, cfMax, dt, now)
+			end
+		end
+
+		-- Escort leash guard: if leading an escort ally to `exit`, don't outrun them (> 32 studs)!
+		if kind == "exit" and not carrying then
+			for _, tOther in ipairs(targets) do
+				if tOther.kind == "ally" and tOther.dist > 32 then
+					dismountUnderneathIfNeeded(myChar, myHrp)
+					Movement.setFarmDriving(true)
+					Movement.stepTowardPoint(myChar, myHrp, tOther.pos + Vector3.new(0, 2.2, 0), S.move.tweenSpeed, dt, 0)
+					Automation.status = ("Regrouping with escort ally (%dm)"):format(math.floor(tOther.dist + 0.5))
 					return true
 				end
 			end
 		end
 
-		-- 3. Clock in on Jujutsu Tech phone app & farm nearby enemies while waiting for call (EC-051, EC-060)
-		if (now - lastMissionDoneAt) >= 1.5 and (now - lastPhoneClockAt) >= 8.5 and LocalPlayer:GetAttribute("MissionCall") == nil then
+		dismountUnderneathIfNeeded(myChar, myHrp)
+		local arriveDist = (kind == "onward" or kind == "exit") and 5.0 or 7.0
+		if dist > arriveDist then
+			Movement.setFarmDriving(true)
+			-- Always lift = 0 inside missions so indoor multi-floor routing flies straight to the exact spot!
+			local travelSpd = (kind == "exit" and not carrying) and math.min(S.move.tweenSpeed, 44) or S.move.tweenSpeed
+			Movement.stepTowardPoint(myChar, myHrp, tPos + Vector3.new(0, 2.2, 0), travelSpd, dt, 0)
+			Automation.status = ("Mission: %s (%dm)"):format(target.name, math.floor(dist + 0.5))
+			return true
+		end
+
+		Movement.setFarmDriving(false)
+		local pr = findMissionPromptNear(target.model, tPos, 18)
+		if pr then
+			triggerPromptSafe(pr, now)
+			Automation.status = "Interacting: " .. target.name
+			return true
+		end
+
+		if (kind == "body" or kind == "item" or kind == "ally") and not carrying then
+			GameAdapter.tapAction("Carry")
+		end
+		Automation.status = "Completing objective: " .. target.name
+		return true
+	end
+
+	local function stepPhoneJobs(myChar, myHrp, dt, now, allowWaitingFallback)
+		-- 1. Waiting / boarding MissionPickup car takes absolute priority!
+		if stepPickupCar(myChar, myHrp, dt, now) then
+			return true
+		end
+
+		-- 2. Active mission (transit, objectives, dialogue, extraction)
+		if isInActiveMission() then
+			return stepActiveMission(myChar, myHrp, dt, now)
+		end
+
+		-- 3. Phone ringing / talking right now -> yield briefly while CallAction answers
+		local callState = LocalPlayer:GetAttribute("MissionCall")
+		if callState == "ringing" or callState == "talking" then
+			dismountUnderneathIfNeeded(myChar, myHrp)
+			Movement.setFarmDriving(false)
+			Automation.activeTask = "Phone Jobs"
+			Automation.status = (callState == "ringing") and "Answering Ijichi's call..." or "Listening to job briefing..."
+			Automation.jobSummary = "Phone: " .. tostring(callState)
+			return true
+		end
+
+		-- 4. Clock in on Jujutsu Tech phone app so Ijichi dispatches a job (Phone.luau)
+		if (now - lastMissionDoneAt) >= 1.8 and (now - lastPhoneClockAt) >= 8.5 then
 			lastPhoneClockAt = now
 			local phoneRem = getRemote("Phone", "RemoteEvent")
 			if phoneRem then
 				pcall(function() phoneRem:FireServer("In") end)
 			end
 		end
+		Automation.jobSummary = "Clocked in — waiting for call..."
 
-		local waitEnemy, wHrp, wHp, wMax = scanNearestEnemy(myChar, myHrp.Position, 160, false, now)
-		if waitEnemy and wHrp then
-			return engageEnemy(myChar, myHrp, waitEnemy, wHrp, wHp, wMax, dt, now)
+		if not allowWaitingFallback then
+			return false, "Waiting for phone call"
 		end
+
+		if S.farm.jobWaitEnemies ~= false then
+			local waitEnemy, wHrp, wHp, wMax = scanNearestEnemy(myChar, myHrp.Position, 160, false, now)
+			if waitEnemy and wHrp then
+				Automation.activeTask = "Phone Jobs"
+				return engageEnemy(myChar, myHrp, waitEnemy, wHrp, wHp, wMax, dt, now)
+			end
+		end
+		dismountUnderneathIfNeeded(myChar, myHrp)
 		Movement.setFarmDriving(false)
+		Automation.activeTask = "Phone Jobs"
 		Automation.status = "Clocked in — waiting for next phone job..."
 		return true
 	end
 
 	local function stepWantedBounties(myChar, myHrp, dt, now)
-		-- Poll BountyBoard & take highest paying bounty (EC-086)
 		if BountyMod and type(BountyMod.Board) == "function" and (now - lastBountyPollAt) >= 10.0 then
 			lastBountyPollAt = now
 			local btRem = getRemote("BountyTake", "RemoteFunction")
@@ -1488,15 +2144,14 @@ do (function()
 						end
 					end
 					if bestId then
-						task.spawn(function()
+						regTask(task.spawn(function()
 							pcall(btRem.InvokeServer, btRem, tostring(bestId), "me")
-						end)
+						end))
 					end
 				end
 			end
 		end
 
-		-- Hunt active bounty NPC target in World.Entities
 		local world = Workspace:FindFirstChild("World")
 		local ents = world and world:FindFirstChild("Entities")
 		if ents then
@@ -1504,18 +2159,19 @@ do (function()
 				if m:GetAttribute("BountyOf") == LocalPlayer.UserId or m:GetAttribute("TargetOf") == LocalPlayer.UserId then
 					local ok, hrp, hp, mx = isHostilePvETarget(m, myChar, false, now)
 					if ok and hrp then
+						Automation.activeTask = "Wanted Bounties"
 						return engageEnemy(myChar, myHrp, m, hrp, hp, mx, dt, now)
 					end
 				end
 			end
 		end
-		return false
+		return false, "No active bounty target"
 	end
 
-	local function stepCursedGroundAndVeils(myChar, myHrp, dt, now)
+	local function stepCursedGrounds(myChar, myHrp, dt, now)
 		local titan = ReplicatedStorage:FindFirstChild("Titan")
 		local negFolder = titan and titan:FindFirstChild("NegativityState")
-		if not negFolder then return false end
+		if not negFolder then return false, "No cursed grounds" end
 
 		local bestAnchor, bestScore = nil, 0.25
 		for _, place in ipairs(negFolder:GetChildren()) do
@@ -1531,8 +2187,9 @@ do (function()
 				bestAnchor = anc
 			end
 		end
-		if not bestAnchor then return false end
+		if not bestAnchor then return false, "No high-heat cursed ground" end
 
+		Automation.activeTask = "Cursed Grounds"
 		local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, bestAnchor, 130, false, now)
 		if foe and fHrp then
 			return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
@@ -1540,36 +2197,108 @@ do (function()
 
 		local d = (bestAnchor - myHrp.Position).Magnitude
 		if d > 14 then
+			dismountUnderneathIfNeeded(myChar, myHrp)
 			Movement.setFarmDriving(true)
 			Movement.stepTowardPoint(myChar, myHrp, bestAnchor + Vector3.new(0, 3.0, 0), S.move.tweenSpeed, dt, 24)
 			Automation.status = ("Heading to Cursed Ground (%dm)"):format(math.floor(d + 0.5))
 			return true
 		end
-		return false
+		return false, "Cursed ground cleared"
 	end
 
-	local function stepCurrentQuestAndFinds(myChar, myHrp, dt, now)
-		local pin = Movement.resolvePrimaryQuestPin(myHrp.Position)
-		if not pin or typeof(pin.pos) ~= "Vector3" then return false end
+	-- Unified Clan Work + Story Quests / Grade Trials solver (ClanWork.luau & Story/Quests.luau)
+	local function stepClanAndQuests(myChar, myHrp, dt, now)
+		-- 1. Active Clan Work task (ClanWork.luau:419-686)
+		if S.farm.jobIncludeClan ~= false and LocalPlayer:GetAttribute("ClanJob") ~= nil then
+			local clanExtra = MissionMarkers and type(MissionMarkers.Extra) == "table" and MissionMarkers.Extra["clan_work"] or nil
+			local cPos = clanExtra and (Movement.getModelPos(clanExtra.model) or (typeof(clanExtra.base) == "Vector3" and clanExtra.base)) or nil
+			if not cPos then
+				local rawTrail = LocalPlayer:GetAttribute("ClanJobTrail")
+				if type(rawTrail) == "string" and rawTrail ~= "" then
+					local okT, pts = pcall(HttpService.JSONDecode, HttpService, rawTrail)
+					if okT and type(pts) == "table" and #pts > 0 then
+						local lastPt = pts[#pts]
+						if type(lastPt) == "table" and tonumber(lastPt[1]) and tonumber(lastPt[2]) and tonumber(lastPt[3]) then
+							cPos = Vector3.new(tonumber(lastPt[1]), tonumber(lastPt[2]), tonumber(lastPt[3]))
+						end
+					end
+				end
+			end
+			if cPos then
+				Automation.activeTask = "Clan & Quests"
+				local d = (cPos - myHrp.Position).Magnitude
+				if d > 8.0 then
+					dismountUnderneathIfNeeded(myChar, myHrp)
+					Movement.setFarmDriving(true)
+					Movement.stepTowardPoint(myChar, myHrp, cPos + Vector3.new(0, 2.5, 0), S.move.tweenSpeed, dt, 22)
+					Automation.status = ("Clan Work (%dm)"):format(math.floor(d + 0.5))
+					return true
+				end
+				dismountUnderneathIfNeeded(myChar, myHrp)
+				Movement.setFarmDriving(false)
+				local cwRem = getRemote("ClanWork", "RemoteEvent")
+				local world = Workspace:FindFirstChild("World")
+				for _, container in ipairs({ Workspace, world }) do
+					if container then
+						for _, desc in ipairs(container:GetDescendants()) do
+							if desc:IsA("ProximityPrompt") and desc.Enabled and desc:GetAttribute("ClanWorkPrompt") == true then
+								local p = Movement.getModelPos(desc.Parent)
+								if p and (p - cPos).Magnitude <= 18 then
+									local cwId = desc:GetAttribute("ClanWork")
+									if cwRem and cwId ~= nil and (now - lastPromptAt) >= 0.45 then
+										lastPromptAt = now
+										pcall(function() cwRem:FireServer("take", cwId) end)
+									else
+										triggerPromptSafe(desc, now)
+									end
+									Automation.status = "Completing Clan Work item..."
+									return true
+								end
+							end
+						end
+					end
+				end
+				local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, cPos, 55, false, now)
+				if foe and fHrp then
+					return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
+				end
+			end
+		end
 
+		-- 2. Active Story Quests & Grade Trials (Story/Quests.luau)
+		if S.farm.jobIncludeStory == false then
+			return false, "Story quests disabled"
+		end
+		local pin = Movement.resolvePrimaryQuestPin(myHrp.Position)
+		if not pin or typeof(pin.pos) ~= "Vector3" then
+			return false, "No active quest pin"
+		end
+
+		Automation.activeTask = "Clan & Quests"
 		local carrying = (myChar:GetAttribute("CarryBox") ~= nil) or (myChar:GetAttribute("StoryCarry") ~= nil)
+		local isInteractPin = (pin.kind == "talk" or pin.kind == "search" or pin.kind == "clue" or pin.kind == "item" or pin.kind == "trail")
+		local d = (pin.pos - myHrp.Position).Magnitude
+
+		-- Only clear enemies BEFORE interacting if it's a combat pin OR an enemy is right on top of us!
 		if not carrying then
-			local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, pin.pos, 65, false, now)
+			local combatRadius = isInteractPin and 18 or 65
+			local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, isInteractPin and myHrp.Position or pin.pos, combatRadius, false, now)
 			if foe and fHrp then
 				return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
 			end
 		end
 
-		local d = (pin.pos - myHrp.Position).Magnitude
 		if d > 8.0 then
+			dismountUnderneathIfNeeded(myChar, myHrp)
 			Movement.setFarmDriving(true)
-			Movement.stepTowardPoint(myChar, myHrp, pin.pos + Vector3.new(0, 2.8, 0), S.move.tweenSpeed, dt, 22)
+			Movement.stepTowardPoint(myChar, myHrp, pin.pos + Vector3.new(0, 2.6, 0), S.move.tweenSpeed, dt, 22)
 			Automation.status = ("Quest: %s (%dm)"):format(tostring(pin.title or "Objective"), math.floor(d + 0.5))
 			return true
 		end
 
+		dismountUnderneathIfNeeded(myChar, myHrp)
 		Movement.setFarmDriving(false)
-		-- Trigger quest prop / carry / talk prompt within 16 studs (EC-083, EC-084)
+		-- Trigger StorySearch / StoryTalk / StoryQuestTalk / StoryCarry prompts first!
 		for _, container in ipairs({ Workspace:FindFirstChild("StoryCarry"), Workspace:FindFirstChild("StoryPeople"), Workspace:FindFirstChild("StoryClient"), Workspace:FindFirstChild("World") }) do
 			if container then
 				for _, desc in ipairs(container:GetDescendants()) do
@@ -1580,18 +2309,18 @@ do (function()
 						local p = Movement.getModelPos(desc.Parent)
 						if p and (p - pin.pos).Magnitude <= 16 then
 							triggerPromptSafe(desc, now)
-							Automation.status = "Interacting with " .. tostring(pin.title or "quest target")
+							Automation.status = "Interacting: " .. tostring(pin.title or "quest target")
 							return true
 						end
 					end
 				end
 			end
 		end
-		return false
+		return false, "Quest objective waiting"
 	end
 
 	-- ========================================================================
-	-- MAIN AUTOMATION HEARTBEAT COORDINATOR
+	-- MAIN AUTOMATION HEARTBEAT COORDINATOR (ORDERED COOLDOWN PRIORITY QUEUE)
 	-- ========================================================================
 	regConn(RunService.Heartbeat:Connect(function(dt)
 		if not isAliveEpoch() then return end
@@ -1599,6 +2328,13 @@ do (function()
 
 		local now = os.clock()
 		local myChar, myHrp, myHum = GameAdapter.getLocalCharacter()
+
+		-- Keep Raid sub-tab status fresh
+		if LocalPlayer:GetAttribute("InRaid") == true then
+			Automation.raidSummary = ("Inside Raid (%s)"):format(tostring(S.farm.raidArena or "Arena"))
+		else
+			Automation.raidSummary = ("Ready · %s (%s)"):format(tostring(S.farm.raidArena or "Disciplinary Pit"), tostring(S.farm.raidGrade or "Auto"))
+		end
 
 		-- Auto Simple Domain runs whenever Auto Parry or Auto Farm is active
 		if myChar and myHrp and (S.parry.enabled or S.farm.enabled) and not ClientCtx.StaffPaused then
@@ -1631,21 +2367,23 @@ do (function()
 		end
 
 		if not S.farm.enabled and not S.farm.autoStats then
-			if Movement.farmDriving or chargingCeNow or shrineKneelOwned then
+			if Movement.farmDriving or chargingCeNow or shrineKneelOwned or underneathActive then
 				haltAllAutomation("Idle")
 			end
+			Automation.activeTask = "None"
+			Automation.queueNote = "Auto Farm off"
 			return
 		end
 		if not myChar or not myHrp or not myHum then -- EC-009, QoL #5
 			Movement.setFarmDriving(false)
 			stopChargingCe()
+			underneathActive = false
 			Automation.status = "Waiting for character respawn..."
 			return
 		end
 
-		-- Respect manual typing, dialogue, cutscenes & manual Fly / Fast Travel (QoL #3, QoL #6, EC-090, EC-094)
+		-- Respect manual typing, dialogue, cutscenes, MissionCover car rides & manual Fly/Fast Travel
 		if UserInputService:GetFocusedTextBox() ~= nil
-			or LocalPlayer:GetAttribute("InDialogue") == true
 			or LocalPlayer:GetAttribute("StoryScene") ~= nil
 			or LocalPlayer:GetAttribute("InCutscene") == true
 			or myChar:GetAttribute("HeldAt") ~= nil
@@ -1653,6 +2391,28 @@ do (function()
 		then
 			Movement.setFarmDriving(false)
 			stopChargingCe()
+			return
+		end
+
+		if LocalPlayer:GetAttribute("InDialogue") == true then
+			Movement.setFarmDriving(false)
+			stopChargingCe()
+			if isInActiveMission() and S.farm.enabled then
+				Automation.status = "Answering mission witness..."
+				if (now - missionState.lastTalkAdvance) >= 2.2 and (not missionState.pendingTalk or (now - missionState.pendingTalk.at) >= 2.0) then
+					missionState.lastTalkAdvance = now
+					tapKeyCodeSafe(Enum.KeyCode.E)
+				end
+			end
+			return
+		end
+
+		if LocalPlayer:GetAttribute("MissionCover") == true then
+			dismountUnderneathIfNeeded(myChar, myHrp)
+			Movement.setFarmDriving(false)
+			stopChargingCe()
+			Automation.status = "Traveling to mission..."
+			Automation.jobSummary = "In transit (MissionCover active)"
 			return
 		end
 
@@ -1671,6 +2431,7 @@ do (function()
 			end
 			if lowHpRetreating then
 				stopChargingCe()
+				dismountUnderneathIfNeeded(myChar, myHrp)
 				Movement.setFarmDriving(true)
 				local safePos = Vector3.new(myHrp.Position.X, math.min(myHrp.Position.Y + 30 * math.min(dt, 0.05), 320), myHrp.Position.Z)
 				myHrp.CFrame = myHrp.CFrame.Rotation + safePos
@@ -1688,12 +2449,16 @@ do (function()
 			end
 		end
 
-		-- 2. Post-Kill / Nearby Loot, Cursed Orb & Yen Sweep (QoL #7, EC-043..EC-050)
-		if S.farm.enabled then
+		-- 2. Post-Kill / Nearby Loot, Cursed Orb & Yen Sweep (skipped if carrying mission item/body!)
+		local carryingNow = (myChar:GetAttribute("CarryBox") ~= nil)
+			or (myChar:GetAttribute("MissionItem") ~= nil)
+			or (myChar:GetAttribute("Carrying") ~= nil)
+		if S.farm.enabled and not carryingNow and getActivePickupCar() == nil then
 			local lootRadius = (now < postKillLootUntil) and 110 or 26
 			local lPrompt, lPos, lLabel, lDist = findNearestClaimableLoot(myHrp.Position, lootRadius)
 			if lPrompt and lPos then
 				stopChargingCe()
+				dismountUnderneathIfNeeded(myChar, myHrp)
 				local maxReach = math.min((tonumber(lPrompt.MaxActivationDistance) or 10) - 1.5, 7.5) -- EC-046
 				if lDist > math.max(maxReach, 3.5) then
 					Movement.setFarmDriving(true)
@@ -1710,7 +2475,7 @@ do (function()
 		end
 
 		-- 3. Shrine Auto-Stats when out of combat & threshold met (EC-071..EC-080)
-		if S.farm.autoStats then
+		if S.farm.autoStats and not isInActiveMission() and getActivePickupCar() == nil then
 			if runShrineStatSession(myChar, myHrp, dt, now) then
 				stopChargingCe()
 				return
@@ -1718,15 +2483,18 @@ do (function()
 		end
 
 		if not S.farm.enabled then
+			dismountUnderneathIfNeeded(myChar, myHrp)
 			Movement.setFarmDriving(false)
 			stopChargingCe()
 			Automation.status = "Idle"
+			Automation.activeTask = "None"
+			Automation.queueNote = "Auto Farm off"
 			return
 		end
 
 		-- 4. Out-of-combat Sustain: Auto Charge CE & Auto Eat
 		local noCe = (LocalPlayer:GetAttribute("Energy") == "none")
-		if not noCe then
+		if not noCe and getActivePickupCar() == nil then
 			local curCe = tonumber(myChar:GetAttribute("CursedEnergy") or LocalPlayer:GetAttribute("CursedEnergy")) or 100
 			local maxCe = math.max(tonumber(myChar:GetAttribute("MaxCursedEnergy") or LocalPlayer:GetAttribute("MaxCursedEnergy")) or 100, 1)
 			local ceRatio = curCe / maxCe
@@ -1735,6 +2503,7 @@ do (function()
 				stopChargingCe()
 			elseif ceRatio < 0.22 and not Movement.isLocalInCombat(myChar) then
 				chargingCeNow = true
+				dismountUnderneathIfNeeded(myChar, myHrp)
 				Movement.setFarmDriving(false)
 				GameAdapter.setHoldAction("Charge", true)
 				Automation.status = ("Charging Cursed Energy (%d%%)..."):format(math.floor(ceRatio * 100))
@@ -1751,43 +2520,93 @@ do (function()
 			end
 		end
 
-		-- 5. Multi-Priority Activity Queue Evaluation
-		local acts = type(S.farm.activities) == "table" and S.farm.activities or {}
+		-- 5. Sticky Instance Commitment (never abandon an active Raid, Pickup Car, or Phone Mission!)
+		if LocalPlayer:GetAttribute("InRaid") == true then
+			Automation.activeTask = "Raids"
+			Automation.queueNote = "Sticky: Finishing active Raid"
+			stepWaveRaids(myChar, myHrp, myHum, dt, now)
+			return
+		end
+		if getActivePickupCar() ~= nil or isInActiveMission() then
+			Automation.activeTask = "Phone Jobs"
+			Automation.queueNote = "Sticky: Finishing active Phone Job"
+			stepPhoneJobs(myChar, myHrp, dt, now, true)
+			return
+		end
 
-		if acts["World & Mist Bosses"] and stepWorldAndMistBosses(myChar, myHrp, dt, now) then
-			return
+		-- 6. Ordered Cooldown-Aware Priority Queue (Priority 1 -> Priority 5)
+		local prioList = type(S.farm.priority) == "table" and S.farm.priority or { "Boss Farm", "Phone Jobs", "Raids" }
+		local skippedNotes = {}
+		local phoneFallbackIndex = nil
+
+		for idx = 1, 5 do
+			local taskName = tostring(prioList[idx] or "None")
+			if taskName ~= "None" and taskName ~= "" then
+				local ran, skipReason = false, nil
+				if taskName == "Boss Farm" then
+					ran, skipReason = stepBossFarm(myChar, myHrp, dt, now)
+				elseif taskName == "Phone Jobs" then
+					-- Pass allowWaitingFallback=false on first pass so lower-priority instant tasks can run while waiting for a call!
+					ran, skipReason = stepPhoneJobs(myChar, myHrp, dt, now, false)
+					if not ran then
+						phoneFallbackIndex = phoneFallbackIndex or idx
+					end
+				elseif taskName == "Raids" then
+					Automation.activeTask = "Raids"
+					ran = stepWaveRaids(myChar, myHrp, myHum, dt, now)
+					if not ran then skipReason = "Raid not ready" end
+				elseif taskName == "Wanted Bounties" then
+					ran, skipReason = stepWantedBounties(myChar, myHrp, dt, now)
+				elseif taskName == "Clan & Quests" then
+					ran, skipReason = stepClanAndQuests(myChar, myHrp, dt, now)
+				elseif taskName == "Cursed Grounds" then
+					ran, skipReason = stepCursedGrounds(myChar, myHrp, dt, now)
+				elseif taskName == "Nearby Enemies" then
+					local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, 750, false, now)
+					if foe and fHrp then
+						Automation.activeTask = "Nearby Enemies"
+						ran = engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
+					else
+						skipReason = "No enemies nearby"
+					end
+				end
+
+				if ran then
+					if #skippedNotes > 0 then
+						Automation.queueNote = ("%s -> P%d: %s"):format(skippedNotes[1], idx, taskName)
+					else
+						Automation.queueNote = ("P%d: %s"):format(idx, taskName)
+					end
+					return
+				elseif skipReason then
+					skippedNotes[#skippedNotes + 1] = skipReason
+				end
+			end
 		end
-		if acts["Raids"] and stepWaveRaids(myChar, myHrp, myHum, dt, now) then
-			return
-		end
-		if acts["Wanted Bounties"] and stepWantedBounties(myChar, myHrp, dt, now) then
-			return
-		end
-		if acts["Cursed Ground & Veils"] and stepCursedGroundAndVeils(myChar, myHrp, dt, now) then
-			return
-		end
-		if acts["Current Quest & Finds"] and stepCurrentQuestAndFinds(myChar, myHrp, dt, now) then
-			return
-		end
-		if acts["Phone & Career Jobs"] and stepPhoneAndCareerJobs(myChar, myHrp, dt, now) then
-			return
-		end
-		if acts["Nearby Enemies"] then
-			local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, 750, false, now)
-			if foe and fHrp then
-				engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
+
+		-- If Phone Jobs is in the queue and clocked in, run its waiting-for-call loop cleanly
+		if phoneFallbackIndex ~= nil then
+			if stepPhoneJobs(myChar, myHrp, dt, now, true) then
+				Automation.queueNote = (#skippedNotes > 0)
+					and ("%s -> P%d: Phone Jobs (Waiting)"):format(skippedNotes[1], phoneFallbackIndex)
+					or ("P%d: Phone Jobs (Waiting)"):format(phoneFallbackIndex)
 				return
 			end
 		end
 
-		-- Fallback when selected activities have nothing spawned right now: clear any aggroed enemy nearby
+		-- Self-defense fallback: clear any aggroed enemy nearby while all queued tasks are on cooldown
 		local aggroFoe, aHrp, aHp, aMax = scanNearestEnemy(myChar, myHrp.Position, 85, false, now)
 		if aggroFoe and aHrp then
+			Automation.activeTask = "Self-Defense"
+			Automation.queueNote = (#skippedNotes > 0) and (skippedNotes[1] .. " -> Clearing nearby foe") or "Clearing nearby foe"
 			engageEnemy(myChar, myHrp, aggroFoe, aHrp, aHp, aMax, dt, now)
 			return
 		end
 
+		dismountUnderneathIfNeeded(myChar, myHrp)
 		Movement.setFarmDriving(false)
-		Automation.status = "Scanning for next activity target..."
+		Automation.activeTask = "Idle"
+		Automation.queueNote = (#skippedNotes > 0) and table.concat(skippedNotes, " · ") or "Queue idle"
+		Automation.status = (#skippedNotes > 0) and ("Waiting (" .. skippedNotes[1] .. ")...") or "Scanning for next activity target..."
 	end))
 end)() end

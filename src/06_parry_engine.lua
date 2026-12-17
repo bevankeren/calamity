@@ -1684,16 +1684,66 @@ do
 		if isAliveEpoch() then hookLocalHealthDiagnostics(ch) end
 	end))
 
+	local vpConn = nil
 	if GameAdapter.VisualPacket and GameAdapter.VisualPacket.OnClientEvent then
-		regConn(GameAdapter.VisualPacket.OnClientEvent:Connect(function(packet)
+		local vpSignal = GameAdapter.VisualPacket.OnClientEvent
+		if type(ENV.__FluffyVisualPacketFns) ~= "table" then
+			ENV.__FluffyVisualPacketFns = setmetatable({}, { __mode = "k" })
+		end
+		-- Disconnect any prior Fluffy VisualPacket connection or orphaned node from an earlier epoch
+		if ENV.__FluffyVisualPacketConn then
+			pcall(function() ENV.__FluffyVisualPacketConn:Disconnect() end)
+			ENV.__FluffyVisualPacketConn = nil
+		end
+		pcall(function()
+			local cur = vpSignal.Next
+			local steps = 0
+			while cur and steps < 128 do
+				steps = steps + 1
+				local nxt = cur.Next
+				if cur.Function and ENV.__FluffyVisualPacketFns[cur.Function] then
+					pcall(function() cur:Disconnect() end)
+				end
+				cur = nxt
+			end
+		end)
+
+		local function onVisualPacket(packet)
 			if not isAliveEpoch() then return end
 			ClientCtx.elevateThread()
 			local ok, err = pcall(ParryEngine.handleVisualPacket, packet)
 			if not ok then
 				warn("[Fluffy Calamity][VisualPacket] " .. tostring(err))
 			end
-		end))
+		end
+		ENV.__FluffyVisualPacketFns[onVisualPacket] = true
+		vpConn = vpSignal:Connect(onVisualPacket)
+		ENV.__FluffyVisualPacketConn = vpConn
+		regConn(vpConn)
 	end
+
+	regCleanup(function()
+		if vpConn then
+			pcall(function() vpConn:Disconnect() end)
+			if ENV.__FluffyVisualPacketConn == vpConn then
+				ENV.__FluffyVisualPacketConn = nil
+			end
+			vpConn = nil
+		end
+		local toDetach = {}
+		for model in pairs(ParryEngine.watchedEntities) do
+			toDetach[#toDetach + 1] = model
+		end
+		for _, model in ipairs(toDetach) do
+			detachEntity(model)
+		end
+		table.clear(ParryEngine.watchedEntities)
+		table.clear(ParryEngine.activeThreats)
+		table.clear(ParryEngine.activeProjectiles)
+		table.clear(ParryEngine.activeCounters)
+		table.clear(ParryEngine.visualThreats)
+		table.clear(Telemetry.recentPackets)
+	end)
 
 	if GameAdapter.Remotes then
 		local cf = GameAdapter.Remotes:FindFirstChild("CombatFeedback")

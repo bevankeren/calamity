@@ -306,9 +306,13 @@ def _():
     assert "not (opts and opts.isReexec)" not in c01
 
 
-@case("EC-003", "ClientCtx.Connections in-place compaction at >= 256 handles")
+@case("EC-003", "ClientCtx.Connections compacts dead handles while preserving custom Lua signals like VisualPacket")
 def _():
-    assert "if #list >= 256 then" in CODE["01_core_state.lua"]
+    c01 = CODE["01_core_state.lua"]
+    c06 = CODE["06_parry_engine.lua"]
+    assert "if #list >= 256 then" in c01
+    assert "local function isConnStillAlive(c)" in c01
+    assert "__FluffyVisualPacketConn" in c06
     retained = sim_reg_conn_compaction(2000, active_window=40)
     assert retained < 256, f"Compaction failed to bound connection list across 2000 mob spawns: {retained}"
 
@@ -392,7 +396,7 @@ def _():
 
 @case("EC-015", "Global multi-attacker threat table yields farm even to off-target attackers")
 def _():
-    assert "for _, th in pairs(ParryEngine.threats or {}) do" in CODE["09_automation_engine.lua"]
+    assert "for _, th in pairs(ParryEngine.activeThreats or {}) do" in CODE["09_automation_engine.lua"]
 
 
 @case("EC-016", "Unblockable dodge roll window (0.36s) releases farm CFrame lock")
@@ -557,10 +561,12 @@ def _():
     assert "targetBlacklist[targetModel] = now + lim.blacklistDurationSec" in c09
 
 
-@case("EC-040", "Hover Above clamps vertical height (5..7.5 st) and aims camera downward")
+@case("EC-040", "Hover Above & Stay Below clamp vertical offsets and aim camera cleanly with safe surface dismount")
 def _():
     c09 = CODE["09_automation_engine.lua"]
     assert "math.clamp(distSetting, 5.0, 7.5)" in c09
+    assert 'elseif style == "Stay Below" then' in c09
+    assert "Movement.snapAboveFloor" in c09
     assert "cam.CFrame = CFrame.lookAt(cam.CFrame.Position, tPos)" in c09
 
 
@@ -649,44 +655,50 @@ def _():
     assert 'missionAct:FireServer("answer")' in CODE["09_automation_engine.lua"]
 
 
-@case("EC-053", "Mission black travel fade handled via MissionAction 'black' -> 'ready'")
+@case("EC-053", "Mission transit cover (MissionCover) yields cleanly without desyncing Missions.luau")
 def _():
     c09 = CODE["09_automation_engine.lua"]
-    assert 'missionAct:FireServer("black")' in c09
-    assert 'missionAct:FireServer("ready")' in c09
+    assert 'LocalPlayer:GetAttribute("MissionCover") == true' in c09
+    assert 'callAction:Fire("answer")' in c09
 
 
-@case("EC-054", "Auxiliary manager pickup car (MissionPickup.State) detected and boarded")
+@case("EC-054", "Auxiliary manager pickup car (MissionPickup._cars + PickupEvent) detected and boarded on ground")
 def _():
     c09 = CODE["09_automation_engine.lua"]
-    assert "MissionPickupMod.State" in c09
-    assert 'Boarding mission car...' in c09
+    assert "MissionPickupMod._cars" in c09
+    assert 'getRemote("PickupEvent", "RemoteEvent")' in c09
+    assert "Standing in pickup circle" in c09
 
 
-@case("EC-055", "Hidden curse objective (kind == 'presence') triggers CursedSense")
+@case("EC-055", "Hidden / disguised objective (presence, pin.Sense, Disguised) triggers CursedSense")
 def _():
     c09 = CODE["09_automation_engine.lua"]
-    assert 'if kind == "presence" and (now - lastSenseAt) >= 3.0 then' in c09
+    assert 'if kind == "presence" or target.sense then' in c09
+    assert 'm:GetAttribute("Disguised") == true' in c09
     assert 'GameAdapter.tapAction("CursedSense")' in c09
 
 
-@case("EC-056", "Investigation clue and search pins trigger nearby mission ProximityPrompts")
+@case("EC-056", "Investigation clue and search pins use MissionMarkers.State().targets & MissionPrompt")
 def _():
+    c08 = CODE["08_overlay_guards.lua"]
     c09 = CODE["09_automation_engine.lua"]
-    assert 'world:FindFirstChild("Missions")' in c09
+    assert "st.targets" in c08 and "st.targets" in c09
+    assert 'pr:GetAttribute("MissionPrompt") == true' in c09
     assert "triggerPromptSafe(pr, now)" in c09
 
 
-@case("EC-057", "Witness NPC dialogue (kind == 'talk') advances via MissionAction 'talk'")
-def _():
-    assert 'mAct:FireServer("talk", 1, tostring(chosenPin.Id or "1"))' in CODE["09_automation_engine.lua"]
-
-
-@case("EC-058", "Carry / rescue objectives route straight to exit pin without swinging M1s")
+@case("EC-057", "Witness NPC dialogue advances via server ev.Ask & choice.Id on MissionAction 'talk'")
 def _():
     c09 = CODE["09_automation_engine.lua"]
-    assert 'carrying and (kind == "exit" or kind == "onward")' in c09
-    assert "if not carrying then" in c09
+    assert 'missionAct:FireServer("talk", askId, cid)' in c09
+    assert 'model:GetAttribute("Civilian") == true' in c09
+
+
+@case("EC-058", "Carry / rescue objectives route straight to exit pin without fighting")
+def _():
+    c09 = CODE["09_automation_engine.lua"]
+    assert 'if carrying and kind == "exit" then' in c09
+    assert "if not carrying and kind ~=" in c09
 
 
 @case("EC-059", "Co-op MissionWith attribute supported via myMissionRunId()")
@@ -694,11 +706,11 @@ def _():
     assert 'local mw = LocalPlayer:GetAttribute("MissionWith")' in CODE["09_automation_engine.lua"]
 
 
-@case("EC-060", "Mission Completion holds 1.8s for loot and waits 1.5s before re-clocking in")
+@case("EC-060", "Mission Completion holds 1.8s for loot and waits >=1.8s before re-clocking in")
 def _():
     c09 = CODE["09_automation_engine.lua"]
     assert 'getRemote("Completion", "RemoteEvent")' in c09
-    assert "(now - lastMissionDoneAt) >= 1.5" in c09
+    assert "(now - lastMissionDoneAt) >= 1.8" in c09
 
 
 # === G. Wave Raids (Disciplinary Pit, Cursed Warehouse, Ton Room) (EC-061 .. EC-070) ===
@@ -849,10 +861,11 @@ def _():
     assert "closestIdx + 2" in c08
 
 
-@case("EC-083", "Search-prop quests (q.pr) resolve coordinates and trigger quest ProximityPrompts")
+@case("EC-083", "Search-prop quests (q.pr) and Clan Work trails resolve coordinates and trigger prompts")
 def _():
     assert 'type(q.pr) == "table"' in CODE["08_overlay_guards.lua"]
-    assert "stepCurrentQuestAndFinds" in CODE["09_automation_engine.lua"]
+    assert "stepClanAndQuests" in CODE["09_automation_engine.lua"]
+    assert "ClanWorkPrompt" in CODE["09_automation_engine.lua"]
 
 
 @case("EC-084", "StoryCarry delivery boxes (StoryOwner == LocalPlayer.UserId) tracked & protected")
@@ -959,18 +972,18 @@ def _():
     assert "cursorModalBtn.Modal = true" in c08
 
 
-@case("EC-097", "Minimalist 2-toggle Automation tab, unified build parity & 100% humanized copywriting")
+@case("EC-097", "Modular 5-subtab Automation tab (Priority Queue, Boss Farm, Raids, Jobs & Quests, Stats & Shrines), unified build parity & 100% humanized copywriting")
 def _():
     ui_raw = RAW["11_ui_builder.lua"]
     ui_code = CODE["11_ui_builder.lua"]
     assert MAIN_TXT == FREE_TXT, "main.lua and main_free.lua must be identical unified builds"
 
-    # Extract TAB 2: AUTOMATION section and verify strictly 2 toggles exist
     m_auto = re.search(r"-- TAB 2: AUTOMATION.*?(?=-- TAB 3: MOVEMENT)", ui_raw, re.S)
     assert m_auto, "Could not locate TAB 2: AUTOMATION block in 11_ui_builder.lua"
     auto_block = strip_lua_comments(m_auto.group(0))
-    toggle_calls = re.findall(r":AddToggle\(|:AddCheckbox\(", auto_block)
-    assert len(toggle_calls) == 2, f"Expected strictly 2 toggles in Automation tab, found {len(toggle_calls)}"
+    for sub_name in ("Priority Queue", "Boss Farm", "Raids", "Jobs & Quests", "Stats & Shrines"):
+        assert f'AddSubTab("{sub_name}"' in auto_block, f"Missing Automation sub-tab '{sub_name}'"
+    assert '"Stay Below"' in auto_block, "Missing Stay Below option in FarmCombatStyle"
 
     banned_jargon = [
         "Telemetry", "Tween", "Heuristic", "Trajectory", "Sub-Readout",
@@ -1026,7 +1039,7 @@ def main() -> None:
 
     max_locals, max_line = count_max_locals_per_scope(MAIN_TXT)
     print(f"[PASS] {passed}/100 concrete CALAMITY edge cases verified (EC-001 .. EC-100)")
-    print(f"[PASS] 10/10 QC & QoL standards verified (Automation toggles = 2, max scope locals = {max_locals}/200 @ line {max_line})")
+    print(f"[PASS] 10/10 QC & QoL standards verified (5 modular Automation sub-tabs, max scope locals = {max_locals}/200 @ line {max_line})")
     print("[ALL 100 EDGE-CASE & 10 QC/QOL CHECKS PASSED]")
 
 

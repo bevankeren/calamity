@@ -416,21 +416,28 @@ def verify_bundles() -> None:
         if term in ui_code:
             fail(f"Technical/robotic term leaked in buyer UI (11_ui_builder.lua): {term}")
 
-    # Verify v1.7 UX, Re-Exec Leak Fix, Speed-Capped Movement, Insta Kill, Automation & Visual contracts
-    if not re.search(r'Version\s*=\s*"1\.7"', main_txt):
-        fail("Bundle missing Version = 1.7")
+    # Verify v1.8 UX, Re-Exec Leak Fix, Speed-Capped Movement, Automation & Visual contracts
+    if not re.search(r'Version\s*=\s*"1\.8"', main_txt):
+        fail("Bundle missing Version = 1.8")
     core_code = strip_comments((SRC / "01_core_state.lua").read_text(encoding="utf-8"))
     viz_code = strip_comments((SRC / "05_hitbox_trajectory.lua").read_text(encoding="utf-8"))
     ov_code = strip_comments((SRC / "08_overlay_guards.lua").read_text(encoding="utf-8"))
     pe_code = strip_comments((SRC / "06_parry_engine.lua").read_text(encoding="utf-8"))
+    auto_code = strip_comments((SRC / "09_automation_engine.lua").read_text(encoding="utf-8"))
 
-    # Re-exec signal leak & Debris CPU lag regression guards
+    # Re-exec signal leak & VisualPacket cleanup regression guards
     if "opts.isReexec" in core_code and "not (opts and opts.isReexec)" in core_code:
         fail("01_core_state.lua must NOT skip Library:Unload() on re-execution")
     if "prevLib.Signals" not in core_code or "Library.Signals" not in core_code:
         fail("01_core_state.lua must explicitly disconnect Library.Signals on unload/re-exec")
+    if "isConnStillAlive" not in core_code or "__FluffyVisualPacketConn" not in pe_code:
+        fail("01_core_state.lua / 06_parry_engine.lua missing VisualPacket custom Lua signal cleanup guard")
     if 'FindFirstChild("Debris")' in pe_code or "model.DescendantAdded" in pe_code:
         fail("06_parry_engine.lua must not deep-watch World.Debris or attach model.DescendantAdded")
+    if "Stay Below" not in auto_code or "MissionPickupMod._cars" not in auto_code or "st.targets" not in ov_code:
+        fail("v1.8 missing Stay Below positioning, MissionPickup._cars boarding, or MissionMarkers.State().targets fix")
+    if 'AddSubTab("Priority Queue"' not in ui_code or 'AddSubTab("Boss Farm"' not in ui_code or 'AddSubTab("Jobs & Quests"' not in ui_code:
+        fail("11_ui_builder.lua missing modular Automation sub-tabs")
 
     # Speed-capped Movement & FloatFree/FallDamage/SafeZone safety contracts
     m_ceil = re.search(r"nueFastFlyCeiling\s*=\s*([0-9.]+)", core_code)
@@ -469,7 +476,7 @@ def verify_bundles() -> None:
 
     ok(
         f"Bundles verified: unified main.lua ({len(main_txt):,} B) == main_free.lua — "
-        "v1.7, 0 hooks, re-exec leak fixed, Insta Kill, 2-toggle humanized Automation, Perma-Slot Guard & Rich ESP intact"
+        "v1.8, 0 hooks, VisualPacket/re-exec leak fixed, Stay Below, smart mission/pickup car brain & modular sub-tabs intact"
     )
 
 

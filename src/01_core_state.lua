@@ -25,7 +25,13 @@ do
 					prev.Unloaded = true
 					for _, th in ipairs(prev.Threads or {}) do pcall(task.cancel, th) end
 					for _, fn in ipairs(prev.Cleanups or {}) do pcall(fn) end
-					for _, conn in ipairs(prev.Connections or {}) do pcall(function() conn:Disconnect() end) end
+					for _, conn in ipairs(prev.Connections or {}) do
+						if type(conn) == "function" then
+							pcall(conn)
+						elseif conn then
+							pcall(function() conn:Disconnect() end)
+						end
+					end
 				end
 				local prevLib = prev.Library
 				if type(prevLib) == "table" then
@@ -143,11 +149,11 @@ do
 end
 
 -- ============================================================================
--- VERSION & UNIVERSE GUARD (VERIFIED BUILD PlaceVersion 1295)
--- Provenance: CALAMITY Universe 10771959469 (2026-12-17, Composite Dump v1295)
+-- VERSION & UNIVERSE GUARD (VERIFIED BUILD PlaceVersion 1301)
+-- Provenance: CALAMITY Universe 10771959469 (2026-12-17, Composite Dump v1301)
 -- ============================================================================
 local SUPPORTED_PLACES = {
-	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, version = 1299, role = "gameplay" },
+	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, version = 1301, role = "gameplay" },
 	[106602008843053] = { name = "CALAMITY (Ranked)", gameId = 10771959469, version = nil,  role = "ranked" },
 	[113191753203169] = { name = "CALAMITY (Menu)",   gameId = 10771959469, version = 2404, role = "menu" },
 }
@@ -181,7 +187,7 @@ end
 local AC_LIMITS = {
 	gameId = 10771959469,
 	gameplayPlaceId = 92364864530407,
-	verifiedPlaceVersion = 1299,
+	verifiedPlaceVersion = 1301,
 	networker = {
 		maxFrameVirtualBytes = 8000,
 		minCallVirtualBytes  = 800, -- >10 raw FireServer calls/frame triggers "Flood"
@@ -346,7 +352,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "1.7",
+	Version            = "1.8",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -430,13 +436,28 @@ local S = {
 		instaKill          = false,
 		instaKillThreshold = 85,  -- 5..100% HP threshold (capped <=92% on Bosses to guarantee drop credit)
 		instaKillRange     = 120, -- 15..250m scan radius
-		activities = {
-			["Phone & Career Jobs"] = true,
-			["World & Mist Bosses"] = true,
+		priority = {
+			"Boss Farm",
+			"Phone Jobs",
+			"Raids",
+			"Wanted Bounties",
+			"Clan & Quests",
 		},
-		style      = "Stay Behind", -- "Stay Behind" | "Hover Above" | "Circle Around"
-		distance   = 6,             -- 3..14 studs
-		skills     = {
+		bossTargets = {
+			["Choso"]          = true,
+			["Naoya Zenin"]    = true,
+			["Jogo"]           = true,
+			["Hanami"]         = true,
+			["Toji Fushiguro"] = true,
+			["Yuta Okkotsu"]   = true,
+		},
+		bossSkipRewardCd = true, -- Skip bosses still on BossPaid reward cooldown
+		jobIncludeClan   = true, -- Run active Clan Work tasks during Clan & Quests
+		jobIncludeStory  = true, -- Run active Story Quests & Grade Trials during Clan & Quests
+		jobWaitEnemies   = true, -- Clear nearby enemies while waiting for Ijichi's next call
+		style            = "Stay Behind", -- "Stay Behind" | "Stay Below" | "Hover Above" | "Circle Around"
+		distance         = 6,             -- 3..14 studs
+		skills           = {
 			["Slot 1"] = true,
 			["Slot 2"] = true,
 			["Slot 3"] = true,
@@ -500,6 +521,21 @@ local function isAliveEpoch()
 end
 ClientCtx.isAliveEpoch = isAliveEpoch
 
+local function isConnStillAlive(c)
+	if not c then return false end
+	local t = type(c)
+	if t == "function" then
+		return true
+	end
+	if t == "table" then
+		-- Custom Lua signals (e.g. VisualPacket.OnClientEvent) have :Disconnect() without a .Connected boolean!
+		if c.Connected == false then return false end
+		return type(c.Disconnect) == "function" or c.Connected == true
+	end
+	local ok, alive = pcall(function() return c.Connected == true end)
+	return ok and alive
+end
+
 local function regConn(conn)
 	if conn then
 		local list = ClientCtx.Connections
@@ -507,7 +543,7 @@ local function regConn(conn)
 			local writeIdx = 0
 			for i = 1, #list do
 				local c = list[i]
-				if c and c.Connected then
+				if isConnStillAlive(c) then
 					writeIdx = writeIdx + 1
 					list[writeIdx] = c
 				end
@@ -688,7 +724,11 @@ function ClientCtx.Unload(opts)
 		pcall(task.cancel, th)
 	end
 	for _, conn in ipairs(ClientCtx.Connections) do
-		pcall(function() conn:Disconnect() end)
+		if type(conn) == "function" then
+			pcall(conn)
+		elseif conn then
+			pcall(function() conn:Disconnect() end)
+		end
 	end
 	table.clear(ClientCtx.Cleanups)
 	table.clear(ClientCtx.Threads)
@@ -704,6 +744,16 @@ function ClientCtx.Unload(opts)
 				if c then pcall(function() c:Disconnect() end) end
 			end
 		end
+	end
+	ClientCtx.Library = nil
+	ClientCtx.ThemeManager = nil
+	ClientCtx.SaveManager = nil
+	ClientCtx.Window = nil
+	if ENV.__FluffyCalamityCtx == ClientCtx then
+		ENV.__FluffyCalamityCtx = nil
+	end
+	if _G.__FluffyCalamityCtx == ClientCtx then
+		_G.__FluffyCalamityCtx = nil
 	end
 	ClientCtx.Unloaded = true
 	ClientCtx.Unloading = false

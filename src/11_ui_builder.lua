@@ -268,7 +268,7 @@ do (function()
 		-- 5 CLEAN TOP-LEVEL TABS (COMBAT · AUTOMATION · MOVEMENT · VISUALS · SETTINGS)
 		-- ====================================================================
 		local tabCombat   = Window:AddTab({ Name = "Combat",     Icon = "swords",     Description = "Auto parry, insta kill & clash helpers" })
-		local tabAuto     = Window:AddTab({ Name = "Automation", Icon = "bot",        Description = "Hands-free boss, job, raid & stat progression" })
+		local modAuto     = Window:AddTab({ Name = "Automation", Icon = "bot",        Description = "Priority queue, boss farm, raids, jobs & stat upgrades" })
 		local tabMovement = Window:AddTab({ Name = "Movement",   Icon = "navigation", Description = "Safe flight, noclip, speed boost & fast travel" })
 		local tabVisuals  = Window:AddTab({ Name = "Visuals",    Icon = "eye",        Description = "Quest arrow, player/enemy ESP & map brightness" })
 		local modSettings = Window:AddTab({ Name = "Settings",   Icon = "settings",   Description = "Safety, Discord alerts, themes & saved configs" })
@@ -477,73 +477,99 @@ do (function()
 		end
 
 		-- ====================================================================
-		-- TAB 2: AUTOMATION (STRICTLY 2 TOGGLES — ZERO BLOAT)
+		-- TAB 2: AUTOMATION (5 MODULAR SUB-TABS: PRIORITY QUEUE · BOSSES · RAIDS · JOBS · STATS)
 		-- ====================================================================
 		do
-			local gbFarm = tabAuto:AddGroupbox({
+			local PRIORITY_OPTIONS = {
+				"Boss Farm",
+				"Phone Jobs",
+				"Raids",
+				"Wanted Bounties",
+				"Clan & Quests",
+				"Cursed Grounds",
+				"Nearby Enemies",
+				"None",
+			}
+
+			-- 2A. PRIORITY QUEUE
+			local subQueue = modAuto:AddSubTab("Priority Queue", "list-ordered", "Run activities in order — automatically falls through while bosses are on cooldown")
+			local gbQueue = subQueue:AddGroupbox({
 				Side        = "Left",
-				Name        = "Auto Farm",
+				Name        = "Auto Farm & Order",
 				IconName    = "flame",
-				Description = "Fights, finishes, loots, heals & pauses for Auto Parry automatically",
+				Description = "Runs top available priority first, then switches back when cooldowns finish",
 			})
-			local gbProg = tabAuto:AddGroupbox({
+			local gbCombat = subQueue:AddGroupbox({
 				Side        = "Right",
-				Name        = "Raid & Stat Upgrades",
-				IconName    = "award",
-				Description = "Wave raid selection & automatic Shrine stat upgrades",
+				Name        = "Combat & Live Progress",
+				IconName    = "crosshair",
+				Description = "Positioning style, skill weave & live queue readout",
 			})
 
-			-- TOGGLE 1 OF 2 IN AUTOMATION
-			local tgFarm = gbFarm:AddToggle("FarmEnabled", {
+			local tgFarm = gbQueue:AddToggle("FarmEnabled", {
 				Text    = "Auto Farm",
 				Default = S.farm.enabled,
-				Tooltip = "Runs your selected activities in priority order, including loot pickup, downed finishers, healing, and Cursed Energy charging.",
+				Tooltip = "Runs your Priority Queue from Priority 1 to 5. Automatically finishes active raids or phone jobs, loots drops, heals, and yields to Auto Parry.",
 				Callback = function(v)
 					S.farm.enabled = v
 					if not v then
+						if Automation and type(Automation.dismountUnderneath) == "function" then
+							Automation.dismountUnderneath()
+						end
 						Movement.setFarmDriving(false)
 						GameAdapter.setHoldAction("Charge", false)
-						if InstaKill then
-						setLbl(ui.lblInstaKillStatus, "Status: " .. tostring(InstaKill.status or "Off"))
-					end
-
-					if Automation then Automation.status = "Idle" end
+						if Automation then
+							Automation.status = "Idle"
+							Automation.activeTask = "None"
+							Automation.queueNote = "Auto Farm off"
+						end
 					end
 				end,
 			})
 			ClientCtx.Toggles.FarmEnabled = tgFarm
 			tgFarm:AddKeyPicker("FarmKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Farm" })
 
-			bindBooleanMap(gbFarm, "FarmActivities", "Priority Activities", S.farm.activities, {
-				"World & Mist Bosses",
-				"Phone & Career Jobs",
-				"Raids",
-				"Wanted Bounties",
-				"Cursed Ground & Veils",
-				"Current Quest & Finds",
-				"Nearby Enemies",
-			}, "Pick one or more activities. Ready bosses take top priority automatically, then resume your jobs or raids.")
+			for slotIdx = 1, 5 do
+				local idxCopy = slotIdx
+				gbQueue:AddDropdown("FarmPriority" .. idxCopy, {
+					Text    = "Priority " .. idxCopy,
+					Default = (type(S.farm.priority) == "table" and S.farm.priority[idxCopy]) or "None",
+					Values  = PRIORITY_OPTIONS,
+					Tooltip = (idxCopy == 1)
+						and "Highest priority activity. If all selected bosses are on cooldown, Auto Farm runs Priority 2 automatically."
+						or ("Fallback activity #" .. idxCopy .. " when higher priorities are on cooldown or unavailable."),
+					Callback = function(v)
+						if type(S.farm.priority) ~= "table" then S.farm.priority = {} end
+						S.farm.priority[idxCopy] = v
+					end,
+				})
+			end
 
-			gbFarm:AddDropdown("FarmCombatStyle", {
+			gbCombat:AddDropdown("FarmCombatStyle", {
 				Text    = "Combat Style",
 				Default = S.farm.style,
-				Values  = { "Stay Behind", "Hover Above", "Circle Around" },
-				Tooltip = "How your character positions around enemies during fights.",
-				Callback = function(v) S.farm.style = v end,
+				Values  = { "Stay Behind", "Stay Below", "Hover Above", "Circle Around" },
+				Tooltip = "Choose how your character positions during fights (Stay Below keeps you underneath enemies out of frontal swings).",
+				Callback = function(v)
+					S.farm.style = v
+					if v ~= "Stay Below" and Automation and type(Automation.dismountUnderneath) == "function" then
+						Automation.dismountUnderneath()
+					end
+				end,
 			})
 
-			gbFarm:AddSlider("FarmDistance", {
+			gbCombat:AddSlider("FarmDistance", {
 				Text     = "Keep Distance",
 				Default  = S.farm.distance,
 				Min      = 3,
 				Max      = 14,
 				Rounding = 0,
 				Suffix   = "m",
-				Tooltip  = "Preferred fighting spacing from your target.",
+				Tooltip  = "Preferred spacing or vertical offset from your target.",
 				Callback = function(v) S.farm.distance = v end,
 			})
 
-			bindBooleanMap(gbFarm, "FarmSkills", "Use Skills", S.farm.skills, {
+			bindBooleanMap(gbCombat, "FarmSkills", "Use Skills", S.farm.skills, {
 				"Slot 1",
 				"Slot 2",
 				"Slot 3",
@@ -554,20 +580,70 @@ do (function()
 				"Slot 8",
 			}, "Choose which hotbar skill slots Auto Farm weaves between weapon combos.")
 
-			gbFarm:AddDivider("Live Progress")
-			ui.lblFarmStatus = gbFarm:AddLabel("Status: Idle", true)
-			ui.lblBossTimers = gbFarm:AddLabel("Bosses: Checking timers...", true)
-			ui.lblFarmStats  = gbFarm:AddLabel("Session: 0 Kills · 0 Jobs · 0 Loot", true)
+			gbCombat:AddDivider("Live Progress")
+			ui.lblFarmStatus = gbCombat:AddLabel("Status: Idle", true)
+			ui.lblQueueNote  = gbCombat:AddLabel("Queue: Auto Farm off", true)
+			ui.lblFarmStats  = gbCombat:AddLabel("Session: 0 Kills · 0 Jobs · 0 Loot · 0 Pts", true)
 
-			gbProg:AddDropdown("FarmRaidArena", {
+			-- 2B. BOSS FARM
+			local subBoss = modAuto:AddSubTab("Boss Farm", "skull", "Choose target bosses & live spawn/reward cooldowns")
+			local gbBossCfg = subBoss:AddGroupbox({
+				Side        = "Left",
+				Name        = "Boss Selection",
+				IconName    = "target",
+				Description = "Pick which World & Veil bosses Boss Farm will hunt",
+			})
+			local gbBossLive = subBoss:AddGroupbox({
+				Side        = "Right",
+				Name        = "Live Boss Timers",
+				IconName    = "clock",
+				Description = "Real-time spawn & reward cooldowns across the server",
+			})
+
+			bindBooleanMap(gbBossCfg, "FarmBossTargets", "Target Bosses", S.farm.bossTargets, {
+				"Choso",
+				"Naoya Zenin",
+				"Jogo",
+				"Hanami",
+				"Toji Fushiguro",
+				"Yuta Okkotsu",
+			}, "Select which bosses Boss Farm hunts. Unchecked bosses are skipped.")
+
+			gbBossCfg:AddToggle("FarmBossSkipRewardCd", {
+				Text    = "Skip Bosses on Reward Cooldown",
+				Default = S.farm.bossSkipRewardCd ~= false,
+				Tooltip = "If your selected bosses are on respawn or reward cooldown, Priority Queue automatically moves to your next activity until a boss is ready.",
+				Callback = function(v) S.farm.bossSkipRewardCd = v end,
+			})
+
+			ui.lblBossTimers = gbBossLive:AddLabel("Bosses: Checking timers...", true)
+			gbBossLive:AddDivider("Per-Boss Status")
+			ui.lblBossBoard  = gbBossLive:AddLabel("Scanning bosses...", true)
+
+			-- 2C. RAIDS
+			local subRaid = modAuto:AddSubTab("Raids", "swords", "Automatic wave raid arena & grade selection")
+			local gbRaidCfg = subRaid:AddGroupbox({
+				Side        = "Left",
+				Name        = "Raid Setup",
+				IconName    = "swords",
+				Description = "Arena & difficulty used when Raids runs in your queue",
+			})
+			local gbRaidLive = subRaid:AddGroupbox({
+				Side        = "Right",
+				Name        = "Raid Status",
+				IconName    = "activity",
+				Description = "Live raid wave & readiness readout",
+			})
+
+			gbRaidCfg:AddDropdown("FarmRaidArena", {
 				Text    = "Raid Location",
 				Default = S.farm.raidArena,
 				Values  = { "Disciplinary Pit (Endless)", "Cursed Warehouse", "Ton Room" },
-				Tooltip = "Which wave arena to run when Raids is selected (Ton Room requires Level 40+).",
+				Tooltip = "Which wave arena to enter when Raids runs (Ton Room requires Level 40+).",
 				Callback = function(v) S.farm.raidArena = v end,
 			})
 
-			gbProg:AddDropdown("FarmRaidGrade", {
+			gbRaidCfg:AddDropdown("FarmRaidGrade", {
 				Text    = "Raid Grade",
 				Default = S.farm.raidGrade,
 				Values  = {
@@ -583,10 +659,64 @@ do (function()
 				Callback = function(v) S.farm.raidGrade = v end,
 			})
 
-			gbProg:AddDivider("Stat Upgrades")
+			ui.lblRaidStatus = gbRaidLive:AddLabel("Status: Outside raid", true)
 
-			-- TOGGLE 2 OF 2 IN AUTOMATION
-			local tgStats = gbProg:AddToggle("FarmAutoStats", {
+			-- 2D. JOBS & QUESTS
+			local subJobs = modAuto:AddSubTab("Jobs & Quests", "phone", "Phone missions, pickup car boarding, clan work & story quests")
+			local gbJobsCfg = subJobs:AddGroupbox({
+				Side        = "Left",
+				Name        = "Mission & Quest Options",
+				IconName    = "phone-call",
+				Description = "Smart pickup car boarding, sensing, witness talk & civilian safety built-in",
+			})
+			local gbJobsLive = subJobs:AddGroupbox({
+				Side        = "Right",
+				Name        = "Current Job & Ride",
+				IconName    = "car",
+				Description = "Live phone status, pickup ride & active mission objective",
+			})
+
+			gbJobsCfg:AddToggle("FarmJobWaitEnemies", {
+				Text    = "Fight Nearby While Waiting for Call",
+				Default = S.farm.jobWaitEnemies ~= false,
+				Tooltip = "Clears nearby enemies while clocked in waiting for your next phone call (stops immediately once your ride spawns).",
+				Callback = function(v) S.farm.jobWaitEnemies = v end,
+			})
+
+			gbJobsCfg:AddToggle("FarmJobIncludeClan", {
+				Text    = "Include Clan Work",
+				Default = S.farm.jobIncludeClan ~= false,
+				Tooltip = "Completes active Clan Work trails and objectives when Clan & Quests runs.",
+				Callback = function(v) S.farm.jobIncludeClan = v end,
+			})
+
+			gbJobsCfg:AddToggle("FarmJobIncludeStory", {
+				Text    = "Include Story Quests",
+				Default = S.farm.jobIncludeStory ~= false,
+				Tooltip = "Follows your active Story Quest pins, search spots, and Grade Trials when Clan & Quests runs.",
+				Callback = function(v) S.farm.jobIncludeStory = v end,
+			})
+
+			ui.lblJobStatus = gbJobsLive:AddLabel("Clocked out — no active job", true)
+			gbJobsLive:AddDivider("Built-In Handling")
+			gbJobsLive:AddLabel("Automatically answers calls, walks into your pickup car circle, senses hidden curses, talks to witnesses, carries bodies/objects to extraction, and avoids hurting civilians.", true)
+
+			-- 2E. STATS & SHRINES
+			local subStats = modAuto:AddSubTab("Stats & Shrines", "award", "Automatic Shrine stat spending & 1-click Shrine unlocker")
+			local gbStatCfg = subStats:AddGroupbox({
+				Side        = "Left",
+				Name        = "Stat Upgrades",
+				IconName    = "award",
+				Description = "Visits a Shrine out of combat to spend your stat points",
+			})
+			local gbShrineUtil = subStats:AddGroupbox({
+				Side        = "Right",
+				Name        = "Shrines & Points",
+				IconName    = "sparkles",
+				Description = "Unspent stat points & fast-travel Shrine discovery",
+			})
+
+			local tgStats = gbStatCfg:AddToggle("FarmAutoStats", {
 				Text    = "Auto Spend Stat Points",
 				Default = S.farm.autoStats,
 				Tooltip = "Visits the nearest Shrine out of combat, kneels, upgrades your chosen stat, and stands back up automatically.",
@@ -594,7 +724,7 @@ do (function()
 			})
 			ClientCtx.Toggles.FarmAutoStats = tgStats
 
-			gbProg:AddDropdown("FarmFocusStat", {
+			gbStatCfg:AddDropdown("FarmFocusStat", {
 				Text    = "Focus Stat",
 				Default = S.farm.focusStat,
 				Values  = { "Strength", "Defense", "Agility", "Intelligence", "Barrier" },
@@ -602,7 +732,7 @@ do (function()
 				Callback = function(v) S.farm.focusStat = v end,
 			})
 
-			gbProg:AddSlider("FarmStatBatch", {
+			gbStatCfg:AddSlider("FarmStatBatch", {
 				Text     = "Visit Shrine At",
 				Default  = S.farm.statBatch,
 				Min      = 1,
@@ -611,6 +741,17 @@ do (function()
 				Suffix   = " pts",
 				Tooltip  = "Waits until you have at least this many unspent points before visiting a Shrine.",
 				Callback = function(v) S.farm.statBatch = v end,
+			})
+
+			ui.lblStatPoints = gbShrineUtil:AddLabel("Unspent Points: 0", true)
+			gbShrineUtil:AddButton({
+				Text    = "Unlock All Shrines",
+				Tooltip = "Visits every undiscovered Shrine once out of combat to unlock in-game Shrine travel.",
+				Func    = function()
+					if Automation and type(Automation.unlockAllShrines) == "function" then
+						Automation.unlockAllShrines()
+					end
+				end,
 			})
 		end
 
@@ -1110,6 +1251,9 @@ do (function()
 
 					if Automation then
 						setLbl(ui.lblFarmStatus, "Status: " .. tostring(Automation.status or "Idle"))
+						setLbl(ui.lblQueueNote, "Queue: " .. tostring(Automation.queueNote or "Idle"))
+						setLbl(ui.lblJobStatus, tostring(Automation.jobSummary or "Clocked out — no active job"))
+						setLbl(ui.lblRaidStatus, "Status: " .. tostring(Automation.raidSummary or "Outside raid"))
 						local ast = Automation.stats
 						setLbl(ui.lblFarmStats, ("Session: %d Kills · %d Jobs · %d Loot · %d Pts"):format(
 							ast.kills or 0, ast.missions or 0, ast.loots or 0, ast.statsSpent or 0
@@ -1118,7 +1262,12 @@ do (function()
 					if Movement and type(Movement.getBossStatuses) == "function" then
 						Movement.getBossStatuses(false)
 						setLbl(ui.lblBossTimers, tostring(Movement.bossSummary or "Bosses: Checking timers..."))
+						setLbl(ui.lblBossBoard, tostring(Movement.bossDetailLines or "Scanning bosses..."))
 					end
+					setLbl(ui.lblStatPoints, ("Unspent Points: %d (Cap %d)"):format(
+						tonumber(LocalPlayer:GetAttribute("InvestmentPoints")) or 0,
+						tonumber(LocalPlayer:GetAttribute("StatCap")) or 100
+					))
 
 					if S.quest.enabled then
 						setLbl(ui.lblQuestTarget, tostring(ClientCtx.QuestState and ClientCtx.QuestState.summary or "Scanning..."))
