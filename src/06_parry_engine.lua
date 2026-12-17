@@ -501,6 +501,7 @@ do
 			rec.animator = animator
 			local c = animator.AnimationPlayed:Connect(function(track)
 				if not isAliveEpoch() or (not S.parry.enabled and not S.parry.showHitboxes) then return end
+				ClientCtx.elevateThread()
 				ingestAnimationTrack(model, track, os.clock())
 			end)
 			rec.conns[#rec.conns + 1] = c
@@ -726,17 +727,21 @@ do
 								local aid = AnimCatalog.extractId(tr.Animation and tr.Animation.AnimationId)
 								if aid and not AnimCatalog.isNonThreat(aid) then
 									local sp = AnimCatalog.getAttack(aid)
-									snap.nearbyAnims[#snap.nearbyAnims + 1] = {
-										att   = model.Name,
-										dist  = round1(d),
-										id    = aid,
-										src   = sp and sp.src or "unknown",
-										tPos  = math.floor((tonumber(tr.TimePosition) or 0) * 1000 + 0.5) / 1000,
-										len   = math.floor((tonumber(tr.Length) or 0) * 1000 + 0.5) / 1000,
-										spd   = round1(tonumber(tr.Speed) or 1),
-										prio  = tostring(tr.Priority and tr.Priority.Name or ""),
-									}
-									if #snap.nearbyAnims >= 8 then break end
+									local pName = tostring(tr.Priority and tr.Priority.Name or "")
+									local isAmbient = (sp == nil) and (pName == "Idle" or pName == "Core" or pName == "Movement")
+									if not isAmbient then
+										snap.nearbyAnims[#snap.nearbyAnims + 1] = {
+											att   = model.Name,
+											dist  = round1(d),
+											id    = aid,
+											src   = sp and sp.src or "unknown",
+											tPos  = math.floor((tonumber(tr.TimePosition) or 0) * 1000 + 0.5) / 1000,
+											len   = math.floor((tonumber(tr.Length) or 0) * 1000 + 0.5) / 1000,
+											spd   = round1(tonumber(tr.Speed) or 1),
+											prio  = pName,
+										}
+										if #snap.nearbyAnims >= 8 then break end
+									end
 								end
 							end
 						end
@@ -960,9 +965,13 @@ do
 			if not origin then return end
 
 			if isWindup and not isLaunch then
-				-- Close-quarters windup awareness while charging arrow/orb point-blank
-				local wDelay = tonumber(spec.windupIdx[idx]) or 0.40
-				if (origin - myHrp.Position).Magnitude <= 16 then
+				-- Windup awareness while charging arrow/orb/dismantle/crosses
+				local baseWindup = tonumber(props.Windup or props.Release or props.Blow) or tonumber(spec.windupIdx[idx]) or 0.40
+				local wReach = tonumber(spec.windupReach) or 16
+				local distNow = (origin - myHrp.Position).Magnitude
+				if distNow <= wReach then
+					local flightAdd = (distNow > 6) and (distNow / math.max(tonumber(spec.speed) or 165, 60)) or 0
+					local wDelay = math.clamp(baseWindup + flightAdd, 0.06, 2.2)
 					local tKey = ("PWIND:%s:%s"):format(tostring(attacker or origin), key)
 					ParryEngine.activeThreats[tKey] = {
 						id            = newThreatId(),
@@ -977,9 +986,9 @@ do
 						hitTime       = now + wDelay,
 						bornAt        = now,
 						src           = (spec.src or key) .. ":Charge",
-						reach         = 14,
-						width         = (spec.radius or 4.5) * 2,
-						shape         = "ray",
+						reach         = math.max(wReach, 14),
+						width         = math.max((spec.radius or 4.5) * 2.2, 9.0),
+						shape         = (wReach > 24) and "cone" or "ray",
 						resp          = (spec.unparryable or runtimeUnparry) and "dodge" or (spec.resp or "parry"),
 						unparryable   = (spec.unparryable == true) or runtimeUnparry,
 						guardbreak    = spec.guardbreak == true,
@@ -1009,8 +1018,15 @@ do
 				end
 				local pId = newThreatId()
 				local speed = tonumber(props.Speed) or velSpeed or spec.speed or 145
-				local maxRange = tonumber(props.Range or props.Distance) or spec.range or 140
+				local maxRange = tonumber(props.Range or props.Out or props.Distance) or spec.range or 140
 				local radius = tonumber(props.Radius or props.Size) or spec.radius or 4.5
+				local preElapsed = 0
+				if type(props.T0) == "number" then
+					local okSrv, srvNow = pcall(Workspace.GetServerTimeNow, Workspace)
+					if okSrv and type(srvNow) == "number" then
+						preElapsed = math.clamp(srvNow - props.T0, 0, 0.25)
+					end
+				end
 				ParryEngine.activeProjectiles[pId] = {
 					id            = pId,
 					replKey       = key,
@@ -1023,7 +1039,8 @@ do
 					speed         = speed,
 					maxRange      = maxRange,
 					radius        = radius,
-					bornAt        = now,
+					tallCylinder  = spec.tallCylinder == true,
+					bornAt        = now - preElapsed,
 					expireAt      = now + math.clamp((maxRange / math.max(speed, 20)) + 0.45, 0.35, 4.5),
 					resp          = (spec.unparryable or runtimeUnparry) and "dodge" or (spec.resp or "parry"),
 					unparryable   = (spec.unparryable == true) or runtimeUnparry,
@@ -1316,7 +1333,7 @@ do
 
 		local myChar, myHrp, myHum = GameAdapter.getLocalCharacter()
 		if not myChar or not myHrp then
-			if S.parry.showHitboxes then HitboxMath.clearVisualizer() end
+			if S.parry.showHitboxes then pcall(HitboxMath.clearVisualizer) end
 			return
 		end
 
@@ -1324,7 +1341,7 @@ do
 		local myVel = myHrp.AssemblyLinearVelocity
 
 		if ClientCtx.StaffPaused or (not S.parry.enabled and not S.parry.showHitboxes) then
-			if S.parry.showHitboxes then HitboxMath.clearVisualizer() end
+			if S.parry.showHitboxes then pcall(HitboxMath.clearVisualizer) end
 			return
 		end
 
@@ -1389,7 +1406,13 @@ do
 						if eta < -0.055 then
 							if not th.triggered then
 								local closeEnough = (th.lastDist or 999) <= ((th.reach or 9) + 12)
-								recordSkip(th.lastInBox and "Expired inside hitbox" or "Outside predicted hitbox", closeEnough and {
+								local skipReason = "Outside predicted hitbox"
+								if th.lastInBox then
+									skipReason = th.lastGateReason
+										and ("Expired inside hitbox (" .. tostring(th.lastGateReason) .. ")")
+										or "Expired inside hitbox"
+								end
+								recordSkip(skipReason, closeEnough and {
 									threatId = th.id,
 									att      = th.attName,
 									src      = th.src,
@@ -1521,6 +1544,26 @@ do
 			end
 		end
 
+		-- 3. Trigger earliest imminent threat FIRST (strictly isolated from any visual rendering!)
+		if S.parry.enabled and bestCandidate then
+			local defState = GameAdapter.getDefenseState()
+			local action, fallbackNote = ParryEngine.chooseAction(bestCandidate.ref, defState, S.parry)
+			if action then
+				local winSec = (action == "Dodge") and dodgeTrigSec or parryTrigSec
+				if bestCandidate.effEta <= winSec and bestCandidate.eta >= -0.042 then
+					local fired = executeDefense(action, bestCandidate, defState, fallbackNote, pingCompSec, winSec, now)
+					if not fired and bestCandidate.ref then
+						bestCandidate.ref.lastGateReason = "adapter_busy"
+					end
+				end
+			elseif bestCandidate.ref then
+				bestCandidate.ref.lastGateReason = fallbackNote or (defState and defState.reason) or "gated"
+			end
+		elseif (not S.parry.enabled) and bestCandidate and bestCandidate.ref then
+			bestCandidate.ref.lastGateReason = "ap_off"
+		end
+
+		-- 4. Render 3D Hitbox Visualizer inside pcall so visuals can NEVER disrupt combat defense
 		if S.parry.showHitboxes then
 			if #ParryEngine.visualThreats == 0 then
 				for model in pairs(ParryEngine.watchedEntities) do
@@ -1545,19 +1588,7 @@ do
 					end
 				end
 			end
-			HitboxMath.renderThreats(ParryEngine.visualThreats, myHrp)
-		end
-
-		-- 3. Trigger earliest imminent threat if inside its calibrated window
-		if S.parry.enabled and bestCandidate then
-			local defState = GameAdapter.getDefenseState()
-			local action, fallbackNote = ParryEngine.chooseAction(bestCandidate.ref, defState, S.parry)
-			if action then
-				local winSec = (action == "Dodge") and dodgeTrigSec or parryTrigSec
-				if bestCandidate.effEta <= winSec and bestCandidate.eta >= -0.038 then
-					executeDefense(action, bestCandidate, defState, fallbackNote, pingCompSec, winSec, now)
-				end
-			end
+			pcall(HitboxMath.renderThreats, ParryEngine.visualThreats, myHrp)
 		end
 	end
 
@@ -1566,20 +1597,42 @@ do
 	-- ========================================================================
 	setupWorldEntityWatchers()
 
-	-- Catch silent boss / skill HP drops that do not emit VisualPacket Combat/Hits
+	local function hasActiveDotAttribute(char)
+		if not char then return false end
+		for k, v in pairs(char:GetAttributes()) do
+			if type(k) == "string" and v ~= nil and v ~= false and v ~= "" then
+				if k:find("Burn", 1, true) or k:find("Bleed", 1, true) or k:find("Poison", 1, true) or k == "LightCrosses" then
+					return true
+				end
+			end
+		end
+		return false
+	end
+
+	-- Catch silent boss / skill HP drops that do not emit VisualPacket Combat/Hits (ignoring status DoT ticks!)
 	local function hookLocalHealthDiagnostics(char)
 		if not char then return end
 		task.spawn(function()
 			local hum = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 5)
 			if not hum or not isAliveEpoch() then return end
 			local prevHp = hum.Health
+			local lastTickAt = 0
 			regConn(hum.HealthChanged:Connect(function(newHp)
 				if not isAliveEpoch() then return end
+				ClientCtx.elevateThread()
 				local drop = prevHp - newHp
 				prevHp = newHp
 				if drop >= 1.5 and S.parry.enabled then
+					local now = os.clock()
+					local dtTick = now - lastTickAt
+					lastTickAt = now
+					-- Filter periodic burn/bleed/poison DoT ticks (~0.5s cadence, small <=4.8 dmg)
+					if drop <= 4.8 and (hasActiveDotAttribute(char) or (dtTick >= 0.42 and dtTick <= 0.62)) then
+						return
+					end
 					task.delay(0.14, function()
 						if not isAliveEpoch() then return end
+						ClientCtx.elevateThread()
 						if (os.clock() - lastOutcomeClock) > 0.22 then
 							recordServerOutcome("HIT", "?", ("HealthDrop(-%.1f)"):format(drop))
 						end
@@ -1598,6 +1651,7 @@ do
 	if GameAdapter.VisualPacket and GameAdapter.VisualPacket.OnClientEvent then
 		regConn(GameAdapter.VisualPacket.OnClientEvent:Connect(function(packet)
 			if not isAliveEpoch() then return end
+			ClientCtx.elevateThread()
 			local ok, err = pcall(ParryEngine.handleVisualPacket, packet)
 			if not ok then
 				warn("[Fluffy Calamity][VisualPacket] " .. tostring(err))
@@ -1610,6 +1664,7 @@ do
 		if cf and cf:IsA("RemoteEvent") then
 			regConn(cf.OnClientEvent:Connect(function(state)
 				if not isAliveEpoch() then return end
+				ClientCtx.elevateThread()
 				-- Note: CombatFeedback("hit"/"crit"/"down"/"blocked"/"parried") are OUR offensive crosshair markers;
 				-- ONLY "parry", "block", and "guardbroken" are OUR defensive outcomes!
 				if state == "parry" then
@@ -1626,6 +1681,7 @@ do
 
 	regConn(RunService.Heartbeat:Connect(function()
 		if not isAliveEpoch() then return end
+		ClientCtx.elevateThread()
 		local ok, err = pcall(stepEngine)
 		if not ok then
 			warn("[Fluffy Calamity][ParryEngine] " .. tostring(err))

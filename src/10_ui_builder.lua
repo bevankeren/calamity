@@ -28,7 +28,7 @@ do (function()
 		S.parry.pingWeight        = 0.92
 		S.parry.humanizerJitterMs = 10
 		S.parry.holdMs            = 195
-		S.parry.extraRange        = 2.5
+		S.parry.extraRange        = 4.2
 		S.parry.showHitboxes      = S.parry.showHitboxes == true
 		S.qte.clashMinMs          = 145
 		S.qte.clashMaxMs          = 205

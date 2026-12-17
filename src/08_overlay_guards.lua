@@ -115,6 +115,7 @@ do
 	-- ========================================================================
 	local cursorGui, cursorModalBtn, cursorRoot
 	local function ensureCursorOverlay()
+		ClientCtx.elevateThread()
 		if cursorGui and cursorGui.Parent then return cursorGui end
 		cursorGui = Instance.new("ScreenGui")
 		cursorGui.Name = "CalamityCursorOverlay"
@@ -317,6 +318,7 @@ do
 	-- ========================================================================
 	local hudGui, hudFrame, hudAccent, hudTitle, hudStats
 	local function ensureStatusHud()
+		ClientCtx.elevateThread()
 		if hudGui and hudGui.Parent then return hudGui end
 		hudGui = Instance.new("ScreenGui")
 		hudGui.Name = "CalamityThreatHud"
@@ -862,7 +864,16 @@ do
 	local trailAdorns = {}
 
 	local function ensureQuestOverlay()
-		if questGui and questGui.Parent then return end
+		ClientCtx.elevateThread()
+		if questGui and questGui.Parent then
+			if not questWorldFolder or not questWorldFolder.Parent then
+				questWorldFolder = Instance.new("Folder")
+				questWorldFolder.Name = "CalamityQuestWorld"
+				questWorldFolder:SetAttribute("FluffyOwner", "Calamity")
+				questWorldFolder.Parent = ClientCtx.get3dOverlayParent()
+			end
+			return
+		end
 		local parent = ClientCtx.getOverlayParent()
 
 		questGui = Instance.new("ScreenGui")
@@ -980,7 +991,7 @@ do
 		questWorldFolder = Instance.new("Folder")
 		questWorldFolder.Name = "CalamityQuestWorld"
 		questWorldFolder:SetAttribute("FluffyOwner", "Calamity")
-		questWorldFolder.Parent = parent
+		questWorldFolder.Parent = ClientCtx.get3dOverlayParent()
 	end
 
 	local function getQuestPinCard(idx)
@@ -1072,6 +1083,7 @@ do
 	-- 5. TACTICAL CALAMITY-NATIVE 2D L-BRACKET + CHAMS ESP (ZERO AI CLUTTER)
 	-- ========================================================================
 	local espGui = nil
+	local chamsFolder = nil
 	local espSlots = {}       -- pooled 2D viewport HUD slots
 	local chamsPool = {}      -- pooled Highlight instances in CoreGui
 	local trackedTargets = {} -- refreshed at 4 Hz
@@ -1087,6 +1099,13 @@ do
 	}
 
 	local function ensureEspOverlay()
+		ClientCtx.elevateThread()
+		if not chamsFolder or not chamsFolder.Parent then
+			chamsFolder = Instance.new("Folder")
+			chamsFolder.Name = "CalamityChamsFolder"
+			chamsFolder:SetAttribute("FluffyOwner", "Calamity")
+			chamsFolder.Parent = ClientCtx.get3dOverlayParent()
+		end
 		if espGui and espGui.Parent then return end
 		espGui = Instance.new("ScreenGui")
 		espGui.Name = "CalamityEspOverlay"
@@ -1259,15 +1278,22 @@ do
 	end
 
 	local function getChamSlot(idx)
+		ClientCtx.elevateThread()
 		local hl = chamsPool[idx]
 		if hl and hl.Parent then return hl end
+		if not chamsFolder or not chamsFolder.Parent then
+			chamsFolder = Instance.new("Folder")
+			chamsFolder.Name = "CalamityChamsFolder"
+			chamsFolder:SetAttribute("FluffyOwner", "Calamity")
+			chamsFolder.Parent = ClientCtx.get3dOverlayParent()
+		end
 		hl = Instance.new("Highlight")
 		hl.Name = "EspCham" .. idx
 		hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 		hl.FillTransparency = 0.74
 		hl.OutlineTransparency = 0.20
 		hl.Enabled = false
-		hl.Parent = espGui
+		hl.Parent = chamsFolder
 		chamsPool[idx] = hl
 		return hl
 	end
@@ -1285,12 +1311,13 @@ do
 	end
 
 	regCleanup(function()
+		ClientCtx.elevateThread()
 		hideAllQuestVisuals()
 		hideAllEspVisuals()
-		for _, g in ipairs({ cursorGui, hudGui, questGui, questWorldFolder, espGui }) do
+		for _, g in ipairs({ cursorGui, hudGui, questGui, questWorldFolder, espGui, chamsFolder }) do
 			if g then pcall(function() g:Destroy() end) end
 		end
-		cursorGui, hudGui, questGui, questWorldFolder, espGui = nil, nil, nil, nil, nil
+		cursorGui, hudGui, questGui, questWorldFolder, espGui, chamsFolder = nil, nil, nil, nil, nil, nil
 	end)
 
 	local function myMissionRunId()
@@ -1505,6 +1532,7 @@ do
 	local lastScanAt = 0
 	regConn(RunService.Heartbeat:Connect(function()
 		if not isAliveEpoch() then return end
+		ClientCtx.elevateThread()
 		local now = os.clock()
 		if (now - lastScanAt) < 0.22 then return end
 		lastScanAt = now
@@ -1570,6 +1598,7 @@ do
 
 	regConn(RunService.RenderStepped:Connect(function()
 		if not isAliveEpoch() then return end
+		ClientCtx.elevateThread()
 
 		-- 0. Render Custom UI Mouse Pointer & Modal Mouse-Unlock whenever Fluffy UI is visible
 		do

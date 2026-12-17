@@ -158,6 +158,9 @@ def verify_anim_catalog() -> None:
         "81091404480589":  0.145,  # BloodManipulation:BloodEdge
         "93560530128633":  0.95,   # Curse_Centipede:Rear
         "110801630580031": 0.78,   # Curse_Mantis:Reap
+        "129269403838253": 0.45,   # Strength:TripleKick (live measured 0.45, 0.70, 1.24)
+        "97654122824200":  0.46,   # Strength:BulletBarrage (live measured 0.46..1.00 5-hit)
+        "79483357195706":  0.35,   # Skill:Strength:Upkick:Attempt (live measured 0.35)
     }
     for req_id, exp_t in expected_hit_at.items():
         if req_id not in attack_map:
@@ -240,6 +243,9 @@ def verify_replicator_catalog() -> None:
 
     if 'sub:gsub("%s+", "-")' not in text or "function ReplicatorCatalog.isSelfAuthored" not in text:
         fail("ReplicatorCatalog missing space-to-hyphen folder normalization or isSelfAuthored guard")
+    m_uc = re.search(r"UNIVERSAL_CANCEL_IDX\s*=\s*\{(.*?)\}", text, re.S)
+    if not m_uc or "[0]" in m_uc.group(1) or '["0"]' in m_uc.group(1):
+        fail("UNIVERSAL_CANCEL_IDX must NOT contain [0] / ['0'] (used as startup by BulletBarrage/Upkick)")
 
     ok(f"ReplicatorCatalog verified: {len(found_map)} specs, space-folder normalization & all core rules intact")
 
@@ -399,13 +405,22 @@ def verify_bundles() -> None:
         if term in ui_code:
             fail(f"Technical/internal term leaked in buyer UI (10_ui_builder.lua): {term}")
 
-    # Verify v1.3 UX & Visual contracts
-    if 'Version          = "1.3"' not in main_txt and 'Version = "1.3"' not in main_txt:
-        fail("Bundle missing Version = 1.3")
+    # Verify v1.4 UX, Thread-Identity & Visual contracts
+    if not re.search(r'Version\s*=\s*"1\.4"', main_txt):
+        fail("Bundle missing Version = 1.4")
     viz_code = strip_comments((SRC / "05_hitbox_trajectory.lua").read_text(encoding="utf-8"))
     ov_code = strip_comments((SRC / "08_overlay_guards.lua").read_text(encoding="utf-8"))
+    pe_code = strip_comments((SRC / "06_parry_engine.lua").read_text(encoding="utf-8"))
     if 'FindFirstChildOfClass("Terrain")' in viz_code or 'FindFirstChildOfClass("Terrain")' in ov_code:
         fail("HandleAdornments must never use Workspace.Terrain as Adornee (use myHrp + ToObjectSpace)")
+    if "get3dOverlayParent()" not in viz_code or "get3dOverlayParent()" not in ov_code:
+        fail("3D HandleAdornment / Highlight folders must use get3dOverlayParent() (CoreGui) instead of ScreenGui")
+    if "ClientCtx.elevateThread()" not in pe_code or "ClientCtx.elevateThread()" not in ov_code:
+        fail("Heartbeat / RenderStepped callbacks must call ClientCtx.elevateThread() to prevent identity-2 crashes")
+    exec_pos = pe_code.find("executeDefense(action, bestCandidate")
+    rend_pos = pe_code.find("HitboxMath.renderThreats")
+    if exec_pos < 0 or rend_pos < 0 or exec_pos > rend_pos:
+        fail("06_parry_engine.lua must run executeDefense BEFORE HitboxMath.renderThreats")
     if "CalamityCursorOverlay" not in ov_code or "Sarpanch.json" not in ov_code or "93830898841247" not in ov_code:
         fail("08_overlay_guards.lua missing CalamityCursorOverlay, Sarpanch font, or MissionMarkers.Art sprite sheet")
     if "ParryShowHitboxes" not in ui_code or "Copy Telemetry JSON" not in ui_code:
@@ -413,7 +428,7 @@ def verify_bundles() -> None:
 
     ok(
         f"Bundles verified: main.lua ({len(main_txt):,} B) & main_free.lua ({len(free_txt):,} B) — "
-        "v1.3, 0 hooks, 0 Terrain adornees, Cursor+Sarpanch+Telemetry UI intact"
+        "v1.4, 0 hooks, identity-8 guard, 3D CoreGui parenting, Cursor+Sarpanch+Telemetry UI intact"
     )
 
 

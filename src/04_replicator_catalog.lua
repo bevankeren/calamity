@@ -83,9 +83,9 @@ do
 	end
 
 	-- Universal cancel/fizzle/end check on Props
+	-- NOTE: Do NOT put [0] here because skills like BulletBarrage & Upkick use Index=0 as startup!
+	-- Skills that use Index=0 as cancel explicitly declare [0] = true in their spec.endIdx.
 	local UNIVERSAL_CANCEL_IDX = {
-		[0]         = true,
-		["0"]       = true,
 		["Off"]     = true,
 		["Cancel"]  = true,
 		["Fizzle"]  = true,
@@ -248,18 +248,18 @@ do
 			reach = 14.0, radius = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true,
 		},
 
-		-- Shrine
+		-- Shrine (Dismantle flies at Speed=900 near-hitscan — parry off Index=1 windup + dist/900!)
 		["Abilities/Shrine/Dismantle"] = {
 			kind = "projectile", src = "Shrine:Dismantle",
-			windupIdx = { [1] = 0.28 }, launchIdx = { [2] = true },
+			windupIdx = { [1] = 0.26 }, windupReach = 92, launchIdx = { [2] = true },
 			endIdx = { [0] = true, [3] = true },
-			speed = 185, range = 145, radius = 6.2, resp = "parry",
+			speed = 900, range = 95, radius = 7.2, resp = "parry",
 		},
 		["Abilities/Shrine/WebDismantle"] = {
 			kind = "projectile", src = "Shrine:WebDismantle",
-			windupIdx = { [1] = 0.32 }, launchIdx = { [2] = true, [5] = true },
+			windupIdx = { [1] = 0.30 }, windupReach = 92, launchIdx = { [2] = true, [5] = true },
 			endIdx = { [0] = true },
-			speed = 175, range = 120, radius = 10.0, resp = "parry",
+			speed = 650, range = 120, radius = 11.0, resp = "parry",
 		},
 		["Abilities/Shrine/Cleave"] = {
 			kind = "aoe", src = "Shrine:Cleave",
@@ -316,11 +316,12 @@ do
 			reach = 12.0, radius = 7.5, shape = "lane", resp = "parry",
 		},
 
-		-- Disaster Flames & Disaster Plants
+		-- Disaster Flames & Disaster Plants (FireBlast: Index=1 is 0.84s windup, Index=2 is projectile launch!)
 		["Abilities/Disaster-Flames/FireBlast"] = {
 			kind = "projectile", src = "DisasterFlames:FireBlast",
-			launchIdx = { [1] = true }, endIdx = { [0] = true, [8] = true },
-			speed = 135, range = 115, radius = 8.0, resp = "parry",
+			windupIdx = { [1] = 0.84 }, windupReach = 24, launchIdx = { [2] = true },
+			endIdx = { [0] = true, [3] = true, [8] = true },
+			speed = 145, range = 125, radius = 8.5, resp = "parry",
 		},
 		["Abilities/Disaster-Flames/EmberInsects"] = {
 			kind = "projectile", src = "DisasterFlames:EmberInsects",
@@ -392,12 +393,12 @@ do
 			defaultLaunch = true, speed = 170, range = 120, radius = 13.0, resp = "dodge", guardbreak = true, preferLateral = true,
 		},
 
-		-- Technique Extinguishment (Angel)
+		-- Technique Extinguishment (Angel: Crosses spawns 5 staggered crosses +5st Y; never cancel whole volley on Stick/End!)
 		["Abilities/Technique-Extinguishment/Angel/Crosses"] = {
 			kind = "projectile", src = "Extinguishment:CrossesOfLight",
-			windupIdx = { Cast = 0.30 }, launchIdx = { Cross = true, Blow = true, Rain = true },
-			endIdx = { End = true, Stick = true },
-			speed = 162, range = 76, radius = 4.8, resp = "parry",
+			windupIdx = { Cast = 0.44 }, windupReach = 46, launchIdx = { Cross = true, Rain = true },
+			endIdx = { Cancel = true },
+			speed = 165, range = 76, radius = 9.5, tallCylinder = true, resp = "parry",
 		},
 		["Abilities/Technique-Extinguishment/Angel/Judgement"] = {
 			kind = "projectile", src = "Extinguishment:JudgementCross",
@@ -559,6 +560,21 @@ do
 			endIdx = { Impact = true, Wall = true, Skid = true, End = true },
 			defaultStrike = 0.26, reach = 18.0, radius = 7.5, shape = "lane", resp = "parry", guardbreak = true,
 		},
+		["Abilities/Strength/TripleKick"] = {
+			kind = "melee_tele", src = "Strength:TripleKick",
+			windupIdx = { Start = 0.44 }, strikeIdx = { Kick = 0.04 }, endIdx = { Off = true },
+			reach = 11.5, radius = 7.5, shape = "lane", resp = "parry",
+		},
+		["Abilities/Strength/BulletBarrage"] = {
+			kind = "melee_tele", src = "Strength:BulletBarrage",
+			windupIdx = { [0] = 0.45 }, strikeIdx = { [1] = 0.05 },
+			reach = 11.5, radius = 7.5, shape = "lane", resp = "parry",
+		},
+		["Abilities/Strength/Upkick"] = {
+			kind = "melee_tele", src = "Strength:Upkick",
+			windupIdx = { [0] = 0.34, [1] = 0.34 }, strikeIdx = { [2] = 0.05, [3] = 0.06 },
+			reach = 12.0, radius = 7.5, shape = "lane", resp = "parry",
+		},
 		["CurseUsers/Tear"] = {
 			kind = "projectile", src = "CurseUser:TearSlash",
 			defaultLaunch = true, speed = 150, range = 75, radius = 5.5, resp = "parry",
@@ -584,8 +600,9 @@ do
 		},
 		["Abilities/Strength/StoneThrow"] = {
 			kind = "projectile", src = "Strength:StoneThrow",
-			endIdx = { Drop = true }, defaultLaunch = true,
-			speed = 135, range = 85, radius = 4.5, resp = "parry",
+			windupIdx = { Start = 0.32, Kick = 0.18 }, launchIdx = { Throw = true },
+			endIdx = { Drop = true, Land = true },
+			speed = 140, range = 90, radius = 5.5, resp = "parry",
 		},
 		["Abilities/Strength/Uproot"] = {
 			kind = "projectile", src = "Strength:Uproot",

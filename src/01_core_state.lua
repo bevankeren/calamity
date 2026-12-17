@@ -35,9 +35,15 @@ end
 local ENV = (type(getgenv) == "function" and getgenv()) or _G
 local EPOCH = (tonumber(ENV.__FluffyCalamityEpoch) or 0) + 1
 ENV.__FluffyCalamityEpoch = EPOCH
-if type(setthreadidentity) == "function" then
-	pcall(setthreadidentity, 8)
+local setIdentityFn = (type(setthreadidentity) == "function" and setthreadidentity)
+	or (syn and type(syn.set_thread_identity) == "function" and syn.set_thread_identity)
+	or nil
+local function elevateThread()
+	if setIdentityFn then
+		pcall(setIdentityFn, 8)
+	end
 end
+elevateThread()
 
 local Players               = game:GetService("Players")
 local RunService            = game:GetService("RunService")
@@ -59,13 +65,22 @@ if not LocalPlayer:FindFirstChild("PlayerGui") then
 	pcall(function() LocalPlayer:WaitForChild("PlayerGui", 5) end)
 end
 
--- Helper to obtain safe overlay root (strictly gethui() or CoreGui — NEVER PlayerGui,
+-- Helper to obtain safe 2D ScreenGui root (strictly gethui() or CoreGui — NEVER PlayerGui,
 -- respecting PlayerScripts/InputWatchdog.luau's 60s PlayerGui opaque cover check).
+-- Always elevates thread identity first because Heartbeat/RenderStepped run at identity 2!
 local function getOverlayParent()
+	elevateThread()
 	if type(gethui) == "function" then
 		local ok, hui = pcall(gethui)
 		if ok and hui then return hui end
 	end
+	return CoreGui
+end
+
+-- Helper for 3D HandleAdornments & Highlights: MUST be CoreGui directly (NOT gethui(),
+-- because gethui() is a 2D ScreenGui container which suppresses 3D HandleAdornments).
+local function get3dOverlayParent()
+	elevateThread()
 	return CoreGui
 end
 
@@ -75,6 +90,7 @@ do
 		CalamityThreatHud = true,
 		CalamityThreatHud_ESP = true,
 		CalamityEspOverlay = true,
+		CalamityChamsFolder = true,
 		CalamityQuestOverlay = true,
 		CalamityQuestWorld = true,
 		CalamityHitboxViz = true,
@@ -114,7 +130,7 @@ end
 -- Provenance: CALAMITY Universe 10771959469 (2026-12-17, Composite Dump v1295)
 -- ============================================================================
 local SUPPORTED_PLACES = {
-	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, version = 1295, role = "gameplay" },
+	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, version = 1297, role = "gameplay" },
 	[106602008843053] = { name = "CALAMITY (Ranked)", gameId = 10771959469, version = nil,  role = "ranked" },
 	[113191753203169] = { name = "CALAMITY (Menu)",   gameId = 10771959469, version = 2404, role = "menu" },
 }
@@ -148,7 +164,7 @@ end
 local AC_LIMITS = {
 	gameId = 10771959469,
 	gameplayPlaceId = 92364864530407,
-	verifiedPlaceVersion = 1295,
+	verifiedPlaceVersion = 1297,
 	networker = {
 		maxFrameVirtualBytes = 8000,
 		minCallVirtualBytes  = 800, -- >10 raw FireServer calls/frame triggers "Flood"
@@ -275,28 +291,30 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version          = "1.3",
-	Edition          = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
-	AllowAutoQTE     = true,      -- Automatically forced false in main_free.lua
-	UniverseVerified = UNIVERSE_VERIFIED,
-	BuildVerified    = BUILD_VERIFIED,
-	PlaceRole        = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
-	Epoch            = EPOCH,
-	Unloading        = false,
-	Unloaded         = false,
-	StaffPaused      = false,
-	ActiveStaff      = {},
-	Connections      = {},
-	Threads          = {},
-	Cleanups         = {},
-	Toggles          = {},
-	Library          = Library,
-	ThemeManager     = ThemeManager,
-	SaveManager      = SaveManager,
-	Window           = nil,
-	AC_LIMITS        = AC_LIMITS,
-	STAFF_META       = STAFF_META,
-	getOverlayParent = getOverlayParent,
+	Version            = "1.4",
+	Edition            = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
+	AllowAutoQTE       = true,      -- Automatically forced false in main_free.lua
+	UniverseVerified   = UNIVERSE_VERIFIED,
+	BuildVerified      = BUILD_VERIFIED,
+	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
+	Epoch              = EPOCH,
+	Unloading          = false,
+	Unloaded           = false,
+	StaffPaused        = false,
+	ActiveStaff        = {},
+	Connections        = {},
+	Threads            = {},
+	Cleanups           = {},
+	Toggles            = {},
+	Library            = Library,
+	ThemeManager       = ThemeManager,
+	SaveManager        = SaveManager,
+	Window             = nil,
+	AC_LIMITS          = AC_LIMITS,
+	STAFF_META         = STAFF_META,
+	elevateThread      = elevateThread,
+	getOverlayParent   = getOverlayParent,
+	get3dOverlayParent = get3dOverlayParent,
 }
 
 local S = {
@@ -316,8 +334,8 @@ local S = {
 		pingComp          = true,
 		pingWeight        = 0.92,
 		holdMs            = 195,
-		extraRange        = 2.5,
-		range             = 48,
+		extraRange        = 4.2,
+		range             = 52,
 		-- Clean buyer-friendly target groups
 		parryPlayers      = true,
 		parryNpcs         = true,

@@ -44,9 +44,13 @@ do
 		local curPos = proj.origin + dir * traveled
 		local projVel = dir * speed
 		local relVel = projVel - (myVel or Vector3.zero) * 0.65
-		local relSpeedSq = relVel:Dot(relVel)
-		local toMe = myPos - curPos
-		local effRadius = (tonumber(proj.radius) or 4.5) + 2.2 + (tonumber(extraPad) or 0)
+		-- Compress vertical Y offset slightly for tall character hurtboxes & overhead fan projectiles (e.g. CrossesOfLight +5st Y)
+		local yScale = proj.tallCylinder and 0.38 or 0.62
+		local relVelScaled = Vector3.new(relVel.X, relVel.Y * yScale, relVel.Z)
+		local relSpeedSq = relVelScaled:Dot(relVelScaled)
+		local rawToMe = myPos - curPos
+		local toMe = Vector3.new(rawToMe.X, rawToMe.Y * yScale, rawToMe.Z)
+		local effRadius = (tonumber(proj.radius) or 4.5) + 2.4 + (tonumber(extraPad) or 0)
 
 		-- Already overlapping right now?
 		local curDist = toMe.Magnitude
@@ -59,7 +63,7 @@ do
 		end
 
 		-- Time of closest approach along relative velocity ray
-		local tClosest = toMe:Dot(relVel) / relSpeedSq
+		local tClosest = toMe:Dot(relVelScaled) / relSpeedSq
 		if tClosest < -0.04 then
 			-- Already passed us!
 			return false, -1, curDist
@@ -71,7 +75,7 @@ do
 			return false, 999, curDist
 		end
 
-		local closestSep = (toMe - relVel * tClamped).Magnitude
+		local closestSep = (toMe - relVelScaled * tClamped).Magnitude
 		if closestSep > effRadius then
 			return false, tClamped, closestSep
 		end
@@ -144,12 +148,17 @@ do
 			local hit = (perpDist <= width * 0.5 + 1.4)
 			return hit, curDist, facingDeg
 		else
-			-- Default "lane" (OBB forward box from attacker torso)
-			local fwd = toMeXZ:Dot(lookXZ)
+			-- Default "lane" (OBB forward box from attacker torso, checking both current & predicted lunge)
+			local curToMeXZ = flatVec(curDelta)
+			local fwdPred = toMeXZ:Dot(lookXZ)
+			local fwdCur = curToMeXZ:Dot(lookXZ)
 			local rightXZ = Vector3.new(-lookXZ.Z, 0, lookXZ.X)
-			local lat = math.abs(toMeXZ:Dot(rightXZ))
-			local hit = (fwd >= -2.4) and (fwd <= reach) and (lat <= width * 0.5 + 1.2)
-			return hit, curDist, facingDeg
+			local latPred = math.abs(toMeXZ:Dot(rightXZ))
+			local latCur = math.abs(curToMeXZ:Dot(rightXZ))
+			local halfW = width * 0.5 + 1.8
+			local hitPred = (fwdPred >= -3.0) and (fwdPred <= reach) and (latPred <= halfW)
+			local hitCur  = (fwdCur >= -3.0) and (fwdCur <= reach) and (latCur <= halfW)
+			return (hitPred or hitCur), curDist, facingDeg
 		end
 	end
 
@@ -160,15 +169,17 @@ do
 	local vizPool = {}
 
 	local function ensureVizFolder()
+		ClientCtx.elevateThread()
 		if vizFolder and vizFolder.Parent then return vizFolder end
 		vizFolder = Instance.new("Folder")
 		vizFolder.Name = "CalamityHitboxViz"
 		vizFolder:SetAttribute("FluffyOwner", "Calamity")
-		vizFolder.Parent = ClientCtx.getOverlayParent()
+		vizFolder.Parent = ClientCtx.get3dOverlayParent()
 		return vizFolder
 	end
 
 	regCleanup(function()
+		ClientCtx.elevateThread()
 		if vizFolder then
 			pcall(function() vizFolder:Destroy() end)
 			vizFolder = nil
@@ -177,6 +188,7 @@ do
 	end)
 
 	function HitboxMath.clearVisualizer()
+		ClientCtx.elevateThread()
 		for _, item in ipairs(vizPool) do
 			if item.box then item.box.Visible = false end
 			if item.cyl then item.cyl.Visible = false end
@@ -185,6 +197,7 @@ do
 	end
 
 	function HitboxMath.renderThreats(threats, anchorPart)
+		ClientCtx.elevateThread()
 		if not S.parry.showHitboxes or ClientCtx.Unloading or ClientCtx.Unloaded then
 			HitboxMath.clearVisualizer()
 			return

@@ -35,9 +35,15 @@ end
 local ENV = (type(getgenv) == "function" and getgenv()) or _G
 local EPOCH = (tonumber(ENV.__FluffyCalamityEpoch) or 0) + 1
 ENV.__FluffyCalamityEpoch = EPOCH
-if type(setthreadidentity) == "function" then
-	pcall(setthreadidentity, 8)
+local setIdentityFn = (type(setthreadidentity) == "function" and setthreadidentity)
+	or (syn and type(syn.set_thread_identity) == "function" and syn.set_thread_identity)
+	or nil
+local function elevateThread()
+	if setIdentityFn then
+		pcall(setIdentityFn, 8)
+	end
 end
+elevateThread()
 
 local Players               = game:GetService("Players")
 local RunService            = game:GetService("RunService")
@@ -59,13 +65,22 @@ if not LocalPlayer:FindFirstChild("PlayerGui") then
 	pcall(function() LocalPlayer:WaitForChild("PlayerGui", 5) end)
 end
 
--- Helper to obtain safe overlay root (strictly gethui() or CoreGui — NEVER PlayerGui,
+-- Helper to obtain safe 2D ScreenGui root (strictly gethui() or CoreGui — NEVER PlayerGui,
 -- respecting PlayerScripts/InputWatchdog.luau's 60s PlayerGui opaque cover check).
+-- Always elevates thread identity first because Heartbeat/RenderStepped run at identity 2!
 local function getOverlayParent()
+	elevateThread()
 	if type(gethui) == "function" then
 		local ok, hui = pcall(gethui)
 		if ok and hui then return hui end
 	end
+	return CoreGui
+end
+
+-- Helper for 3D HandleAdornments & Highlights: MUST be CoreGui directly (NOT gethui(),
+-- because gethui() is a 2D ScreenGui container which suppresses 3D HandleAdornments).
+local function get3dOverlayParent()
+	elevateThread()
 	return CoreGui
 end
 
@@ -75,6 +90,7 @@ do
 		CalamityThreatHud = true,
 		CalamityThreatHud_ESP = true,
 		CalamityEspOverlay = true,
+		CalamityChamsFolder = true,
 		CalamityQuestOverlay = true,
 		CalamityQuestWorld = true,
 		CalamityHitboxViz = true,
@@ -114,7 +130,7 @@ end
 -- Provenance: CALAMITY Universe 10771959469 (2026-12-17, Composite Dump v1295)
 -- ============================================================================
 local SUPPORTED_PLACES = {
-	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, version = 1295, role = "gameplay" },
+	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, version = 1297, role = "gameplay" },
 	[106602008843053] = { name = "CALAMITY (Ranked)", gameId = 10771959469, version = nil,  role = "ranked" },
 	[113191753203169] = { name = "CALAMITY (Menu)",   gameId = 10771959469, version = 2404, role = "menu" },
 }
@@ -148,7 +164,7 @@ end
 local AC_LIMITS = {
 	gameId = 10771959469,
 	gameplayPlaceId = 92364864530407,
-	verifiedPlaceVersion = 1295,
+	verifiedPlaceVersion = 1297,
 	networker = {
 		maxFrameVirtualBytes = 8000,
 		minCallVirtualBytes  = 800, -- >10 raw FireServer calls/frame triggers "Flood"
@@ -275,28 +291,30 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version          = "1.3",
-	Edition          = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
-	AllowAutoQTE     = true,      -- Automatically forced false in main_free.lua
-	UniverseVerified = UNIVERSE_VERIFIED,
-	BuildVerified    = BUILD_VERIFIED,
-	PlaceRole        = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
-	Epoch            = EPOCH,
-	Unloading        = false,
-	Unloaded         = false,
-	StaffPaused      = false,
-	ActiveStaff      = {},
-	Connections      = {},
-	Threads          = {},
-	Cleanups         = {},
-	Toggles          = {},
-	Library          = Library,
-	ThemeManager     = ThemeManager,
-	SaveManager      = SaveManager,
-	Window           = nil,
-	AC_LIMITS        = AC_LIMITS,
-	STAFF_META       = STAFF_META,
-	getOverlayParent = getOverlayParent,
+	Version            = "1.4",
+	Edition            = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
+	AllowAutoQTE       = true,      -- Automatically forced false in main_free.lua
+	UniverseVerified   = UNIVERSE_VERIFIED,
+	BuildVerified      = BUILD_VERIFIED,
+	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
+	Epoch              = EPOCH,
+	Unloading          = false,
+	Unloaded           = false,
+	StaffPaused        = false,
+	ActiveStaff        = {},
+	Connections        = {},
+	Threads            = {},
+	Cleanups           = {},
+	Toggles            = {},
+	Library            = Library,
+	ThemeManager       = ThemeManager,
+	SaveManager        = SaveManager,
+	Window             = nil,
+	AC_LIMITS          = AC_LIMITS,
+	STAFF_META         = STAFF_META,
+	elevateThread      = elevateThread,
+	getOverlayParent   = getOverlayParent,
+	get3dOverlayParent = get3dOverlayParent,
 }
 
 local S = {
@@ -316,8 +334,8 @@ local S = {
 		pingComp          = true,
 		pingWeight        = 0.92,
 		holdMs            = 195,
-		extraRange        = 2.5,
-		range             = 48,
+		extraRange        = 4.2,
+		range             = 52,
 		-- Clean buyer-friendly target groups
 		parryPlayers      = true,
 		parryNpcs         = true,
@@ -658,7 +676,8 @@ do
 		if LocalPlayer:GetAttribute("InMenu") == true or LocalPlayer:GetAttribute("InDialogue") == true then
 			return true
 		end
-		if LocalPlayer:GetAttribute("InCutscene") == true or LocalPlayer:GetAttribute("StoryScene") then
+		local ss = LocalPlayer:GetAttribute("StoryScene")
+		if LocalPlayer:GetAttribute("InCutscene") == true or (ss ~= nil and ss ~= false and ss ~= "") then
 			return true
 		end
 		return false
@@ -827,11 +846,11 @@ do
 			GameAdapter.tapFeint()
 		end
 
-		-- If our own block is still fresh (< 130ms old, inside server's 300ms parry window / multi-hit barrage),
-		-- extend hold smoothly instead of dropping guard mid-swing!
+		-- If our own block is still fresh (< 220ms old, inside server's 300ms parry window / multi-hit barrage),
+		-- extend hold smoothly instead of dropping guard mid-flurry!
 		local targetHold = math.clamp(tonumber(holdSec) or 0.22, 0.15, 0.45)
 		if GameAdapter.ourBlockHeld then
-			if (now - GameAdapter.ourBlockDownAt) <= 0.13 then
+			if (now - GameAdapter.ourBlockDownAt) <= 0.22 then
 				GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, now + targetHold)
 				return true, "extended_fresh"
 			end
@@ -845,6 +864,9 @@ do
 
 		local vk = GameAdapter.VirtualKeys
 		if vk and type(vk.Press) == "function" then
+			if type(vk.IsDown) == "function" and vk.IsDown("Block") then
+				pcall(vk.Press, "Block", false)
+			end
 			pcall(vk.Press, "Block", true)
 		elseif GameAdapter.EntityPacket and GameAdapter.EntityPacket.Input then
 			pcall(function() GameAdapter.EntityPacket.Input:Fire("Block", true, {}) end)
@@ -1025,18 +1047,18 @@ local AnimCatalog = {}
 ClientCtx.AnimCatalog = AnimCatalog
 
 AnimCatalog.WEAPON_REACH = {
-	["Axe"] = 9.0,
-	["Feral"] = 7.0,
-	["Fist"] = 7.0,
-	["InvertedSpear"] = 7.0,
-	["Kamutoke"] = 8.5,
-	["Katana"] = 8.0,
-	["PlayfulCloud"] = 9.0,
-	["Rapier"] = 8.5,
-	["SplitSoul"] = 9.0,
-	["Staff"] = 8.0,
-	["Tanto"] = 7.0,
-	["ThousandMiles"] = 9.8,
+	["Axe"] = 9.8,
+	["Feral"] = 8.2,
+	["Fist"] = 8.2,
+	["InvertedSpear"] = 8.4,
+	["Kamutoke"] = 9.2,
+	["Katana"] = 9.0,
+	["PlayfulCloud"] = 9.8,
+	["Rapier"] = 9.2,
+	["SplitSoul"] = 9.6,
+	["Staff"] = 9.0,
+	["Tanto"] = 8.2,
+	["ThousandMiles"] = 10.6,
 }
 
 AnimCatalog.WEAPON_RANGE = {
@@ -1087,7 +1109,7 @@ AnimCatalog.ATTACKS = {
 	["118900049975677"] = { src = "Curse_Spider:Slam", cat = "curse", hitAt = 0.72, len = 1.6, reach = 15.0, width = 12.0, shape = "circle", resp = "parry", guardbreak = true },
 	["80726661054920"] = { src = "Curse_Spider:Spray", cat = "curse", hitAt = 0.6, len = 2, reach = 26.0, width = 7.5, shape = "ray", resp = "parry", multiHits = { 1, 1.4 } },
 	["79639527463299"] = { src = "Curse_Spider:Web", cat = "curse", hitAt = 0.62, len = 1.3, reach = 26.0, width = 7.5, shape = "ray", resp = "parry" },
-	["70670447622331"] = { src = "DisasterFlames:FireBlast_Cast", cat = "skill_ranged", hitAt = 0.45, len = 1.5, reach = 16.0, width = 8.0, shape = "cone", resp = "parry", deferFarProjectile = true },
+	["70670447622331"] = { src = "DisasterFlames:FireBlast_Cast", cat = "skill_ranged", hitAt = 0.84, len = 1.5, reach = 12.0, width = 8.5, shape = "cone", resp = "parry", deferProjectile = true },
 	["105885520781405"] = { src = "DisasterFlames:HeatedBurst", cat = "skill_melee", hitAt = 0.36, len = 1.2333, reach = 14.0, width = 9.0, shape = "lane", resp = "parry" },
 	["114956798738306"] = { src = "Domain:Disaster Flames:CoffinoftheIronMountain", cat = "domain", hitAt = 0.45, len = 0.8333, reach = 38.0, width = 38.0, shape = "circle", resp = "dodge", unparryable = true },
 	["89124265115072"] = { src = "Domain:Limitless:UnlimitedVoid", cat = "domain", hitAt = 0.3667, len = 0.6667, reach = 38.0, width = 38.0, shape = "circle", resp = "dodge", unparryable = true },
@@ -1101,15 +1123,15 @@ AnimCatalog.ATTACKS = {
 	["97798826567533"] = { src = "Extinguishment:JacobsLadder", cat = "skill_aoe", hitAt = 0.84, len = 0.8833, reach = 22.0, width = 22.0, shape = "circle", resp = "dodge", unparryable = true },
 	["98637520413602"] = { src = "Extinguishment:JudgementCross", cat = "skill_ranged", hitAt = 0.983, len = 1.4, reach = 22.0, width = 6.5, shape = "ray", resp = "parry", deferFarProjectile = true },
 	["109615688372875"] = { src = "Extinguishment:JudgementThrow", cat = "skill_ranged", hitAt = 0.22, len = 0.7, reach = 24.0, width = 6.5, shape = "ray", resp = "parry", guardbreak = true, deferFarProjectile = true },
-	["76738655875828"] = { src = "Feral:M1_1", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
-	["131264225104702"] = { src = "Feral:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
-	["117263180337470"] = { src = "Feral:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
-	["79149957583697"] = { src = "Feral:M1_4", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
-	["124516460444724"] = { src = "Fist:Critical", cat = "weapon_heavy", hitAt = 0.35, len = 0.8, reach = 9.5, width = 7.0, shape = "lane", resp = "parry", guardbreak = true },
-	["122448811740656"] = { src = "Fist:M1_1", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
-	["90904254724634"] = { src = "Fist:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
-	["134802543745542"] = { src = "Fist:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
-	["84480899035485"] = { src = "Fist:M1_4", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
+	["76738655875828"] = { src = "Feral:M1_1", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 8.2, width = 6.8, shape = "lane", resp = "parry" },
+	["131264225104702"] = { src = "Feral:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 8.2, width = 6.8, shape = "lane", resp = "parry" },
+	["117263180337470"] = { src = "Feral:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 8.2, width = 6.8, shape = "lane", resp = "parry" },
+	["79149957583697"] = { src = "Feral:M1_4", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 8.2, width = 6.8, shape = "lane", resp = "parry" },
+	["124516460444724"] = { src = "Fist:Critical", cat = "weapon_heavy", hitAt = 0.35, len = 0.8, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+	["122448811740656"] = { src = "Fist:M1_1", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 8.2, width = 6.8, shape = "lane", resp = "parry" },
+	["90904254724634"] = { src = "Fist:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 8.2, width = 6.8, shape = "lane", resp = "parry" },
+	["134802543745542"] = { src = "Fist:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 8.2, width = 6.8, shape = "lane", resp = "parry" },
+	["84480899035485"] = { src = "Fist:M1_4", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 8.2, width = 6.8, shape = "lane", resp = "parry" },
 	["76378206596976"] = { src = "General:Burst", cat = "skill_aoe", hitAt = 0.22, len = 1, reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
 	["110223524557044"] = { src = "General:Rush", cat = "skill_melee", hitAt = 0.3, len = 1.2667, reach = 14.0, width = 7.5, shape = "lane", resp = "parry" },
 	["98602345043730"] = { src = "General:TreeThrow", cat = "skill_ranged", hitAt = 1.25, len = 2.0833, reach = 30.0, width = 9.0, shape = "ray", resp = "parry" },
@@ -1134,10 +1156,10 @@ AnimCatalog.ATTACKS = {
 	["123960549713219"] = { src = "Katana:Critical_Iai", cat = "weapon_heavy", hitAt = 0.617, len = 0.9333, reach = 13.0, width = 10.0, shape = "lane", resp = "parry", guardbreak = true },
 	["120284508523689"] = { src = "Katana:EveningMoon", cat = "skill_melee", hitAt = 0.32, len = 0.7667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["97698435476800"] = { src = "Katana:FullMoon", cat = "skill_melee", hitAt = 0.4, len = 2.7833, reach = 12.0, width = 9.0, shape = "cone", resp = "parry", multiHits = { 0.85, 1.3, 1.75 } },
-	["133980024879316"] = { src = "Katana:M1_1", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 8.0, width = 6.5, shape = "lane", resp = "parry" },
-	["138402579012853"] = { src = "Katana:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 8.0, width = 6.5, shape = "lane", resp = "parry" },
-	["106699847175089"] = { src = "Katana:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 8.0, width = 6.5, shape = "lane", resp = "parry" },
-	["114885965628069"] = { src = "Katana:M1_4", cat = "weapon_m1", hitAt = 0.3333, len = 0.75, reach = 8.0, width = 6.5, shape = "lane", resp = "parry" },
+	["133980024879316"] = { src = "Katana:M1_1", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 9.0, width = 6.8, shape = "lane", resp = "parry" },
+	["138402579012853"] = { src = "Katana:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 9.0, width = 6.8, shape = "lane", resp = "parry" },
+	["106699847175089"] = { src = "Katana:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 9.0, width = 6.8, shape = "lane", resp = "parry" },
+	["114885965628069"] = { src = "Katana:M1_4", cat = "weapon_m1", hitAt = 0.3333, len = 0.75, reach = 9.0, width = 6.8, shape = "lane", resp = "parry" },
 	["122844540249568"] = { src = "Katana:MoonGuard_Cut", cat = "skill_melee", hitAt = 0.24, len = 1.0167, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
 	["105859478049882"] = { src = "Katana:RendingMoon", cat = "skill_melee", hitAt = 0.45, len = 1.69, reach = 13.0, width = 8.5, shape = "lane", resp = "parry", guardbreak = true },
 	["75988948523640"] = { src = "Katana:RisingCut_Down", cat = "skill_melee", hitAt = 0.3, len = 0.7833, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
@@ -1238,7 +1260,7 @@ AnimCatalog.ATTACKS = {
 	["120430629126992"] = { src = "Skill:Strength:StoneThrow:Air", cat = "skill_melee", hitAt = 0.4253, len = 0.9667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["106543684004018"] = { src = "Skill:Strength:StoneThrow:Ground", cat = "skill_melee", hitAt = 0.5, len = 1.5167, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["79812812099470"] = { src = "Skill:Strength:Suplex:Slam", cat = "skill_melee", hitAt = 0.5, len = 2, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["79483357195706"] = { src = "Skill:Strength:Upkick:Attempt", cat = "skill_melee", hitAt = 0.2933, len = 0.6667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
+	["79483357195706"] = { src = "Skill:Strength:Upkick:Attempt", cat = "skill_melee", hitAt = 0.35, len = 0.6667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["111428852379781"] = { src = "Skill:Technique Extinguishment:Flight", cat = "skill_melee", hitAt = 0.17, len = 1.2167, reach = 14.0, width = 8.0, shape = "lane", resp = "parry" },
 	["130370472974966"] = { src = "Skill:Weapons:Axe:ClawSlam:Rise", cat = "skill_melee", hitAt = 0.4547, len = 1.0333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["122677797309770"] = { src = "SplitSoul:Critical", cat = "weapon_heavy", hitAt = 0.5, len = 1.6833, reach = 11.5, width = 9.0, shape = "lane", resp = "parry", guardbreak = true, multiHits = { 1.25 } },
@@ -1256,7 +1278,7 @@ AnimCatalog.ATTACKS = {
 	["76277202144858"] = { src = "Strength:AxeKick", cat = "skill_melee", hitAt = 0.44, len = 1.1833, reach = 10.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
 	["137618445661686"] = { src = "Strength:BarrageSlam_Air", cat = "skill_melee", hitAt = 0.3, len = 1.05, reach = 11.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
 	["137317973840654"] = { src = "Strength:BarrageSlam_Ground", cat = "skill_melee", hitAt = 0.32, len = 1.3167, reach = 11.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true, multiHits = { 0.78 } },
-	["97654122824200"] = { src = "Strength:BulletBarrage", cat = "skill_melee", hitAt = 0.28, len = 1.4667, reach = 10.0, width = 7.0, shape = "lane", resp = "parry", multiHits = { 0.58, 0.88 } },
+	["97654122824200"] = { src = "Strength:BulletBarrage", cat = "skill_melee", hitAt = 0.46, len = 1.4667, reach = 11.0, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.62, 0.75, 0.86, 1.0 } },
 	["119462565345744"] = { src = "Strength:CounterKick_Strike", cat = "skill_melee", hitAt = 0.25, len = 1.2667, reach = 10.0, width = 7.5, shape = "lane", resp = "parry" },
 	["109360387499163"] = { src = "Strength:CycloneSweep", cat = "skill_aoe", hitAt = 0.36, len = 4.9333, reach = 11.0, width = 11.0, shape = "circle", resp = "parry", multiHits = { 0.85, 1.35, 1.85 } },
 	["99551051517442"] = { src = "Strength:DivergentFist", cat = "skill_melee", hitAt = 0.36, len = 1.7833, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", guardbreak = true, multiHits = { 0.78 } },
@@ -1268,7 +1290,7 @@ AnimCatalog.ATTACKS = {
 	["120959111144107"] = { src = "Strength:RendingPalm", cat = "skill_melee", hitAt = 0.48, len = 1.4, reach = 13.0, width = 10.0, shape = "cone", resp = "parry", guardbreak = true },
 	["129561981541982"] = { src = "Strength:Repress_Grab", cat = "skill_grab", hitAt = 0.26, len = 0.65, reach = 9.0, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["135303168185321"] = { src = "Strength:Suplex_Grab", cat = "skill_grab", hitAt = 0.34, len = 0.9833, reach = 9.0, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
-	["129269403838253"] = { src = "Strength:TripleKick", cat = "skill_melee", hitAt = 0.32, len = 1.5833, reach = 10.0, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.68, 1.06 } },
+	["129269403838253"] = { src = "Strength:TripleKick", cat = "skill_melee", hitAt = 0.45, len = 1.5833, reach = 11.0, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.7, 1.24 } },
 	["118770947216425"] = { src = "Strength:TurboCombo_Grab", cat = "skill_grab", hitAt = 0.34, len = 0.95, reach = 9.5, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["121027865171941"] = { src = "Tanto:Aerial", cat = "weapon_aerial", hitAt = 0.2493, len = 0.5667, reach = 8.5, width = 7.0, shape = "lane", resp = "parry" },
 	["72773342431545"] = { src = "Tanto:BladeFlurry", cat = "skill_melee", hitAt = 0.28, len = 1.4833, reach = 9.5, width = 6.5, shape = "lane", resp = "parry", multiHits = { 0.56, 0.84, 1.12 } },
@@ -1341,7 +1363,7 @@ AnimCatalog.NON_THREATS = {
 	["138118622688747"] = true, ["138454587869751"] = true, ["138638362222561"] = true, ["138692959809212"] = true, ["138794555133769"] = true, ["138958340369198"] = true,
 	["139272583632242"] = true, ["139503710086460"] = true, ["139532254568755"] = true, ["139700320235631"] = true, ["140082182252230"] = true, ["140419329377074"] = true,
 	["140613693876129"] = true, ["178130996"] = true, ["180435571"] = true, ["180435792"] = true, ["180436334"] = true, ["182393478"] = true,
-	["70426971874495"] = true, ["70757391216916"] = true, ["71471008090973"] = true, ["71597558449829"] = true, ["71658344728201"] = true, ["71920311799966"] = true,
+	["70426971874495"] = true, ["70757391216916"] = true, ["71253351202388"] = true, ["71471008090973"] = true, ["71597558449829"] = true, ["71658344728201"] = true, ["71920311799966"] = true,
 	["72127080749532"] = true, ["72130815124433"] = true, ["72414414771613"] = true, ["72451567385152"] = true, ["72567858413968"] = true, ["72652054530555"] = true,
 	["72658989817106"] = true, ["72679704918800"] = true, ["72884106332819"] = true, ["73327517881347"] = true, ["73391271493495"] = true, ["73408097308194"] = true,
 	["73556261803582"] = true, ["73723561001670"] = true, ["73801069401066"] = true, ["73850143904115"] = true, ["73907750769680"] = true, ["74219597315786"] = true,
@@ -1475,9 +1497,9 @@ do
 	end
 
 	-- Universal cancel/fizzle/end check on Props
+	-- NOTE: Do NOT put [0] here because skills like BulletBarrage & Upkick use Index=0 as startup!
+	-- Skills that use Index=0 as cancel explicitly declare [0] = true in their spec.endIdx.
 	local UNIVERSAL_CANCEL_IDX = {
-		[0]         = true,
-		["0"]       = true,
 		["Off"]     = true,
 		["Cancel"]  = true,
 		["Fizzle"]  = true,
@@ -1640,18 +1662,18 @@ do
 			reach = 14.0, radius = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true,
 		},
 
-		-- Shrine
+		-- Shrine (Dismantle flies at Speed=900 near-hitscan — parry off Index=1 windup + dist/900!)
 		["Abilities/Shrine/Dismantle"] = {
 			kind = "projectile", src = "Shrine:Dismantle",
-			windupIdx = { [1] = 0.28 }, launchIdx = { [2] = true },
+			windupIdx = { [1] = 0.26 }, windupReach = 92, launchIdx = { [2] = true },
 			endIdx = { [0] = true, [3] = true },
-			speed = 185, range = 145, radius = 6.2, resp = "parry",
+			speed = 900, range = 95, radius = 7.2, resp = "parry",
 		},
 		["Abilities/Shrine/WebDismantle"] = {
 			kind = "projectile", src = "Shrine:WebDismantle",
-			windupIdx = { [1] = 0.32 }, launchIdx = { [2] = true, [5] = true },
+			windupIdx = { [1] = 0.30 }, windupReach = 92, launchIdx = { [2] = true, [5] = true },
 			endIdx = { [0] = true },
-			speed = 175, range = 120, radius = 10.0, resp = "parry",
+			speed = 650, range = 120, radius = 11.0, resp = "parry",
 		},
 		["Abilities/Shrine/Cleave"] = {
 			kind = "aoe", src = "Shrine:Cleave",
@@ -1708,11 +1730,12 @@ do
 			reach = 12.0, radius = 7.5, shape = "lane", resp = "parry",
 		},
 
-		-- Disaster Flames & Disaster Plants
+		-- Disaster Flames & Disaster Plants (FireBlast: Index=1 is 0.84s windup, Index=2 is projectile launch!)
 		["Abilities/Disaster-Flames/FireBlast"] = {
 			kind = "projectile", src = "DisasterFlames:FireBlast",
-			launchIdx = { [1] = true }, endIdx = { [0] = true, [8] = true },
-			speed = 135, range = 115, radius = 8.0, resp = "parry",
+			windupIdx = { [1] = 0.84 }, windupReach = 24, launchIdx = { [2] = true },
+			endIdx = { [0] = true, [3] = true, [8] = true },
+			speed = 145, range = 125, radius = 8.5, resp = "parry",
 		},
 		["Abilities/Disaster-Flames/EmberInsects"] = {
 			kind = "projectile", src = "DisasterFlames:EmberInsects",
@@ -1784,12 +1807,12 @@ do
 			defaultLaunch = true, speed = 170, range = 120, radius = 13.0, resp = "dodge", guardbreak = true, preferLateral = true,
 		},
 
-		-- Technique Extinguishment (Angel)
+		-- Technique Extinguishment (Angel: Crosses spawns 5 staggered crosses +5st Y; never cancel whole volley on Stick/End!)
 		["Abilities/Technique-Extinguishment/Angel/Crosses"] = {
 			kind = "projectile", src = "Extinguishment:CrossesOfLight",
-			windupIdx = { Cast = 0.30 }, launchIdx = { Cross = true, Blow = true, Rain = true },
-			endIdx = { End = true, Stick = true },
-			speed = 162, range = 76, radius = 4.8, resp = "parry",
+			windupIdx = { Cast = 0.44 }, windupReach = 46, launchIdx = { Cross = true, Rain = true },
+			endIdx = { Cancel = true },
+			speed = 165, range = 76, radius = 9.5, tallCylinder = true, resp = "parry",
 		},
 		["Abilities/Technique-Extinguishment/Angel/Judgement"] = {
 			kind = "projectile", src = "Extinguishment:JudgementCross",
@@ -1951,6 +1974,21 @@ do
 			endIdx = { Impact = true, Wall = true, Skid = true, End = true },
 			defaultStrike = 0.26, reach = 18.0, radius = 7.5, shape = "lane", resp = "parry", guardbreak = true,
 		},
+		["Abilities/Strength/TripleKick"] = {
+			kind = "melee_tele", src = "Strength:TripleKick",
+			windupIdx = { Start = 0.44 }, strikeIdx = { Kick = 0.04 }, endIdx = { Off = true },
+			reach = 11.5, radius = 7.5, shape = "lane", resp = "parry",
+		},
+		["Abilities/Strength/BulletBarrage"] = {
+			kind = "melee_tele", src = "Strength:BulletBarrage",
+			windupIdx = { [0] = 0.45 }, strikeIdx = { [1] = 0.05 },
+			reach = 11.5, radius = 7.5, shape = "lane", resp = "parry",
+		},
+		["Abilities/Strength/Upkick"] = {
+			kind = "melee_tele", src = "Strength:Upkick",
+			windupIdx = { [0] = 0.34, [1] = 0.34 }, strikeIdx = { [2] = 0.05, [3] = 0.06 },
+			reach = 12.0, radius = 7.5, shape = "lane", resp = "parry",
+		},
 		["CurseUsers/Tear"] = {
 			kind = "projectile", src = "CurseUser:TearSlash",
 			defaultLaunch = true, speed = 150, range = 75, radius = 5.5, resp = "parry",
@@ -1976,8 +2014,9 @@ do
 		},
 		["Abilities/Strength/StoneThrow"] = {
 			kind = "projectile", src = "Strength:StoneThrow",
-			endIdx = { Drop = true }, defaultLaunch = true,
-			speed = 135, range = 85, radius = 4.5, resp = "parry",
+			windupIdx = { Start = 0.32, Kick = 0.18 }, launchIdx = { Throw = true },
+			endIdx = { Drop = true, Land = true },
+			speed = 140, range = 90, radius = 5.5, resp = "parry",
 		},
 		["Abilities/Strength/Uproot"] = {
 			kind = "projectile", src = "Strength:Uproot",
@@ -2100,9 +2139,13 @@ do
 		local curPos = proj.origin + dir * traveled
 		local projVel = dir * speed
 		local relVel = projVel - (myVel or Vector3.zero) * 0.65
-		local relSpeedSq = relVel:Dot(relVel)
-		local toMe = myPos - curPos
-		local effRadius = (tonumber(proj.radius) or 4.5) + 2.2 + (tonumber(extraPad) or 0)
+		-- Compress vertical Y offset slightly for tall character hurtboxes & overhead fan projectiles (e.g. CrossesOfLight +5st Y)
+		local yScale = proj.tallCylinder and 0.38 or 0.62
+		local relVelScaled = Vector3.new(relVel.X, relVel.Y * yScale, relVel.Z)
+		local relSpeedSq = relVelScaled:Dot(relVelScaled)
+		local rawToMe = myPos - curPos
+		local toMe = Vector3.new(rawToMe.X, rawToMe.Y * yScale, rawToMe.Z)
+		local effRadius = (tonumber(proj.radius) or 4.5) + 2.4 + (tonumber(extraPad) or 0)
 
 		-- Already overlapping right now?
 		local curDist = toMe.Magnitude
@@ -2115,7 +2158,7 @@ do
 		end
 
 		-- Time of closest approach along relative velocity ray
-		local tClosest = toMe:Dot(relVel) / relSpeedSq
+		local tClosest = toMe:Dot(relVelScaled) / relSpeedSq
 		if tClosest < -0.04 then
 			-- Already passed us!
 			return false, -1, curDist
@@ -2127,7 +2170,7 @@ do
 			return false, 999, curDist
 		end
 
-		local closestSep = (toMe - relVel * tClamped).Magnitude
+		local closestSep = (toMe - relVelScaled * tClamped).Magnitude
 		if closestSep > effRadius then
 			return false, tClamped, closestSep
 		end
@@ -2200,12 +2243,17 @@ do
 			local hit = (perpDist <= width * 0.5 + 1.4)
 			return hit, curDist, facingDeg
 		else
-			-- Default "lane" (OBB forward box from attacker torso)
-			local fwd = toMeXZ:Dot(lookXZ)
+			-- Default "lane" (OBB forward box from attacker torso, checking both current & predicted lunge)
+			local curToMeXZ = flatVec(curDelta)
+			local fwdPred = toMeXZ:Dot(lookXZ)
+			local fwdCur = curToMeXZ:Dot(lookXZ)
 			local rightXZ = Vector3.new(-lookXZ.Z, 0, lookXZ.X)
-			local lat = math.abs(toMeXZ:Dot(rightXZ))
-			local hit = (fwd >= -2.4) and (fwd <= reach) and (lat <= width * 0.5 + 1.2)
-			return hit, curDist, facingDeg
+			local latPred = math.abs(toMeXZ:Dot(rightXZ))
+			local latCur = math.abs(curToMeXZ:Dot(rightXZ))
+			local halfW = width * 0.5 + 1.8
+			local hitPred = (fwdPred >= -3.0) and (fwdPred <= reach) and (latPred <= halfW)
+			local hitCur  = (fwdCur >= -3.0) and (fwdCur <= reach) and (latCur <= halfW)
+			return (hitPred or hitCur), curDist, facingDeg
 		end
 	end
 
@@ -2216,15 +2264,17 @@ do
 	local vizPool = {}
 
 	local function ensureVizFolder()
+		ClientCtx.elevateThread()
 		if vizFolder and vizFolder.Parent then return vizFolder end
 		vizFolder = Instance.new("Folder")
 		vizFolder.Name = "CalamityHitboxViz"
 		vizFolder:SetAttribute("FluffyOwner", "Calamity")
-		vizFolder.Parent = ClientCtx.getOverlayParent()
+		vizFolder.Parent = ClientCtx.get3dOverlayParent()
 		return vizFolder
 	end
 
 	regCleanup(function()
+		ClientCtx.elevateThread()
 		if vizFolder then
 			pcall(function() vizFolder:Destroy() end)
 			vizFolder = nil
@@ -2233,6 +2283,7 @@ do
 	end)
 
 	function HitboxMath.clearVisualizer()
+		ClientCtx.elevateThread()
 		for _, item in ipairs(vizPool) do
 			if item.box then item.box.Visible = false end
 			if item.cyl then item.cyl.Visible = false end
@@ -2241,6 +2292,7 @@ do
 	end
 
 	function HitboxMath.renderThreats(threats, anchorPart)
+		ClientCtx.elevateThread()
 		if not S.parry.showHitboxes or ClientCtx.Unloading or ClientCtx.Unloaded then
 			HitboxMath.clearVisualizer()
 			return
@@ -2853,6 +2905,7 @@ do
 			rec.animator = animator
 			local c = animator.AnimationPlayed:Connect(function(track)
 				if not isAliveEpoch() or (not S.parry.enabled and not S.parry.showHitboxes) then return end
+				ClientCtx.elevateThread()
 				ingestAnimationTrack(model, track, os.clock())
 			end)
 			rec.conns[#rec.conns + 1] = c
@@ -3078,17 +3131,21 @@ do
 								local aid = AnimCatalog.extractId(tr.Animation and tr.Animation.AnimationId)
 								if aid and not AnimCatalog.isNonThreat(aid) then
 									local sp = AnimCatalog.getAttack(aid)
-									snap.nearbyAnims[#snap.nearbyAnims + 1] = {
-										att   = model.Name,
-										dist  = round1(d),
-										id    = aid,
-										src   = sp and sp.src or "unknown",
-										tPos  = math.floor((tonumber(tr.TimePosition) or 0) * 1000 + 0.5) / 1000,
-										len   = math.floor((tonumber(tr.Length) or 0) * 1000 + 0.5) / 1000,
-										spd   = round1(tonumber(tr.Speed) or 1),
-										prio  = tostring(tr.Priority and tr.Priority.Name or ""),
-									}
-									if #snap.nearbyAnims >= 8 then break end
+									local pName = tostring(tr.Priority and tr.Priority.Name or "")
+									local isAmbient = (sp == nil) and (pName == "Idle" or pName == "Core" or pName == "Movement")
+									if not isAmbient then
+										snap.nearbyAnims[#snap.nearbyAnims + 1] = {
+											att   = model.Name,
+											dist  = round1(d),
+											id    = aid,
+											src   = sp and sp.src or "unknown",
+											tPos  = math.floor((tonumber(tr.TimePosition) or 0) * 1000 + 0.5) / 1000,
+											len   = math.floor((tonumber(tr.Length) or 0) * 1000 + 0.5) / 1000,
+											spd   = round1(tonumber(tr.Speed) or 1),
+											prio  = pName,
+										}
+										if #snap.nearbyAnims >= 8 then break end
+									end
 								end
 							end
 						end
@@ -3312,9 +3369,13 @@ do
 			if not origin then return end
 
 			if isWindup and not isLaunch then
-				-- Close-quarters windup awareness while charging arrow/orb point-blank
-				local wDelay = tonumber(spec.windupIdx[idx]) or 0.40
-				if (origin - myHrp.Position).Magnitude <= 16 then
+				-- Windup awareness while charging arrow/orb/dismantle/crosses
+				local baseWindup = tonumber(props.Windup or props.Release or props.Blow) or tonumber(spec.windupIdx[idx]) or 0.40
+				local wReach = tonumber(spec.windupReach) or 16
+				local distNow = (origin - myHrp.Position).Magnitude
+				if distNow <= wReach then
+					local flightAdd = (distNow > 6) and (distNow / math.max(tonumber(spec.speed) or 165, 60)) or 0
+					local wDelay = math.clamp(baseWindup + flightAdd, 0.06, 2.2)
 					local tKey = ("PWIND:%s:%s"):format(tostring(attacker or origin), key)
 					ParryEngine.activeThreats[tKey] = {
 						id            = newThreatId(),
@@ -3329,9 +3390,9 @@ do
 						hitTime       = now + wDelay,
 						bornAt        = now,
 						src           = (spec.src or key) .. ":Charge",
-						reach         = 14,
-						width         = (spec.radius or 4.5) * 2,
-						shape         = "ray",
+						reach         = math.max(wReach, 14),
+						width         = math.max((spec.radius or 4.5) * 2.2, 9.0),
+						shape         = (wReach > 24) and "cone" or "ray",
 						resp          = (spec.unparryable or runtimeUnparry) and "dodge" or (spec.resp or "parry"),
 						unparryable   = (spec.unparryable == true) or runtimeUnparry,
 						guardbreak    = spec.guardbreak == true,
@@ -3361,8 +3422,15 @@ do
 				end
 				local pId = newThreatId()
 				local speed = tonumber(props.Speed) or velSpeed or spec.speed or 145
-				local maxRange = tonumber(props.Range or props.Distance) or spec.range or 140
+				local maxRange = tonumber(props.Range or props.Out or props.Distance) or spec.range or 140
 				local radius = tonumber(props.Radius or props.Size) or spec.radius or 4.5
+				local preElapsed = 0
+				if type(props.T0) == "number" then
+					local okSrv, srvNow = pcall(Workspace.GetServerTimeNow, Workspace)
+					if okSrv and type(srvNow) == "number" then
+						preElapsed = math.clamp(srvNow - props.T0, 0, 0.25)
+					end
+				end
 				ParryEngine.activeProjectiles[pId] = {
 					id            = pId,
 					replKey       = key,
@@ -3375,7 +3443,8 @@ do
 					speed         = speed,
 					maxRange      = maxRange,
 					radius        = radius,
-					bornAt        = now,
+					tallCylinder  = spec.tallCylinder == true,
+					bornAt        = now - preElapsed,
 					expireAt      = now + math.clamp((maxRange / math.max(speed, 20)) + 0.45, 0.35, 4.5),
 					resp          = (spec.unparryable or runtimeUnparry) and "dodge" or (spec.resp or "parry"),
 					unparryable   = (spec.unparryable == true) or runtimeUnparry,
@@ -3668,7 +3737,7 @@ do
 
 		local myChar, myHrp, myHum = GameAdapter.getLocalCharacter()
 		if not myChar or not myHrp then
-			if S.parry.showHitboxes then HitboxMath.clearVisualizer() end
+			if S.parry.showHitboxes then pcall(HitboxMath.clearVisualizer) end
 			return
 		end
 
@@ -3676,7 +3745,7 @@ do
 		local myVel = myHrp.AssemblyLinearVelocity
 
 		if ClientCtx.StaffPaused or (not S.parry.enabled and not S.parry.showHitboxes) then
-			if S.parry.showHitboxes then HitboxMath.clearVisualizer() end
+			if S.parry.showHitboxes then pcall(HitboxMath.clearVisualizer) end
 			return
 		end
 
@@ -3741,7 +3810,13 @@ do
 						if eta < -0.055 then
 							if not th.triggered then
 								local closeEnough = (th.lastDist or 999) <= ((th.reach or 9) + 12)
-								recordSkip(th.lastInBox and "Expired inside hitbox" or "Outside predicted hitbox", closeEnough and {
+								local skipReason = "Outside predicted hitbox"
+								if th.lastInBox then
+									skipReason = th.lastGateReason
+										and ("Expired inside hitbox (" .. tostring(th.lastGateReason) .. ")")
+										or "Expired inside hitbox"
+								end
+								recordSkip(skipReason, closeEnough and {
 									threatId = th.id,
 									att      = th.attName,
 									src      = th.src,
@@ -3873,6 +3948,26 @@ do
 			end
 		end
 
+		-- 3. Trigger earliest imminent threat FIRST (strictly isolated from any visual rendering!)
+		if S.parry.enabled and bestCandidate then
+			local defState = GameAdapter.getDefenseState()
+			local action, fallbackNote = ParryEngine.chooseAction(bestCandidate.ref, defState, S.parry)
+			if action then
+				local winSec = (action == "Dodge") and dodgeTrigSec or parryTrigSec
+				if bestCandidate.effEta <= winSec and bestCandidate.eta >= -0.042 then
+					local fired = executeDefense(action, bestCandidate, defState, fallbackNote, pingCompSec, winSec, now)
+					if not fired and bestCandidate.ref then
+						bestCandidate.ref.lastGateReason = "adapter_busy"
+					end
+				end
+			elseif bestCandidate.ref then
+				bestCandidate.ref.lastGateReason = fallbackNote or (defState and defState.reason) or "gated"
+			end
+		elseif (not S.parry.enabled) and bestCandidate and bestCandidate.ref then
+			bestCandidate.ref.lastGateReason = "ap_off"
+		end
+
+		-- 4. Render 3D Hitbox Visualizer inside pcall so visuals can NEVER disrupt combat defense
 		if S.parry.showHitboxes then
 			if #ParryEngine.visualThreats == 0 then
 				for model in pairs(ParryEngine.watchedEntities) do
@@ -3897,19 +3992,7 @@ do
 					end
 				end
 			end
-			HitboxMath.renderThreats(ParryEngine.visualThreats, myHrp)
-		end
-
-		-- 3. Trigger earliest imminent threat if inside its calibrated window
-		if S.parry.enabled and bestCandidate then
-			local defState = GameAdapter.getDefenseState()
-			local action, fallbackNote = ParryEngine.chooseAction(bestCandidate.ref, defState, S.parry)
-			if action then
-				local winSec = (action == "Dodge") and dodgeTrigSec or parryTrigSec
-				if bestCandidate.effEta <= winSec and bestCandidate.eta >= -0.038 then
-					executeDefense(action, bestCandidate, defState, fallbackNote, pingCompSec, winSec, now)
-				end
-			end
+			pcall(HitboxMath.renderThreats, ParryEngine.visualThreats, myHrp)
 		end
 	end
 
@@ -3918,20 +4001,42 @@ do
 	-- ========================================================================
 	setupWorldEntityWatchers()
 
-	-- Catch silent boss / skill HP drops that do not emit VisualPacket Combat/Hits
+	local function hasActiveDotAttribute(char)
+		if not char then return false end
+		for k, v in pairs(char:GetAttributes()) do
+			if type(k) == "string" and v ~= nil and v ~= false and v ~= "" then
+				if k:find("Burn", 1, true) or k:find("Bleed", 1, true) or k:find("Poison", 1, true) or k == "LightCrosses" then
+					return true
+				end
+			end
+		end
+		return false
+	end
+
+	-- Catch silent boss / skill HP drops that do not emit VisualPacket Combat/Hits (ignoring status DoT ticks!)
 	local function hookLocalHealthDiagnostics(char)
 		if not char then return end
 		task.spawn(function()
 			local hum = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 5)
 			if not hum or not isAliveEpoch() then return end
 			local prevHp = hum.Health
+			local lastTickAt = 0
 			regConn(hum.HealthChanged:Connect(function(newHp)
 				if not isAliveEpoch() then return end
+				ClientCtx.elevateThread()
 				local drop = prevHp - newHp
 				prevHp = newHp
 				if drop >= 1.5 and S.parry.enabled then
+					local now = os.clock()
+					local dtTick = now - lastTickAt
+					lastTickAt = now
+					-- Filter periodic burn/bleed/poison DoT ticks (~0.5s cadence, small <=4.8 dmg)
+					if drop <= 4.8 and (hasActiveDotAttribute(char) or (dtTick >= 0.42 and dtTick <= 0.62)) then
+						return
+					end
 					task.delay(0.14, function()
 						if not isAliveEpoch() then return end
+						ClientCtx.elevateThread()
 						if (os.clock() - lastOutcomeClock) > 0.22 then
 							recordServerOutcome("HIT", "?", ("HealthDrop(-%.1f)"):format(drop))
 						end
@@ -3950,6 +4055,7 @@ do
 	if GameAdapter.VisualPacket and GameAdapter.VisualPacket.OnClientEvent then
 		regConn(GameAdapter.VisualPacket.OnClientEvent:Connect(function(packet)
 			if not isAliveEpoch() then return end
+			ClientCtx.elevateThread()
 			local ok, err = pcall(ParryEngine.handleVisualPacket, packet)
 			if not ok then
 				warn("[Fluffy Calamity][VisualPacket] " .. tostring(err))
@@ -3962,6 +4068,7 @@ do
 		if cf and cf:IsA("RemoteEvent") then
 			regConn(cf.OnClientEvent:Connect(function(state)
 				if not isAliveEpoch() then return end
+				ClientCtx.elevateThread()
 				-- Note: CombatFeedback("hit"/"crit"/"down"/"blocked"/"parried") are OUR offensive crosshair markers;
 				-- ONLY "parry", "block", and "guardbroken" are OUR defensive outcomes!
 				if state == "parry" then
@@ -3978,6 +4085,7 @@ do
 
 	regConn(RunService.Heartbeat:Connect(function()
 		if not isAliveEpoch() then return end
+		ClientCtx.elevateThread()
 		local ok, err = pcall(stepEngine)
 		if not ok then
 			warn("[Fluffy Calamity][ParryEngine] " .. tostring(err))
@@ -4367,6 +4475,7 @@ do
 	-- ========================================================================
 	local cursorGui, cursorModalBtn, cursorRoot
 	local function ensureCursorOverlay()
+		ClientCtx.elevateThread()
 		if cursorGui and cursorGui.Parent then return cursorGui end
 		cursorGui = Instance.new("ScreenGui")
 		cursorGui.Name = "CalamityCursorOverlay"
@@ -4569,6 +4678,7 @@ do
 	-- ========================================================================
 	local hudGui, hudFrame, hudAccent, hudTitle, hudStats
 	local function ensureStatusHud()
+		ClientCtx.elevateThread()
 		if hudGui and hudGui.Parent then return hudGui end
 		hudGui = Instance.new("ScreenGui")
 		hudGui.Name = "CalamityThreatHud"
@@ -5114,7 +5224,16 @@ do
 	local trailAdorns = {}
 
 	local function ensureQuestOverlay()
-		if questGui and questGui.Parent then return end
+		ClientCtx.elevateThread()
+		if questGui and questGui.Parent then
+			if not questWorldFolder or not questWorldFolder.Parent then
+				questWorldFolder = Instance.new("Folder")
+				questWorldFolder.Name = "CalamityQuestWorld"
+				questWorldFolder:SetAttribute("FluffyOwner", "Calamity")
+				questWorldFolder.Parent = ClientCtx.get3dOverlayParent()
+			end
+			return
+		end
 		local parent = ClientCtx.getOverlayParent()
 
 		questGui = Instance.new("ScreenGui")
@@ -5232,7 +5351,7 @@ do
 		questWorldFolder = Instance.new("Folder")
 		questWorldFolder.Name = "CalamityQuestWorld"
 		questWorldFolder:SetAttribute("FluffyOwner", "Calamity")
-		questWorldFolder.Parent = parent
+		questWorldFolder.Parent = ClientCtx.get3dOverlayParent()
 	end
 
 	local function getQuestPinCard(idx)
@@ -5324,6 +5443,7 @@ do
 	-- 5. TACTICAL CALAMITY-NATIVE 2D L-BRACKET + CHAMS ESP (ZERO AI CLUTTER)
 	-- ========================================================================
 	local espGui = nil
+	local chamsFolder = nil
 	local espSlots = {}       -- pooled 2D viewport HUD slots
 	local chamsPool = {}      -- pooled Highlight instances in CoreGui
 	local trackedTargets = {} -- refreshed at 4 Hz
@@ -5339,6 +5459,13 @@ do
 	}
 
 	local function ensureEspOverlay()
+		ClientCtx.elevateThread()
+		if not chamsFolder or not chamsFolder.Parent then
+			chamsFolder = Instance.new("Folder")
+			chamsFolder.Name = "CalamityChamsFolder"
+			chamsFolder:SetAttribute("FluffyOwner", "Calamity")
+			chamsFolder.Parent = ClientCtx.get3dOverlayParent()
+		end
 		if espGui and espGui.Parent then return end
 		espGui = Instance.new("ScreenGui")
 		espGui.Name = "CalamityEspOverlay"
@@ -5511,15 +5638,22 @@ do
 	end
 
 	local function getChamSlot(idx)
+		ClientCtx.elevateThread()
 		local hl = chamsPool[idx]
 		if hl and hl.Parent then return hl end
+		if not chamsFolder or not chamsFolder.Parent then
+			chamsFolder = Instance.new("Folder")
+			chamsFolder.Name = "CalamityChamsFolder"
+			chamsFolder:SetAttribute("FluffyOwner", "Calamity")
+			chamsFolder.Parent = ClientCtx.get3dOverlayParent()
+		end
 		hl = Instance.new("Highlight")
 		hl.Name = "EspCham" .. idx
 		hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 		hl.FillTransparency = 0.74
 		hl.OutlineTransparency = 0.20
 		hl.Enabled = false
-		hl.Parent = espGui
+		hl.Parent = chamsFolder
 		chamsPool[idx] = hl
 		return hl
 	end
@@ -5537,12 +5671,13 @@ do
 	end
 
 	regCleanup(function()
+		ClientCtx.elevateThread()
 		hideAllQuestVisuals()
 		hideAllEspVisuals()
-		for _, g in ipairs({ cursorGui, hudGui, questGui, questWorldFolder, espGui }) do
+		for _, g in ipairs({ cursorGui, hudGui, questGui, questWorldFolder, espGui, chamsFolder }) do
 			if g then pcall(function() g:Destroy() end) end
 		end
-		cursorGui, hudGui, questGui, questWorldFolder, espGui = nil, nil, nil, nil, nil
+		cursorGui, hudGui, questGui, questWorldFolder, espGui, chamsFolder = nil, nil, nil, nil, nil, nil
 	end)
 
 	local function myMissionRunId()
@@ -5757,6 +5892,7 @@ do
 	local lastScanAt = 0
 	regConn(RunService.Heartbeat:Connect(function()
 		if not isAliveEpoch() then return end
+		ClientCtx.elevateThread()
 		local now = os.clock()
 		if (now - lastScanAt) < 0.22 then return end
 		lastScanAt = now
@@ -5822,6 +5958,7 @@ do
 
 	regConn(RunService.RenderStepped:Connect(function()
 		if not isAliveEpoch() then return end
+		ClientCtx.elevateThread()
 
 		-- 0. Render Custom UI Mouse Pointer & Modal Mouse-Unlock whenever Fluffy UI is visible
 		do
@@ -6266,7 +6403,7 @@ do (function()
 		S.parry.pingWeight        = 0.92
 		S.parry.humanizerJitterMs = 10
 		S.parry.holdMs            = 195
-		S.parry.extraRange        = 2.5
+		S.parry.extraRange        = 4.2
 		S.parry.showHitboxes      = S.parry.showHitboxes == true
 		S.qte.clashMinMs          = 145
 		S.qte.clashMaxMs          = 205

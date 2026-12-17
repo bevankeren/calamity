@@ -132,7 +132,8 @@ do
 		if LocalPlayer:GetAttribute("InMenu") == true or LocalPlayer:GetAttribute("InDialogue") == true then
 			return true
 		end
-		if LocalPlayer:GetAttribute("InCutscene") == true or LocalPlayer:GetAttribute("StoryScene") then
+		local ss = LocalPlayer:GetAttribute("StoryScene")
+		if LocalPlayer:GetAttribute("InCutscene") == true or (ss ~= nil and ss ~= false and ss ~= "") then
 			return true
 		end
 		return false
@@ -301,11 +302,11 @@ do
 			GameAdapter.tapFeint()
 		end
 
-		-- If our own block is still fresh (< 130ms old, inside server's 300ms parry window / multi-hit barrage),
-		-- extend hold smoothly instead of dropping guard mid-swing!
+		-- If our own block is still fresh (< 220ms old, inside server's 300ms parry window / multi-hit barrage),
+		-- extend hold smoothly instead of dropping guard mid-flurry!
 		local targetHold = math.clamp(tonumber(holdSec) or 0.22, 0.15, 0.45)
 		if GameAdapter.ourBlockHeld then
-			if (now - GameAdapter.ourBlockDownAt) <= 0.13 then
+			if (now - GameAdapter.ourBlockDownAt) <= 0.22 then
 				GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, now + targetHold)
 				return true, "extended_fresh"
 			end
@@ -319,6 +320,9 @@ do
 
 		local vk = GameAdapter.VirtualKeys
 		if vk and type(vk.Press) == "function" then
+			if type(vk.IsDown) == "function" and vk.IsDown("Block") then
+				pcall(vk.Press, "Block", false)
+			end
 			pcall(vk.Press, "Block", true)
 		elseif GameAdapter.EntityPacket and GameAdapter.EntityPacket.Input then
 			pcall(function() GameAdapter.EntityPacket.Input:Fire("Block", true, {}) end)
