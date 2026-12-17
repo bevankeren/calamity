@@ -416,9 +416,9 @@ def verify_bundles() -> None:
         if term in ui_code:
             fail(f"Technical/robotic term leaked in buyer UI (11_ui_builder.lua): {term}")
 
-    # Verify v2.0 UX, Transit Reconciliation, Hold-E Prompts, Escort Defense & 16-Kind Story Quest contracts
-    if not re.search(r'Version\s*=\s*"2\.0"', main_txt):
-        fail("Bundle missing Version = 2.0")
+    # Verify v2.1 UX, Friendly-NPC Guard (Ally/MissionEscort/Kaisen/Assessor), Escort Guidance & 16-Kind Story Quests
+    if not re.search(r'Version\s*=\s*"2\.1"', main_txt):
+        fail("Bundle missing Version = 2.1")
     core_code = strip_comments((SRC / "01_core_state.lua").read_text(encoding="utf-8"))
     viz_code = strip_comments((SRC / "05_hitbox_trajectory.lua").read_text(encoding="utf-8"))
     ov_code = strip_comments((SRC / "08_overlay_guards.lua").read_text(encoding="utf-8"))
@@ -444,9 +444,10 @@ def verify_bundles() -> None:
     for req_v19_auto in (
         "CalamityInstaKillChams", "IK_COL_OWNED", "IK_COL_UNOWNED", "stepMissionRouteDoor", "BossSpots", "S.farm.lowHpSafe",
         "reconcileMissionTransitState", "releaseActivePromptHold", "escortAlly", "StoryAct", "findNearestGatherNode",
+        "MissionEscort", "EscortUp", "Assessor",
     ):
         if req_v19_auto not in auto_code and req_v19_auto not in ov_code:
-            fail(f"Missing v2.0 feature symbol: {req_v19_auto}")
+            fail(f"Missing v2.1 feature symbol: {req_v19_auto}")
 
     # Speed-capped Movement & FloatFree/FallDamage/SafeZone safety contracts
     m_ceil = re.search(r"nueFastFlyCeiling\s*=\s*([0-9.]+)", core_code)
@@ -485,7 +486,7 @@ def verify_bundles() -> None:
 
     ok(
         f"Bundles verified: unified main.lua ({len(main_txt):,} B) == main_free.lua — "
-        "v2.0, 0 hooks, transit-stuck fix, Hold-E prompts, escort defense & 16-kind Story Quest engine intact"
+        "v2.1, 0 hooks, Ally/MissionEscort/Kaisen/Assessor guard, smooth Escort lead-to-exit & 16-kind Story Quests intact"
     )
 
 

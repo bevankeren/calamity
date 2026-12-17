@@ -1195,13 +1195,20 @@ do (function()
 			return false
 		end
 
-		-- Strict Mission Civilian / Witness / Escort Ally / Disguised / Story NPC protection (Missions.luau:1004,1211-1214)
-		if model:GetAttribute("Civilian") == true
+		-- Strict Mission Civilian / Witness / Escort Ally / Assessor / Peaceful Kaisen / Story NPC protection (live verified v1304)
+		local faction = tostring(model:GetAttribute("Faction") or "")
+		if faction == "Ally"
+			or faction == "Civilian"
+			or faction == "Friendly"
+			or model:GetAttribute("Civilian") == true
 			or model:GetAttribute("Witness") == true
 			or model:GetAttribute("Ally") == true
 			or model:GetAttribute("Escort") == true
 			or model:GetAttribute("EscortAlly") == true
 			or model:GetAttribute("EscortOf") ~= nil
+			or model:GetAttribute("MissionEscort") ~= nil
+			or model:GetAttribute("EscortKind") ~= nil
+			or model:GetAttribute("Assessor") ~= nil
 			or model:GetAttribute("Friendly") == true
 			or model:GetAttribute("StoryPerson") ~= nil
 			or model:GetAttribute("Disguised") == true
@@ -1227,12 +1234,28 @@ do (function()
 			or model:GetAttribute("MissionBoss") == true
 			or model:GetAttribute("ChallengeBoss") ~= nil
 			or model:GetAttribute("Mammoth") ~= nil
-			or ((tonumber(model:GetAttribute("KaisenGrade")) or 0) >= 6)
+			or ((tonumber(model:GetAttribute("KaisenGrade")) or 0) >= 6 and (tonumber(model:GetAttribute("KaisenAggro") or 0) > 0))
 
 		if onlyBosses and not isBoss then return false end
 
-		if not isBoss and model:GetAttribute("KaisenFolk") == true and (tonumber(model:GetAttribute("KaisenAggro") or 0) == 0) then
-			return false -- Peaceful townsfolk (EC-033)
+		-- Peaceful townsfolk, Jujutsu Tech Instructors & passive Kaisen NPCs (EC-033 + live v1304 Kaisen/Assessor fix)
+		if not isBoss then
+			if model:GetAttribute("KaisenFolk") == true and (tonumber(model:GetAttribute("KaisenAggro") or 0) == 0) then
+				return false
+			end
+			if (faction == "Kaisen" or model:GetAttribute("Kaisen") ~= nil)
+				and (tonumber(model:GetAttribute("KaisenAggro") or 0) == 0 or tostring(model:GetAttribute("KaisenState") or "") == "escort")
+			then
+				return false
+			end
+			if model:GetAttribute("NoReward") == true
+				and faction ~= "Curse"
+				and faction ~= "CurseUser"
+				and model:GetAttribute("Curse") ~= true
+				and model:GetAttribute("CurseUser") ~= true
+			then
+				return false
+			end
 		end
 
 		local hrp = GameAdapter.getModelRoot(model)
@@ -1282,7 +1305,7 @@ do (function()
 	end
 
 	local function getPrettyEnemyName(model)
-		local raw = tostring(model:GetAttribute("CurseName") or model:GetAttribute("Boss") or model:GetAttribute("KaisenName") or model:GetAttribute("CursePersona") or model.Name)
+		local raw = tostring(model:GetAttribute("CurseName") or model:GetAttribute("CurseUserName") or model:GetAttribute("Boss") or model:GetAttribute("KaisenName") or model:GetAttribute("CursePersona") or model.Name)
 		if raw:match("^%x+%-%x+%-%x+") then
 			return (model:GetAttribute("Curse") or model:GetAttribute("CursePersona")) and "Curse Spirit" or "Sorcerer"
 		end
@@ -2642,41 +2665,84 @@ do (function()
 		end
 
 		-- D. Non-combat interactive & escort objectives (`help`, `body`, `item`, `ally`, `clue`, `search`, `talk`, `onward`, `exit`)
-		-- 1. Detect active Escort Ally (from targets OR live World.Entities/Missions) and ALWAYS protect them from chasing monsters!
+		-- 1. Detect active Escort Ally (from targets OR live World.Entities via Faction=="Ally"/MissionEscort/EscortKind)
 		local escortAlly = nil
-		for _, tOther in ipairs(targets) do
-			if tOther.kind == "ally" or tOther.kind == "help" then
-				escortAlly = tOther
-				break
-			end
-		end
-		if not escortAlly then
+		local escortModel = nil
+		local myRun = myMissionRunId()
+		do
 			local world = Workspace:FindFirstChild("World")
 			local ents = world and world:FindFirstChild("Entities")
 			if ents then
 				for _, m in ipairs(ents:GetChildren()) do
-					if m:IsA("Model") and (m:GetAttribute("Ally") == true or m:GetAttribute("Escort") == true or m:GetAttribute("EscortOf") == myMissionRunId()) then
+					if m:IsA("Model") and (
+						m:GetAttribute("MissionEscort") == myRun
+						or m:GetAttribute("Faction") == "Ally"
+						or m:GetAttribute("EscortKind") ~= nil
+						or m:GetAttribute("Ally") == true
+						or m:GetAttribute("Escort") == true
+						or m:GetAttribute("EscortOf") == myRun
+					) then
+						escortModel = m
 						local p = Movement.getModelPos(m)
 						if p then
 							escortAlly = { kind = "ally", pos = p, model = m, dist = (p - myHrp.Position).Magnitude }
-							break
 						end
+						break
 					end
+				end
+			end
+		end
+		if not escortAlly then
+			for _, tOther in ipairs(targets) do
+				if tOther.kind == "ally" or tOther.kind == "help" then
+					escortAlly = tOther
+					if tOther.model then escortModel = tOther.model end
+					break
+				end
+			end
+		end
+
+		-- Check if the escorted ally currently has an enabled EscortUp / Help prompt (downed or waiting to get up!)
+		local escortUpPrompt = nil
+		if escortModel and escortModel.Parent then
+			for _, d in ipairs(escortModel:GetDescendants()) do
+				if d:IsA("ProximityPrompt") and d.Enabled and (d.Name == "EscortUp" or d:GetAttribute("MissionPrompt") == true) then
+					escortUpPrompt = d
+					break
 				end
 			end
 		end
 
 		if not carrying and escortAlly then
-			-- Kill ANY monster chasing or attacking the escorted NPC (75st around NPC, 55st around us)!
-			-- If ally is downed (`help`), still clear monsters within 28st of ally first so revive isn't interrupted!
-			local allyScanR = (kind == "help") and 28 or 75
+			-- Kill ANY real hostile monster chasing or attacking the escorted NPC (75st around NPC, 55st around us)!
+			-- If ally needs help getting up, clear enemies within 28st of ally first so hold-E isn't interrupted!
+			local allyNeedsUp = (kind == "help" or escortUpPrompt ~= nil)
+			local allyScanR = allyNeedsUp and 28 or 75
 			local allyFoe, afHrp, afHp, afMax = scanNearestEnemy(myChar, escortAlly.pos, allyScanR, false, now)
-			if not allyFoe and kind ~= "help" then
+			if not allyFoe and not allyNeedsUp then
 				allyFoe, afHrp, afHp, afMax = scanNearestEnemy(myChar, myHrp.Position, 55, false, now)
 			end
 			if allyFoe and afHrp then
 				Automation.jobSummary = "Job [escort]: Protecting ally from monsters"
 				return engageEnemy(myChar, myHrp, allyFoe, afHrp, afHp, afMax, dt, now)
+			end
+
+			-- If ally is downed or needs "Get up" (`EscortUp` Hold 1.5s / `HelpHold` 2.5s), go straight to ally and hold E!
+			if escortUpPrompt then
+				local upPos = Movement.getModelPos(escortUpPrompt.Parent) or escortAlly.pos
+				local upDist = (upPos - myHrp.Position).Magnitude
+				dismountUnderneathIfNeeded(myChar, myHrp)
+				if upDist > 4.2 then
+					Movement.setFarmDriving(true)
+					Movement.stepTowardPoint(myChar, myHrp, upPos + Vector3.new(0, 2.0, 0), S.move.tweenSpeed, dt, 0)
+					Automation.status = ("Helping ally get up (%dm)"):format(math.floor(upDist + 0.5))
+					return true
+				end
+				Movement.setFarmDriving(false)
+				Movement.armSoftLanding(0.5)
+				triggerPromptSafe(escortUpPrompt, now)
+				Automation.status = "Getting ally back up..."
+				return true
 			end
 		end
 
@@ -2695,13 +2761,37 @@ do (function()
 			end
 		end
 
-		-- 3. Escort leash guard: keep escorted ally within 26 studs while walking to `exit`!
-		if kind == "exit" and not carrying and escortAlly and escortAlly.dist > 26 then
+		-- 3. Smooth Escort Guidance (Escort.luau: RunMost=46, Lost=60, Out=10):
+		--    - If ally > 44st away -> regroup back to ally so they never hit Lost=60
+		--    - If ally is 26..44st behind -> PAUSE on the floor so ally sprints forward to catch up (no ping-pong!)
+		--    - If ally <= 26st -> advance steadily toward `exit` at 28 st/s hugging ground, then wait inside Out=10!
+		if kind == "exit" and not carrying and escortAlly then
 			dismountUnderneathIfNeeded(myChar, myHrp)
-			Movement.setFarmDriving(true)
-			Movement.stepTowardPoint(myChar, myHrp, escortAlly.pos + Vector3.new(0, 2.2, 0), S.move.tweenSpeed, dt, 0)
-			Automation.status = ("Regrouping with escort ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
-			return true
+			if escortAlly.dist > 44 then
+				Movement.setFarmDriving(true)
+				Movement.stepTowardPoint(myChar, myHrp, escortAlly.pos + Vector3.new(0, 2.2, 0), S.move.tweenSpeed, dt, 0)
+				Automation.status = ("Regrouping with escort ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
+				Automation.jobSummary = ("Job [escort]: Regrouping with ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
+				return true
+			elseif escortAlly.dist > 26 and dist > 10 then
+				Movement.setFarmDriving(false)
+				Movement.armSoftLanding(0.5)
+				Automation.status = ("Waiting for ally to catch up (%dm)"):format(math.floor(escortAlly.dist + 0.5))
+				Automation.jobSummary = ("Job [escort]: Leading ally to exit (%dm left)"):format(math.floor(dist + 0.5))
+				return true
+			elseif dist <= 9.5 then
+				Movement.setFarmDriving(false)
+				Movement.armSoftLanding(0.5)
+				Automation.status = ("At exit — waiting for ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
+				Automation.jobSummary = "Job [escort]: Finishing extraction at exit..."
+				return true
+			else
+				Movement.setFarmDriving(true)
+				Movement.stepTowardPoint(myChar, myHrp, tPos + Vector3.new(0, 2.0, 0), math.min(S.move.tweenSpeed, 28), dt, 0)
+				Automation.status = ("Leading ally to exit (%dm)"):format(math.floor(dist + 0.5))
+				Automation.jobSummary = ("Job [escort]: Leading ally (%dm to exit)"):format(math.floor(dist + 0.5))
+				return true
+			end
 		end
 
 		dismountUnderneathIfNeeded(myChar, myHrp)

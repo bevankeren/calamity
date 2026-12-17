@@ -700,13 +700,14 @@ def _():
     assert 'model:GetAttribute("Civilian") == true' in c09
 
 
-@case("EC-058", "Carry / rescue objectives deliver cleanly & Escort NPCs are defended from chasing monsters (75st radius)")
+@case("EC-058", "Carry / rescue objectives deliver cleanly & Escort NPCs are protected from friendly fire + guided smoothly to exit")
 def _():
     c09 = CODE["09_automation_engine.lua"]
     assert 'if carrying and kind == "exit" then' in c09
     assert "if not carrying and kind ~=" in c09
-    assert "local allyScanR = (kind == \"help\") and 28 or 75" in c09
-    assert "Protecting ally from monsters" in c09
+    assert "local allyScanR = allyNeedsUp and 28 or 75" in c09
+    assert 'faction == "Ally"' in c09 and 'MissionEscort' in c09 and 'Assessor' in c09
+    assert "Leading ally to exit" in c09
 
 
 @case("EC-059", "Co-op MissionWith attribute supported via myMissionRunId()")
