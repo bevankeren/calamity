@@ -416,9 +416,9 @@ def verify_bundles() -> None:
         if term in ui_code:
             fail(f"Technical/robotic term leaked in buyer UI (11_ui_builder.lua): {term}")
 
-    # Verify v2.2 UX, Auto-Z Weapon Equip (all weapons + Raid), Low-HP Default Off & Real Ability Engine
-    if not re.search(r'Version\s*=\s*"2\.2"', main_txt):
-        fail("Bundle missing Version = 2.2")
+    # Verify v2.3 UX, RaidHelper (string InRaid + RaidArena bounds + Auto Skip Wave) & PermaProtect Default Off
+    if not re.search(r'Version\s*=\s*"2\.3"', main_txt):
+        fail("Bundle missing Version = 2.3")
     core_code = strip_comments((SRC / "01_core_state.lua").read_text(encoding="utf-8"))
     viz_code = strip_comments((SRC / "05_hitbox_trajectory.lua").read_text(encoding="utf-8"))
     ov_code = strip_comments((SRC / "08_overlay_guards.lua").read_text(encoding="utf-8"))
@@ -438,16 +438,18 @@ def verify_bundles() -> None:
         fail("v1.8/v1.9 missing Stay Below positioning, MissionPickup._cars boarding, or MissionMarkers.State().targets fix")
     if 'AddSubTab("Priority Queue"' not in ui_code or 'AddSubTab("Boss Farm"' not in ui_code or 'AddSubTab("Jobs & Quests"' not in ui_code:
         fail("11_ui_builder.lua missing modular Automation sub-tabs")
-    for req_v19_ui in ("FarmAutoBoss", "FarmAutoRaid", "FarmAutoPhoneJobs", "FarmAutoClanQuests", "FarmLowHpSafe"):
+    for req_v19_ui in ("FarmAutoBoss", "FarmAutoRaid", "FarmRaidAutoSkip", "FarmAutoPhoneJobs", "FarmAutoClanQuests", "FarmLowHpSafe"):
         if req_v19_ui not in ui_code:
-            fail(f"11_ui_builder.lua missing v1.9 control: {req_v19_ui}")
-    for req_v21_auto in (
+            fail(f"11_ui_builder.lua missing control: {req_v19_ui}")
+    if "permaProtect = false" not in core_code or 'lifeMode ~= "infinite"' not in ov_code:
+        fail("v2.3 Perma-Slot Protection must default to OFF and skip Infinite life slots")
+    for req_v23_auto in (
         "CalamityInstaKillChams", "IK_COL_OWNED", "IK_COL_UNOWNED", "stepMissionRouteDoor", "BossSpots", "S.farm.lowHpSafe",
         "reconcileMissionTransitState", "releaseActivePromptHold", "escortAlly", "StoryAct", "findNearestGatherNode",
-        "MissionEscort", "EscortUp", "Assessor",
+        "MissionEscort", "EscortUp", "Assessor", "RaidHelper", "scanRaidEnemy", "RaidFoe", "stepAutoSkip",
     ):
-        if req_v21_auto not in auto_code and req_v21_auto not in ov_code:
-            fail(f"Missing v2.1/v2.2 feature symbol: {req_v21_auto}")
+        if req_v23_auto not in auto_code and req_v23_auto not in ov_code:
+            fail(f"Missing v2.1-v2.3 feature symbol: {req_v23_auto}")
     ga_code = strip_comments((SRC / "02_game_adapters.lua").read_text(encoding="utf-8"))
     for req_v22 in ('ep.Input:Fire("Ability", true, tool)', 'ep.Input:Fire("Aim", true, targetPos)', 'isAbilityToolReady', 'NON_OFFENSIVE_SKILLS'):
         if req_v22 not in ga_code:
@@ -492,7 +494,7 @@ def verify_bundles() -> None:
 
     ok(
         f"Bundles verified: unified main.lua ({len(main_txt):,} B) == main_free.lua — "
-        "v2.2, 0 hooks, Auto-Z all weapons + Raid, Low-HP retreat default OFF & real ClientInput Ability skill rotation intact"
+        "v2.3, 0 hooks, RaidHelper string InRaid + RaidArena bounds + Auto Skip Wave & PermaProtect default OFF intact"
     )
 
 

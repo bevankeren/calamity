@@ -82,7 +82,7 @@ def count_max_locals_per_scope(lua_code: str) -> tuple[int, int]:
     clean = re.sub(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|`(?:\\.|[^`\\\n])*`', '""', clean)
     clean = re.sub(r"\[=*\[.*?\]=*\]", '""', clean, flags=re.S)
 
-    tokens = re.findall(r"[A-Za-z_][A-Za-z0-9_]*|[0-9]+(?:\.[0-9]+)?|[+\-*/%.,;=()\[\]{}<>~#]|\n", clean)
+    tokens = re.findall(r'""|[A-Za-z_][A-Za-z0-9_]*|[0-9]+(?:\.[0-9]+)?|[+\-*/%.,;=()\[\]{}<>~#]|\n', clean)
     scope_stack: list[tuple[str, int, int]] = [("chunk", 1, 0)]  # (kind, line, block_locals)
     expr_if_depth = 0
     max_live_regs = 0
@@ -624,10 +624,11 @@ def _():
     assert 'not pr:GetAttribute("ShopPrompt") and not pr:GetAttribute("BountyPrompt") and not pr:GetAttribute("ShrinePrompt")' in c09
 
 
-@case("EC-048", "1.8s post-kill loot sweep expands collection radius to catch delayed spawns")
+@case("EC-048", "1.8s post-kill loot sweep expands collection radius to catch delayed spawns (arena-clamped in Raids)")
 def _():
     assert "postKillLootHoldSec  = 1.80" in CODE["01_core_state.lua"]
-    assert "local lootRadius = (now < postKillLootUntil) and 110 or 26" in CODE["09_automation_engine.lua"]
+    assert "(now < postKillLootUntil) and 110 or 26" in CODE["09_automation_engine.lua"]
+    assert "RaidHelper.isPointInArena(lPos, false, now)" in CODE["09_automation_engine.lua"]
 
 
 @case("EC-049", "Unclaimable prompt capped at 3 attempts before 25s blacklist")
@@ -743,11 +744,12 @@ def _():
     assert 'if wantId == "ton" and myLv < 40 then' in CODE["09_automation_engine.lua"]
 
 
-@case("EC-064", "Raids 'Start' remote debounced (3.8s) and gated on InRaid ~= true")
+@case("EC-064", "Raids 'Start' remote debounced (3.8s) and gated on string/boolean InRaid via RaidHelper.isActive()")
 def _():
     c09 = CODE["09_automation_engine.lua"]
     assert "(now - lastRaidStartAt) >= 3.8" in c09
-    assert 'LocalPlayer:GetAttribute("InRaid") ~= true' in c09
+    assert "not RaidHelper.isActive()" in c09
+    assert 'type(v) == "string" and v ~= ""' in c09
 
 
 @case("EC-065", "All 3 Raid arenas mapped ('pit', 'vault', 'ton') with active arena enemy scan")
@@ -764,11 +766,13 @@ def _():
     assert "voidFloorY" in CODE["01_core_state.lua"]
 
 
-@case("EC-067", "Inter-wave rest skipped via Raids:FireServer('Skip') respecting >= 3.5s floor")
+@case("EC-067", "Auto Skip Wave votes Raids:FireServer('Skip') cleanly during RaidLive State=='rest' with per-wave dedupe")
 def _():
     c09 = CODE["09_automation_engine.lua"]
-    assert "(now - lastRaidSkipAt) >= 4.0" in c09
+    assert "RaidHelper.stepAutoSkip(now)" in c09
+    assert 'rState ~= "rest"' in c09
     assert 'raidsRem:FireServer("Skip")' in c09
+    assert "FarmRaidAutoSkip" in CODE["11_ui_builder.lua"]
 
 
 @case("EC-068", "RaidDown == true pauses movement and attacks while awaiting party revive")
@@ -781,9 +785,12 @@ def _():
     assert "local scoreDist = isBoss and (d * 0.65) or d" in CODE["09_automation_engine.lua"]
 
 
-@case("EC-070", "Inter-wave & post-raid 120-stud loot sweep claims reward LootBags")
+@case("EC-070", "Inter-wave & post-raid loot sweep stays strictly clamped inside RaidArena bounds")
 def _():
-    assert "findNearestClaimableLoot(myHrp.Position, 120)" in CODE["09_automation_engine.lua"]
+    c09 = CODE["09_automation_engine.lua"]
+    assert "findNearestClaimableLoot(myHrp.Position, 95)" in c09
+    assert "RaidHelper.isPointInArena(lPos, false, now)" in c09
+    assert "RaidHelper.clampPos(" in c09
 
 
 # === H. Shrine Auto-Leveling (InvestStat) (EC-071 .. EC-080) ===
@@ -794,9 +801,9 @@ def _():
     assert "invRem:InvokeServer(stName, amt)" in c09
 
 
-@case("EC-072", "Shrine visits blocked while InCombat or InRaid")
+@case("EC-072", "Shrine visits blocked while InCombat or InRaid (string or boolean)")
 def _():
-    assert 'if Movement.isLocalInCombat(myChar) or LocalPlayer:GetAttribute("InRaid") == true then' in CODE["09_automation_engine.lua"]
+    assert "if Movement.isLocalInCombat(myChar) or RaidHelper.isActive() then" in CODE["09_automation_engine.lua"]
 
 
 @case("EC-073", "Shrine approach targets exact Titan.Shrine.KneelOf(sh) world CFrame")
@@ -953,9 +960,11 @@ def _():
         assert bad not in MAIN_CODE
 
 
-@case("EC-093", "Staff Protection halts Auto Farm & Fast Travel, releases Block, and pauses/hops; Perma-Slot Sky-Evades in combat")
+@case("EC-093", "Staff Protection halts Auto Farm & Fast Travel, releases Block; Perma-Slot Protection defaults OFF and skips Infinite slots/Raids")
 def _():
     assert "ClientCtx.Automation.onStaffPause()" in CODE["08_overlay_guards.lua"]
+    assert "permaProtect = false" in CODE["01_core_state.lua"]
+    assert 'lifeMode ~= "infinite"' in CODE["08_overlay_guards.lua"]
     # Verify Perma-Slot anti-combat-log Sky-Evade state machine:
     # 1. Critical HP (12%) while InCombat -> enters Sky-Evade (does NOT combat-log hop!)
     s1 = sim_perma_slot_step(0.12, False, True, False, True, False, 10.0, 0.016)

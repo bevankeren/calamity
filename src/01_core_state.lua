@@ -353,7 +353,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "2.2",
+	Version            = "2.3",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -471,8 +471,9 @@ local S = {
 			["Slot 5"] = true,
 			["Slot 6"] = true,
 		},
-		raidArena  = "Disciplinary Pit (Endless)", -- "Disciplinary Pit (Endless)" | "Cursed Warehouse" | "Ton Room"
-		raidGrade  = "Auto Match My Power",
+		raidArena    = "Disciplinary Pit (Endless)", -- "Disciplinary Pit (Endless)" | "Cursed Warehouse" | "Ton Room"
+		raidGrade    = "Auto Match My Power",
+		raidAutoSkip = true,                       -- Auto-vote Skip Wave during Raid rest phases (works with or without Auto Raid)
 		autoStats  = false,
 		focusStat  = "Strength",                   -- "Strength" | "Defense" | "Agility" | "Intelligence" | "Barrier"
 		statBatch  = 3,                            -- 1..15 pts
@@ -480,7 +481,7 @@ local S = {
 	guard = {
 		staffGuard   = true,
 		staffAction  = "Pause", -- "Pause" | "Notify" | "Hop"
-		permaProtect = true,    -- Emergency Sky-Evade while InCombat + safe hop for critical Perma-life protection
+		permaProtect = false,   -- OFF by default: emergency Sky-Evade + hop only for non-infinite Perma-life slots when opted in
 		antiAfk      = true,
 	},
 	webhook = {

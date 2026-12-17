@@ -672,6 +672,13 @@ do (function()
 			ClientCtx.Toggles.FarmAutoRaid = tgAutoRaid
 			tgAutoRaid:AddKeyPicker("AutoRaidKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Raid" })
 
+			gbRaidCfg:AddToggle("FarmRaidAutoSkip", {
+				Text    = "Auto Skip Wave",
+				Default = S.farm.raidAutoSkip ~= false,
+				Tooltip = "Automatically votes to skip the rest timer between Raid waves (works even if Auto Raid is off).",
+				Callback = function(v) S.farm.raidAutoSkip = v end,
+			})
+
 			gbRaidCfg:AddDropdown("FarmRaidArena", {
 				Text    = "Raid Location",
 				Default = S.farm.raidArena,
@@ -1126,8 +1133,8 @@ do (function()
 
 			gbSafe:AddToggle("GuardPermaProtect", {
 				Text    = "Protect Perma-Death Slot",
-				Default = S.guard.permaProtect,
-				Tooltip = "Evades high into the sky during combat when critically low on HP, waits for combat tag to clear, then switches servers safely.",
+				Default = S.guard.permaProtect == true,
+				Tooltip = "OFF by default. For non-infinite Perma-Death slots only: evades upward in combat when critically low HP and switches servers once combat clears (disabled inside Raids).",
 				Callback = function(v)
 					S.guard.permaProtect = v
 					if not v and Movement then

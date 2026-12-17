@@ -2162,8 +2162,9 @@ do (function()
 		local stepDt = math.clamp(dt, 0.001, 0.05)
 		local limits = AC_LIMITS.movement
 
-		-- 0. Perma-Death Slot Protection (Lives.luau + anti-combat-log Sky Evade -> safe Server Hop)
-		if S.guard.permaProtect and ClientCtx.PlaceRole == "gameplay" and not Guards.hopping then
+		-- 0. Perma-Death Slot Protection (Lives.luau + anti-combat-log Sky Evade -> safe Server Hop; OFF by default & skipped on Infinite slots / Raids)
+		local lifeMode = tostring(LocalPlayer:GetAttribute("LifeMode") or ""):lower()
+		if S.guard.permaProtect and lifeMode ~= "infinite" and ClientCtx.PlaceRole == "gameplay" and not Guards.hopping then
 			local hpRatio = hum.Health / math.max(hum.MaxHealth, 1)
 			local isDownedRisk = (ch:GetAttribute("Limp") == true and hpRatio <= 0.30) or (hpRatio > 0 and hpRatio <= 0.16)
 			local inCombatNow = isLocalInCombat(ch)
@@ -2179,18 +2180,16 @@ do (function()
 					Guards.serverHop()
 					return
 				else
-					-- Hold +62 studs above danger while keeping velocity 0 so nobody can Grip/Execute us
-					local safeSkyPos = Vector3.new(hrp.Position.X, math.max(hrp.Position.Y, 40) + math.min(78 * stepDt, 3.5), hrp.Position.Z)
-					if safeSkyPos.Y > 360 then
-						safeSkyPos = Vector3.new(hrp.Position.X, 360, hrp.Position.Z)
-					end
+					-- Hold safely above danger while keeping velocity 0 so nobody can Grip/Execute us
+					local capSkyY = math.max(360, hrp.Position.Y + 60)
+					local safeSkyPos = Vector3.new(hrp.Position.X, math.min(math.max(hrp.Position.Y, 40) + math.min(78 * stepDt, 3.5), capSkyY), hrp.Position.Z)
 					hrp.CFrame = hrp.CFrame.Rotation + safeSkyPos
 					hrp.AssemblyLinearVelocity = Vector3.zero
 					hrp.AssemblyAngularVelocity = Vector3.zero
 					softLandUntil = now + 0.5
 					return
 				end
-			elseif isDownedRisk and LocalPlayer:GetAttribute("InRaid") ~= true then
+			elseif isDownedRisk and (LocalPlayer:GetAttribute("InRaid") == nil or LocalPlayer:GetAttribute("InRaid") == false) then
 				-- Confirm an active threat exists within 65 studs before triggering emergency escape
 				local nearThreat = inCombatNow
 				if not nearThreat then

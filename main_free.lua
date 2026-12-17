@@ -353,7 +353,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "2.2",
+	Version            = "2.3",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -471,8 +471,9 @@ local S = {
 			["Slot 5"] = true,
 			["Slot 6"] = true,
 		},
-		raidArena  = "Disciplinary Pit (Endless)", -- "Disciplinary Pit (Endless)" | "Cursed Warehouse" | "Ton Room"
-		raidGrade  = "Auto Match My Power",
+		raidArena    = "Disciplinary Pit (Endless)", -- "Disciplinary Pit (Endless)" | "Cursed Warehouse" | "Ton Room"
+		raidGrade    = "Auto Match My Power",
+		raidAutoSkip = true,                       -- Auto-vote Skip Wave during Raid rest phases (works with or without Auto Raid)
 		autoStats  = false,
 		focusStat  = "Strength",                   -- "Strength" | "Defense" | "Agility" | "Intelligence" | "Barrier"
 		statBatch  = 3,                            -- 1..15 pts
@@ -480,7 +481,7 @@ local S = {
 	guard = {
 		staffGuard   = true,
 		staffAction  = "Pause", -- "Pause" | "Notify" | "Hop"
-		permaProtect = true,    -- Emergency Sky-Evade while InCombat + safe hop for critical Perma-life protection
+		permaProtect = false,   -- OFF by default: emergency Sky-Evade + hop only for non-infinite Perma-life slots when opted in
 		antiAfk      = true,
 	},
 	webhook = {
@@ -7042,8 +7043,9 @@ do (function()
 		local stepDt = math.clamp(dt, 0.001, 0.05)
 		local limits = AC_LIMITS.movement
 
-		-- 0. Perma-Death Slot Protection (Lives.luau + anti-combat-log Sky Evade -> safe Server Hop)
-		if S.guard.permaProtect and ClientCtx.PlaceRole == "gameplay" and not Guards.hopping then
+		-- 0. Perma-Death Slot Protection (Lives.luau + anti-combat-log Sky Evade -> safe Server Hop; OFF by default & skipped on Infinite slots / Raids)
+		local lifeMode = tostring(LocalPlayer:GetAttribute("LifeMode") or ""):lower()
+		if S.guard.permaProtect and lifeMode ~= "infinite" and ClientCtx.PlaceRole == "gameplay" and not Guards.hopping then
 			local hpRatio = hum.Health / math.max(hum.MaxHealth, 1)
 			local isDownedRisk = (ch:GetAttribute("Limp") == true and hpRatio <= 0.30) or (hpRatio > 0 and hpRatio <= 0.16)
 			local inCombatNow = isLocalInCombat(ch)
@@ -7059,18 +7061,16 @@ do (function()
 					Guards.serverHop()
 					return
 				else
-					-- Hold +62 studs above danger while keeping velocity 0 so nobody can Grip/Execute us
-					local safeSkyPos = Vector3.new(hrp.Position.X, math.max(hrp.Position.Y, 40) + math.min(78 * stepDt, 3.5), hrp.Position.Z)
-					if safeSkyPos.Y > 360 then
-						safeSkyPos = Vector3.new(hrp.Position.X, 360, hrp.Position.Z)
-					end
+					-- Hold safely above danger while keeping velocity 0 so nobody can Grip/Execute us
+					local capSkyY = math.max(360, hrp.Position.Y + 60)
+					local safeSkyPos = Vector3.new(hrp.Position.X, math.min(math.max(hrp.Position.Y, 40) + math.min(78 * stepDt, 3.5), capSkyY), hrp.Position.Z)
 					hrp.CFrame = hrp.CFrame.Rotation + safeSkyPos
 					hrp.AssemblyLinearVelocity = Vector3.zero
 					hrp.AssemblyAngularVelocity = Vector3.zero
 					softLandUntil = now + 0.5
 					return
 				end
-			elseif isDownedRisk and LocalPlayer:GetAttribute("InRaid") ~= true then
+			elseif isDownedRisk and (LocalPlayer:GetAttribute("InRaid") == nil or LocalPlayer:GetAttribute("InRaid") == false) then
 				-- Confirm an active threat exists within 65 studs before triggering emergency escape
 				local nearThreat = inCombatNow
 				if not nearThreat then
@@ -8510,6 +8510,173 @@ do (function()
 	local shrineBackoffTo   = 0
 	local cappedAtStatCap   = -1
 
+	-- Raid instance state & strict RaidArena bounds helper (InRaid attribute is a string: "pit" | "vault" | "ton")
+	local RaidHelper = {
+		restSince     = 0,
+		votedWave     = nil,
+		arenaCache    = nil,
+		arenaCachedAt = 0,
+	}
+
+	function RaidHelper.getActiveId()
+		local v = LocalPlayer:GetAttribute("InRaid")
+		if type(v) == "string" and v ~= "" then return v end
+		if v == true then return "raid" end
+		return nil
+	end
+
+	function RaidHelper.isActive()
+		return RaidHelper.getActiveId() ~= nil
+	end
+
+	function RaidHelper.getArenaBounds(now)
+		local arena = Workspace:FindFirstChild("RaidArena")
+		if not arena then
+			RaidHelper.arenaCache = nil
+			return nil
+		end
+		local cached = RaidHelper.arenaCache
+		if cached and cached.arena == arena and (now - (RaidHelper.arenaCachedAt or 0)) < 0.75 then
+			return cached
+		end
+
+		local markers = arena:FindFirstChild("Markers")
+		local midPart = markers and markers:FindFirstChild("Middle")
+		local floorM  = arena:FindFirstChild("Floor")
+		local floorCf, floorSz = nil, nil
+		if floorM and floorM:IsA("Model") then
+			local okF, cf, sz = pcall(floorM.GetBoundingBox, floorM)
+			if okF and cf and sz and sz.Magnitude > 1 then
+				floorCf, floorSz = cf, sz
+			end
+		elseif floorM and floorM:IsA("BasePart") then
+			floorCf, floorSz = floorM.CFrame, floorM.Size
+		end
+
+		local center = nil
+		if midPart and midPart:IsA("BasePart") then
+			center = midPart.Position
+		elseif floorCf then
+			center = floorCf.Position + Vector3.new(0, (floorSz.Y * 0.5) + 3, 0)
+		else
+			local okP, piv = pcall(function() return arena:GetPivot().Position end)
+			if okP and piv then center = piv end
+		end
+		if not center then return nil end
+
+		local floorY = floorCf and (floorCf.Position.Y + floorSz.Y * 0.5) or (center.Y - 3)
+		local floorHalfX = floorSz and (floorSz.X * 0.5) or nil
+		local floorHalfZ = floorSz and (floorSz.Z * 0.5) or nil
+		local halfX = tonumber(arena:GetAttribute("HalfX")) or floorHalfX or 115
+		local halfZ = tonumber(arena:GetAttribute("HalfZ")) or floorHalfZ or 115
+
+		local bounds = {
+			arena     = arena,
+			center    = center,
+			floorY    = floorY,
+			halfX     = halfX,
+			halfZ     = halfZ,
+			scanHalfX = math.max(halfX + 60, (floorHalfX or halfX) + 35),
+			scanHalfZ = math.max(halfZ + 75, (floorHalfZ or halfZ) + 45),
+			moveHalfX = math.max(halfX + 18, (floorHalfX or halfX) - 2),
+			moveHalfZ = math.max(halfZ + 18, (floorHalfZ or halfZ) - 2),
+			minY      = floorY - 6.5,
+			maxY      = floorY + 18.0,
+		}
+		RaidHelper.arenaCache = bounds
+		RaidHelper.arenaCachedAt = now
+		return bounds
+	end
+
+	function RaidHelper.isPointInArena(pos, forScan, now)
+		if not pos then return false end
+		local b = RaidHelper.getArenaBounds(now)
+		if not b then return true end
+		local limX = forScan and b.scanHalfX or (b.moveHalfX + 8)
+		local limZ = forScan and b.scanHalfZ or (b.moveHalfZ + 8)
+		return math.abs(pos.X - b.center.X) <= limX
+			and math.abs(pos.Z - b.center.Z) <= limZ
+			and pos.Y >= (b.floorY - 18)
+			and pos.Y <= (b.floorY + 60)
+	end
+
+	function RaidHelper.clampPos(pos, now)
+		if not pos then return pos end
+		local b = RaidHelper.getArenaBounds(now)
+		if not b then return pos end
+		return Vector3.new(
+			math.clamp(pos.X, b.center.X - b.moveHalfX, b.center.X + b.moveHalfX),
+			math.clamp(pos.Y, b.minY, b.maxY),
+			math.clamp(pos.Z, b.center.Z - b.moveHalfZ, b.center.Z + b.moveHalfZ)
+		)
+	end
+
+	function RaidHelper.stepAutoSkip(now)
+		if S.farm.raidAutoSkip == false or not RaidHelper.isActive() then
+			RaidHelper.restSince = 0
+			RaidHelper.votedWave = nil
+			return false
+		end
+		local rl = ReplicatedStorage:FindFirstChild("RaidLive")
+		local rState = (rl and tostring(rl:GetAttribute("State") or "")) or ""
+		if rState ~= "rest" then
+			RaidHelper.restSince = 0
+			RaidHelper.votedWave = nil
+			return false
+		end
+		if RaidHelper.restSince == 0 then
+			RaidHelper.restSince = now
+		end
+		if (now - RaidHelper.restSince) < 0.35 then
+			return false
+		end
+		local wave = tonumber(rl:GetAttribute("Wave")) or 0
+		local votes = tonumber(rl:GetAttribute("Votes")) or 0
+		local votesNeed = math.max(1, tonumber(rl:GetAttribute("VotesNeed")) or 1)
+		if votes >= votesNeed then
+			RaidHelper.votedWave = wave
+			return true
+		end
+		if RaidHelper.votedWave ~= wave or (now - lastRaidSkipAt) >= 2.5 then
+			local raidsRem = getRemote("Raids", "RemoteEvent")
+			if raidsRem then
+				RaidHelper.votedWave = wave
+				lastRaidSkipAt = now
+				pcall(function() raidsRem:FireServer("Skip") end)
+				return true
+			end
+		end
+		return false
+	end
+
+	function RaidHelper.formatSummary()
+		local activeId = RaidHelper.getActiveId()
+		if not activeId then
+			return ("Ready · %s (%s)"):format(tostring(S.farm.raidArena or "Disciplinary Pit"), tostring(S.farm.raidGrade or "Auto"))
+		end
+		local prettyArena = (activeId == "vault" and "Cursed Warehouse")
+			or (activeId == "ton" and "Ton Room")
+			or (activeId == "pit" and "Disciplinary Pit")
+			or tostring(S.farm.raidArena or activeId)
+		local rl = ReplicatedStorage:FindFirstChild("RaidLive")
+		if rl then
+			local wave = tonumber(rl:GetAttribute("Wave")) or 1
+			local ofW  = tonumber(rl:GetAttribute("Of"))
+			local left = tonumber(rl:GetAttribute("Left")) or 0
+			local st   = tostring(rl:GetAttribute("State") or "wave")
+			local wStr = ofW and ("Wave %d/%d"):format(wave, ofW) or ("Wave %d"):format(wave)
+			if st == "rest" then
+				return ("%s · %s · Rest%s"):format(prettyArena, wStr, S.farm.raidAutoSkip ~= false and " (Auto Skip)" or "")
+			elseif st == "won" or st == "lost" then
+				return ("%s · %s · Finished (%s)"):format(prettyArena, wStr, st)
+			elseif st == "boss" then
+				return ("%s · %s · Boss Wave"):format(prettyArena, wStr)
+			end
+			return ("%s · %s · %d left"):format(prettyArena, wStr, left)
+		end
+		return ("Inside Raid (%s)"):format(prettyArena)
+	end
+
 	local missionState = {
 		active           = false,
 		traveling        = false,
@@ -9287,7 +9454,7 @@ do (function()
 
 	local function runShrineStatSession(myChar, myHrp, dt, now)
 		if now < shrineBackoffTo then return false end
-		if Movement.isLocalInCombat(myChar) or LocalPlayer:GetAttribute("InRaid") == true then
+		if Movement.isLocalInCombat(myChar) or RaidHelper.isActive() then
 			if shrineKneelOwned then leaveShrineIfOwned() end
 			return false
 		end
@@ -9508,6 +9675,7 @@ do (function()
 			return false
 		end
 
+		local isRaidFoe = (model:GetAttribute("RaidFoe") ~= nil)
 		local isBoss = CollectionService:HasTag(model, "Boss")
 			or model:GetAttribute("Boss") ~= nil
 			or model:GetAttribute("BossId") ~= nil
@@ -9519,7 +9687,8 @@ do (function()
 		if onlyBosses and not isBoss then return false end
 
 		-- Peaceful townsfolk, Jujutsu Tech Instructors & passive Kaisen NPCs (EC-033 + live v1304 Kaisen/Assessor fix)
-		if not isBoss then
+		-- Note: RaidFoe enemies (Kukuru Unit, Warehouse Intruders, Raid Curses) carry NoReward=true and are always hostile!
+		if not isBoss and not isRaidFoe then
 			if model:GetAttribute("KaisenFolk") == true and (tonumber(model:GetAttribute("KaisenAggro") or 0) == 0) then
 				return false
 			end
@@ -9852,10 +10021,15 @@ do (function()
 			desiredPos = (tCF * CFrame.new(0, 0.4, distSetting)).Position
 		end
 
+		local inRaidNow = RaidHelper.isActive()
+		if inRaidNow then
+			desiredPos = RaidHelper.clampPos(desiredPos, now)
+		end
+
 		local rawDist = (tPos - myHrp.Position).Magnitude
 		if not Movement.isLocalInCombat(myChar) or not (GameAdapter.SafeZone and GameAdapter.SafeZone.At and GameAdapter.SafeZone.At(desiredPos)) then
 			Movement.setFarmDriving(true)
-			local lift = (rawDist > 38 and style ~= "Stay Below" and not missionState.active) and 22 or 0
+			local lift = (rawDist > 38 and style ~= "Stay Below" and not missionState.active and not inRaidNow) and 22 or 0
 			Movement.stepTowardPoint(myChar, myHrp, desiredPos, S.move.tweenSpeed, dt, lift, tPos)
 		end
 
@@ -9963,15 +10137,73 @@ do (function()
 		vault = Vector3.new(-1540, 30, 660),  -- Jujutsu High Main Hall
 	}
 
+	local function scanRaidEnemy(myChar, activeRaidId, myPos, now)
+		local bounds = RaidHelper.getArenaBounds(now)
+		local refCenter = (bounds and bounds.center) or myPos
+		local bestModel, bestHrp, bestHp, bestMaxHp, bestScore = nil, nil, 0, 100, math.huge
+		local candidates = {}
+
+		local world = Workspace:FindFirstChild("World")
+		local entities = world and world:FindFirstChild("Entities")
+		if entities then
+			for _, m in ipairs(entities:GetChildren()) do
+				candidates[#candidates + 1] = m
+			end
+		end
+		for _, b in ipairs(CollectionService:GetTagged("Boss")) do
+			if b:IsA("Model") then
+				candidates[#candidates + 1] = b
+			elseif b.Parent and b.Parent:IsA("Model") then
+				candidates[#candidates + 1] = b.Parent
+			end
+		end
+
+		for _, m in ipairs(candidates) do
+			local ok, hrp, curHp, maxHp, isBoss = isHostilePvETarget(m, myChar, false, now)
+			if ok and hrp and RaidHelper.isPointInArena(hrp.Position, true, now) then
+				local rf = m:GetAttribute("RaidFoe")
+				local isOurRaidFoe = (rf ~= nil and (type(rf) ~= "string" or rf == activeRaidId))
+				-- If no RaidFoe tag, require strictly inside tight inner arena so we never lock onto outside/other-room NPCs
+				if isOurRaidFoe or rf ~= nil or (bounds and math.abs(hrp.Position.X - bounds.center.X) <= bounds.halfX and math.abs(hrp.Position.Z - bounds.center.Z) <= bounds.halfZ) then
+					local dSelf = (hrp.Position - myPos).Magnitude
+					local dCenter = (hrp.Position - refCenter).Magnitude
+					-- In Cursed Warehouse ("vault"), blend proximity to center vault so thieves near cursed objects are prioritized
+					local score = (activeRaidId == "vault") and (dSelf * 0.65 + dCenter * 0.35) or dSelf
+					if isBoss then score = score * 0.72 end
+					if not isOurRaidFoe then score = score + (rf ~= nil and 80 or 350) end
+					if score < bestScore then
+						bestScore = score
+						bestModel = m
+						bestHrp = hrp
+						bestHp = curHp
+						bestMaxHp = maxHp
+					end
+				end
+			end
+		end
+		return bestModel, bestHrp, bestHp, bestMaxHp
+	end
+
 	local function stepWaveRaids(myChar, myHrp, myHum, dt, now)
 		local raidsRem = getRemote("Raids", "RemoteEvent")
 		if not raidsRem then return false end
 
-		-- Inside active Raid Arena (EC-065..EC-070)
-		if LocalPlayer:GetAttribute("InRaid") == true then
+		-- Inside active Raid Arena (InRaid is a string: "pit" | "vault" | "ton"; live verified v1304)
+		local activeRaidId = RaidHelper.getActiveId()
+		if activeRaidId ~= nil then
 			if LocalPlayer:GetAttribute("RaidDown") == true then -- EC-068
+				dismountUnderneathIfNeeded(myChar, myHrp)
 				Movement.setFarmDriving(false)
 				Automation.status = "Downed in Raid — waiting for revive..."
+				return true
+			end
+
+			local rl = ReplicatedStorage:FindFirstChild("RaidLive")
+			local rState = (rl and tostring(rl:GetAttribute("State") or "")) or ""
+			if rState == "won" or rState == "lost" then
+				dismountUnderneathIfNeeded(myChar, myHrp)
+				Movement.setFarmDriving(false)
+				Automation.status = ("Raid finished (%s) — waiting for exit..."):format(rState)
 				return true
 			end
 
@@ -9981,19 +10213,20 @@ do (function()
 				GameAdapter.tapAction("Weapon")
 			end
 
-			-- In Cursed Warehouse, measure proximity from arena center to protect cursed objects (EC-065)
-			local refPos = myHrp.Position
-			local enemy, eHrp, eHp, eMax = scanNearestEnemy(myChar, refPos, 450, false, now)
+			-- Strictly scan enemies INSIDE the current RaidArena bounds only (never tween to another room!)
+			local enemy, eHrp, eHp, eMax = scanRaidEnemy(myChar, activeRaidId, myHrp.Position, now)
 			if enemy and eHrp then
 				return engageEnemy(myChar, myHrp, enemy, eHrp, eHp, eMax, dt, now)
 			end
 
-			-- Between waves: sweep loot & send Skip vote (EC-067)
-			local lPr, lPos, lName, lDist = findNearestClaimableLoot(myHrp.Position, 120)
-			if lPr and lPos then
+			-- Between waves: sweep loot strictly inside RaidArena bounds
+			local lPr, lPos, lName, lDist = findNearestClaimableLoot(myHrp.Position, 95)
+			if lPr and lPos and RaidHelper.isPointInArena(lPos, false, now) then
+				dismountUnderneathIfNeeded(myChar, myHrp)
 				if lDist > 7.5 then
 					Movement.setFarmDriving(true)
-					Movement.stepTowardPoint(myChar, myHrp, lPos + Vector3.new(0, 2.5, 0), S.move.tweenSpeed, dt, 0)
+					local targetLootPos = RaidHelper.clampPos(lPos + Vector3.new(0, 2.5, 0), now)
+					Movement.stepTowardPoint(myChar, myHrp, targetLootPos, S.move.tweenSpeed, dt, 0)
 				else
 					Movement.setFarmDriving(false)
 					if triggerPromptSafe(lPr, now) then Automation.stats.loots = Automation.stats.loots + 1 end
@@ -10002,12 +10235,32 @@ do (function()
 				return true
 			end
 
-			Movement.setFarmDriving(false)
-			if (now - lastRaidSkipAt) >= 4.0 then
-				lastRaidSkipAt = now
-				pcall(function() raidsRem:FireServer("Skip") end)
+			-- Auto Skip Wave during rest phase (if enabled)
+			if rState == "rest" then
+				RaidHelper.stepAutoSkip(now)
 			end
-			Automation.status = "Raid active — waiting for next wave..."
+
+			-- Stay anchored inside current RaidArena center if we drifted near walls/breaches; never leave room
+			local bounds = RaidHelper.getArenaBounds(now)
+			if bounds then
+				local homePos = Vector3.new(bounds.center.X, bounds.floorY + 3.0, bounds.center.Z)
+				local driftDist = (homePos - myHrp.Position).Magnitude
+				if driftDist > 36 or not RaidHelper.isPointInArena(myHrp.Position, false, now) then
+					dismountUnderneathIfNeeded(myChar, myHrp)
+					Movement.setFarmDriving(true)
+					Movement.stepTowardPoint(myChar, myHrp, homePos, S.move.tweenSpeed, dt, 0)
+					Automation.status = "Returning to Raid arena center..."
+					return true
+				end
+			end
+
+			dismountUnderneathIfNeeded(myChar, myHrp)
+			Movement.setFarmDriving(false)
+			if rState == "rest" then
+				Automation.status = (S.farm.raidAutoSkip ~= false) and "Wave cleared — skipping rest..." or "Wave cleared — resting..."
+			else
+				Automation.status = "Raid active — waiting for next wave..."
+			end
 			return true
 		end
 
@@ -10085,7 +10338,7 @@ do (function()
 			pcall(function()
 				raidsRem:FireServer("Grade", pickIdx)
 				task.delay(0.35, function()
-					if isAliveEpoch() and isFarmRunning() and LocalPlayer:GetAttribute("InRaid") ~= true then
+					if isAliveEpoch() and isFarmRunning() and not RaidHelper.isActive() then
 						pcall(function() raidsRem:FireServer("Start") end)
 					end
 				end)
@@ -11502,11 +11755,10 @@ do (function()
 		local now = os.clock()
 		local myChar, myHrp, myHum = GameAdapter.getLocalCharacter()
 
-		-- Keep Raid sub-tab status fresh
-		if LocalPlayer:GetAttribute("InRaid") == true then
-			Automation.raidSummary = ("Inside Raid (%s)"):format(tostring(S.farm.raidArena or "Arena"))
-		else
-			Automation.raidSummary = ("Ready · %s (%s)"):format(tostring(S.farm.raidArena or "Disciplinary Pit"), tostring(S.farm.raidGrade or "Auto"))
+		-- Keep Raid sub-tab status fresh & run independent Auto Skip Wave during Raid rest phases
+		Automation.raidSummary = RaidHelper.formatSummary()
+		if not ClientCtx.StaffPaused and ClientCtx.PlaceRole ~= "menu" then
+			RaidHelper.stepAutoSkip(now)
 		end
 
 		-- Auto Simple Domain runs whenever Auto Parry or any Auto Farm is active
@@ -11620,7 +11872,10 @@ do (function()
 				stopChargingCe()
 				dismountUnderneathIfNeeded(myChar, myHrp)
 				Movement.setFarmDriving(true)
-				local safePos = Vector3.new(myHrp.Position.X, math.min(myHrp.Position.Y + 30 * math.min(dt, 0.05), 320), myHrp.Position.Z)
+				local raidBounds = RaidHelper.isActive() and RaidHelper.getArenaBounds(now) or nil
+				local maxSafeY = raidBounds and raidBounds.maxY or math.max(320, myHrp.Position.Y + 45)
+				local safePos = Vector3.new(myHrp.Position.X, math.min(myHrp.Position.Y + 30 * math.min(dt, 0.05), maxSafeY), myHrp.Position.Z)
+				if raidBounds then safePos = RaidHelper.clampPos(safePos, now) end
 				myHrp.CFrame = myHrp.CFrame.Rotation + safePos
 				myHrp.AssemblyLinearVelocity = Vector3.zero
 				myHrp.AssemblyAngularVelocity = Vector3.zero
@@ -11643,15 +11898,18 @@ do (function()
 			or (myChar:GetAttribute("MissionItem") ~= nil)
 			or (myChar:GetAttribute("Carrying") ~= nil)
 		if farmOn and not carryingNow and getActivePickupCar() == nil then
-			local lootRadius = (now < postKillLootUntil) and 110 or 26
+			local inRaidLoot = RaidHelper.isActive()
+			local lootRadius = inRaidLoot and 85 or ((now < postKillLootUntil) and 110 or 26)
 			local lPrompt, lPos, lLabel, lDist = findNearestClaimableLoot(myHrp.Position, lootRadius)
-			if lPrompt and lPos then
+			if lPrompt and lPos and (not inRaidLoot or RaidHelper.isPointInArena(lPos, false, now)) then
 				stopChargingCe()
 				dismountUnderneathIfNeeded(myChar, myHrp)
 				local maxReach = math.min((tonumber(lPrompt.MaxActivationDistance) or 10) - 1.5, 7.5) -- EC-046
 				if lDist > math.max(maxReach, 3.5) then
 					Movement.setFarmDriving(true)
-					Movement.stepTowardPoint(myChar, myHrp, lPos + Vector3.new(0, 2.4, 0), S.move.tweenSpeed, dt, 0)
+					local targetLootPos = lPos + Vector3.new(0, 2.4, 0)
+					if inRaidLoot then targetLootPos = RaidHelper.clampPos(targetLootPos, now) end
+					Movement.stepTowardPoint(myChar, myHrp, targetLootPos, S.move.tweenSpeed, dt, 0)
 				else
 					Movement.setFarmDriving(false)
 					if triggerPromptSafe(lPrompt, now) then
@@ -11664,7 +11922,7 @@ do (function()
 		end
 
 		-- 3. Shrine Auto-Stats when out of combat & threshold met (EC-071..EC-080)
-		if S.farm.autoStats and not isInActiveMission() and getActivePickupCar() == nil then
+		if S.farm.autoStats and not RaidHelper.isActive() and not isInActiveMission() and getActivePickupCar() == nil then
 			if runShrineStatSession(myChar, myHrp, dt, now) then
 				stopChargingCe()
 				return
@@ -11710,7 +11968,7 @@ do (function()
 		end
 
 		-- 5. Sticky Instance Commitment (never abandon an active Raid, Pickup Car, or Phone Mission!)
-		if LocalPlayer:GetAttribute("InRaid") == true then
+		if RaidHelper.isActive() then
 			Automation.activeTask = "Raids"
 			Automation.queueNote = "Sticky: Finishing active Raid"
 			stepWaveRaids(myChar, myHrp, myHum, dt, now)
@@ -12598,6 +12856,13 @@ do (function()
 			ClientCtx.Toggles.FarmAutoRaid = tgAutoRaid
 			tgAutoRaid:AddKeyPicker("AutoRaidKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Raid" })
 
+			gbRaidCfg:AddToggle("FarmRaidAutoSkip", {
+				Text    = "Auto Skip Wave",
+				Default = S.farm.raidAutoSkip ~= false,
+				Tooltip = "Automatically votes to skip the rest timer between Raid waves (works even if Auto Raid is off).",
+				Callback = function(v) S.farm.raidAutoSkip = v end,
+			})
+
 			gbRaidCfg:AddDropdown("FarmRaidArena", {
 				Text    = "Raid Location",
 				Default = S.farm.raidArena,
@@ -13052,8 +13317,8 @@ do (function()
 
 			gbSafe:AddToggle("GuardPermaProtect", {
 				Text    = "Protect Perma-Death Slot",
-				Default = S.guard.permaProtect,
-				Tooltip = "Evades high into the sky during combat when critically low on HP, waits for combat tag to clear, then switches servers safely.",
+				Default = S.guard.permaProtect == true,
+				Tooltip = "OFF by default. For non-infinite Perma-Death slots only: evades upward in combat when critically low HP and switches servers once combat clears (disabled inside Raids).",
 				Callback = function(v)
 					S.guard.permaProtect = v
 					if not v and Movement then
