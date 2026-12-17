@@ -1,0 +1,253 @@
+Abilities/Axe/ClawSlam.luau                          | param=player     | fields=['At', 'Character', 'Claw', 'Frames', 'From', 'Guarded', 'Hooked', 'Id', 'Index', 'Landed', 'Parried', 'T0', 'To', 'Victim', 'Way'] | stages=[] | Delay=0, Speed=22, Radius=2.4, Speed=16, Radius=3.4, Speed=28, Radius=1.4, Speed=20
+Abilities/Blood-Manipulation/BloodEdge.luau          | param=props      | fields=[] | stages=[] | Range=3.2, Range=5, Reach=5, Speed=16
+Abilities/Blood-Manipulation/BloodMeteorite.luau     | param=options    | fields=['Air', 'Character', 'Count', 'Direction', 'Id', 'Index', 'Left', 'Max', 'Normal', 'Origin', 'Position', 'Quiet', 'Radius', 'Range', 'Scale', 'Side', 'Speed', 'Spin', 'Time', 'Up', 'Victim'] | stages=[] | Duration=0.28, Speed=1.3, Delay=0.02, Speed=20
+Abilities/Blood-Manipulation/CrimsonBinding/Env.luau | param=props      | fields=[] | stages=[] | 
+Abilities/Blood-Manipulation/CrimsonBinding/init.luau | param=player     | fields=['Character', 'Id', 'Index'] | stages=[] | Reach=300, Speed=1.6, Speed=1.6
+Abilities/Blood-Manipulation/FlowingRedScale.luau    | param=player     | fields=['Character', 'Index', 'Scales', 'Stack', 'Time'] | stages=[] | Range=9, Delay=0.06, Speed=0.8
+Abilities/Blood-Manipulation/PiercingBlood.luau      | param=options    | fields=['Character', 'Converge', 'Direction', 'Hit', 'Id', 'Index', 'Normal', 'Origin', 'Points', 'Position', 'Quiet', 'Sonic', 'Sweep', 'Tier', 'Time', 'To', 'Victim', 'Victims', 'Walls'] | stages=[] | Range=11, Speed=1, Speed=1.4, Speed=1.25, Speed=0.3, Delay=0.035, Delay=0.06, Delay=0.03, Reach=0, Speed=0.7
+Abilities/Blood-Manipulation/SlicingExorcism.luau    | param=props      | fields=[] | stages=[] | Range=9, Range=11, Speed=1, Delay=0.03, Delay=0.12, Speed=20, Speed=2
+Abilities/Blood-Manipulation/Spill.luau              | param=player     | fields=['Amount', 'Character', 'Id', 'Index', 'Life', 'Most', 'Normal', 'Position', 'Rate', 'Why'] | stages=[] | 
+Abilities/Blood-Manipulation/Supernova.luau          | param=player     | fields=['Center', 'Character', 'Follow', 'Index', 'Inward', 'Keep', 'Most', 'Orbs', 'Radius', 'Reach', 'Ring', 'Spacing', 'Target', 'Targets', 'Tier', 'Time', 'Toward', 'Wings'] | stages=[] | Speed=0.6, Range=16, Speed=1.1, Speed=0.75, Speed=0.6, Delay=0.07, Speed=38
+Abilities/Boogie-Woogie/Revised/Env.luau             | param=props      | fields=[] | stages=[] | 
+Abilities/Boogie-Woogie/Revised/init.luau            | param=player     | fields=['A', 'B', 'Character', 'For', 'From', 'Id', 'Index', 'Max', 'Piece', 'Shard', 'To', 'TurnA', 'TurnB', 'Victim', 'Vow'] | stages=[] | Reach=300, Delay=0.02, Delay=0.06, Speed=0.14, Speed=0.18, Duration=1.2, Speed=0.14
+Abilities/Boogie-Woogie/Swap.luau                    | param=player     | fields=['A', 'At', 'B', 'C', 'Character', 'From', 'Id', 'Index', 'Moving', 'PA', 'PB', 'PC', 'Piece', 'Shard', 'Swing', 'To', 'TurnA', 'TurnB', 'TurnC', 'Victim'] | stages=[] | Radius=1.89, Radius=1.54, Delay=0.05, Speed=0.35
+Abilities/Cursed/AntiDomain.luau                     | param=tbl        | fields=[] | stages=[] | 
+Abilities/Cursed/CondVeil.luau                       | param=tbl        | fields=['Center', 'From', 'Index', 'Radius', 'To', 'Veil'] | stages=[] | Speed=0.6
+Abilities/Cursed/NewShadow.luau                      | param=player     | fields=['Center', 'Character', 'Entry', 'For', 'From', 'Index', 'Landed', 'Radius', 'Speed', 'To', 'Victim'] | stages=[] | Radius=4.97
+Abilities/Cursed/VeilChant.luau                      | param=player     | fields=['Character', 'Index'] | stages=[] | Speed=0.8
+Abilities/Cursed-Energy-Discharge/Charge/Env.luau    | param=props      | fields=[] | stages=[] | 
+Abilities/Cursed-Energy-Discharge/Charge/init.luau   | param=player     | fields=['At', 'Character', 'From', 'Index', 'Position', 'Time', 'Victim'] | stages=[] | Range=16, Speed=1.4, Speed=1.3, Speed=1.2, Speed=20, Speed=1.6, Speed=1.6, Speed=1.4, Speed=1.5, Speed=1.25
+Abilities/Cursed-Energy-Discharge/Discharge/Art.luau | param=props      | fields=[] | stages=[] | 
+Abilities/Cursed-Energy-Discharge/Discharge/init.luau | param=options    | fields=['Aim', 'Base', 'Beams', 'Bends', 'Character', 'Color', 'Core', 'CoreRate', 'Count', 'Curves', 'Delays', 'Direction', 'Drain', 'Every', 'Fizzled', 'From', 'Gap', 'Grow', 'Hold', 'Id', 'Index', 'Level', 'Life', 'Limit', 'Max', 'Most', 'N', 'Normal', 'Origin', 'Outs', 'Past', 'Position', 'Power', 'Quiet', 'Radius', 'Range', 'Rate', 'Reach', 'Scatters', 'Sharp', 'Spare', 'Speed', 'Spots', 'Stops', 'Time', 'Via', 'Victim', 'Ways', 'Weaves', 'Width', 'flat', 'life', 'quiet', 'width'] | stages=[] | Speed=1.25, Speed=1.4, Speed=1.3, Speed=1.3, Range=8, Speed=1.25, Range=14, Speed=1.5, Speed=1.2, Speed=1.15
+Abilities/Cursed-Energy-Discharge/Recoil/Env.luau    | param=props      | fields=[] | stages=[] | 
+Abilities/Cursed-Energy-Discharge/Recoil/init.luau   | param=player     | fields=['Back', 'Character', 'Index', 'Late', 'Level', 'Origin', 'Way', 'Width'] | stages=[] | Speed=1.45, Speed=1.4
+Abilities/Cursed-Energy-Discharge/Sweep/Env.luau     | param=props      | fields=[] | stages=[] | 
+Abilities/Cursed-Energy-Discharge/Sweep/init.luau    | param=player     | fields=['Character', 'Charge', 'Deep', 'Index', 'Most', 'Position', 'Speed', 'Victim'] | stages=[] | Speed=0.35, Speed=1.1, Speed=0.45, Speed=1.6, Range=24, Range=8, Speed=3, Speed=1.25, Speed=3.4, Speed=1.2
+Abilities/Cursed-Spirit-Manipulation/Curses/Art.luau | param=props      | fields=[] | stages=[] | 
+Abilities/Cursed-Spirit-Manipulation/Curses/init.luau | param=player     | fields=['At', 'Body', 'Caster', 'Character', 'Color', 'Count', 'Delay', 'Dir', 'From', 'Full', 'Grade', 'Gulp', 'Index', 'Length', 'Max', 'Normal', 'Open', 'Out', 'Radius', 'Range', 'Size', 'Speed', 'Time'] | stages=[] | Range=5, Delay=0.05, Duration=0.4, Speed=1.3, Delay=0.06
+Abilities/Cursed-Spirit-Manipulation/Feast.luau      | param=props      | fields=[] | stages=[] | 
+Abilities/Cursed-Spirit-Manipulation/Uzumaki/Art.luau | param=props      | fields=[] | stages=[] | 
+Abilities/Cursed-Spirit-Manipulation/Uzumaki/init.luau | param=props      | fields=[] | stages=[] | Speed=38, Range=40
+Abilities/Disaster-Flames/CoffinoftheIronMountain.luau | param=player     | fields=['Center', 'Character', 'Expand', 'Id', 'Index', 'Open', 'Version'] | stages=[] | 
+Abilities/Disaster-Flames/EmberInsects.luau          | param=player     | fields=['At', 'Character', 'Count', 'Crown', 'Direction', 'Gap', 'Halted', 'Id', 'Index', 'Loud', 'Points', 'Pop', 'Stance', 'Tier', 'Victim'] | stages=[] | Reach=0.7, Speed=1.3, Delay=0.12, Delay=0.24, Delay=0.05, Range=12, Delay=0.15, Speed=1.4, Radius=1.9
+Abilities/Disaster-Flames/FireBlast.luau             | param=player     | fields=['Character', 'Flip', 'FlipTime', 'Id', 'Index', 'Origin', 'Palm', 'Position', 'Purple', 'Radius', 'Release', 'Time'] | stages=[] | Range=10, Delay=0.06, Speed=0.8, Delay=0.1, Duration=10, Range=16, Duration=6, Range=300, Range=300, Range=300
+Abilities/Disaster-Flames/HeatedBurst.luau           | param=player     | fields=['Big', 'Character', 'From', 'Hold', 'Id', 'Index', 'Part', 'Position', 'Purple', 'Tier', 'Time', 'To', 'Victim', 'Way'] | stages=[] | Range=10, Delay=0.04, Delay=0.15, Speed=5, Delay=0.03, Delay=0.1, Radius=1.8, Range=8, Range=14
+Abilities/Disaster-Flames/MeteorRide.luau            | param=player     | fields=['Air', 'Character', 'Crumble', 'Dir', 'Ease', 'Fall', 'From', 'GrowMax', 'Hands', 'Id', 'Index', 'Lift', 'MaxTime', 'Out', 'Pad', 'R', 'Raise', 'RaiseAt', 'Release', 'Rock', 'Start', 'Swing', 'Time', 'To', 'Via', 'Wide'] | stages=[] | Range=300, Range=300, Reach=1.2, Range=320, Reach=1.8, Range=320, Range=240, Range=300, Range=300, Range=260
+Abilities/Disaster-Flames/VolcanicHail.luau          | param=v2         | fields=['At', 'Early', 'From', 'Id', 'Index', 'Purple', 'Risen', 'Size', 'Time', 'To', 'cone', 'conns', 'crater', 'done', 'finish', 'head', 'headAt', 'held', 'id', 'mark'] | stages=[] | Reach=0.5, Delay=0.15, Delay=0.1, Delay=0.3, Range=18, Radius=3.7, Speed=36, Range=320, Range=320, Speed=26
+Abilities/Disaster-Plants/Plants/Art.luau            | param=props      | fields=[] | stages=[] | 
+Abilities/Disaster-Plants/Plants/init.luau           | param=player     | fields=['At', 'Big', 'Bud', 'Character', 'Dir', 'Dirs', 'From', 'Id', 'Index', 'Length', 'Life', 'Linger', 'Look', 'Mode', 'Part', 'Points', 'Radius', 'Range', 'Ryu', 'Speed', 'Step', 'T0', 'Tell', 'Time', 'To', 'Victim', 'Wall', 'Way'] | stages=['Ring'] | Duration=0.22, Duration=0.6, Speed=1.4, Speed=2, Delay=0.05
+Abilities/General/Burst.luau                         | param=player     | fields=['Character', 'Index', 'Radius', 'Time'] | stages=[] | Speed=1.1, Delay=0.03, Delay=0.02, Radius=3.4, Speed=22
+Abilities/General/Rush.luau                          | param=player     | fields=['At', 'Character', 'Frame', 'Heavy', 'Id', 'Index', 'Landed', 'Look', 'Normal', 'Thrown', 'Time', 'Victim', 'Way', 'Why', 'Yield'] | stages=[] | Delay=0, Speed=0.18, Speed=1.3, Duration=0.8, Radius=3.2, Speed=22
+Abilities/InvertedSpear/ChainsOfHeaven.luau          | param=player     | fields=['At', 'Back', 'Character', 'First', 'From', 'Guarded', 'Heavy', 'Home', 'Hooked', 'Id', 'Index', 'Landed', 'Normal', 'Out', 'Parried', 'Speed', 'T0', 'Victim', 'Wall', 'Way', 'Why'] | stages=[] | Wait=0.3, Duration=1.2, Speed=22, Duration=1.5, Delay=0.03, Duration=1.2
+Abilities/Katana/BattoDraw.luau                      | param=player     | fields=['Character', 'Direction', 'From', 'Index', 'Time', 'To', 'Victim'] | stages=[] | 
+Abilities/Katana/EveningMoon.luau                    | param=v1         | fields=['Character', 'Direction', 'Id', 'Index', 'Magnitude', 'Normal', 'Origin', 'Position', 'Range', 'Speed', 'Unit', 'Victim'] | stages=[] | Speed=24
+Abilities/Katana/FullMoon.luau                       | param=player     | fields=['Character', 'Index', 'Last', 'N', 'Victim'] | stages=[] | 
+Abilities/Katana/MoonGuard.luau                      | param=player     | fields=['Character', 'From', 'Index', 'Victim'] | stages=[] | Speed=1.2
+Abilities/Katana/RendingMoon.luau                    | param=player     | fields=['Character', 'From', 'Index', 'Length', 'Time', 'Victim', 'Way'] | stages=[] | Speed=0.7
+Abilities/Katana/RisingCut.luau                      | param=player     | fields=['Character', 'Index', 'Position', 'Victim'] | stages=[] | 
+Abilities/Katana/ThreeStroke.luau                    | param=player     | fields=['Character', 'Index', 'Last', 'N', 'Victim'] | stages=[] | Delay=0.04
+Abilities/Katana/WhirlingCut.luau                    | param=player     | fields=['Character', 'Index', 'Victim'] | stages=[] | Speed=1.25
+Abilities/Limitless/HollowPurple/init.luau           | param=player     | fields=['Blast', 'Character', 'Charge', 'Feint', 'Id', 'Index', 'Max', 'Merge', 'Omni', 'Origin', 'Pose', 'Position', 'Radius', 'Scale', 'Through', 'Tier'] | stages=[] | Speed=1.3, Speed=0.8, Range=10, Speed=1.2, Speed=0.7, Speed=1.6, Delay=0.05, Speed=1.3, Speed=30, Speed=1.4
+Abilities/Limitless/HollowPurple/Through.luau        | param=props      | fields=[] | stages=[] | Speed=30
+Abilities/Limitless/Infinity.luau                    | param=player     | fields=['At', 'Character', 'Coat', 'From', 'Heavy', 'Index', 'Normal', 'Reach', 'Victim', 'Why', 'Wide'] | stages=[] | Speed=0.8, Delay=0.08, Speed=0.55, Speed=1.3
+Abilities/Limitless/LapseBlue.luau                   | param=player     | fields=['Character', 'Duration', 'Hand', 'Id', 'Index', 'Into', 'Max', 'Position', 'Pull', 'Radius', 'Scale', 'Tier', 'Time', 'To', 'Victims', 'Warp'] | stages=[] | Range=4, Range=12, Speed=0.7, Range=26, Delay=0.1, Delay=0.17, Speed=0.85, Delay=0.26, Speed=0.7, Radius=2.6
+Abilities/Limitless/RedBubble.luau                   | param=options    | fields=['Id', 'Index', 'Most', 'Position', 'Radius'] | stages=[] | Speed=0.6
+Abilities/Limitless/ReversalRed/Ball.luau            | param=props      | fields=[] | stages=[] | Reach=12, Delay=0.02, Delay=0.02, Delay=0.02
+Abilities/Limitless/ReversalRed/init.luau            | param=player     | fields=['Blast', 'Character', 'Charge', 'Direction', 'Feint', 'Full', 'Hand', 'Id', 'Index', 'Normal', 'Origin', 'Palm', 'Position', 'Range', 'Reach', 'S', 'Scale', 'Through', 'Tier', 'V', 'Victim'] | stages=[] | Range=3, Range=15, Speed=1.4, Speed=0.7, Speed=1.6, Delay=0.06, Speed=28, Delay=0.006, Delay=0.05, Range=20
+Abilities/Limitless/ReversalRed/Palm.luau            | param=props      | fields=[] | stages=[] | Reach=14, Speed=1.15, Delay=0.02, Speed=1.1, Delay=0.035, Delay=0.045, Speed=1.2, Delay=0.03, Speed=0.8
+Abilities/Limitless/Teleport.luau                    | param=player     | fields=['Character', 'Direction', 'From', 'Full', 'Scale', 'To'] | stages=[] | Speed=1.25, Speed=1.5, Delay=0.12, Speed=0.85
+Abilities/Limitless/UnlimitedVoid.luau               | param=player     | fields=['Bare', 'Caught', 'Center', 'Character', 'Expand', 'Facing', 'Id', 'Index', 'Radius', 'Version'] | stages=[] | Duration=0.42, Duration=0.42
+Abilities/Limitless/VoidRun.luau                     | param=player     | fields=['At', 'Blink', 'Character', 'Frames', 'From', 'Guarded', 'Id', 'Index', 'Kill', 'Landed', 'Victim', 'Way'] | stages=[] | Delay=0.02
+Abilities/Projection-Sorcery/AfterimageRing/Holo.luau | param=props      | fields=[] | stages=[] | 
+Abilities/Projection-Sorcery/AfterimageRing/init.luau | param=player     | fields=['At', 'Center', 'Character', 'Copies', 'Dir', 'Final', 'Freeze', 'From', 'I', 'Index', 'PunchAt', 'Radius', 'Ring', 'Time', 'Victim', 'Why'] | stages=[] | Speed=1.4, Speed=1.1
+Abilities/Projection-Sorcery/AirFrames.luau          | param=player     | fields=['At', 'Character', 'Dir', 'From', 'Hit', 'I', 'Id', 'Index', 'Last', 'Light', 'Look', 'Panes', 'Reach', 'Scale', 'Time', 'Times', 'To'] | stages=[] | Speed=1.1, Speed=1.3, Speed=1.15, Speed=0.9, Speed=1.3
+Abilities/Projection-Sorcery/Frame.luau              | param=player     | fields=['Character', 'Dir', 'Face', 'Hold', 'Id', 'Index'] | stages=[] | 
+Abilities/Projection-Sorcery/FrameBarrage.luau       | param=player     | fields=['At', 'Character', 'I', 'Index', 'Long', 'Time', 'Victim'] | stages=[] | 
+Abilities/Projection-Sorcery/FrameRush/Drafts.luau   | param=props      | fields=[] | stages=[] | 
+Abilities/Projection-Sorcery/FrameRush/init.luau     | param=player     | fields=['At', 'Blue', 'Character', 'Delay', 'From', 'Index', 'Leg', 'Look', 'Out', 'Speed', 'Stack', 'Time', 'To', 'Victim', 'Way', 'Window'] | stages=[] | Delay=0.05, Speed=0.85, Speed=1.2, Radius=2.2, Speed=22, Speed=1.1, Delay=0.04
+Abilities/Projection-Sorcery/TimeCellMoonPalace.luau | param=player     | fields=['Center', 'Character', 'Expand', 'Id', 'Index', 'Open'] | stages=[] | 
+Abilities/Rika/AuthenticMutualLove.luau              | param=player     | fields=['Center', 'Character', 'Expand', 'Id', 'Index', 'Open'] | stages=[] | 
+Abilities/Rika/PureLove/Art.luau                     | param=props      | fields=[] | stages=[] | 
+Abilities/Rika/PureLove/init.luau                    | param=player     | fields=['Character', 'Cut', 'Direction', 'Id', 'Index', 'Least', 'Limit', 'Max', 'Position', 'Scale', 'Victim'] | stages=[] | Speed=1.4, Speed=1.5, Speed=1.3, Speed=1.1, Speed=1.2, Speed=1.2, Speed=1, Speed=26, Speed=22, Speed=1.1
+Abilities/Rika/Rika/Arsenal.luau                     | param=props      | fields=[] | stages=[] | 
+Abilities/Rika/Rika/init.luau                        | param=player     | fields=['At', 'Attacker', 'Bond', 'Broken', 'Character', 'Direction', 'Frenzy', 'Heavy', 'Hold', 'Index', 'Jaw', 'N', 'NoShake', 'Scale', 'Stage', 'Tear', 'Time', 'Victim', 'Whole', 'Why'] | stages=['End'] | Reach=0.2, Delay=0.12, Radius=7, Delay=0.05, Radius=5, Delay=0.2, Delay=0.03, Radius=4, Delay=0.04
+Abilities/Rika/Rika/Life.luau                        | param=props      | fields=[] | stages=['Hold', 'Race', 'Throw'] | Travel=3
+Abilities/Rika/Rika/Love.luau                        | param=props      | fields=[] | stages=['End', 'Fire', 'Gather'] | 
+Abilities/Rika/Rika/Mimic.luau                       | param=props      | fields=[] | stages=[] | Delay=0.03, Delay=0.12, Speed=0.8, Delay=0.06, Speed=0.85, Delay=0.04, Speed=40, Speed=0.6, Delay=0.05, Speed=1.5
+Abilities/Rika/Rika/Shape.luau                       | param=props      | fields=[] | stages=[] | Radius=6.9
+Abilities/Rika/Rika/Solo.luau                        | param=props      | fields=[] | stages=[] | 
+Abilities/Rika/Rika/Tree1126.luau                    | param=props      | fields=[] | stages=['Done', 'Go', 'Hand', 'Scoop', 'Set', 'Speak'] | Delay=0.08, Range=9
+Abilities/Shrine/Cleave.luau                         | param=player     | fields=['At', 'Center', 'Character', 'Down', 'Final', 'From', 'Guarded', 'Id', 'Index', 'Normal', 'Radius', 'Spin', 'Spread', 'Stand', 'Ticks', 'Time', 'To', 'Victim', 'Victims'] | stages=[] | Time=0.08, Time=0.35, Radius=2, Speed=20, Delay=0.03, Speed=30, Delay=0.02
+Abilities/Shrine/Dismantle.luau                      | param=player     | fields=['Character', 'Direction', 'Giant', 'Hang', 'Id', 'Index', 'Length', 'Line', 'Normal', 'Origin', 'Pose', 'Position', 'Small', 'Victim', 'Windup'] | stages=[] | Speed=26, Speed=1.25, Time=0.06, Time=0.4, Speed=22, Delay=0.04, Speed=26, Speed=22
+Abilities/Shrine/Fuga.luau                           | param=player     | fields=['At', 'Body', 'Center', 'Character', 'Fall', 'Heart', 'Id', 'Index', 'Origin', 'Position', 'Radius', 'Reach', 'Release', 'Scale', 'Speed', 'Split', 'Spots', 'Stage', 'Tier', 'Time', 'Way'] | stages=['fall'] | Range=14, Range=26, Range=30, Range=12
+Abilities/Shrine/MalevolentShrine.luau               | param=player     | fields=['Character', 'Expand', 'Id', 'Index', 'Open', 'Paint', 'Pose', 'Radius'] | stages=[] | 
+Abilities/Shrine/WebDismantle.luau                   | param=player     | fields=['Center', 'Character', 'Direction', 'Giant', 'Id', 'Index', 'Launch', 'Length', 'Pose', 'Radius', 'Range', 'Speed', 'Strands'] | stages=[] | Radius=3.4, Speed=22, Duration=0.22, Duration=0.3, Delay=0.06, Delay=0.04, Delay=0.1, Speed=22
+Abilities/Shrine/WorldCuttingSlash/Env.luau          | param=props      | fields=[] | stages=[] | 
+Abilities/Shrine/WorldCuttingSlash/init.luau         | param=player     | fields=['Cast', 'Character', 'From', 'Halved', 'Id', 'Index', 'Line', 'Max', 'Sign', 'Splits', 'To', 'Victims', 'Word'] | stages=[] | Time=0.45, Time=2.4, Time=0.32, Delay=0.05, Speed=26
+Abilities/Strength/Aftershock.luau                   | param=player     | fields=['Character', 'From', 'Index', 'Last', 'N', 'Victim'] | stages=[] | Radius=2.4, Speed=26
+Abilities/Strength/AxeKick.luau                      | param=player     | fields=['Character', 'Direction', 'Index', 'Position', 'Struck'] | stages=[] | 
+Abilities/Strength/BarrageSlam.luau                  | param=player     | fields=['Character', 'Count', 'Direction', 'Index', 'Limb', 'Position', 'Victim'] | stages=[] | Delay=0.05, Speed=28
+Abilities/Strength/BulletBarrage.luau                | param=player     | fields=['Character', 'Final', 'Index'] | stages=[] | Radius=2.4, Speed=30, Radius=1, Speed=1.3
+Abilities/Strength/CounterKick.luau                  | param=player     | fields=['Character', 'Index', 'Last', 'Limb', 'Victim'] | stages=[] | 
+Abilities/Strength/CycloneSweep.luau                 | param=player     | fields=['Character', 'Index', 'Time'] | stages=[] | Speed=1.5
+Abilities/Strength/DivergentFist.luau                | param=player     | fields=['Character', 'Direction', 'Index', 'Landed', 'Victim'] | stages=[] | Delay=0.32, Speed=1.3, Delay=0.5, Range=10, Delay=0.1, Delay=0.42, Delay=0.1, Delay=0.05, Radius=3, Speed=26
+Abilities/Strength/DropDownKick.luau                 | param=player     | fields=['Character', 'Index', 'Victim'] | stages=[] | Radius=3, Speed=26
+Abilities/Strength/DropKick.luau                     | param=player     | fields=['Character', 'Direction', 'Index', 'Normal', 'Position', 'Time', 'Victim'] | stages=[] | Radius=2.2, Speed=3.2, Speed=4, Delay=0.05, Radius=2.8, Speed=24
+Abilities/Strength/FistStorm.luau                    | param=player     | fields=['Arm', 'Character', 'Index', 'Last', 'N', 'Victim'] | stages=[] | Speed=1.2, Speed=1.4
+Abilities/Strength/Flurry.luau                       | param=player     | fields=['Character', 'Direction', 'Index', 'Limb', 'Pace', 'Victim'] | stages=[] | Delay=0.05, Radius=2, Delay=0.05, Radius=3.4, Speed=30
+Abilities/Strength/HookShot.luau                     | param=player     | fields=['Attacker', 'Character', 'Direction', 'Index'] | stages=[] | Delay=0.04, Radius=3.4, Speed=32, Speed=1.3, Range=9
+Abilities/Strength/Piledriver.luau                   | param=player     | fields=['Character', 'Index', 'Path', 'Victim'] | stages=[] | 
+Abilities/Strength/RendingPalm.luau                  | param=player     | fields=['Character', 'Direction', 'From', 'Index', 'Time'] | stages=[] | Speed=0.7, Delay=0.05
+Abilities/Strength/Repress.luau                      | param=player     | fields=['AssetID', 'At', 'Character', 'Index', 'Normal', 'Time', 'Victim'] | stages=[] | Radius=2.4, Speed=24, Radius=3, Speed=26
+Abilities/Strength/Skyfall.luau                      | param=player     | fields=['Character', 'From', 'Index', 'Position', 'Time', 'Victim'] | stages=[] | Speed=1.3
+Abilities/Strength/Snapback.luau                     | param=player     | fields=['Character', 'Index', 'Position', 'Victim'] | stages=[] | Duration=4
+Abilities/Strength/StoneThrow.luau                   | param=options    | fields=['Character', 'Direction', 'Gravity', 'Id', 'Imbued', 'Index', 'Life', 'Normal', 'Origin', 'Position', 'Range', 'Rest', 'Speed', 'Time', 'Victim'] | stages=[] | Speed=1.3, Range=10, Speed=20
+Abilities/Strength/Suplex.luau                       | param=player     | fields=['Character', 'Index', 'Path', 'Victim'] | stages=[] | 
+Abilities/Strength/TripleKick.luau                   | param=player     | fields=['Character', 'Index', 'Last', 'N'] | stages=[] | 
+Abilities/Strength/TurboCombo.luau                   | param=player     | fields=['Character', 'Direction', 'Index', 'Limb', 'Victim'] | stages=[] | Radius=2.4, Speed=22, Delay=0.05, Radius=3.4, Speed=30
+Abilities/Strength/Upkick.luau                       | param=player     | fields=['Character', 'Direction', 'Index'] | stages=[] | Delay=0, Speed=0.2, Delay=0, Speed=0.2, Radius=3.6, Speed=34
+Abilities/Strength/Uproot.luau                       | param=options    | fields=['Character', 'Direction', 'Gravity', 'Id', 'Index', 'Normal', 'Origin', 'Position', 'Range', 'Size', 'Speed'] | stages=[] | Delay=0.03, Speed=34, Delay=0.04, Radius=3.4, Speed=30, Radius=4.6, Speed=36
+Abilities/SukunaWake.luau                            | param=player     | fields=['Character', 'Fingers'] | stages=[] | Delay=0.05, Delay=0.18
+Abilities/Tanto/BladeFlurry.luau                     | param=player     | fields=['Character', 'From', 'Index', 'Last', 'N', 'Victim'] | stages=[] | Speed=1.5
+Abilities/Tanto/ShadeStep.luau                       | param=player     | fields=['Character', 'From', 'Index', 'Victim'] | stages=[] | 
+Abilities/Tanto/ViperFang.luau                       | param=player     | fields=['Character', 'Index', 'Landed', 'Victim'] | stages=[] | 
+Abilities/Technique-Extinguishment/Angel/Art.luau    | param=props      | fields=[] | stages=[] | 
+Abilities/Technique-Extinguishment/Angel/Crosses/init.luau | param=player     | fields=['At', 'Blaze', 'Blow', 'Character', 'Fall', 'From', 'Id', 'Index', 'Max', 'Most', 'N', 'Normal', 'Out', 'Part', 'Radius', 'Rain', 'Rate', 'Rel', 'Seed', 'Sky', 'Slant', 'Speed', 'Stand', 'T0', 'Victim', 'Wall', 'Way'] | stages=[] | Range=10, Range=16, Range=10, Speed=2.2, Range=7
+Abilities/Technique-Extinguishment/Angel/Crosses/Sharp.luau | param=props      | fields=[] | stages=[] | 
+Abilities/Technique-Extinguishment/Angel/init.luau   | param=player     | fields=['Array', 'At', 'Blaze', 'Cap', 'Caster', 'Character', 'Collapse', 'Dir', 'Every', 'Fall', 'Follow', 'Full', 'Gather', 'Glide', 'Index', 'K', 'Lead', 'Life', 'Max', 'Points', 'Quiet', 'Radius', 'Rain', 'Second', 'Sky', 'Stand', 'Time'] | stages=[] | Range=8, Speed=1.4, Speed=1.2, Delay=0.08, Speed=0.7, Speed=0.8, Speed=0.6, Speed=0.9, Speed=0.8, Speed=0.8
+Abilities/Technique-Extinguishment/Angel/Judgement.luau | param=part       | fields=['CFrame', 'Parent', 'Position', 'glow', 'lit', 'order', 'p', 'see', 'seg', 'step'] | stages=[] | Range=12, Range=15, Range=12, Range=14, Radius=2, Speed=20, Radius=2.6, Speed=26, Range=10, Range=8
+Abilities/Technique-Extinguishment/Angel/Unseal/Env.luau | param=props      | fields=[] | stages=[] | 
+Abilities/Technique-Extinguishment/Angel/Unseal/init.luau | param=player     | fields=['At', 'Center', 'Character', 'Contact', 'Ends', 'Hold', 'Index', 'Kind', 'Last', 'Lead', 'Max', 'Normal', 'Radius', 'Victim'] | stages=['domain'] | Speed=0.8, Speed=0.6, Delay=0.08, Duration=0.5, Delay=0.233, Range=14, Speed=0.7, Speed=0.8, Delay=0.04, Speed=1.4
+Abilities/Ten-Shadows/Flood/Art.luau                 | param=props      | fields=[] | stages=[] | 
+Abilities/Ten-Shadows/Flood/init.luau                | param=props      | fields=[] | stages=[] | Speed=1.3, Speed=0.34, Speed=0.34, Speed=1, Delay=0.03, Speed=22, Speed=1.2, Speed=1.15
+Abilities/Ten-Shadows/Mahoraga.luau                  | param=options    | fields=['At', 'Beats', 'Caster', 'Cocoon', 'Face', 'Form', 'Id', 'Index', 'Members', 'Model', 'Name', 'Radius', 'T0', 'Time'] | stages=[] | Speed=1.1, Range=32.5, Range=18, Speed=0.9, Speed=0.8, Delay=0.08
+Abilities/Ten-Shadows/Nue/Art.luau                   | param=props      | fields=[] | stages=[] | 
+Abilities/Ten-Shadows/Nue/Fly.luau                   | param=props      | fields=[] | stages=[] | Speed=74
+Abilities/Ten-Shadows/Nue/init.luau                  | param=tbl        | fields=['At', 'Away', 'AwayTime', 'Body', 'By', 'Caster', 'Dir', 'From', 'Ground', 'Hover', 'Id', 'Index', 'Kind', 'Length', 'Look', 'Model', 'Rider', 'Rise', 'Strike', 'Time', 'To', 'Victim', 'Why', 'gone', 'look', 'model', 'seg'] | stages=['Partial', 'Ritual'] | Speed=1.1, Speed=0.8, Time=1.1, Time=1.6, Speed=1.2
+Abilities/Ten-Shadows/Nue/Kit.luau                   | param=props      | fields=[] | stages=[] | Delay=0.16, Delay=0.16, Speed=1.2
+Abilities/Ten-Shadows/PiercingOx/Art.luau            | param=props      | fields=[] | stages=[] | 
+Abilities/Ten-Shadows/PiercingOx/init.luau           | param=options    | fields=['Accel', 'At', 'Caster', 'Dir', 'From', 'Hold', 'Id', 'Index', 'Len', 'Main', 'Model', 'Normal', 'Power', 'Scrapes', 'Speed', 'Start', 'T0', 'Time', 'Victim', 'Width'] | stages=[] | Speed=1.2, Speed=24, Speed=30, Radius=2.8, Speed=26, Speed=16
+Abilities/Ten-Shadows/RitualFX.luau                  | param=v2         | fields=['Across', 'Along', 'At', 'Body', 'Dir', 'Image', 'Index', 'Kit', 'Length', 'Rubble', 'Size', 'Time', 'burrowPop', 'burst', 'gush', 'near', 'puddle', 'shake', 'sound'] | stages=[] | Radius=1.4, Time=0.1, Speed=1.1, Speed=20, Duration=6
+Abilities/Ten-Shadows/RoundDeer.luau                 | param=tbl        | fields=['At', 'Delay', 'Dir', 'From', 'Index', 'Model', 'Radius', 'Target', 'Time'] | stages=[] | Range=11, Speed=26, Speed=1.5
+Abilities/Ten-Shadows/ShadowGarden.luau              | param=player     | fields=['Anim', 'At', 'CF', 'Center', 'Character', 'Count', 'Expand', 'Face', 'Facing', 'Height', 'How', 'Id', 'Index', 'Kind', 'Lag', 'Max', 'Model', 'Radius', 'Seize', 'Strike', 'Victim'] | stages=['Divine Dogs'] | Speed=1.1, Speed=1.3, Speed=1.25, Speed=1.5, Speed=1.4, Speed=1.35, Delay=0.05, Speed=1.3
+Abilities/Ten-Shadows/Shadows.luau                   | param=v6         | fields=['At', 'Body', 'Index', 'Kind', 'Model', 'Size', 'Time'] | stages=['DivineDogWhite', 'Rabbit'] | Speed=1.15, Speed=1.3, Speed=1.6, Speed=1.1, Radius=1.2, Speed=0.8, Speed=0.9, Radius=3.4, Speed=30, Radius=4
+Abilities/Ten-Shadows/ShadowSwim.luau                | param=player     | fields=['At', 'Character', 'From', 'Index', 'Max', 'Reach', 'To', 'Victim'] | stages=[] | Speed=1.4, Speed=1.35, Delay=0.04, Speed=1.2, Speed=1.5
+Abilities/Ten-Shadows/Toad/Art.luau                  | param=props      | fields=[] | stages=[] | 
+Abilities/Ten-Shadows/Toad/init.luau                 | param=tbl        | fields=['At', 'Caster', 'Caught', 'From', 'Heavy', 'Id', 'Index', 'Model', 'Speed', 'Spit', 'Target', 'Time', 'To', 'stop'] | stages=[] | Speed=1.2, Speed=1.1, Speed=1.3
+Abilities/Ten-Shadows/Toad/Tongue.luau               | param=props      | fields=[] | stages=[] | 
+Abilities/Ten-Shadows/Upgrades.luau                  | param=tbl        | fields=['Index'] | stages=[] | Speed=1.4, Speed=1.1, Speed=0.9, Speed=1.3, Speed=0.75, Speed=0.9, Speed=2.2, Speed=0.8, Speed=1.1
+Abilities/TreeSkills.luau                            | param=player     | fields=['At', 'Character', 'Direction', 'From', 'Id', 'Index', 'Kind', 'Points', 'Time', 'To', 'Victim'] | stages=['Binding', 'Insects', 'Leap', 'Meteor', 'Queen', 'Uzumaki'] | Speed=0.8, Duration=6, Speed=36, Delay=0.12
+Bosses/Mahoraga.luau                                 | param=props      | fields=[] | stages=['Ground', 'Heavy', 'Straight'] | Delay=0.05, Delay=0.09, Speed=1.15, Speed=28, Delay=0.3, Delay=0.5, Speed=30
+Bosses/Ogi.luau                                      | param=v1         | fields=['At', 'Character', 'Direction', 'Frames', 'From', 'Heavy', 'Id', 'Index', 'Magnitude', 'Normal', 'Origin', 'Position', 'Radius', 'Range', 'Speed', 'To', 'Unit', 'Victim', 'at', 'sprite'] | stages=[] | Speed=4, Radius=1.6, Radius=1.1, Radius=1.4, Radius=0.8, Speed=1.4, Radius=2.6, Speed=8, Radius=3.5, Radius=2.6
+Bosses/Toji.luau                                     | param=player     | fields=['Along', 'At', 'Character', 'Frames', 'From', 'Index', 'Phase', 'Round', 'Time', 'To', 'Victim'] | stages=[] | Range=320
+Combat/AirCombo.luau                                 | param=options    | fields=['Index'] | stages=[] | Delay=0.05, Delay=0.03, Delay=0.02, Radius=3.4, Speed=30, Delay=0.05, Delay=0.06
+Combat/Assassinate.luau                              | param=player     | fields=['Character', 'Type'] | stages=['Grab', 'Slam', 'Stomp'] | Radius=3.2, Speed=30
+Combat/BeamClash.luau                                | param=options    | fields=['A', 'At', 'B', 'Id', 'Index', 'Lead', 'Radius', 'Winner'] | stages=['Discharge'] | Range=150, Speed=0.8, Speed=1.5, Speed=0.8, Speed=1.2, Speed=1.1, Speed=1.6, Speed=1.3, Speed=1.15, Speed=1.2
+Combat/Behead.luau                                   | param=player     | fields=['Along', 'Away', 'By', 'Character', 'Color', 'Curse', 'Fly', 'HeadId', 'Heavy', 'Normal'] | stages=[] | Delay=0.02
+Combat/BoneBreak.luau                                | param=player     | fields=['Character', 'Direction', 'Limb'] | stages=[] | 
+Combat/ChargedPunch.luau                             | param=player     | fields=['Character', 'Direction', 'Index', 'Position', 'Spot', 'SwingId'] | stages=['Left Arm'] | Speed=1.3, Range=10, Speed=1.3, Range=10, Speed=22, Delay=0.015, Delay=0.015, Duration=0.42, Speed=1.15, Speed=0.7
+Combat/DeathMark.luau                                | param=tbl        | fields=[] | stages=[] | 
+Combat/Feint.luau                                    | param=player     | fields=['Character'] | stages=[] | 
+Combat/Finisher.luau                                 | param=player     | fields=['Character', 'Id', 'Origin', 'Speed', 'Victim'] | stages=[] | Delay=0.02, Delay=0.06, Speed=1.6, Speed=1.5, Speed=1.3, Speed=1.4, Delay=0.05, Delay=0.05
+Combat/FinisherPool.luau                             | param=player     | fields=['Character', 'Id', 'Origin', 'Scene', 'Speed', 'Victim'] | stages=[] | Delay=0.02, Speed=1.5, Speed=1.3, Speed=1.1, Speed=0.8, Speed=0.5, Speed=0.8, Radius=3.6, Speed=26, Speed=0.6
+Combat/FlowSpill.luau                                | param=v1         | fields=['At', 'By'] | stages=[] | Delay=0.03
+Combat/Grip.luau                                     | param=tbl        | fields=['A', 'V', 'held', 'holdId', 'ignore', 'mine', 'theirs', 'tint'] | stages=[] | Radius=2.4, Speed=24
+Combat/GuardFX.luau                                  | param=player     | fields=['Character', 'Cleared', 'Direction', 'Enemy', 'From', 'Index', 'Only', 'Side', 'Time', 'To', 'Weave'] | stages=[] | Speed=0.7, Delay=0.03, Delay=0.02, Delay=0.04
+Combat/HealthPack.luau                               | param=player     | fields=['Character'] | stages=[] | 
+Combat/HitFlash.luau                                 | param=player     | fields=['By', 'Character', 'Kind'] | stages=[] | 
+Combat/Hits.luau                                     | param=player     | fields=['Attacker', 'Blade', 'Broke', 'Character', 'Physical', 'Type', 'Weight'] | stages=['Blunt', 'BluntBlock', 'Guardbreak', 'Slash', 'SlashBlock'] | Delay=0.02, Delay=0.06, Delay=0.03, Delay=0.03, Duration=1.4, Delay=0.02, Delay=0.02, Delay=0.02, Delay=0.1, Speed=1.2
+Combat/Indicator.luau                                | param=player     | fields=['Character', 'Spot'] | stages=['Critical', 'Weapon'] | Delay=0.1, Speed=0.5
+Combat/KnockBack.luau                                | param=player     | fields=['Attacker', 'Character', 'Yield'] | stages=[] | Delay=0.05
+Combat/KnockImpact.luau                              | param=player     | fields=['Attacker', 'Character', 'Direction', 'Flash', 'Hold', 'Kind'] | stages=['Critical'] | Speed=0.8, Radius=4.2, Speed=40, Radius=2.8, Speed=30
+Combat/LimbPop.luau                                  | param=player     | fields=['Arc', 'Character', 'Cut', 'Direction', 'Limb'] | stages=[] | Delay=0.02
+Combat/Parry.luau                                    | param=player     | fields=['Character', 'Enemy'] | stages=[] | 
+Combat/PerfectDodge.luau                             | param=player     | fields=['Character'] | stages=[] | 
+Combat/SpearPierce.luau                              | param=player     | fields=['Attacker', 'Character', 'Guarded', 'Infinity'] | stages=[] | Range=220, Delay=0.04
+Combat/SpecialHit.luau                               | param=player     | fields=['Character', 'Index', 'Kind', 'Victim'] | stages=['ElectricCE', 'RoughCE'] | 
+Combat/SuperKnock.luau                               | param=player     | fields=['Attacker', 'Character', 'Direction', 'Exit', 'Index', 'Normal', 'Position', 'Through', 'Time', 'Veil'] | stages=[] | Delay=0.02, Delay=0.06, Speed=0.8, Delay=0.03, Speed=1.3, Radius=3.4, Speed=30, Speed=30, Delay=0.08, Speed=0.8
+Combat/Swing.luau                                    | param=player     | fields=['Arm', 'Blade', 'Character', 'Heavy', 'Properties', 'SwingId', 'Tint', 'Type'] | stages=['Blunt'] | 
+Combat/SwordClash.luau                               | param=v1         | fields=['A', 'At', 'B', 'By', 'Id', 'Index', 'Kind', 'Loser', 'Magnitude', 'Origin', 'Round', 'Unit', 'Winner', 'X', 'Z'] | stages=['Fist'] | Delay=0.07
+Combat/Throw.luau                                    | param=player     | fields=['Character'] | stages=[] | 
+Combat/Trail.luau                                    | param=player     | fields=['Character', 'Spot', 'State'] | stages=['Weapon'] | 
+Combat/TreeFX.luau                                   | param=options    | fields=['List'] | stages=[] | Radius=0.6, Speed=24
+Combat/WallSlam.luau                                 | param=player     | fields=['Attacker', 'Character', 'Normal', 'Position'] | stages=[] | Radius=3, Speed=26
+Crucible/Summon.luau                                 | param=m          | fields=[] | stages=[] | Speed=2.3, Range=24, Radius=8, Range=28, Speed=0.7, Radius=3.2, Speed=28, Radius=2.4, Range=36
+Curses/Beasts.luau                                   | param=tbl        | fields=['At', 'Big', 'Color', 'Cross', 'Dir', 'Flat', 'From', 'Hit', 'Hold', 'Index', 'Kind', 'Open', 'Right', 'Size', 'To', 'Victim'] | stages=['Mahoraga'] | Speed=30, Radius=2.2, Speed=22, Duration=0.45, Duration=600, Duration=600
+Curses/BloodFountain.luau                            | param=player     | fields=['Character', 'Curse', 'For', 'Seed'] | stages=[] | Speed=1.15, Speed=1.1, Speed=1.15, Speed=1.25, Speed=0
+Curses/Cry.luau                                      | param=options    | fields=['Character', 'Kind', 'Pitch', 'Volume'] | stages=[] | Speed=1, Speed=1.03, Speed=0.96, Speed=1.14, Speed=0.8
+Curses/Emerge.luau                                   | param=player     | fields=['At', 'Boss', 'Ceiling', 'Character', 'Color', 'From', 'Glass', 'Grade', 'Ice', 'Kind', 'Leaves', 'Normal', 'Steam', 'Surface'] | stages=['appear', 'burst', 'charge', 'condense', 'drop', 'slow', 'surge', 'thaw'] | Duration=2.2
+Curses/Exorcise.luau                                 | param=player     | fields=['Character', 'Color', 'Grade'] | stages=[] | 
+Curses/Manifest.luau                                 | param=player     | fields=['Character', 'Color', 'Grade'] | stages=[] | 
+Curses/Speak.luau                                    | param=player     | fields=['Character', 'Text', 'Tone'] | stages=[] | 
+Curses/SpecialKill/Art.luau                          | param=props      | fields=[] | stages=[] | 
+Curses/SpecialKill/init.luau                         | param=player     | fields=['At', 'Character', 'Color', 'Dir', 'Killer', 'Look', 'Seed', 'Size'] | stages=[] | Range=260, Speed=0.95
+Curses/Vengeful/init.luau                            | param=player     | fields=['At', 'Build', 'Character', 'Id', 'Index', 'Radius', 'Scale', 'Spirit', 'Times'] | stages=[] | Speed=0.45, Speed=0.8, Radius=8, Range=28, Speed=0.7, Radius=3.2, Speed=28
+Curses/Vengeful/Pillar.luau                          | param=props      | fields=[] | stages=[] | 
+CurseUsers/Slain.luau                                | param=player     | fields=['Character', 'Color', 'Fade'] | stages=[] | Speed=0.7
+CurseUsers/Tear.luau                                 | param=options    | fields=['At', 'Color', 'Kind', 'Open', 'Room', 'Toward'] | stages=[] | Speed=0.7
+CurseUsers/Tell.luau                                 | param=player     | fields=['Character', 'Color', 'Time'] | stages=[] | Speed=1.35
+DomainVoice.luau                                     | param=tbl        | fields=['Id', 'Kind', 'Stop', 'Who'] | stages=[] | 
+Encounters/Fate.luau                                 | param=options    | fields=['At', 'Color', 'Flash', 'For', 'From', 'Kind', 'Label', 'Line', 'Name', 'To'] | stages=['Arrive', 'Begin', 'Chill', 'End', 'Leave'] | 
+Encounters/IceSerpent.luau                           | param=player     | fields=['At', 'Big', 'C', 'Character', 'Dir', 'From', 'Half', 'Hit', 'Index', 'Keys', 'Radius', 'Small', 'Start', 'Time', 'To'] | stages=[] | Speed=1
+Encounters/Kit.luau                                  | param=props      | fields=[] | stages=[] | 
+Encounters/Mammoth.luau                              | param=options    | fields=['At', 'Big', 'Cinematic', 'Dir', 'Encounter', 'Index', 'Kind', 'Name', 'Near', 'Place', 'Radius', 'Scale', 'Size', 'Small', 'Sounds', 'Start', 'Time', 'Victim', 'Volumes'] | stages=[] | Speed=95, Radius=10, Speed=80, Radius=10, Speed=26, Speed=50, Radius=6, Speed=85
+Encounters/ReaperMantis.luau                         | param=tbl        | fields=['Index'] | stages=[] | Radius=24, Speed=30, Speed=60, Radius=4, Radius=20, Radius=30
+Encounters/SpiderMother.luau                         | param=options    | fields=['At', 'Big', 'Dud', 'Feet', 'From', 'Ground', 'Hatch', 'Index', 'Life', 'Model', 'Normal', 'Place', 'Radius', 'Small', 'Start', 'Time', 'To', 'Victim'] | stages=[] | Speed=90, Radius=9, Speed=1, Speed=1.2, Speed=1, Speed=22, Speed=40, Speed=30
+FireBlood.luau                                       | param=player     | fields=['Arm', 'At', 'Character', 'For', 'Index', 'Size'] | stages=[] | 
+Fires.luau                                           | param=options    | fields=['Burning', 'Engulf', 'Height', 'Seconds', 'Spots'] | stages=[] | Range=260, Reach=4, Radius=0.9, Range=200
+init.luau                                            | param=props      | fields=[] | stages=[] | 
+Loot/Claim.luau                                      | param=player     | fields=['At', 'Best', 'Character'] | stages=[] | 
+Loot/Use.luau                                        | param=player     | fields=['Character', 'Item'] | stages=[] | 
+Misc/VowIncant.luau                                  | param=player     | fields=['Character', 'Color', 'Seconds', 'Text'] | stages=[] | 
+Movement/AirJump.luau                                | param=player     | fields=['Character', 'Key'] | stages=[] | Delay=0.03
+Movement/BackDash.luau                               | param=v1         | fields=[] | stages=[] | 
+Movement/Dash.luau                                   | param=player     | fields=['Character'] | stages=[] | 
+Movement/FallImpact.luau                             | param=player     | fields=['Character', 'Height', 'Id', 'Index', 'Normal', 'Own', 'Position'] | stages=[] | Speed=0.75, Delay=0.05, Delay=0.03, Delay=0.13, Delay=0.08
+Movement/FlashStep.luau                              | param=tbl        | fields=[] | stages=[] | 
+Movement/TraversalSprint.luau                        | param=player     | fields=['Character'] | stages=[] | 
+Movement/Wall.luau                                   | param=player     | fields=['Character', 'IsKick'] | stages=[] | 
+PlaySound.luau                                       | param=player     | fields=['Character', 'Sound'] | stages=[] | 
+Progression/CurseLevel.luau                          | param=player     | fields=['Character', 'Color'] | stages=[] | Time=0.46, Range=24, Time=0.9, Speed=1
+Progression/MileStone.luau                           | param=player     | fields=['Character'] | stages=[] | 
+Progression/XpOrb.luau                               | param=options    | fields=['SpawnCount', 'StartPos', 'Target'] | stages=[] | 
+Weapons/Axe/Heavy.luau                               | param=player     | fields=['Along', 'At', 'Character', 'Core', 'Frames', 'From', 'Guarded', 'Index', 'Look', 'Normal', 'T0', 'To', 'Victim'] | stages=[] | Radius=3.4, Speed=24, Time=0.18
+Weapons/Bow/Arrow.luau                               | param=props      | fields=[] | stages=[] | Range=7, Delay=0.03
+Weapons/Bow/Target.luau                              | param=props      | fields=[] | stages=[] | 
+Weapons/DualPistols/Shot.luau                        | param=player     | fields=['Big', 'Body', 'Character', 'Color', 'Hand', 'Heavy', 'Normal', 'To', 'Victim'] | stages=[] | Speed=1.4, Speed=1.5, Speed=0.6
+Weapons/Feral/FistAerial.luau                        | param=options    | fields=['Index'] | stages=[] | 
+Weapons/Feral/FistAerialDown.luau                    | param=options    | fields=['Index'] | stages=[] | 
+Weapons/Feral/FistCritical.luau                      | param=player     | fields=['Character', 'Index'] | stages=[] | 
+Weapons/Feral/FistRun.luau                           | param=player     | fields=['Character'] | stages=[] | 
+Weapons/Fist/FistAerial.luau                         | param=options    | fields=['Index'] | stages=[] | 
+Weapons/Fist/FistAerialDown.luau                     | param=options    | fields=['Index'] | stages=[] | 
+Weapons/Fist/FistCritical.luau                       | param=player     | fields=['Character', 'Index'] | stages=[] | 
+Weapons/Fist/FistRun.luau                            | param=player     | fields=['Character'] | stages=[] | 
+Weapons/Glock/Shot.luau                              | param=player     | fields=['Body', 'Character', 'Color', 'Heavy', 'Normal', 'To', 'Victim'] | stages=[] | Speed=1.5, Speed=0.6
+Weapons/Glock/Target.luau                            | param=props      | fields=[] | stages=[] | 
+Weapons/Kamutoke/Bolt.luau                           | param=props      | fields=[] | stages=[] | Delay=0.23333333333333334, Delay=0.23333333333333334, Delay=0.23333333333333334, Delay=0.03333333333333333, Delay=0.03333333333333333, Delay=0.10333333333333333, Delay=0.03333333333333333, Delay=0.03333333333333333, Delay=0.03333333333333333, Duration=1.4
+Weapons/Kamutoke/Charge.luau                         | param=player     | fields=['Character', 'Index', 'N', 'Need', 'Victim'] | stages=[] | 
+Weapons/Kamutoke/Heavy.luau                          | param=player     | fields=['At', 'Character', 'FlashAt', 'Frames', 'From', 'Guarded', 'Index', 'Landed', 'Time', 'To', 'Victim', 'Way'] | stages=[] | Delay=0.04
+Weapons/Kamutoke/Rain.luau                           | param=player     | fields=['At', 'Character', 'Index', 'K', 'Splash', 'Victim'] | stages=[] | Reach=160
+Weapons/Kamutoke/Shock.luau                          | param=player     | fields=['Character', 'Time', 'Victim'] | stages=[] | Range=220, Range=10
+Weapons/Katana/Heavy.luau                            | param=player     | fields=['Along', 'At', 'Character', 'Frames', 'From', 'Guarded', 'Index', 'T0', 'To', 'Variant', 'Victim'] | stages=[] | Delay=0, Delay=0.04, Delay=0.08, Delay=0.03, Delay=0.07, Speed=1.15, Delay=0.02, Speed=18
+Weapons/Katana/Hit.luau                              | param=player     | fields=['Character', 'Index'] | stages=[] | 
+Weapons/Katana/Indicator.luau                        | param=player     | fields=['Character', 'Index'] | stages=[] | 
+Weapons/PlayfulCloud/Cloudburst.luau                 | param=player     | fields=['Along', 'At', 'Character', 'Frames', 'From', 'Guarded', 'Hit', 'Index', 'Reel', 'T0', 'Time', 'To', 'Victim', 'Way'] | stages=[] | Charge=0.88
+Weapons/PlayfulCloud/Heavy.luau                      | param=player     | fields=['Along', 'At', 'Character', 'Frames', 'Guarded', 'Index', 'Pace', 'T0', 'Victim'] | stages=[] | 
+Weapons/PlayfulCloud/Swing.luau                      | param=player     | fields=['Arm', 'Character', 'Heavy', 'SwingId'] | stages=[] | 
+Weapons/Rapier/Barrage.luau                          | param=player     | fields=['Along', 'At', 'Character', 'From', 'Guarded', 'Index', 'Stab', 'T0', 'To', 'Victim'] | stages=[] | Radius=8.06, Delay=0, Delay=0.03, Delay=0.06
+Weapons/Rapier/Heavy.luau                            | param=player     | fields=['Along', 'At', 'Character', 'Frames', 'From', 'Guarded', 'Index', 'Pace', 'Stab', 'T0', 'To', 'Victim'] | stages=[] | Delay=0, Delay=0.035, Delay=0.07, Delay=0.02, Delay=0.03
+Weapons/Rapier/Thrust.luau                           | param=player     | fields=['Character', 'Heavy', 'SwingId'] | stages=[] | Delay=0.02
+Weapons/RunAttack.luau                               | param=options    | fields=['Index'] | stages=[] | Speed=18, Delay=0.04, Radius=2, Speed=22
+Weapons/SplitSoul/Heavy.luau                         | param=player     | fields=['At', 'Character', 'Cut', 'Frames', 'From', 'Guarded', 'Index', 'Pace', 'T0', 'To', 'Victim'] | stages=[] | Delay=0, Delay=0.04, Delay=0.08, Delay=0.03, Delay=0.02
+Weapons/SplitSoul/Tear.luau                          | param=player     | fields=['Character', 'Guarded'] | stages=[] | Range=9, Time=0.2
+Weapons/Staff/StaffAerialDown.luau                   | param=player     | fields=['Character'] | stages=[] | 
+Weapons/Staff/StaffAerialDown2.luau                  | param=player     | fields=['Character'] | stages=[] | 
+Weapons/Staff/StaffAerialHit.luau                    | param=player     | fields=['At', 'Character'] | stages=[] | Radius=3, Speed=28
+Weapons/Tanto/Heavy.luau                             | param=player     | fields=['Along', 'At', 'Character', 'Dir', 'Frames', 'From', 'Guarded', 'Index', 'Speed', 'T0', 'Victim'] | stages=[] | Speed=0.8, Delay=0, Delay=0.03, Delay=0, Delay=0.035, Delay=0.07, Delay=0.09, Speed=0.7, Speed=0.8, Delay=0.03
+Weapons/ThousandMiles/Heavy.luau                     | param=player     | fields=['Along', 'At', 'Character', 'Frames', 'From', 'Guarded', 'Index', 'Lash', 'T', 'To', 'Victim'] | stages=[] | 
+Weapons/ThousandMiles/Swing.luau                     | param=player     | fields=['Arm', 'Character', 'Heavy', 'SwingId'] | stages=[] | 
+Weapons/ThrownTool.luau                              | param=player     | fields=['Chain', 'Character', 'From', 'Id', 'Index', 'Speed', 'T0', 'To', 'Weapon'] | stages=[] | 
+World/Break.luau                                     | param=options    | fields=['Bits', 'Color', 'Direction', 'Face', 'From', 'Kind', 'Line', 'Normal', 'Position', 'Power', 'Radius', 'Shape', 'Size', 'Sparks', 'To'] | stages=['Crush', 'Fall', 'Land'] | 
+World/Trees.luau                                     | param=player     | fields=['A', 'Angle', 'At', 'Axis', 'B', 'Bark', 'BarkMaterial', 'BarkTint', 'BarkVariant', 'Base', 'Blend', 'Character', 'Color', 'ContainerLift', 'CrownLeads', 'Dir', 'FlightT', 'From', 'Girth', 'Grab', 'Gravity', 'Grip', 'GripAt', 'Hard', 'Height', 'Index', 'Leaf', 'Life', 'LiftEnd', 'Mid', 'Normal', 'Parried', 'Pitch', 'Rate', 'Release', 'Shoulder', 'Speed', 'Spin', 'T0', 'Time', 'Top', 'Tree', 'Velocity', 'Victim', 'Width'] | stages=[] | Delay=0.04, Speed=30, Delay=0.06, Delay=0.03, Radius=5.25
+World/WorldEvent.luau                                | param=v2         | fields=['At', 'Gap', 'Index', 'MaxD', 'Strikes'] | stages=[] | 

@@ -1,0 +1,478 @@
+-- ============================================================================
+-- FLUFFY (CALAMITY) — 02 GAME ADAPTERS, DEFENSE STATE GATES & SAFE INPUT
+-- Zero-hook architecture: uses live ReplicatedStorage modules & signals only.
+-- ============================================================================
+local GameAdapter = {
+	ready = false,
+	EntityReplicator = nil,
+	EntityPacket = nil,
+	VisualPacket = nil,
+	VirtualKeys = nil,
+	Guard = nil,
+	PerfectDodge = nil,
+	WeaponStats = nil,
+	SkillTree = nil,
+	Flow = nil,
+	SafeZone = nil,
+	Remotes = nil,
+	-- Local virtual defense state tracking
+	ourBlockHeld = false,
+	ourBlockDownAt = 0,
+	ourBlockReleaseAt = 0,
+	lastBlockFireAt = 0,
+	lastDashFireAt = 0,
+	lastFeintFireAt = 0,
+	lastPerfectParryAt = 0,
+	serverParryReadyAt = 0,
+	serverDodgeReadyAt = 0,
+	inputTimestamps = {},
+}
+ClientCtx.GameAdapter = GameAdapter
+
+do
+	local function tryRequire(inst)
+		if not inst or not inst:IsA("ModuleScript") then return nil end
+		local ok, mod = pcall(require, inst)
+		return ok and mod or nil
+	end
+
+	function GameAdapter.init()
+		if GameAdapter.ready then return true end
+		local networking = ReplicatedStorage:FindFirstChild("Networking")
+		local packets = networking and networking:FindFirstChild("Packets")
+		local entityDir = ReplicatedStorage:FindFirstChild("Entity")
+		local replDir = entityDir and entityDir:FindFirstChild("Replicators")
+		local utilDir = ReplicatedStorage:FindFirstChild("Utilities")
+		local enumsDir = utilDir and utilDir:FindFirstChild("Enums")
+		local titanDir = ReplicatedStorage:FindFirstChild("Titan")
+
+		GameAdapter.EntityPacket     = packets and tryRequire(packets:FindFirstChild("EntityPacket")) or nil
+		GameAdapter.VisualPacket     = packets and tryRequire(packets:FindFirstChild("VisualPacket")) or nil
+		GameAdapter.EntityReplicator = replDir and tryRequire(replDir:FindFirstChild("EntityReplicator")) or nil
+		GameAdapter.VirtualKeys      = enumsDir and tryRequire(enumsDir:FindFirstChild("VirtualKeys")) or nil
+		GameAdapter.Guard            = titanDir and tryRequire(titanDir:FindFirstChild("Guard")) or nil
+		GameAdapter.PerfectDodge     = titanDir and tryRequire(titanDir:FindFirstChild("PerfectDodge")) or nil
+		GameAdapter.WeaponStats      = titanDir and tryRequire(titanDir:FindFirstChild("WeaponStats")) or nil
+		GameAdapter.SkillTree        = titanDir and tryRequire(titanDir:FindFirstChild("SkillTree")) or nil
+		GameAdapter.Flow             = titanDir and tryRequire(titanDir:FindFirstChild("Flow")) or nil
+		GameAdapter.SafeZone         = titanDir and tryRequire(titanDir:FindFirstChild("SafeZone")) or nil
+		GameAdapter.Remotes          = titanDir and titanDir:FindFirstChild("Remotes") or nil
+
+		GameAdapter.ready = (GameAdapter.EntityPacket ~= nil and GameAdapter.VisualPacket ~= nil)
+		return GameAdapter.ready
+	end
+
+	GameAdapter.init()
+
+	-- Clean release of any held virtual block on script unload
+	regCleanup(function()
+		if GameAdapter.ourBlockHeld then
+			GameAdapter.ourBlockHeld = false
+			pcall(function()
+				if GameAdapter.VirtualKeys and GameAdapter.VirtualKeys.IsDown("Block") then
+					GameAdapter.VirtualKeys.Press("Block", false)
+				elseif GameAdapter.EntityPacket and GameAdapter.EntityPacket.Input then
+					GameAdapter.EntityPacket.Input:Fire("Block", false, {})
+				end
+			end)
+		end
+	end)
+
+	-- Packet rate guard strictly below Networker "Flood" threshold (8000 virtual bytes/frame)
+	local function allowPacketNow()
+		local now = os.clock()
+		local ts = GameAdapter.inputTimestamps
+		for i = #ts, 1, -1 do
+			if now - ts[i] > 1.0 then
+				table.remove(ts, i)
+			end
+		end
+		if #ts >= AC_LIMITS.networker.safeActionsPerSec then
+			return false
+		end
+		ts[#ts + 1] = now
+		return true
+	end
+
+	function GameAdapter.getLocalRig()
+		local er = GameAdapter.EntityReplicator
+		return er and er.Entity or nil
+	end
+
+	function GameAdapter.getLocalBehavior()
+		local rig = GameAdapter.getLocalRig()
+		return rig and rig.Behavior or nil
+	end
+
+	function GameAdapter.getLocalCharacter()
+		local ch = LocalPlayer.Character
+		if not ch or not ch.Parent then return nil, nil, nil end
+		local hrp = ch:FindFirstChild("HumanoidRootPart") or ch.PrimaryPart
+		local hum = ch:FindFirstChildOfClass("Humanoid")
+		if not hrp or not hum or hum.Health <= 0 then return nil, nil, nil end
+		return ch, hrp, hum
+	end
+
+	function GameAdapter.isMenuBlocked()
+		if LocalPlayer:GetAttribute("InMenu") == true or LocalPlayer:GetAttribute("InDialogue") == true then
+			return true
+		end
+		if LocalPlayer:GetAttribute("InCutscene") == true or LocalPlayer:GetAttribute("StoryScene") then
+			return true
+		end
+		return false
+	end
+
+	local INCAP_BEHAVIORS = {
+		"Dead", "Knocked", "Ragdolled", "Ragdoll",
+		"Gripped", "AssassinationGrabbed", "HookShotGrabbed", "RepressGrabbed",
+		"TrueStun", "Stun", "Guardbreak",
+	}
+
+	function GameAdapter.getDefenseState()
+		local now = os.clock()
+		local ch, hrp, hum = GameAdapter.getLocalCharacter()
+		if not ch then
+			return { ok = false, reason = "no_character" }
+		end
+		if ClientCtx.StaffPaused then
+			return { ok = false, reason = "staff_paused" }
+		end
+		if GameAdapter.isMenuBlocked() then
+			return { ok = false, reason = "in_menu" }
+		end
+		if ch:GetAttribute("Died") or ch:GetAttribute("Limp") == true or ch:GetAttribute("HeldAt") ~= nil or ch:GetAttribute("Kneeling") then
+			return { ok = false, reason = "char_incapacitated" }
+		end
+		if ch:GetAttribute("SpawnProtected") == true then
+			return { ok = false, reason = "spawn_protected" }
+		end
+
+		local beh = GameAdapter.getLocalBehavior()
+		local stunned = false
+		local guardbroken = false
+		local swinging = false
+		local blocking = GameAdapter.ourBlockHeld
+		local blockCd = false
+		local parryCd = false
+		local dashCd = false
+		local inAction = false
+
+		if beh then
+			for _, bName in ipairs(INCAP_BEHAVIORS) do
+				if beh:GetBehavior(bName) ~= nil then
+					if bName == "Guardbreak" then
+						guardbroken = true
+					else
+						stunned = true
+					end
+				end
+			end
+			if beh:HasTag("Stun") or beh:HasTag("TrueStun") or beh:HasTag("Ragdoll") then
+				stunned = true
+			end
+			if beh:GetBehavior("Block") ~= nil or beh:GetBehavior("Blocking") ~= nil or beh:GetBehavior("Parry") ~= nil then
+				blocking = true
+			end
+			if beh:GetBehavior("Swing") ~= nil or beh:HasTag("Swing") then
+				swinging = true
+			end
+			if beh:GetBehavior("Action") ~= nil or beh:HasTag("Action") then
+				inAction = true
+			end
+			blockCd = beh:HasCooldown("Block")
+			parryCd = beh:HasCooldown("Parry")
+			dashCd  = beh:HasCooldown("Dash")
+		end
+
+		local stateAttr = tostring(ch:GetAttribute("state") or "")
+		if stateAttr == "Stun" or stateAttr == "Guardbreak" or stateAttr == "Ragdoll" then
+			stunned = true
+		elseif stateAttr == "Block" then
+			blocking = true
+		end
+
+		local canParry = (not stunned) and (not guardbroken) and (not blockCd) and (not parryCd)
+			and (now >= GameAdapter.serverParryReadyAt)
+		local canDodge = (not stunned) and (not guardbroken) and (not dashCd)
+			and (now >= GameAdapter.serverDodgeReadyAt)
+
+		return {
+			ok          = (not stunned) and (not guardbroken),
+			canParry    = canParry,
+			canDodge    = canDodge,
+			blocking    = blocking,
+			swinging    = swinging,
+			inAction    = inAction,
+			stunned     = stunned,
+			guardbroken = guardbroken,
+			posture     = tonumber(ch:GetAttribute("Posture")) or 0,
+			weapon      = tostring(ch:GetAttribute("Weapon") or "Fist"),
+			hpPct       = math.floor((hum.Health / math.max(hum.MaxHealth, 1)) * 100 + 0.5),
+			moveSpeed   = math.floor(Vector3.new(hrp.AssemblyLinearVelocity.X, 0, hrp.AssemblyLinearVelocity.Z).Magnitude * 10 + 0.5) / 10,
+		}
+	end
+
+	-- Compute effective Parry & Perfect Parry window for LocalPlayer based on owned SkillTree nodes
+	function GameAdapter.getEffectiveParryWindows()
+		local now = os.clock()
+		local baseWin = AC_LIMITS.guard.baseParryWindowSec
+		local perfWin = AC_LIMITS.guard.perfectParryWindowSec
+		local st = GameAdapter.SkillTree
+		if st and type(st.OwnedOf) == "function" then
+			local ok, owned = pcall(st.OwnedOf, LocalPlayer)
+			if ok and type(owned) == "table" then
+				if owned["def_read"] == true then
+					baseWin = baseWin * AC_LIMITS.guard.defReadScale
+				end
+				if owned["def_perfect.chain"] == true and (now - GameAdapter.lastPerfectParryAt) <= 10.0 then
+					baseWin = baseWin * AC_LIMITS.guard.chainReadScale
+				end
+			end
+		end
+		if LocalPlayer:GetAttribute("FlowClarity") == true then
+			baseWin = baseWin * 2.0
+		end
+		return baseWin, perfWin
+	end
+
+	function GameAdapter.hasRiposteKeystone()
+		local st = GameAdapter.SkillTree
+		if st and type(st.OwnedOf) == "function" then
+			local ok, owned = pcall(st.OwnedOf, LocalPlayer)
+			if ok and type(owned) == "table" then
+				return owned["ks_counter"] == true
+			end
+		end
+		return false
+	end
+
+	-- Feint own M1/Critical windup (M2) right before defensive action
+	function GameAdapter.tapFeint()
+		local now = os.clock()
+		if now - GameAdapter.lastFeintFireAt < 0.12 then return false end
+		if not allowPacketNow() then return false end
+		GameAdapter.lastFeintFireAt = now
+		local vk = GameAdapter.VirtualKeys
+		if vk and type(vk.Tap) == "function" then
+			pcall(vk.Tap, "M2")
+			return true
+		end
+		local ep = GameAdapter.EntityPacket
+		if ep and ep.Input then
+			pcall(function()
+				ep.Input:Fire("M2", true, {})
+				task.delay(0.05, function()
+					if isAliveEpoch() then pcall(function() ep.Input:Fire("M2", false, {}) end) end
+				end)
+			end)
+			return true
+		end
+		return false
+	end
+
+	-- Edge-triggered Block Raise (Parry)
+	function GameAdapter.pressBlock(holdSec, needFeintFirst)
+		GameAdapter.init()
+		local now = os.clock()
+		if now - GameAdapter.lastBlockFireAt < AC_LIMITS.networker.minToggleGapSec then
+			return false, "rate_gap"
+		end
+		if not allowPacketNow() then
+			return false, "flood_guard"
+		end
+
+		if needFeintFirst and S.parry.feintOwnSwing then
+			GameAdapter.tapFeint()
+		end
+
+		-- If player or script already holds Block, drop & re-raise on next sub-tick only if safe;
+		-- if our own block is already fresh (< 75ms old), keep it!
+		if GameAdapter.ourBlockHeld then
+			if (now - GameAdapter.ourBlockDownAt) <= 0.075 then
+				GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, now + (holdSec or 0.165))
+				return true, "extended_fresh"
+			end
+			GameAdapter.releaseBlock("refresh_parry")
+		end
+
+		GameAdapter.lastBlockFireAt = now
+		GameAdapter.ourBlockHeld = true
+		GameAdapter.ourBlockDownAt = now
+		GameAdapter.ourBlockReleaseAt = now + math.clamp(tonumber(holdSec) or 0.165, 0.11, 0.45)
+
+		local vk = GameAdapter.VirtualKeys
+		if vk and type(vk.Press) == "function" then
+			pcall(vk.Press, "Block", true)
+		elseif GameAdapter.EntityPacket and GameAdapter.EntityPacket.Input then
+			pcall(function() GameAdapter.EntityPacket.Input:Fire("Block", true, {}) end)
+		else
+			GameAdapter.ourBlockHeld = false
+			return false, "no_adapter"
+		end
+		return true, "raised"
+	end
+
+	function GameAdapter.releaseBlock(reason)
+		if not GameAdapter.ourBlockHeld then return false end
+		local now = os.clock()
+		GameAdapter.ourBlockHeld = false
+		GameAdapter.ourBlockReleaseAt = 0
+
+		-- If guard was dropped without landing a parry/block, record conservative miss cooldown
+		if reason == "feint_cancel" or reason == "expired" then
+			local cd = AC_LIMITS.guard.parryMissCooldownSec
+			if GameAdapter.hasRiposteKeystone() then
+				cd = cd * AC_LIMITS.guard.riposteMissScale
+			end
+			GameAdapter.serverParryReadyAt = math.max(GameAdapter.serverParryReadyAt, now + cd * 0.5)
+		end
+
+		local vk = GameAdapter.VirtualKeys
+		if vk and type(vk.Press) == "function" then
+			pcall(vk.Press, "Block", false)
+		elseif GameAdapter.EntityPacket and GameAdapter.EntityPacket.Input then
+			pcall(function() GameAdapter.EntityPacket.Input:Fire("Block", false, {}) end)
+		end
+		return true
+	end
+
+	-- Wall-checked Directional Roll Solver ("A" | "D" | "S" | "W")
+	-- Uses PerfectDodge.Solid exclusion filter so we never roll into solid walls!
+	function GameAdapter.solveRollDirection(threatOrigin, threatDir, preferLateral)
+		local ch, hrp = GameAdapter.getLocalCharacter()
+		if not ch or not hrp then return "S" end
+		if not S.parry.directionalRoll then
+			return nil
+		end
+
+		-- If player is actively holding a movement key, respect their natural roll direction
+		-- UNLESS an unparryable linear beam requires a lateral dodge and they're walking straight into it!
+		local cf = hrp.CFrame
+		local look = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
+		local right = Vector3.new(cf.RightVector.X, 0, cf.RightVector.Z)
+		if look.Magnitude < 0.01 then look = Vector3.new(0, 0, -1) else look = look.Unit end
+		if right.Magnitude < 0.01 then right = Vector3.new(1, 0, 0) else right = right.Unit end
+
+		local candidates = {}
+		local attackVec = nil
+		if typeof(threatDir) == "Vector3" and Vector3.new(threatDir.X, 0, threatDir.Z).Magnitude > 0.05 then
+			attackVec = Vector3.new(threatDir.X, 0, threatDir.Z).Unit
+		elseif typeof(threatOrigin) == "Vector3" then
+			local d = hrp.Position - threatOrigin
+			local flat = Vector3.new(d.X, 0, d.Z)
+			if flat.Magnitude > 0.05 then attackVec = flat.Unit end
+		end
+
+		local dirMap = {
+			{ key = "D", vec = right },
+			{ key = "A", vec = -right },
+			{ key = "S", vec = -look },
+			{ key = "W", vec = look },
+		}
+
+		local rayParams = RaycastParams.new()
+		rayParams.FilterType = Enum.RaycastFilterType.Exclude
+		rayParams.RespectCanCollide = true
+		local world = Workspace:FindFirstChild("World")
+		local excl = { ch }
+		if world then
+			if world:FindFirstChild("Entities") then excl[#excl + 1] = world.Entities end
+			if world:FindFirstChild("Debris") then excl[#excl + 1] = world.Debris end
+		end
+		rayParams.FilterDescendantsInstances = excl
+
+		local bestKey = "D"
+		local bestScore = -1e9
+		for _, cand in ipairs(dirMap) do
+			local hit = Workspace:Raycast(hrp.Position, cand.vec * 11, rayParams)
+			local clearance = hit and (hit.Position - hrp.Position).Magnitude or 11
+			local score = clearance * 2.0
+
+			if attackVec then
+				-- Perpendicularity = 1 - |dot(cand.vec, attackVec)|
+				local absDot = math.abs(cand.vec:Dot(attackVec))
+				if preferLateral then
+					score = score + (1.0 - absDot) * 14.0
+				else
+					-- Away from origin prefers positive dot with (me - origin)
+					score = score + cand.vec:Dot(attackVec) * 8.0 + (1.0 - absDot) * 5.0
+				end
+			end
+
+			-- Slight tie-breaker toward user's current MoveDirection if safe
+			local hum = ch:FindFirstChildOfClass("Humanoid")
+			if hum and hum.MoveDirection.Magnitude > 0.2 then
+				score = score + cand.vec:Dot(hum.MoveDirection.Unit) * 2.5
+			end
+
+			if score > bestScore then
+				bestScore = score
+				bestKey = cand.key
+			end
+		end
+		return bestKey
+	end
+
+	function GameAdapter.fireDodge(dirKey, needFeintFirst)
+		GameAdapter.init()
+		local now = os.clock()
+		if now - GameAdapter.lastDashFireAt < 0.20 then
+			return false, "dash_rate_gap"
+		end
+		if not allowPacketNow() then
+			return false, "flood_guard"
+		end
+
+		if GameAdapter.ourBlockHeld then
+			GameAdapter.releaseBlock("switch_to_dodge")
+		end
+		if needFeintFirst and S.parry.feintOwnSwing then
+			GameAdapter.tapFeint()
+		end
+
+		GameAdapter.lastDashFireAt = now
+		GameAdapter.serverDodgeReadyAt = now + 0.65 -- conservative re-fire lock; Behavior DashCooldown governs actual CD
+
+		local ep = GameAdapter.EntityPacket
+		if ep and ep.Input then
+			pcall(function()
+				ep.Input:Fire("Dash", true, dirKey)
+				task.delay(0.06, function()
+					if isAliveEpoch() then
+						pcall(function() ep.Input:Fire("Dash", false, dirKey) end)
+					end
+				end)
+			end)
+			return true, dirKey or "neutral"
+		elseif GameAdapter.VirtualKeys then
+			pcall(GameAdapter.VirtualKeys.Tap, "Dash")
+			return true, "virtual_tap"
+		end
+		return false, "no_adapter"
+	end
+
+	function GameAdapter.fireHotbarMove(moveName)
+		GameAdapter.init()
+		if not moveName or moveName == "" then return false end
+		local barNow = LocalPlayer:GetAttribute("BarNow")
+		local attrName = (barNow == 3 and "HotbarSlot3") or (barNow == 2 and "HotbarSlot2") or "HotbarSlot"
+		local slotNum = nil
+		for _, container in ipairs({ LocalPlayer:FindFirstChildOfClass("Backpack"), LocalPlayer.Character }) do
+			local tool = container and container:FindFirstChild(moveName)
+			local s = tool and tool:GetAttribute(attrName)
+			if type(s) == "number" and s >= 1 and s <= 10 then
+				slotNum = math.floor(s)
+				break
+			end
+		end
+		if not slotNum then return false end
+		if not allowPacketNow() then return false end
+		local ep = GameAdapter.EntityPacket
+		if ep and ep.HotbarAbility then
+			pcall(function() ep.HotbarAbility:Fire(slotNum) end)
+			return true, slotNum
+		end
+		return false
+	end
+end

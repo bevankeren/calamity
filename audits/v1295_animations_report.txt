@@ -1,0 +1,721 @@
+Animations.Blockbreak                                          | id=91811454074427   | len=3.0000 attrs={'_lemonadeUniqueId': '0s4dUH0G0s4d'}
+Animations.Carried                                             | id=88396214391803   | len=0.0000 attrs={'_lemonadeUniqueId': 'z6uMtWDPz6uM'}
+Animations.Combat.AssassinateAttacker                          | id=97166322724397   | len=1.4333 attrs={'_lemonadeUniqueId': 'kTmm8lZ5kTmm'}
+Animations.Combat.AssassinateVictim                            | id=83608383353481   | len=1.8500 attrs={'_lemonadeUniqueId': 'kTmm8lZ5kTmm'}
+Animations.Combat.Block.Blunt.1                                | id=117417354064594  | len=0.6667 attrs={'_lemonadeUniqueId': '09hGSfaI09hG'}
+Animations.Combat.Block.Blunt.2                                | id=98121277123313   | len=0.6667 attrs={'_lemonadeUniqueId': '5M6qE7Cy5M6q'}
+Animations.Combat.Block.Katana.1                               | id=87181873073057   | len=0.2833 attrs={'_lemonadeUniqueId': '09hGSfaI09hG'}
+Animations.Combat.Block.Katana.2                               | id=85848388989248   | len=0.2833 attrs={'_lemonadeUniqueId': '5M6qE7Cy5M6q'}
+Animations.Combat.Finisher.Hit                                 | id=75225935296436   | len=7.6333
+Animations.Combat.Finisher.Pool.BlackFlash.User                | id=100545601744408  | len=1.8667
+Animations.Combat.Finisher.Pool.BlackFlash.Victim              | id=102381642349287  | len=1.8667
+Animations.Combat.Finisher.Pool.Ground.User                    | id=116606079459552  | len=4.3333
+Animations.Combat.Finisher.Pool.Ground.Victim                  | id=83636799883997   | len=3.6500
+Animations.Combat.Finisher.Pool.HeadDash.Out                   | id=137063077112136  | len=1.0000 attrs={'Added': "hd1204c: HeadDash's held pose around End - faded out of at the end (Systems.Finisher.Pool)"}
+Animations.Combat.Finisher.Pool.HeadDash.User                  | id=113345083247298  | len=1.8000 attrs={'WasId1204b': 'rbxassetid://73247036683069', 'WasId1204c': 'rbxassetid://110151484089806'}
+Animations.Combat.Finisher.Pool.HeadDash.Victim                | id=78321845578481   | len=0.9333 attrs={'WasId1204b': 'rbxassetid://92382517479067', 'WasId1204c': 'rbxassetid://84895572228697'}
+Animations.Combat.Finisher.Pool.HeadSlash.User                 | id=84795287566677   | len=8.5000
+Animations.Combat.Finisher.Pool.HeadSlash.Victim               | id=94714333204722   | len=8.5000
+Animations.Combat.Finisher.Pool.KatanaCut.User                 | id=98834975462297   | len=2.5833
+Animations.Combat.Finisher.Pool.KatanaCut.Victim               | id=120071070452239  | len=2.5833
+Animations.Combat.Finisher.Pool.Knee.User                      | id=113596712607663  | len=3.1667
+Animations.Combat.Finisher.Pool.Knee.Victim                    | id=72127080749532   | len=3.1667
+Animations.Combat.Finisher.Pool.PassingCut.User                | id=96370851696401   | len=4.6333
+Animations.Combat.Finisher.Pool.PassingCut.Victim              | id=137906063282057  | len=4.3000
+Animations.Combat.Finisher.Pool.Rush.Start                     | id=131633233316490  | len=1.7000
+Animations.Combat.Finisher.Pool.Rush.User                      | id=89561803045470   | len=2.7000
+Animations.Combat.Finisher.Pool.Rush.Victim                    | id=118867591671225  | len=4.3667
+Animations.Combat.Finisher.Pool.SpearStab.User                 | id=77166948730993   | len=2.2833
+Animations.Combat.Finisher.Pool.SpearStab.Victim               | id=99250154253323   | len=2.2833
+Animations.Combat.Finisher.Pool.TantoCut.User                  | id=128446270571514  | len=1.1500
+Animations.Combat.Finisher.Pool.TantoCut.Victim                | id=90558356296323   | len=1.1500
+Animations.Combat.Finisher.Start                               | id=126683632716299  | len=0.3167
+Animations.Combat.Finisher.Victim                              | id=134920144347293  | len=6.6667
+Animations.Combat.Finisher.Whiff                               | id=132104409803780  | len=0.5167
+Animations.Combat.HeadPain                                     | id=72884106332819   | len=1.9333
+Animations.Combat.Knockback                                    | id=94152850543407   | len=1.2167 attrs={'_lemonadeUniqueId': 'kTmm8lZ5kTmm'}
+Animations.Combat.Parry.Blunt.1                                | id=80452368756792   | len=0.4000 attrs={'_lemonadeUniqueId': 'fNDWGfDDfNDW'}
+Animations.Combat.Parry.Blunt.2                                | id=82976539199649   | len=0.3333 attrs={'_lemonadeUniqueId': '657xSXO6657x'}
+Animations.Combat.Stun.1                                       | id=105672449793024  | len=0.2667 attrs={'_lemonadeUniqueId': 'TvPFL8uITvPF'}
+Animations.Combat.Stun.2                                       | id=107478671298702  | len=0.2000 attrs={'_lemonadeUniqueId': 'r1zHmRjFr1zH'}
+Animations.Combat.WallSlam                                     | id=136237015170785  | len=0.0000
+Animations.Dashes.A                                            | id=79256709188535   | len=0.7500 attrs={'_lemonadeUniqueId': 'xAQnOrqsxAQn'}
+Animations.Dashes.Cancels.1                                    | id=75876393616546   | len=0.3000 attrs={'_lemonadeUniqueId': 'hOBLO8UohOBL'}
+Animations.Dashes.Cancels.2                                    | id=89989105577386   | len=0.3000 attrs={'_lemonadeUniqueId': 'C055OusEC055'}
+Animations.Dashes.D                                            | id=112485258107228  | len=0.7500 attrs={'_lemonadeUniqueId': 'GUUIegUKGUUI'}
+Animations.Dashes.S                                            | id=135375169525786  | len=0.5833 attrs={'_lemonadeUniqueId': 'y444RmNdy444'}
+Animations.Dashes.W                                            | id=80022839770862   | len=0.5000 attrs={'_lemonadeUniqueId': 'tnHyjLBDtnHy'}
+Animations.Drop                                                | id=83504401287283   | len=0.3333 attrs={'_lemonadeUniqueId': 'PecpwAvXPecp'}
+Animations.Movement.Back                                       | id=99338593010325   | len=0.9167 attrs={'NoArms': 'rbxassetid://104783582220834', '_lemonadeUniqueId': '4MaMSPyO4MaM'}
+Animations.Movement.Backflip                                   | id=135232962322373  | len=0.5833 attrs={'_lemonadeUniqueId': 'I4THLGNRQ7WQ'}
+Animations.Movement.Crouch                                     | id=102486710112035  | len=0.8000 attrs={'_lemonadeUniqueId': 'KQYNHLEGFCJC'}
+Animations.Movement.Forward                                    | id=101431236295481  | len=0.9167 attrs={'NoArms': 'rbxassetid://109738321681706', '_lemonadeUniqueId': 'Taky91PtTaky'}
+Animations.Movement.Left                                       | id=98561405445607   | len=1.0000 attrs={'NoArms': 'rbxassetid://139392092466314', '_lemonadeUniqueId': 'CqNOKq8eCqNO'}
+Animations.Movement.Right                                      | id=120241677694880  | len=1.0000 attrs={'NoArms': 'rbxassetid://80716234630050', '_lemonadeUniqueId': 'BZagkPB3BZag'}
+Animations.Movement.Vault1                                     | id=89280642693589   | len=0.3833 attrs={'_lemonadeUniqueId': 'DFCPUCLB7YMU'}
+Animations.Movement.Vault2                                     | id=135732303674929  | len=0.5833 attrs={'_lemonadeUniqueId': 'T3HCHVIXOCHE'}
+Animations.Movement.Vault3                                     | id=71471008090973   | len=0.4167 attrs={'_lemonadeUniqueId': 'PNQWHYBR7TR2'}
+Animations.Movement.WallJump                                   | id=112304446454886  | len=0.8000 attrs={'_lemonadeUniqueId': 'VNYVVGHQTME7'}
+Animations.Movement.WallJump2                                  | id=76486070865896   | len=0.9000 attrs={'_lemonadeUniqueId': 'B2IDONPUOLWI'}
+Animations.Npcs.Idle1                                          | id=95808532067360   | len=2.0833 attrs={'_lemonadeUniqueId': 'EMHRFED3P7DI'}
+Animations.Pickup                                              | id=83345429457978   | len=0.3333 attrs={'_lemonadeUniqueId': '4By9bdw44By9'}
+Animations.Running                                             | id=83056247231203   | len=0.5000 attrs={'_lemonadeUniqueId': '7IlfayFr7Ilf'}
+Animations.Skills.Blood Manipulation.BloodMeteorite.Air        | id=128163394794005  | len=1.2000
+Animations.Skills.Blood Manipulation.BloodMeteorite.Ground     | id=126746562259797  | len=2.1333
+Animations.Skills.Blood Manipulation.FlowingRedScale.Set       | id=138100703653625  | len=0.6667
+Animations.Skills.Blood Manipulation.PiercingBlood.Cast        | id=85167536180124   | len=1.4667
+Animations.Skills.Blood Manipulation.SlicingExorcism.Left      | id=91082787959647   | len=0.9667
+Animations.Skills.Blood Manipulation.SlicingExorcism.Right     | id=112181677768985  | len=0.9667
+Animations.Skills.Blood Manipulation.Supernova.Hold            | id=117455428109461  | len=0.2833
+Animations.Skills.Blood Manipulation.Supernova.Release         | id=100503354532529  | len=0.7000
+Animations.Skills.Blood Manipulation.Supernova.Start           | id=128761621812687  | len=0.5500
+Animations.Skills.Boogie Woogie.Clap                           | id=104974811399101  | len=0.3333
+Animations.Skills.Cursed Energy Discharge.Forehead             | id=101033327997463  | len=0.3333
+Animations.Skills.Cursed Energy Discharge.ForeheadIdle         | id=125558079661990  | len=2.5333
+Animations.Skills.Cursed Energy Discharge.Point                | id=82320422270247   | len=0.4167
+Animations.Skills.Cursed Spirit Manipulation.Swallow           | id=87259159251266   | len=2.5000 attrs={'Gulp': '1.68', 'Length': '2.5', 'Mouth': '1.2'}
+Animations.Skills.Disaster Flames.CoffinoftheIronMountain      | id=114956798738306  | len=0.8333
+Animations.Skills.Disaster Flames.FireBlast                    | id=70670447622331   | len=1.5000
+Animations.Skills.Disaster Flames.HeatedBurst                  | id=105885520781405  | len=1.2333
+Animations.Skills.General.Burst.Burst                          | id=76378206596976   | len=1.0000
+Animations.Skills.General.Rush.Hit                             | id=123508955708537  | len=0.2500 attrs={'_lemonadeUniqueId': '4E6E5TCCCZ6U'}
+Animations.Skills.General.Rush.Rush                            | id=110223524557044  | len=1.2667 attrs={'_lemonadeUniqueId': 'DKV5VFLPVSWN'}
+Animations.Skills.Katana.BattoDraw.Draw                        | id=127944602337005  | len=1.3000
+Animations.Skills.Katana.EveningMoon.Cut                       | id=120284508523689  | len=0.7667
+Animations.Skills.Katana.FullMoon.Cuts                         | id=97698435476800   | len=2.7833
+Animations.Skills.Katana.MoonGuard.Cut                         | id=122844540249568  | len=1.0167
+Animations.Skills.Katana.MoonGuard.Pose                        | id=73194086690704   | len=0.7167
+Animations.Skills.Katana.RendingMoon.Cut                       | id=105859478049882  | len=1.6900
+Animations.Skills.Katana.RisingCut.Down                        | id=75988948523640   | len=0.7833
+Animations.Skills.Katana.RisingCut.Up                          | id=92985618493313   | len=1.4833
+Animations.Skills.Katana.ThreeStroke.Cuts                      | id=139248688742108  | len=2.2167
+Animations.Skills.Katana.WhirlingCut.Cut                       | id=73294739111751   | len=1.5333
+Animations.Skills.Limitless.LapseBlue                          | id=106425921163108  | len=0.8333
+Animations.Skills.Limitless.ReversalRed                        | id=109342123260986  | len=1.1667
+Animations.Skills.Limitless.UnlimitedVoid                      | id=89124265115072   | len=0.6667
+Animations.Skills.Projection Sorcery.FrameBarrage.Barrage      | id=110713960309043  | len=3.7667
+Animations.Skills.Projection Sorcery.FrameBarrage.Victim       | id=119105382919692  | len=3.4833
+Animations.Skills.Projection Sorcery.FrameRush.Punch           | id=92492392140504   | len=1.0167
+Animations.Skills.Projection Sorcery.FrameRush.Run             | id=103074731014569  | len=2.2000
+Animations.Skills.Projection Sorcery.FrameRush.Slide           | id=128468810193450  | len=1.0000
+Animations.Skills.Projection Sorcery.TimeCellMoonPalace        | id=88534068157670   | len=0.3333
+Animations.Skills.Rika.AuthenticMutualLove                     | id=92331929606114   | len=1.6667
+Animations.Skills.Shrine.Cleave                                | id=122809440545627  | len=0.6667
+Animations.Skills.Shrine.Fuga                                  | id=81577373761077   | len=10.5833
+Animations.Skills.Strength.Aftershock.Kick                     | id=98239683829908   | len=1.1000
+Animations.Skills.Strength.AxeKick.Kick                        | id=76277202144858   | len=1.1833
+Animations.Skills.Strength.BarrageSlam.Air                     | id=137618445661686  | len=1.0500
+Animations.Skills.Strength.BarrageSlam.AirReach                | id=80406198356392   | len=0.7500
+Animations.Skills.Strength.BarrageSlam.AirVictim               | id=82316516945211   | len=0.8333
+Animations.Skills.Strength.BarrageSlam.Ground                  | id=137317973840654  | len=1.3167
+Animations.Skills.Strength.BulletBarrage.Attempt               | id=97654122824200   | len=1.4667 attrs={'_lemonadeUniqueId': 'RQ6JHEGTOVHA'}
+Animations.Skills.Strength.CounterKick.Kick                    | id=119462565345744  | len=1.2667
+Animations.Skills.Strength.CounterKick.Stance                  | id=113368956609338  | len=0.8333
+Animations.Skills.Strength.CycloneSweep.Sweep                  | id=109360387499163  | len=4.9333
+Animations.Skills.Strength.DivergentFist.Swing                 | id=99551051517442   | len=1.7833
+Animations.Skills.Strength.DropDownKick.Kick                   | id=107106125342968  | len=0.7333
+Animations.Skills.Strength.DropDownKick.Reach                  | id=121789281576826  | len=0.5167
+Animations.Skills.Strength.DropKick.End                        | id=94878328909543   | len=0.4167
+Animations.Skills.Strength.DropKick.Loop                       | id=87805866001437   | len=0.6000
+Animations.Skills.Strength.DropKick.Start                      | id=98255353956174   | len=0.3167
+Animations.Skills.Strength.Flurry.Attempt                      | id=136128444001420  | len=0.8833
+Animations.Skills.Strength.Flurry.Grabbed                      | id=134348674008087  | len=2.3167
+Animations.Skills.Strength.Flurry.Landed                       | id=128735067433307  | len=2.6000
+Animations.Skills.Strength.HookShot.Attempt                    | id=106690391433275  | len=1.3713 attrs={'_lemonadeUniqueId': 'VI3X3TIKWB7F'}
+Animations.Skills.Strength.HookShot.Grabbed                    | id=124238820736527  | len=1.5667 attrs={'_lemonadeUniqueId': 'KJZX33ACWYCR'}
+Animations.Skills.Strength.HookShot.Landed                     | id=131763981073730  | len=2.3571 attrs={'_lemonadeUniqueId': 'JSCWNWGM5IOK'}
+Animations.Skills.Strength.Piledriver.Reach                    | id=71587061894286   | len=0.7667
+Animations.Skills.Strength.Piledriver.User                     | id=109986516526267  | len=1.7333
+Animations.Skills.Strength.Piledriver.Victim                   | id=78542892554104   | len=1.7333
+Animations.Skills.Strength.RendingPalm.Palm                    | id=120959111144107  | len=1.4000
+Animations.Skills.Strength.Repress.Attempt                     | id=129561981541982  | len=0.6500 attrs={'_lemonadeUniqueId': 'IHIHIQNDX2BH'}
+Animations.Skills.Strength.Repress.Grabbed                     | id=97412861307652   | len=3.4333 attrs={'_lemonadeUniqueId': 'OBJKWVHZEC27'}
+Animations.Skills.Strength.Repress.Landed                      | id=95533173964177   | len=3.5833 attrs={'_lemonadeUniqueId': 'CJELWKEZFMT3'}
+Animations.Skills.Strength.Skyfall.Cast                        | id=90932812706545   | len=1.3167
+Animations.Skills.Strength.Snapback.Down                       | id=89078348819435   | len=0.6833
+Animations.Skills.Strength.Snapback.Up                         | id=77923759256198   | len=1.8833
+Animations.Skills.Strength.Snapback.Victim                     | id=84560647004307   | len=1.7333
+Animations.Skills.Strength.StoneThrow.Air                      | id=120430629126992  | len=0.9667
+Animations.Skills.Strength.StoneThrow.Ground                   | id=106543684004018  | len=1.5167
+Animations.Skills.Strength.Suplex.Reach                        | id=135303168185321  | len=0.9833
+Animations.Skills.Strength.Suplex.Slam                         | id=79812812099470   | len=2.0000
+Animations.Skills.Strength.Suplex.Victim                       | id=86768044063096   | len=2.0167
+Animations.Skills.Strength.TripleKick.Kicks                    | id=129269403838253  | len=1.5833
+Animations.Skills.Strength.TurboCombo.Grabbed                  | id=117192478466832  | len=3.1000
+Animations.Skills.Strength.TurboCombo.Landed                   | id=116041758743250  | len=3.3500
+Animations.Skills.Strength.TurboCombo.Reach                    | id=118770947216425  | len=0.9500
+Animations.Skills.Strength.Upkick.Attempt                      | id=79483357195706   | len=0.6667 attrs={'_lemonadeUniqueId': '34DLXIHDQSZV'}
+Animations.Skills.Strength.Upkick.Landed                       | id=86658178559568   | len=0.7000 attrs={'_lemonadeUniqueId': '6YD3ZRHVAMHJ'}
+Animations.Skills.Strength.Uproot.Throw                        | id=98637520413602   | len=1.4000
+Animations.Skills.Tanto.BladeFlurry.Flurry                     | id=72773342431545   | len=1.4833
+Animations.Skills.Tanto.ShadeStep.Step                         | id=111715596474174  | len=1.1667 attrs={'Was': 'rbxassetid://102878968414352'}
+Animations.Skills.Tanto.ViperFang.Thrust                       | id=87354563021450   | len=0.9167 attrs={'Was': 'rbxassetid://118548787743308'}
+Animations.Skills.Technique Extinguishment.Flight              | id=111428852379781  | len=1.2167 attrs={'Length': '1.217'}
+Animations.Skills.Technique Extinguishment.Trumpet             | id=97798826567533   | len=0.8833 attrs={'Length': '0.883'}
+Animations.Skills.Ten Shadows.Dogs                             | id=108484082608609  | len=0.1833
+Animations.Skills.Ten Shadows.Elephant                         | id=137788053448623  | len=0.1833
+Animations.Skills.Ten Shadows.Nue                              | id=131352859485424  | len=0.1833
+Animations.Skills.Ten Shadows.Rabbits                          | id=89220896737959   | len=0.1833
+Animations.Skills.Ten Shadows.Serpent                          | id=128863971810497  | len=0.1833
+Animations.Skills.TreeThrow                                    | id=98602345043730   | len=2.0833 attrs={'Grab': '0.333', 'Source': "the user's throw.rbxm (k_Kyuzu AnimSaves anim), 2026-11-06", 'Release': '1.25'}
+Animations.TraversalSprint                                     | id=83056247231203   | len=0.5000 attrs={'_lemonadeUniqueId': '7IlfayFr7Ilf'}
+Animations.Vengeful.Rise                                       | id=114890595019337  | len=6.3167 attrs={'Length': '6.317', 'Lift': '5.65'}
+Animations.Weapons.Feral.Aerial                                | id=81261803191208   | len=1.2333 attrs={'_lemonadeUniqueId': 'aNKINdmKaNKI'}
+Animations.Weapons.Feral.Block                                 | id=130008976858836  | len=3.2167 attrs={'_lemonadeUniqueId': '4EkkuPx34Ekk'}
+Animations.Weapons.Feral.Critical                              | id=124516460444724  | len=0.8000 attrs={'_lemonadeUniqueId': 'cIoKwukscIoK'}
+Animations.Weapons.Feral.Grip.User                             | id=101693337994491  | len=2.0000 attrs={'_lemonadeUniqueId': '6H3hedka6H3h'}
+Animations.Weapons.Feral.Grip.Victim                           | id=78077552217835   | len=2.1500 attrs={'_lemonadeUniqueId': 'Evg5ccDnEvg5'}
+Animations.Weapons.Feral.Idle                                  | id=102885835145242  | len=2.6667 attrs={'_lemonadeUniqueId': 'U3yDxhqaU3yD'}
+Animations.Weapons.Feral.Parry                                 | id=114112922531206  | len=0.0000 attrs={'_lemonadeUniqueId': 'cSWKf7hpcSWK', 'NoClip': 'true'}
+Animations.Weapons.Feral.Swings.1                              | id=76738655875828   | len=0.8667 hitAt=0.35 attrs={'_lemonadeUniqueId': 'xtd2xRh3xtd2'}
+Animations.Weapons.Feral.Swings.2                              | id=131264225104702  | len=0.8667 hitAt=0.35 attrs={'_lemonadeUniqueId': 'lhl7wfTXlhl7'}
+Animations.Weapons.Feral.Swings.3                              | id=117263180337470  | len=0.8667 hitAt=0.35 attrs={'_lemonadeUniqueId': 'WclFgwG8WclF'}
+Animations.Weapons.Feral.Swings.4                              | id=79149957583697   | len=0.8667 hitAt=0.35 attrs={'_lemonadeUniqueId': 'gD9lBIZlgD9l'}
+Animations.Weapons.Fist.Aerial                                 | id=81261803191208   | len=1.2333 attrs={'_lemonadeUniqueId': 'aNKINdmKaNKI'}
+Animations.Weapons.Fist.Block                                  | id=130008976858836  | len=3.2167 attrs={'_lemonadeUniqueId': '4EkkuPx34Ekk'}
+Animations.Weapons.Fist.Critical                               | id=124516460444724  | len=0.8000 attrs={'_lemonadeUniqueId': 'cIoKwukscIoK'}
+Animations.Weapons.Fist.Grip.User                              | id=101693337994491  | len=2.0000 attrs={'_lemonadeUniqueId': '6H3hedka6H3h'}
+Animations.Weapons.Fist.Grip.Victim                            | id=78077552217835   | len=2.1500 attrs={'_lemonadeUniqueId': 'Evg5ccDnEvg5'}
+Animations.Weapons.Fist.Idle                                   | id=135544960723629  | len=3.0000 attrs={'_lemonadeUniqueId': 'U3yDxhqaU3yD'}
+Animations.Weapons.Fist.Parry                                  | id=114112922531206  | len=0.0000 attrs={'_lemonadeUniqueId': 'cSWKf7hpcSWK', 'NoClip': 'true'}
+Animations.Weapons.Fist.Swings.1                               | id=122448811740656  | len=0.7500 hitAt=0.35 attrs={'_lemonadeUniqueId': 'xtd2xRh3xtd2'}
+Animations.Weapons.Fist.Swings.2                               | id=90904254724634   | len=0.7500 hitAt=0.35 attrs={'_lemonadeUniqueId': 'lhl7wfTXlhl7'}
+Animations.Weapons.Fist.Swings.3                               | id=134802543745542  | len=0.7500 hitAt=0.35 attrs={'_lemonadeUniqueId': 'WclFgwG8WclF'}
+Animations.Weapons.Fist.Swings.4                               | id=84480899035485   | len=0.7500 hitAt=0.35 attrs={'_lemonadeUniqueId': 'gD9lBIZlgD9l'}
+Animations.Weapons.Glock.Equip                                 | id=104827472901816  | len=0.4333 attrs={'Note': "authored: the draw from the thigh holster. The katana's draw: rbxassetid://140082182252230"}
+Animations.Weapons.Glock.Idle                                  | id=105686687194041  | len=1.5000 attrs={'Note': "authored (WEAPONS 2026-10-30): the gun held low. Back to the fists' idle: rbxassetid://135544960723629"}
+Animations.Weapons.Glock.Reload                                | id=88957272031510   | len=2.6500
+Animations.Weapons.Glock.Swings.1                              | id=108196071946094  | len=0.4167 hitAt=0.2667 attrs={'Note': "2026-11-17 the user's own (ihatethesem1s.rbxm, GlockM1) - M1: a quick one-handed shot, aimed from frame 0, the kick frames 0-2 (Hit f1). Swap back: rbxassetid://134262735714337 (their 2026-11-03 clip)", 'WasId1202': 'rbxassetid://122521148840208'}
+Animations.Weapons.Glock.Swings.2                              | id=99091954901506   | len=0.5000 hitAt=0.3167 attrs={'Note': "2026-11-17 the user's own (ihatethesem1s.rbxm, GlockM2) - M2: a full turn clockwise, back on the aim at frame 23 (Hit f24). Swap back: rbxassetid://131098959411899 (their 2026-11-03 clip)", 'WasId1202': 'rbxassetid://79552619326221'}
+Animations.Weapons.Glock.Swings.3                              | id=72353314044400   | len=0.4667 hitAt=0.2167 attrs={'Note': "2026-11-17 the user's own (ihatethesem1s.rbxm, GlockM3) - M3: squared up two-handed, the kick from frame 16 (Hit f17). Swap back: rbxassetid://109897961139389 (their 2026-11-03 clip)", 'WasId1202': 'rbxassetid://113929242302564'}
+Animations.Weapons.Glock.Swings.4                              | id=113098899713813  | len=1.3167 hitAt=0.35 attrs={'Note': "2026-11-17 the user's own (ihatethesem1s.rbxm, GlockM4) - M4: side-on one-handed, the heavy round's kick from frame 7 (Hit f8), lowered to rest. Swap back: rbxassetid://85118909600832 (their 2026-11-03 clip)", 'WasId1202': 'rbxassetid://134155036075981'}
+Animations.Weapons.Glock.Unequip                               | id=130385706162698  | len=0.3667 attrs={'Note': "authored: the stow. The katana's: rbxassetid://72658989817106"}
+Animations.Weapons.Katana.Aerial                               | id=81261803191208   | len=1.2333 attrs={'_lemonadeUniqueId': 'aNKINdmKaNKI'}
+Animations.Weapons.Katana.Block                                | id=115405946141092  | len=1.0000
+Animations.Weapons.Katana.Clean                                | id=117337659451272  | len=0.7667 attrs={'_lemonadeUniqueId': 'OyevZCksOyev'}
+Animations.Weapons.Katana.Critical                             | id=123960549713219  | len=0.9333 attrs={'Classic': 'rbxassetid://140262195802098', '_lemonadeUniqueId': 'OyevZCksOyev'}
+Animations.Weapons.Katana.Equip                                | id=140082182252230  | len=0.7667 attrs={'_lemonadeUniqueId': 'OyevZCksOyev'}
+Animations.Weapons.Katana.Grip.User                            | id=101693337994491  | len=2.0000 attrs={'_lemonadeUniqueId': '6H3hedka6H3h'}
+Animations.Weapons.Katana.Grip.Victim                          | id=78077552217835   | len=2.1500 attrs={'_lemonadeUniqueId': 'Evg5ccDnEvg5'}
+Animations.Weapons.Katana.Idle                                 | id=93387942142722   | len=3.0000 attrs={'SourceClip1204k': 'rbxassetid://127448916441468', 'Moving': 'rbxassetid://71253351202388', 'WasMoving1204k': '', 'WasId1204k': 'rbxassetid://102334303935203'}
+Animations.Weapons.Katana.Parry                                | id=83231657657097   | len=0.3667
+Animations.Weapons.Katana.Run                                  | id=71597558449829   | len=0.5500 attrs={'_lemonadeUniqueId': 'dSfs6r9ZdSfs'}
+Animations.Weapons.Katana.RunAttack                            | id=95374094678404   | len=0.6667 attrs={'_lemonadeUniqueId': 'OyevZCksOyev'}
+Animations.Weapons.Katana.Swings.1                             | id=133980024879316  | len=0.7500 hitAt=0.35
+Animations.Weapons.Katana.Swings.2                             | id=138402579012853  | len=0.7500 hitAt=0.35
+Animations.Weapons.Katana.Swings.3                             | id=106699847175089  | len=0.7500 hitAt=0.35
+Animations.Weapons.Katana.Swings.4                             | id=114885965628069  | len=0.7500 hitAt=0.3333
+Animations.Weapons.Katana.Unequip                              | id=72658989817106   | len=0.6833 attrs={'_lemonadeUniqueId': 'OyevZCksOyev'}
+Animations.Weapons.Staff.Aerial                                | id=73729788843634   | len=0.7667 attrs={'_lemonadeUniqueId': 'SWTpQ0QuSWTp'}
+Animations.Weapons.Staff.Block                                 | id=124859002196023  | len=5.0000 attrs={'_lemonadeUniqueId': 'qG1EaTFPqG1E'}
+Animations.Weapons.Staff.Critical                              | id=139548950640534  | len=1.1500 attrs={'_lemonadeUniqueId': 'OyevZCksOyev'}
+Animations.Weapons.Staff.Grip.User                             | id=101693337994491  | len=2.0000 attrs={'_lemonadeUniqueId': '6H3hedka6H3h'}
+Animations.Weapons.Staff.Grip.Victim                           | id=78077552217835   | len=2.1500 attrs={'_lemonadeUniqueId': 'Evg5ccDnEvg5'}
+Animations.Weapons.Staff.Idle                                  | id=93195892213126   | len=3.0667 attrs={'_lemonadeUniqueId': '0LV0dvGM0LV0'}
+Animations.Weapons.Staff.Parry                                 | id=124153387411425  | len=0.5500 attrs={'_lemonadeUniqueId': 'HQb9xdvfHQb9'}
+Animations.Weapons.Staff.Run                                   | id=70426971874495   | len=0.0000 attrs={'_lemonadeUniqueId': 'dSfs6r9ZdSfs'}
+Animations.Weapons.Staff.Swings.1                              | id=115682836985352  | len=0.8333 hitAt=0.3 attrs={'_lemonadeUniqueId': 'B0Fvwd8kB0Fv'}
+Animations.Weapons.Staff.Swings.2                              | id=76666617193590   | len=0.6667 hitAt=0.3 attrs={'_lemonadeUniqueId': 'xJixZf0gxJix'}
+Animations.Weapons.Staff.Swings.3                              | id=113845492952241  | len=0.6667 hitAt=0.3167 attrs={'_lemonadeUniqueId': '4X3uMshl4X3u'}
+Animations.Weapons.Staff.Swings.4                              | id=83079488772165   | len=0.8333 hitAt=0.3667 attrs={'_lemonadeUniqueId': 'sJBhkyIIsJBh'}
+Animations.Weapons.Tanto.Aerial                                | id=121027865171941  | len=0.5667 attrs={'Was': 'rbxassetid://112455059354405'}
+Animations.Weapons.Tanto.Block                                 | id=116370420502282  | len=2.6667 attrs={'Was': 'rbxassetid://121296238014877'}
+Animations.Weapons.Tanto.Critical                              | id=85365041191524   | len=1.3833 attrs={'Was': 'rbxassetid://105750066462747'}
+Animations.Weapons.Tanto.Equip                                 | id=106487120876757  | len=0.6667 attrs={'Was': 'rbxassetid://90154464613703'}
+Animations.Weapons.Tanto.Idle                                  | id=77199095980086   | len=4.0000 attrs={'Moving': 'rbxassetid://81693464884944', 'Was': 'rbxassetid://98907118236184'}
+Animations.Weapons.Tanto.Parry                                 | id=104728673857087  | len=0.3333 attrs={'Was': 'rbxassetid://114007204012129'}
+Animations.Weapons.Tanto.Run                                   | id=92430818587899   | len=0.6333
+Animations.Weapons.Tanto.RunAttack                             | id=91054245077721   | len=0.9000
+Animations.Weapons.Tanto.Swings.1                              | id=88092119912221   | len=0.7500 hitAt=0.3333 attrs={'Was': 'rbxassetid://111194963664037'}
+Animations.Weapons.Tanto.Swings.2                              | id=97159266591450   | len=0.7500 hitAt=0.35 attrs={'Was': 'rbxassetid://72913143136341'}
+Animations.Weapons.Tanto.Swings.3                              | id=129219825970806  | len=0.7500 hitAt=0.35 attrs={'Was': 'rbxassetid://93749954886968'}
+Animations.Weapons.Tanto.Swings.4                              | id=97871419492813   | len=0.7500 hitAt=0.3667 attrs={'Was': 'rbxassetid://108177199766689'}
+Animations.Weapons.Tanto.Unequip                               | id=129835446332642  | len=0.6333 attrs={'Was': 'rbxassetid://134701157794459'}
+BossCutscenes.Choso.Boss                                       | id=140419329377074  | len=6.1667
+BossCutscenes.Choso.Camera                                     | id=75331713361605   | len=8.3333
+BossCutscenes.Choso.Walker                                     | id=133479605733989  | len=8.3333
+BossCutscenes.Hanami.Boss                                      | id=140419329377074  | len=6.1667
+BossCutscenes.Hanami.Camera                                    | id=75331713361605   | len=8.3333
+BossCutscenes.Hanami.Walker                                    | id=133479605733989  | len=8.3333
+BossCutscenes.Jogo.Boss                                        | id=87530198701970   | len=3.9667
+BossCutscenes.Jogo.Camera                                      | id=136447817346949  | len=4.2500
+BossCutscenes.Jogo.Walker                                      | id=133479605733989  | len=8.3333
+CrucibleCutscene.Camera                                        | id=126929719970131  | len=7.2833
+CrucibleCutscene.Fall                                          | id=122077815750244  | len=7.2833
+DynamicMovement.Assets.Animations.Core.Climb                   | id=98708007021294   | len=1.0000
+DynamicMovement.Assets.Animations.Core.Fall                    | id=97945566647681   | len=1.6667
+DynamicMovement.Assets.Animations.Core.Idle                    | id=73327517881347   | len=1.6667
+DynamicMovement.Assets.Animations.Core.Jump                    | id=70757391216916   | len=0.6333
+DynamicMovement.Assets.Animations.Core.Walk                    | id=89996450440907   | len=1.0000
+DynamicMovement.Assets.Animations.Dashing.Back Dash            | id=135375169525786  | len=0.5833 attrs={'Note': "Calamity (2026-11-21): the product has no Back Dash animation (S + Q errored and did nothing) - this is the game's own back dash, Animations.Dashes.S"}
+DynamicMovement.Assets.Animations.Dashing.Front Dash           | id=125373647306263  | len=0.4667
+DynamicMovement.Assets.Animations.Dashing.Left Dash            | id=93267439774789   | len=0.4833
+DynamicMovement.Assets.Animations.Dashing.Right Dash           | id=136675542359254  | len=0.4833
+DynamicMovement.Assets.Animations.Fundamental.Boost            | id=103469325590665  | len=0.6000
+DynamicMovement.Assets.Animations.Fundamental.Double Jump      | id=118028966790288  | len=0.6667
+DynamicMovement.Assets.Animations.Fundamental.Land             | id=78789755698468   | len=0.5500
+DynamicMovement.Assets.Animations.Fundamental.Leap             | id=91042732977904   | len=0.9833
+DynamicMovement.Assets.Animations.Fundamental.Run              | id=129000457197925  | len=0.6667
+DynamicMovement.Assets.Animations.Fundamental.Sky Diving       | id=91190600675220   | len=1.6667
+DynamicMovement.Assets.Animations.Fundamental.Swing            | id=83405281911211   | len=0.0000
+DynamicMovement.Assets.Animations.Fundamental.Vault            | id=130554425206747  | len=0.5000
+DynamicMovement.Assets.Animations.Fundamental.Ziplining        | id=140613693876129  | len=1.6500
+DynamicMovement.Assets.Animations.Grounded.Crawl               | id=136439712286133  | len=1.2500
+DynamicMovement.Assets.Animations.Grounded.Crouch              | id=106479636881492  | len=3.0000
+DynamicMovement.Assets.Animations.Grounded.Crouch Walk         | id=73850143904115   | len=1.0000
+DynamicMovement.Assets.Animations.Sitting.Get Up               | id=82954847495000   | len=1.0833
+DynamicMovement.Assets.Animations.Sitting.Sit                  | id=127237560761562  | len=1.0833
+DynamicMovement.Assets.Animations.Sitting.Sit Looped           | id=82258550948777   | len=1.0000
+DynamicMovement.Assets.Animations.Sliding.Slide Cancel         | id=139700320235631  | len=0.8167
+DynamicMovement.Assets.Animations.Sliding.Slide Loop           | id=118791030740049  | len=1.0000
+DynamicMovement.Assets.Animations.Sliding.Slide Start          | id=77752578653392   | len=0.6667
+DynamicMovement.Assets.Animations.Wall Movement.Wall Run Left  | id=84057834271944   | len=0.6833
+DynamicMovement.Assets.Animations.Wall Movement.Wall Run Right | id=107501987671688  | len=0.6833
+Entity.Assets.Animators.AnimateClient.climb.ClimbAnim          | id=180436334        | len=0.4583 attrs={'_lemonadeUniqueId': 'ndkOYRnDndkO'}
+Entity.Assets.Animators.AnimateClient.fall.FallAnim            | id=114324525096011  | len=0.9000 attrs={'_lemonadeUniqueId': 'kELNoARRkELN'}
+Entity.Assets.Animators.AnimateClient.idle.Animation1          | id=74766512385588   | len=4.9833 attrs={'_lemonadeUniqueId': 'eLp5WL2CeLp5'} kids=['NumberValue:Weight=9']
+Entity.Assets.Animators.AnimateClient.idle.Animation2          | id=74766512385588   | len=4.9833 attrs={'_lemonadeUniqueId': '8S4PIOUq8S4P'} kids=['NumberValue:Weight=1']
+Entity.Assets.Animators.AnimateClient.jump.JumpAnim            | id=125750702        | len=0.6250 attrs={'_lemonadeUniqueId': 'Jb0hJPIIJb0h'}
+Entity.Assets.Animators.AnimateClient.run.RunAnim              | id=80867825335132   | len=0.8000 attrs={'_lemonadeUniqueId': 'ZcJ66C4OZcJ6'}
+Entity.Assets.Animators.AnimateClient.sit.SitAnim              | id=178130996        | len=2.0000 attrs={'_lemonadeUniqueId': 'kT6BGEsIkT6B'}
+Entity.Assets.Animators.AnimateClient.toolnone.ToolNoneAnim    | id=182393478        | len=0.5000 attrs={'_lemonadeUniqueId': 'WiJMTa8KWiJM'}
+Entity.Assets.Animators.AnimateClient.walk.WalkAnim            | id=109926577898680  | len=0.9167 attrs={'_lemonadeUniqueId': 'zXzGrpcAzXzG'}
+Entity.Assets.Animators.AnimateServer.climb.ClimbAnim          | id=180436334        | len=0.4583 attrs={'_lemonadeUniqueId': 'NYXRG0A6NYXR'}
+Entity.Assets.Animators.AnimateServer.fall.FallAnim            | id=114324525096011  | len=0.9000 attrs={'_lemonadeUniqueId': 'rDp8gcE2rDp8'}
+Entity.Assets.Animators.AnimateServer.idle.Animation1          | id=180435571        | len=1.0000 attrs={'_lemonadeUniqueId': 'Zvu1uVdPZvu1'} kids=['NumberValue:Weight=9']
+Entity.Assets.Animators.AnimateServer.idle.Animation2          | id=180435792        | len=2.0000 attrs={'_lemonadeUniqueId': 'K9xym3RjK9xy'} kids=['NumberValue:Weight=1']
+Entity.Assets.Animators.AnimateServer.jump.JumpAnim            | id=125750702        | len=0.6250 attrs={'_lemonadeUniqueId': '0BS9flM60BS9'}
+Entity.Assets.Animators.AnimateServer.run.RunAnim              | id=80867825335132   | len=0.8000 attrs={'_lemonadeUniqueId': 'c1l8EIw2c1l8'}
+Entity.Assets.Animators.AnimateServer.sit.SitAnim              | id=178130996        | len=2.0000 attrs={'_lemonadeUniqueId': 'jwGmbCDhjwGm'}
+Entity.Assets.Animators.AnimateServer.toolnone.ToolNoneAnim    | id=182393478        | len=0.5000 attrs={'_lemonadeUniqueId': 'cJ2xUB9TcJ2x'}
+Entity.Assets.Animators.AnimateServer.walk.WalkAnim            | id=109926577898680  | len=0.9167 attrs={'_lemonadeUniqueId': 'wSyNLzJdwSyN'}
+Models.AirKick.Anims.AirKick                                   | id=90620047760829   | len=1.8333 attrs={'Beats': 'clip s: spin 0-0.40, chamber 0.40-0.65, kick 0.667-0.700 (held out to 1.25), leg down + settle 1.27-1.833'}
+Models.Bandage.Anims.Wrap                                      | id=78545768859673   | len=1.4000 attrs={'Made': 'quickuse1216: r6 skill, arms + head only, looped 1.4 s, Action'}
+Models.Blood.Anims.BloodEdge                                   | id=81091404480589   | len=1.4333 attrs={'Note': "BloodEdge: the user's running slash (slashingrunning.rbxm), uploaded as it came. Cuts (the hand across the front) at 0.145, 0.488, 0.905 of its own time; the feet planted from ~0.9; 1.433 s. Its save says Loop: the move plays it once (Looped false). bloodedge1128"}
+Models.Blood.Anims.Bound                                       | id=113500459167898  | len=1.2000 attrs={'Note': 'Bound: arms pinned, struggling - a loop for whoever the net holds. Action3. bind1127', 'Was': "rbxassetid://123393522265681 (bind1127's first pass, made without the r6-animation skill)"}
+Models.Blood.Anims.Clench                                      | id=101621385074622  | len=0.8333 attrs={'Note': 'BindClench: the hand closes at 0.09 (the pack bursts), the haul to 0.44, recover by 0.78. Action2. bind1127', 'Was': "rbxassetid://118577022141938 (bind1127's first pass, made without the r6-animation skill); before that rbxassetid://82429132616680 (first bake)"}
+Models.Blood.Anims.Throw                                       | id=124525089567846  | len=1.7333 attrs={'Note': 'BindThrow: draw, throw (release 0.30), the reach from 0.44 held to 1.25. Action2. bind1127', 'Was': "rbxassetid://110069928188009 (bind1127's first pass, made without the r6-animation skill); before that rbxassetid://79214193413923 (first bake: the raised arm swung across by its twist)"}
+Models.Blood.Anims.ThrowSqueeze                                | id=97306678859152   | len=2.0667 attrs={'Note': "tts1129: the user's throwthensqueeze.rbxm as it came (Handle poses dropped, not looped, Action2). Release 0.45 (right hand), held reach 1.0-1.62, squeeze 1.70 (left hand), 2.07 long."}
+Models.Blood.Anims.TwinStreams                                 | id=87843886115166   | len=0.9667 attrs={'Made': 'looks1129 H2', 'Note': "Twin Streams (Slicing Exorcism Tier I 'twin'): both hands drawn back across, flung out across each other. Whip 0.3, Hit 0.367, 0.967 long. Keys D:\\CW\\looks1129\\h2\\anims\\twin_keys.lua"}
+Models.BoogieWoogie.Anims.Lower                                | id=128651791660563  | len=0.4333 attrs={'Keys': 'D:/CW/skills1127/S2/anims/s2_keys.lua (r6-animation skill)', 'Save': 'ServerStorage.S2_AnimRig.AnimSaves.RevisedLower'}
+Models.BoogieWoogie.Anims.Rattle                               | id=105813829547459  | len=0.4667 attrs={'Note': 'RevisedRattle: the rattle held up forward-left, grooving. Loop 0.48, no legs. Action2', 'BeforeSkill': 'rbxassetid://121880226700338', 'Keys': 'D:/CW/skills1127/S2/anims/s2_keys.lua (r6-animation skill)', 'Save': 'ServerStorage.S2_AnimRig.AnimSaves.RevisedRattle', 'Was': 'rbxassetid://77972602084060 (v1)'}
+Models.BoogieWoogie.Anims.Slap                                 | id=87445390975509   | len=0.6000 attrs={'Looks1129': 'H3', 'Note': 'looks1129 H3: Slap Clap standing - the lead (left) hand swats down across onto the fist, the body round into it (whole body). Played from 1/30 s (its whip); Contact marker 0.067 s. Keys D:/CW/looks1129/h3/anims/h3_keys.lua'}
+Models.BoogieWoogie.Anims.SlapMoving                           | id=99740522706102   | len=0.6000 attrs={'Looks1129': 'H3', 'Note': 'looks1129 H3: Slap Clap on the move - the same over the walk (upper body only, the walk keeps the legs). Keys D:/CW/looks1129/h3/anims/h3_keys.lua'}
+Models.BoogieWoogie.Anims.Strike                               | id=122318016378103  | len=0.7333 attrs={'Note': 'RevisedStrike: Cock 0.12 (The Vow holds here), Strike 0.20 (the rattle starts), swung out by 0.62. Action2', 'BeforeSkill': 'rbxassetid://99177825732179', 'Keys': 'D:/CW/skills1127/S2/anims/s2_keys.lua (r6-animation skill)', 'Save': 'ServerStorage.S2_AnimRig.AnimSaves.RevisedStrike', 'Was': 'rbxassetid://85716393093548 (v1: the rattle held forward-left - hidden from behind)'}
+Models.BoogieWoogie.Anims.StrikeMoving                         | id=117344502741754  | len=0.7333 attrs={'Keys': 'D:/CW/skills1127/S2/anims/s2_keys.lua (r6-animation skill)', 'Save': 'ServerStorage.S2_AnimRig.AnimSaves.RevisedStrikeMoving'}
+Models.BoogieWoogie.Anims.Tap                                  | id=140243150264077  | len=0.4000 attrs={'Note': 'RevisedTap: a press while it rattles - swung in, Tap 0.13, out by 0.40. Arms + head. Action3', 'BeforeSkill': 'rbxassetid://108596992750941', 'Keys': 'D:/CW/skills1127/S2/anims/s2_keys.lua (r6-animation skill)', 'Save': 'ServerStorage.S2_AnimRig.AnimSaves.RevisedTap', 'Was': 'rbxassetid://88298285070282 (v1)'}
+Models.Carry.Anims.BoxCarry                                    | id=79047253754946   | len=2.5000 attrs={'Note': "boxcarry1129: Kagemura's box held in both hands - D:\\CW\\boxcarry1129\\anims\\box_keys.lua (r6-animation skill)"}
+Models.Curses.Centipede.Anims.Bite                             | id=96976454821893   | len=1.0000 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Lunge 0.26, Bite 0.40', 'Length': '1'}
+Models.Curses.Centipede.Anims.Die                              | id=79247633024566   | len=1.7000 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Down 0.80', 'Length': '1.7'}
+Models.Curses.Centipede.Anims.Hurt                             | id=99457644625425   | len=0.3500 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': '', 'Length': '0.35'}
+Models.Curses.Centipede.Anims.Idle                             | id=73408097308194   | len=3.0000 attrs={'Loop': 'true', 'Priority': 'Idle', 'Events': '', 'Length': '3'}
+Models.Curses.Centipede.Anims.Move                             | id=104004929153300  | len=0.5000 attrs={'StudsPerSecond': '4.4', 'Loop': 'true', 'Events': 'Step 0.00, Step 0.125, Step 0.25, Step 0.375', 'Length': '0.5', 'Priority': 'Movement'}
+Models.Curses.Centipede.Anims.Rear                             | id=93560530128633   | len=1.5500 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Rear 0.55, Slam 0.95', 'Length': '1.55'}
+Models.Curses.Centipede.Anims.Screech                          | id=130436045740704  | len=1.2000 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Cry 0.42', 'Length': '1.2'}
+Models.Curses.Centipede.Anims.Spawn                            | id=98489548837779   | len=2.2000 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Emerge 0.158, Ready 1.85', 'Length': '2.2'}
+Models.Curses.Centipede.Anims.Thrash                           | id=131402032639334  | len=1.4000 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Hit 0.36, Hit 0.70, Hit 1.04', 'Length': '1.4'}
+Models.Curses.FlyHead.Anims.Bite                               | id=135198146086115  | len=1.0000 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Dive 0.32, Bite 0.44', 'Length': '1'}
+Models.Curses.FlyHead.Anims.Die                                | id=86128271270418   | len=1.5000 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Down 0.66', 'Length': '1.5'}
+Models.Curses.FlyHead.Anims.Hurt                               | id=91122606180297   | len=0.3600 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': '', 'Length': '0.36'}
+Models.Curses.FlyHead.Anims.Idle                               | id=130740901213258  | len=1.6000 attrs={'Loop': 'true', 'Priority': 'Idle', 'Events': 'Flap 0.04, Flap 0.84', 'Length': '1.6'}
+Models.Curses.FlyHead.Anims.Move                               | id=138958340369198  | len=0.8000 attrs={'Loop': 'true', 'Priority': 'Movement', 'Events': 'Flap 0.04, Flap 0.44', 'Length': '0.8'}
+Models.Curses.FlyHead.Anims.Screech                            | id=91901887583151   | len=1.2000 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Cry 0.42', 'Length': '1.2'}
+Models.Curses.FlyHead.Anims.Spawn                              | id=77311107577518   | len=1.7000 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Emerge 0.255, Ready 1.58', 'Length': '1.7'}
+Models.Curses.Mantis.Anims.Charge                              | id=109761146920747  | len=0.5000 attrs={'StudsPerSecond': '8', 'Loop': 'true', 'Events': 'Step 0, Step 0.25', 'mammoth1129': 'true', 'Length': '0.5', 'Priority': 'Movement'}
+Models.Curses.Mantis.Anims.Combo                               | id=97236356899841   | len=1.7000 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Slash 0.36, Slash 0.76, Slash 1.18', 'Length': '1.7'}
+Models.Curses.Mantis.Anims.Die                                 | id=138692959809212  | len=1.7000 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Down 0.8', 'Length': '1.7'}
+Models.Curses.Mantis.Anims.Guard                               | id=125443144372937  | len=0.9000 attrs={'Loop': 'false', 'Events': 'Raise 0.08, Hold 0.3', 'Length': '0.9', 'OldId': 'rbxassetid://126508589810520', 'Priority': 'Action'}
+Models.Curses.Mantis.Anims.Hurl                                | id=104715325565871  | len=2.2000 attrs={'Loop': 'false', 'Events': 'Grab 0.4, Lift 0.95, Throw 1.35', 'mammoth1129': 'true', 'Length': '2.2', 'Priority': 'Action'}
+Models.Curses.Mantis.Anims.Hurt                                | id=126531895016242  | len=0.4000 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': '', 'Length': '0.4'}
+Models.Curses.Mantis.Anims.Idle                                | id=72652054530555   | len=3.2000 attrs={'Loop': 'true', 'Priority': 'Idle', 'Events': '', 'Length': '3.2'}
+Models.Curses.Mantis.Anims.Lunge                               | id=95708904260365   | len=1.3500 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Lunge 0.38, Slash 0.72', 'Length': '1.35'}
+Models.Curses.Mantis.Anims.Lurk                                | id=96327272806796   | len=0.0000 attrs={'Loop': 'true', 'Events': '', 'mammoth1129': 'true', 'Length': '4', 'Priority': 'Idle'}
+Models.Curses.Mantis.Anims.Move                                | id=94142665155859   | len=0.9000 attrs={'StudsPerSecond': '2.67', 'Loop': 'true', 'Events': 'Step 0, Step 0.45', 'Length': '0.9', 'Priority': 'Movement'}
+Models.Curses.Mantis.Anims.Reap                                | id=110801630580031  | len=1.7000 attrs={'Loop': 'false', 'Events': 'Windup 0.15, Reap 0.78', 'mammoth1129': 'true', 'Length': '1.7', 'Priority': 'Action'}
+Models.Curses.Mantis.Anims.Screech                             | id=112407883408215  | len=1.3000 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Cry 0.52', 'Length': '1.3'}
+Models.Curses.Mantis.Anims.Slash                               | id=105010360915094  | len=1.1000 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Windup 0.1, Slash 0.5', 'Length': '1.1'}
+Models.Curses.Mantis.Anims.Spawn                               | id=75216135481712   | len=2.4000 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Emerge 0.17, Ready 2.2', 'Length': '2.4'}
+Models.Curses.Serpent.Anims.Bite                               | id=76088161360647   | len=1.1500 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Lunge 0.34, Bite 0.49', 'Length': '1.15'}
+Models.Curses.Serpent.Anims.Coil                               | id=72335489310804   | len=2.2400 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Lunge 0.22, Catch 0.36, Squeeze 0.96, Squeeze 1.26, Release 1.52', 'Length': '2.24'}
+Models.Curses.Serpent.Anims.Die                                | id=110216964535412  | len=1.6000 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Down 0.82', 'Length': '1.6'}
+Models.Curses.Serpent.Anims.Hurt                               | id=80837918324341   | len=0.4000 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': '', 'Length': '0.4'}
+Models.Curses.Serpent.Anims.Idle                               | id=85370473295003   | len=4.0000 attrs={'Loop': 'true', 'Priority': 'Idle', 'Events': '', 'Length': '4'}
+Models.Curses.Serpent.Anims.Move                               | id=112962909160983  | len=0.8000 attrs={'StudsPerSecond': '15', 'Loop': 'true', 'Events': 'Step 0.00, Step 0.40', 'Length': '0.8', 'Priority': 'Movement'}
+Models.Curses.Serpent.Anims.Screech                            | id=72414414771613   | len=1.3000 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Cry 0.42', 'Length': '1.3'}
+Models.Curses.Serpent.Anims.Spawn                              | id=101663743397002  | len=2.4500 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Emerge 0.17, Ready 2.05', 'Length': '2.45'}
+Models.Curses.Serpent.Anims.Spit                               | id=121866472311028  | len=1.1000 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Spit 0.50', 'Length': '1.1'}
+Models.Curses.Serpent.Anims.Whip                               | id=80158729694011   | len=1.3500 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Whip 0.64', 'Length': '1.35'}
+Models.Curses.Spider.Anims.Bite                                | id=74769367821449   | len=1.0500 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Lunge 0.36, Bite 0.5', 'Length': '1.05'}
+Models.Curses.Spider.Anims.Die                                 | id=82294863521911   | len=1.6000 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Down 0.62', 'Length': '1.6'}
+Models.Curses.Spider.Anims.Hurt                                | id=118711501248639  | len=0.4000 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': '', 'Length': '0.4'}
+Models.Curses.Spider.Anims.Idle                                | id=115222539355944  | len=3.0000 attrs={'Loop': 'true', 'Priority': 'Idle', 'Events': '', 'Length': '3'}
+Models.Curses.Spider.Anims.Lay                                 | id=122953822358350  | len=2.4000 attrs={'Loop': 'false', 'Events': 'Lay 0.9, Lay 1.4, Lay 1.9', 'mammoth1129': 'true', 'Length': '2.4', 'Priority': 'Action'}
+Models.Curses.Spider.Anims.Move                                | id=132374813082023  | len=0.5000 attrs={'StudsPerSecond': '5.6', 'Loop': 'true', 'Events': 'Step 0, Step 0.25', 'Length': '0.5', 'Priority': 'Movement'}
+Models.Curses.Spider.Anims.Pounce                              | id=106802717844798  | len=1.3500 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Crouch 0.1, Leap 0.42, Land 0.86', 'Length': '1.35'}
+Models.Curses.Spider.Anims.Screech                             | id=78438174384512   | len=1.2500 attrs={'Loop': 'false', 'Events': 'Cry 0.5', 'Length': '1.25', 'OldId': 'rbxassetid://99961727379821', 'Priority': 'Action'}
+Models.Curses.Spider.Anims.Slam                                | id=118900049975677  | len=1.6000 attrs={'Loop': 'false', 'Events': 'Rear 0.35, Slam 0.72', 'mammoth1129': 'true', 'Length': '1.6', 'Priority': 'Action'}
+Models.Curses.Spider.Anims.Spawn                               | id=125188794974665  | len=2.3000 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Emerge 0.125, Ready 2.1', 'Length': '2.3'}
+Models.Curses.Spider.Anims.Spray                               | id=80726661054920   | len=2.0000 attrs={'Loop': 'false', 'Events': 'Spit 0.6, Spit 1, Spit 1.4', 'mammoth1129': 'true', 'Length': '2', 'Priority': 'Action'}
+Models.Curses.Spider.Anims.Web                                 | id=79639527463299   | len=1.3000 attrs={'Loop': 'false', 'Priority': 'Action', 'Events': 'Spit 0.62', 'Length': '1.3'}
+Models.Discharge.Anims.ChargeCatch                             | id=98544795997236   | len=0.5667 attrs={'BakerClip': 'rbxassetid://129098668720436', 'Made': 'skills1127 S4: r6-animation skill (keys D:\\CW\\skills1127\\S4\\anims\\s4_keys.lua, save on ServerStorage.S4_AnimRig)'}
+Models.Discharge.Anims.ChargeGo                                | id=127539627394801  | len=1.3333 attrs={'BakerClip': 'rbxassetid://133161176938061', 'Made': 'skills1127 S4: r6-animation skill (keys D:\\CW\\skills1127\\S4\\anims\\s4_keys.lua, save on ServerStorage.S4_AnimRig)'}
+Models.Discharge.Anims.ChargePunch                             | id=129748702049155  | len=0.8000 attrs={'BakerClip': 'rbxassetid://100462896236201', 'Made': 'skills1127 S4: r6-animation skill (keys D:\\CW\\skills1127\\S4\\anims\\s4_keys.lua, save on ServerStorage.S4_AnimRig)'}
+Models.Discharge.Anims.RecoilAir                               | id=85788109353002   | len=0.6000 attrs={'Looks1129': 'H4'}
+Models.Discharge.Anims.RecoilKick                              | id=96224085020011   | len=0.5333 attrs={'Looks1129': 'H4'}
+Models.Discharge.Anims.RecoilLand                              | id=84915786353783   | len=0.8667 attrs={'Looks1129': 'H4'}
+Models.Discharge.Anims.SweepFire                               | id=98618656145856   | len=0.8000 attrs={'BakerClip': 'rbxassetid://100923188269181', 'Made': 'skills1127 S4: r6-animation skill (keys D:\\CW\\skills1127\\S4\\anims\\s4_keys.lua, save on ServerStorage.S4_AnimRig)'}
+Models.Discharge.Anims.SweepGather                             | id=111465124584626  | len=2.4333 attrs={'BakerClip': 'rbxassetid://101674453915722', 'Made': 'skills1127 S4: r6-animation skill (keys D:\\CW\\skills1127\\S4\\anims\\s4_keys.lua, save on ServerStorage.S4_AnimRig)'}
+Models.Extinguishment.Anims.Break                              | id=75243844544764   | len=0.8667 attrs={'Keys': 'D:/CW/skills1127/S2/anims/s2_keys.lua (r6-animation skill)', 'Note': 'UnsealBreak: Shove 0.06, up with the seam, standing by 0.75. Action3', 'Save': 'ServerStorage.S2_AnimRig.AnimSaves.UnsealBreak', 'BeforeSkill': 'rbxassetid://80543966348024'}
+Models.Extinguishment.Anims.Light                              | id=81923692725296   | len=0.9000 attrs={'Keys': 'D:/CW/skills1127/S2/anims/s2_keys.lua (r6-animation skill)', 'Note': 'UnsealLight: the hand of light, Bloom 0.22, 0.85 long, no legs. Action2', 'Save': 'ServerStorage.S2_AnimRig.AnimSaves.UnsealLight', 'BeforeSkill': 'rbxassetid://76263884285391'}
+Models.Extinguishment.Anims.Palm                               | id=126939571479375  | len=0.6000 attrs={'Keys': 'D:/CW/skills1127/S2/anims/s2_keys.lua (r6-animation skill)', 'Note': 'UnsealPalm: the palm into the air, Palm 0.12, 0.55 long. Action2', 'Save': 'ServerStorage.S2_AnimRig.AnimSaves.UnsealPalm', 'BeforeSkill': 'rbxassetid://92289955968732'}
+Models.Extinguishment.Anims.PalmMoving                         | id=129688440262110  | len=0.6000 attrs={'Keys': 'D:/CW/skills1127/S2/anims/s2_keys.lua (r6-animation skill)', 'Save': 'ServerStorage.S2_AnimRig.AnimSaves.UnsealPalmMoving'}
+Models.Extinguishment.Anims.Press                              | id=72451567385152   | len=0.6000 attrs={'Keys': 'D:/CW/skills1127/S2/anims/s2_keys.lua (r6-animation skill)', 'Note': 'UnsealPress: pressing on it, loop 0.60. Action3', 'Save': 'ServerStorage.S2_AnimRig.AnimSaves.UnsealPress', 'BeforeSkill': 'rbxassetid://126168130701888'}
+Models.Extinguishment.Anims.Strike                             | id=70407922858251   | len=0.3333 attrs={'Keys': 'D:/CW/skills1127/S2/anims/s2_keys.lua (r6-animation skill)', 'Note': "UnsealStrike: the palm to the barrier's foot, Contact 0.18, held from 0.30. Action3", 'Save': 'ServerStorage.S2_AnimRig.AnimSaves.UnsealStrike', 'BeforeSkill': 'rbxassetid://134214155257054'}
+Models.Extinguishment.Anims.Touch                              | id=74746847024017   | len=0.5000 attrs={'Keys': 'D:/CW/skills1127/S2/anims/s2_keys.lua (r6-animation skill)', 'Note': 'UnsealTouch: the lit hand reaching out, Touch 0.15, 0.45 long, right arm + head. Action2', 'Save': 'ServerStorage.S2_AnimRig.AnimSaves.UnsealTouch', 'BeforeSkill': 'rbxassetid://102605766302875'}
+Models.FistStorm.Anims.Storm                                   | id=84415753100361   | len=0.5000 attrs={'Note': "b1216 H2: the user's barrage clip (group-owned), a 0.5 s cycle of four punches - Fist Storm plays it Loops times"}
+Models.HeavenlyForks.Throw                                     | id=118318963404802  | len=0.9167 attrs={'Release': '0.4', 'Length': '0.917', 'Note': "hrfork1129b: Thrower's throw (the user's 'startup', Sushi Deluxe Studios). Release = the right hand's peak speed (110 studs/s at 0.400 s, measured off its KeyframeSequence on a posed R6)"}
+Models.Kusakabe.Anims.KneeSlide                                | id=119912045619505  | len=0.8667 attrs={'From': "kusakabe1215: Kusakabe's Slide - a knee slide on both shins, the blade trailing (D:/CW/kusakabe1215/anim)"}
+Models.Limitless.Anims.PointBlank                              | id=130756703515500  | len=1.1667 attrs={'Looks1129': 'H1', 'Note': "looks1129 H1: Reversal Red's Point Blank - the palm driven into their face (review rig ServerStorage.Looks1129_H1_AnimRig, save PointBlank; keys D:\\CW\\looks1129\\h1\\anims\\h1_keys.lua). Palm in their face 0.767 s, 1.167 s long"}
+Models.Limitless.Anims.VoidRun                                 | id=78992265832806   | len=0.3833 attrs={'Batch': 'b1208 Coord', 'Note': "the user's gojorun.rbxm FastRun (looped, Movement priority in its keys - played at Action3 by VoidRun)"}
+Models.Limitless.Anims.VoidSnatch                              | id=71781271565367   | len=0.2000 attrs={'Batch': 'b1208 Coord', 'Note': "the user's gojorun.rbxm Head Snatch"}
+Models.MahoragaBoss.Anims.MahoBrace                            | id=138275599181329  | len=0.5833 attrs={'From': 'Massive R6 Combat & Weapons Animation Pack (maho1215)'}
+Models.MahoragaBoss.Anims.MahoCut1                             | id=77073120802806   | len=0.5000 attrs={'From': 'Massive R6 Combat & Weapons Animation Pack (maho1215)'}
+Models.MahoragaBoss.Anims.MahoCut2                             | id=123273141313804  | len=0.5000 attrs={'From': 'Massive R6 Combat & Weapons Animation Pack (maho1215)'}
+Models.MahoragaBoss.Anims.MahoCut3                             | id=113219861686838  | len=0.5000 attrs={'From': 'Massive R6 Combat & Weapons Animation Pack (maho1215)'}
+Models.MahoragaBoss.Anims.MahoHeavy                            | id=121211124182369  | len=1.0167 attrs={'From': 'Massive R6 Combat & Weapons Animation Pack (maho1215)'}
+Models.MahoragaBoss.Anims.MahoLunge                            | id=80941111839435   | len=0.8167 attrs={'From': 'Massive R6 Combat & Weapons Animation Pack (maho1215)'}
+Models.MahoragaBoss.Anims.MahoLungeHit                         | id=124437396182610  | len=0.3333 attrs={'From': 'Massive R6 Combat & Weapons Animation Pack (maho1215)'}
+Models.MahoragaBoss.Anims.MahoPummel1                          | id=104617469471946  | len=0.6000 attrs={'From': 'Massive R6 Combat & Weapons Animation Pack (maho1215)'}
+Models.MahoragaBoss.Anims.MahoPummel2                          | id=114446753211494  | len=0.6000 attrs={'From': 'Massive R6 Combat & Weapons Animation Pack (maho1215)'}
+Models.MahoragaBoss.Anims.MahoPummel3                          | id=102827930558795  | len=0.6000 attrs={'From': 'Massive R6 Combat & Weapons Animation Pack (maho1215)'}
+Models.MahoragaBoss.Anims.MahoStraight                         | id=121507358005351  | len=1.2000 attrs={'From': 'Massive R6 Combat & Weapons Animation Pack (maho1215)'}
+Models.MahoragaBoss.Anims.MahoTwoStrike                        | id=76853936056137   | len=1.3333 attrs={'From': 'Massive R6 Combat & Weapons Animation Pack (maho1215)'}
+Models.Meteor.Anims.MeteorCharge                               | id=95145679768681   | len=0.8333
+Models.Meteor.Anims.MeteorStartup                              | id=123771255221900  | len=0.8333
+Models.Meteor.Anims.MeteorThrow                                | id=93198963426429   | len=0.0000
+Models.Phone.Anims.Ear                                         | id=71920311799966   | len=2.8000 attrs={'Fallback': 'rbxassetid://121614255044015'}
+Models.Phone.Anims.Look                                        | id=92193341192402   | len=2.8000 attrs={'Fallback': 'rbxassetid://100421961661776'}
+Models.Phone.Anims.PutAway                                     | id=89684382666790   | len=0.5000 attrs={'Fallback': 'rbxassetid://122894679678978'}
+Models.Phone.Anims.TakeOut                                     | id=76237752167611   | len=0.5200 attrs={'Fallback': 'rbxassetid://122370013237736'}
+Models.Phone.Anims.ToEar                                       | id=103143836644784  | len=0.4000 attrs={'Fallback': 'rbxassetid://134379007605859'}
+Models.PureLove.Anims.Hold                                     | id=113710741620518  | len=1.3333
+Models.PureLove.Anims.Start                                    | id=119348422363657  | len=0.6167
+Models.Rika.Anims.ArsenalHold                                  | id=116292581611588  | len=2.4000 attrs={'Before1129': 'rbxassetid://108791883172195', 'Rika1129': 'Rika v4 clip (D:/CW/rika1129/anim/clips.py)'}
+Models.Rika.Anims.ArsenalOpen                                  | id=84018839832389   | len=0.6200 attrs={'Before1129': 'rbxassetid://134542517728971', 'Rika1129': 'Rika v4 clip (D:/CW/rika1129/anim/clips.py)'}
+Models.Rika.Anims.Bite                                         | id=85640313470286   | len=1.7000 attrs={'Before1129': 'rbxassetid://93282948661047', 'Rika1129': 'Rika v4 clip (D:/CW/rika1129/anim/clips.py)'}
+Models.Rika.Anims.Catch                                        | id=97024067286271   | len=1.3000 attrs={'Before1129': 'rbxassetid://116865237620518', 'Rika1129': 'Rika v4 clip (D:/CW/rika1129/anim/clips.py)'}
+Models.Rika.Anims.Crush                                        | id=86563523273790   | len=4.0000 attrs={'Before1129': 'rbxassetid://133629425150338', 'Rika1129': 'Rika v4 clip (D:/CW/rika1129/anim/clips.py)'}
+Models.Rika.Anims.Deflect                                      | id=78808100073041   | len=0.9000 attrs={'Before1129': 'rbxassetid://113982295535546', 'Rika1129': 'Rika v4 clip (D:/CW/rika1129/anim/clips.py)'}
+Models.Rika.Anims.Drift                                        | id=122383869873409  | len=1.8000 attrs={'Before1129': 'rbxassetid://93895549589351', 'Rika1129': 'Rika v4 clip (D:/CW/rika1129/anim/clips.py)'}
+Models.Rika.Anims.Growl                                        | id=93182199592574   | len=1.8000 attrs={'Before1129': 'rbxassetid://84339123404105', 'Rika1129': 'Rika v4 clip (D:/CW/rika1129/anim/clips.py)'}
+Models.Rika.Anims.Hug                                          | id=126676868661234  | len=4.6000 attrs={'Before1129': 'rbxassetid://77680626869982', 'Rika1129': 'Rika v4 clip (D:/CW/rika1129/anim/clips.py)'}
+Models.Rika.Anims.Idle                                         | id=82415332624459   | len=3.2000 attrs={'Before1129': 'rbxassetid://108010869554288', 'Rika1129': 'Rika v4 clip (D:/CW/rika1129/anim/clips.py)'}
+Models.Rika.Anims.Linger                                       | id=73556261803582   | len=6.4000 attrs={'Before1129': 'rbxassetid://122001899955757', 'Rika1129': 'Rika v4 clip (D:/CW/rika1129/anim/clips.py)'}
+Models.Rika.Anims.Nuzzle                                       | id=111413179977913  | len=3.4000 attrs={'Before1129': 'rbxassetid://72484912132039', 'Rika1129': 'Rika v4 clip (D:/CW/rika1129/anim/clips.py)'}
+Models.Rika.Anims.Prowl                                        | id=90835234425225   | len=1.6000 attrs={'Before1129': 'rbxassetid://127794124571294', 'Rika1129': 'Rika v4 clip (D:/CW/rika1129/anim/clips.py)'}
+Models.Rika.Anims.Punch                                        | id=77659350431887   | len=1.5000 attrs={'Before1129': 'rbxassetid://128221494091577', 'Rika1129': 'Rika v4 clip (D:/CW/rika1129/anim/clips.py)'}
+Models.Rika.Anims.PureLoveBlast                                | id=116169272159352  | len=1.2000 attrs={'PureLove1204': 'true'}
+Models.Rika.Anims.PureLoveFire                                 | id=103825188715510  | len=0.5000 attrs={'PureLove1204': 'true'}
+Models.Rika.Anims.PureLoveHold                                 | id=73723561001670   | len=2.4000 attrs={'PureLove1204': 'true'}
+Models.Rika.Anims.PureLoveIn                                   | id=101501543709383  | len=0.8000 attrs={'PureLove1204': 'true'}
+Models.Rika.Anims.Refuse                                       | id=138638362222561  | len=2.0000 attrs={'Before1129': 'rbxassetid://135049132565749', 'Rika1129': 'Rika v4 clip (D:/CW/rika1129/anim/clips.py)'}
+Models.Rika.Anims.Roar                                         | id=101444907136166  | len=2.2000 attrs={'Before1129': 'rbxassetid://117873636392915', 'Rika1129': 'Rika v4 clip (D:/CW/rika1129/anim/clips.py)'}
+Models.Rika.Anims.Spawn                                        | id=134799690411107  | len=2.4000 attrs={'Before1129': 'rbxassetid://125122774028361', 'Rika1129': 'Rika v4 clip (D:/CW/rika1129/anim/clips.py)'}
+Models.Rika.Anims.Stretch                                      | id=105356269938209  | len=3.0000 attrs={'Before1129': 'rbxassetid://107262906860000', 'Rika1129': 'Rika v4 clip (D:/CW/rika1129/anim/clips.py)'}
+Models.Rika.Anims.VeilIdle                                     | id=117653543856042  | len=5.2000 attrs={'Before1129': 'rbxassetid://132856083393075', 'Rika1129': 'Rika v4 clip (D:/CW/rika1129/anim/clips.py)'}
+Models.Rush.Anims.RushDrive                                    | id=77986657990940   | len=0.3667 attrs={'rush1129': 'true'}
+Models.Rush.Anims.RushSkid                                     | id=70410213927914   | len=0.6000 attrs={'rush1129': 'true'}
+Models.Rush.Anims.RushSlam                                     | id=76522996093114   | len=0.6667 attrs={'rush1129': 'true'}
+Models.Rush.Anims.RushStart                                    | id=138490788522311  | len=0.2333 attrs={'rush1129': 'true'}
+Models.Shrine.Anims.Aim                                        | id=124238685578112  | len=1.2000 attrs={'Before1127b': 'rbxassetid://124720456039649', 'Note': 'the palm held on the line: a 1.2 s loop, the faintest tremble, Action2 - skills1127 S1, re-made with the r6-animation skill (D:/CW/skills1127/S1/anims/WCSKeys.lua + WCSBake.lua; saves on ServerStorage.S1_AnimRig)'}
+Models.Shrine.Anims.Chant                                      | id=88562662108424   | len=1.2667 attrs={'Before1127b': 'rbxassetid://128834248089841', 'Note': 'the sign held while the words are said: a 1.26 s loop, a pulse on each word (0.00 / 0.42 / 0.84), Action2 - skills1127 S1, re-made with the r6-animation skill (D:/CW/skills1127/S1/anims/WCSKeys.lua + WCSBake.lua; saves on ServerStorage.S1_AnimRig)'}
+Models.Shrine.Anims.Cut                                        | id=96562267312965   | len=0.9333 attrs={'Before1127b': 'rbxassetid://96992627111912', 'Note': 'whole-body: a coil (palm out wide right), the sweep (torso 50 deg to its left, lean + sink, the right heel pivoting, the left fist pulled in low), the palm level out past the left shoulder by the event Cut 0.11, held, back on the stance by 0.90; Action2 - skills1127 S1, re-made with the r6-animation skill (D:/CW/skills1127/S1/anims/WCSKeys.lua + WCSBake.lua; saves on ServerStorage.S1_AnimRig)'}
+Models.Shrine.Anims.Palm                                       | id=81370721796051   | len=0.3667 attrs={'Before1127b': 'rbxassetid://137372859281279', 'Note': 'out of the sign, drawn back, the right palm thrust level along the line (event Palm 0.18), the left hand kept up in a one-handed sign; 0.34 s, Action2 - skills1127 S1, re-made with the r6-animation skill (D:/CW/skills1127/S1/anims/WCSKeys.lua + WCSBake.lua; saves on ServerStorage.S1_AnimRig)'}
+Models.Shrine.Anims.Sign                                       | id=110752709489911  | len=0.6667 attrs={'Before1127b': 'rbxassetid://84734123765148', 'Note': 'the Enma sign: out of the stance, the elbows tucked as the forearms rise, the palms meet before the chin at 0.30 (event Sign); 0.62 s, Action2 - skills1127 S1, re-made with the r6-animation skill (D:/CW/skills1127/S1/anims/WCSKeys.lua + WCSBake.lua; saves on ServerStorage.S1_AnimRig)'}
+Models.TenShadows.DivineDogBlack.Anims.Bite                    | id=135819443788604  | len=1.4500 attrs={'Loop': 'false', 'Version': '2', 'OldId': 'rbxassetid://90036816618811', 'BeforeRebake': 'rbxassetid://105235766558619', 'Length': '1.4500000476837158', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before', 'Events': 'Lunge 0.25, Bite 0.40'}
+Models.TenShadows.DivineDogBlack.Anims.Claw                    | id=73108512174860   | len=1.1500 attrs={'Loop': 'false', 'Version': '2', 'OldId': 'rbxassetid://122635592061451', 'BeforeRebake': 'rbxassetid://121773018405650', 'Length': '1.149999976158142', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before', 'Events': 'Swipe 0.30, Hit 0.38'}
+Models.TenShadows.DivineDogBlack.Anims.Howl                    | id=87995152547345   | len=3.8000 attrs={'Loop': 'false', 'Version': '2', 'OldId': 'rbxassetid://137358391387949', 'BeforeRebake': 'rbxassetid://85009153400762', 'Length': '3.799999952316284', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before', 'Events': 'Howl 1.28'}
+Models.TenShadows.DivineDogBlack.Anims.Idle                    | id=72567858413968   | len=4.0000 attrs={'Loop': 'true', 'Version': '2', 'BeforeRebake': 'rbxassetid://117770888193412', 'Length': '4', 'OldId': 'rbxassetid://90800435765188', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before'}
+Models.TenShadows.DivineDogBlack.Anims.Run                     | id=80038282231457   | len=0.5000 attrs={'StudsPerSecond': '11.2', 'Loop': 'true', 'Version': '2', 'OldId': 'rbxassetid://116409162716989', 'BeforeRebake': 'rbxassetid://126422895730393', 'Length': '0.5', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before', 'Events': 'Step 0.00, Step 0.04, Step 0.20, Step 0.23'}
+Models.TenShadows.DivineDogBlack.Anims.Spawn                   | id=94049653739502   | len=1.3000 attrs={'Loop': 'false', 'Version': '2', 'OldId': 'rbxassetid://91220467867326', 'BeforeRebake': 'rbxassetid://95709757705740', 'Length': '1.2999999523162842', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before', 'Events': 'Emerge 0.20, Land 0.78'}
+Models.TenShadows.DivineDogWhite.Anims.Bite                    | id=135819443788604  | len=1.4500 attrs={'Loop': 'false', 'Version': '2', 'OldId': 'rbxassetid://90036816618811', 'BeforeRebake': 'rbxassetid://105235766558619', 'Length': '1.4500000476837158', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before', 'Events': 'Lunge 0.25, Bite 0.40'}
+Models.TenShadows.DivineDogWhite.Anims.Claw                    | id=73108512174860   | len=1.1500 attrs={'Loop': 'false', 'Version': '2', 'OldId': 'rbxassetid://122635592061451', 'BeforeRebake': 'rbxassetid://121773018405650', 'Length': '1.149999976158142', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before', 'Events': 'Swipe 0.30, Hit 0.38'}
+Models.TenShadows.DivineDogWhite.Anims.Howl                    | id=87995152547345   | len=3.8000 attrs={'Loop': 'false', 'Version': '2', 'OldId': 'rbxassetid://137358391387949', 'BeforeRebake': 'rbxassetid://85009153400762', 'Length': '3.799999952316284', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before', 'Events': 'Howl 1.28'}
+Models.TenShadows.DivineDogWhite.Anims.Idle                    | id=72567858413968   | len=4.0000 attrs={'Loop': 'true', 'Version': '2', 'BeforeRebake': 'rbxassetid://117770888193412', 'Length': '4', 'OldId': 'rbxassetid://90800435765188', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before'}
+Models.TenShadows.DivineDogWhite.Anims.Run                     | id=80038282231457   | len=0.5000 attrs={'StudsPerSecond': '11.2', 'Loop': 'true', 'Version': '2', 'OldId': 'rbxassetid://116409162716989', 'BeforeRebake': 'rbxassetid://126422895730393', 'Length': '0.5', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before', 'Events': 'Step 0.00, Step 0.04, Step 0.20, Step 0.23'}
+Models.TenShadows.DivineDogWhite.Anims.Spawn                   | id=94049653739502   | len=1.3000 attrs={'Loop': 'false', 'Version': '2', 'OldId': 'rbxassetid://91220467867326', 'BeforeRebake': 'rbxassetid://95709757705740', 'Length': '1.2999999523162842', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before', 'Events': 'Emerge 0.20, Land 0.78'}
+Models.TenShadows.Gestures.Flood                               | id=112973293622044  | len=0.8333 attrs={'Note': "Ten Shadows' Flood (Piercing Water): the user's clip (2026-11-27, Sushi Deluxe Studios). Abilities['Ten Shadows'].Flood plays it - flood1126b"}
+Models.TenShadows.Gestures.Garden                              | id=133187200749674  | len=1.4333 attrs={'Source': "the user's shadowgarden.rbxm (KeyframeSequence Shadowgarden, a held pose) - tree1126 H8"}
+Models.TenShadows.Gestures.Mahoraga                            | id=123234862157544  | len=0.1833 attrs={'HoldAt': '0.175', 'Length': '0.183', 'Source': "tenshadows.rbxm KeyframeSequence 'Mahoraga' (the user's), uploaded 2026-11-13 H3"}
+Models.TenShadows.Gestures.MahoragaHold                        | id=115571350561409  | len=8.0000 attrs={'Note': "the user's Mahoraga sign (123234862157544) with its last pose held to 8 s - the summoning's hold (2026-11-14)"}
+Models.TenShadows.Gestures.Ox                                  | id=132410199485006  | len=0.1833 attrs={'Source': "the user's tenshadows.rbxm AnimSaves.Ox (12 keys, 0.183 s) - H2 2026-11-13"}
+Models.TenShadows.Gestures.Toad                                | id=84021366917658   | len=0.1833 attrs={'Source': "the user's tenshadows.rbxm AnimSaves.Toad (12 keys, 0.183 s) - H2 2026-11-13"}
+Models.TenShadows.GreatSerpent.Anims.Emerge                    | id=79138643787628   | len=1.8000 attrs={'Loop': 'false', 'Version': '2', 'OldId': 'rbxassetid://127352642725068', 'BeforeRebake': 'rbxassetid://101918548406296', 'Length': '1.7999999523162842', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before', 'Events': 'Erupt 0.42, Rise 1.06'}
+Models.TenShadows.GreatSerpent.Anims.Grab                      | id=74491875660286   | len=0.0000 attrs={'Loop': 'false', 'Version': '2', 'OldId': 'rbxassetid://129482147104218', 'BeforeRebake': 'rbxassetid://92207628438843', 'Length': '3.059999942779541', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before', 'Events': 'Lunge 0.64, Bite 0.80, Lift 1.40, Slam 2.24'}
+Models.TenShadows.GreatSerpent.Anims.Idle                      | id=80094788158867   | len=4.0000 attrs={'Loop': 'true', 'Version': '2', 'BeforeRebake': 'rbxassetid://107966616153726', 'Length': '4', 'OldId': 'rbxassetid://79730452183405', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before'}
+Models.TenShadows.GreatSerpent.Anims.Sink                      | id=128837933928838  | len=0.7600 attrs={'Loop': 'false', 'Version': '2', 'OldId': 'rbxassetid://118041349160837', 'BeforeRebake': 'rbxassetid://109168073433920', 'Length': '0.7599999904632568', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before', 'Events': 'Sink 0.40'}
+Models.TenShadows.GreatSerpent.Anims.Strike                    | id=71690179335431   | len=1.5600 attrs={'Loop': 'false', 'Version': '2', 'OldId': 'rbxassetid://135302341869017', 'BeforeRebake': 'rbxassetid://101606010088041', 'Length': '1.559999942779541', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before', 'Events': 'Lunge 0.64, Bite 0.80'}
+Models.TenShadows.GreatSerpent.Anims.Thrash                    | id=135499808834326  | len=0.6000 attrs={'Loop': 'true', 'Version': '2', 'BeforeRebake': 'rbxassetid://90404710570391', 'Length': '0.6000000238418579', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before'}
+Models.TenShadows.Mahoraga.Anims.Adapt                         | id=71658344728201   | len=1.3000 attrs={'Length': '1.2999999523162842', 'Events': 'Turn 0.27', 'Loop': 'false'}
+Models.TenShadows.Mahoraga.Anims.Combo                         | id=124266843606231  | len=0.0000 attrs={'Length': '2.5', 'Events': 'Hit 0.47, Hit 1.07, Hit 1.73', 'Loop': 'false'}
+Models.TenShadows.Mahoraga.Anims.Idle                          | id=107903817321448  | len=0.0000 attrs={'Length': '3.200000047683716', 'Events': '', 'Loop': 'true'}
+Models.TenShadows.Mahoraga.Anims.Punch                         | id=99880351401811   | len=1.5000 attrs={'Length': '1.5', 'Events': 'Windup 0.07, Hit 0.67', 'Loop': 'false'}
+Models.TenShadows.Mahoraga.Anims.Run                           | id=92725747927087   | len=0.0000 attrs={'Length': '0.800000011920929', 'Events': 'Step 0.03, Step 0.43', 'Loop': 'true'}
+Models.TenShadows.Mahoraga.Anims.Slash                         | id=111246535512635  | len=0.0000 attrs={'Length': '1.7000000476837158', 'Events': 'Windup 0.07, Slash 0.63', 'Loop': 'false'}
+Models.TenShadows.Mahoraga.Anims.Spawn                         | id=122246199639572  | len=2.8000 attrs={'Length': '2.799999952316284', 'Events': 'Rise 0.33, Turn 1.90, Ready 2.43', 'Loop': 'false'}
+Models.TenShadows.Mahoraga.Anims.Walk                          | id=80567499086562   | len=1.2000 attrs={'Length': '1.2000000476837158', 'Events': 'Step 0.03, Step 0.63', 'Loop': 'true'}
+Models.TenShadows.MaxElephant.Anims.Fall                       | id=97210036475701   | len=1.6000 attrs={'Loop': 'true', 'Version': '2', 'BeforeRebake': 'rbxassetid://129744598113518', 'Length': '1.600000023841858', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before'}
+Models.TenShadows.MaxElephant.Anims.Idle                       | id=113097940919176  | len=4.0000 attrs={'Loop': 'true', 'Version': '2', 'BeforeRebake': 'rbxassetid://79760941274043', 'Length': '4', 'OldId': 'rbxassetid://78063302959970', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before'}
+Models.TenShadows.MaxElephant.Anims.Spawn                      | id=93677277462544   | len=3.0000 attrs={'Loop': 'false', 'Version': '2', 'OldId': 'rbxassetid://140266291239560', 'BeforeRebake': 'rbxassetid://95062243363412', 'Length': '3', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before', 'Events': 'Drop 0.00, Land 0.72'}
+Models.TenShadows.MaxElephant.Anims.Spray                      | id=73748227483477   | len=3.3000 attrs={'Loop': 'false', 'Version': '2', 'OldId': 'rbxassetid://132125567109038', 'BeforeRebake': 'rbxassetid://90898915419431', 'Length': '3.299999952316284', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before', 'Events': 'Raise 0.30, Flood 0.85, Stop 2.35'}
+Models.TenShadows.MaxElephant.Anims.Stomp                      | id=71947828970155   | len=2.7500 attrs={'Loop': 'false', 'Version': '2', 'OldId': 'rbxassetid://84895235227014', 'BeforeRebake': 'rbxassetid://101392975892399', 'Length': '2.75', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before', 'Events': 'Rear 0.32, Stomp 1.30'}
+Models.TenShadows.MaxElephant.Anims.Walk                       | id=127511284728416  | len=1.0000 attrs={'StudsPerSecond': '4', 'Loop': 'true', 'Version': '2', 'OldId': 'rbxassetid://74774957743282', 'BeforeRebake': 'rbxassetid://80929698939597', 'Length': '1', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before', 'Events': 'Step 0.00, Step 0.25, Step 0.50, Step 0.75'}
+Models.TenShadows.Nue.Anims.Carry                              | id=128335826941842  | len=1.6800 attrs={'Loop': 'true', 'Events': 'Flap 0.07, Flap 0.91', 'BeforeRebake': 'rbxassetid://128201938683984', 'Length': '1.6799999475479126', 'Rebaked': 'Scripts/Shikigami/nue_clips.py 2026-12-15 (shadowlooks1215): a heavy press, a folded lift, each piece of the wing after the one before - BeforeRebake = the clip before'}
+Models.TenShadows.Nue.Anims.Discharge                          | id=120213390088274  | len=2.3000 attrs={'Loop': 'false', 'Events': 'Charge 0.12, Discharge 1.25', 'BeforeRebake': 'rbxassetid://70981335175757', 'Length': '2.299999952316284', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before'}
+Models.TenShadows.Nue.Anims.Dive                               | id=122816426994403  | len=2.1000 attrs={'Loop': 'false', 'Events': 'Dive 0.38, Strike 1.12', 'BeforeRebake': 'rbxassetid://121776573578582', 'Length': '2.0999999046325684', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before'}
+Models.TenShadows.Nue.Anims.Fly                                | id=102119050246024  | len=2.8000 attrs={'Loop': 'true', 'Events': 'Flap 0.03, Flap 0.73, Flap 1.43', 'BeforeRebake': 'rbxassetid://134154050278958', 'Length': '2.799999952316284', 'Rebaked': 'Scripts/Shikigami/nue_clips.py 2026-12-15 (shadowlooks1215): a heavy press, a folded lift, each piece of the wing after the one before - BeforeRebake = the clip before'}
+Models.TenShadows.Nue.Anims.Hover                              | id=88116609123540   | len=2.8800 attrs={'Loop': 'true', 'Events': 'Flap 0.07, Flap 1.00, Flap 1.98', 'BeforeRebake': 'rbxassetid://94676762668069', 'Length': '2.880000114440918', 'Rebaked': 'Scripts/Shikigami/nue_clips.py 2026-12-15 (shadowlooks1215): a heavy press, a folded lift, each piece of the wing after the one before - BeforeRebake = the clip before'}
+Models.TenShadows.Nue.Anims.Spawn                              | id=83357116295868   | len=2.4000 attrs={'Loop': 'false', 'Events': 'Emerge 0.29, Spread 0.98', 'BeforeRebake': 'rbxassetid://91681177020356', 'Length': '2.4000000953674316', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before'}
+Models.TenShadows.PiercingOx.Anims.Charge                      | id=75274311223418   | len=0.6800 attrs={'Loop': 'true', 'Events': 'Step 0.00, Step 0.09, Step 0.28, Step 0.37', 'BeforeRebake': 'rbxassetid://89713571038964', 'Length': '0.6800000071525574', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before'}
+Models.TenShadows.PiercingOx.Anims.Idle                        | id=87663477397524   | len=3.2000 attrs={'Loop': 'true', 'Events': '', 'BeforeRebake': 'rbxassetid://132558834422558', 'Length': '3.200000047683716', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before'}
+Models.TenShadows.PiercingOx.Anims.Paw                         | id=123955995385106  | len=2.0000 attrs={'Loop': 'false', 'Events': 'Scrape 0.56, Scrape 1.08', 'BeforeRebake': 'rbxassetid://128686418402992', 'Length': '2', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before'}
+Models.TenShadows.PiercingOx.Anims.Ram                         | id=70565915183174   | len=1.4500 attrs={'Loop': 'false', 'Events': 'Hit 0.34, Toss 0.66', 'BeforeRebake': 'rbxassetid://137691745448260', 'Length': '1.4500000476837158', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before'}
+Models.TenShadows.PiercingOx.Anims.Spawn                       | id=90860672242410   | len=2.2000 attrs={'Loop': 'false', 'Events': 'Emerge 0.15, Stomp 1.40', 'BeforeRebake': 'rbxassetid://135291068184475', 'Length': '2.200000047683716', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before'}
+Models.TenShadows.Rabbit.Anims.Cling                           | id=116503661136017  | len=0.8000 attrs={'Loop': 'true', 'Version': '2', 'BeforeRebake': 'rbxassetid://100187563692779', 'Length': '0.800000011920929', 'OldId': 'rbxassetid://96063911848873', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before'}
+Models.TenShadows.Rabbit.Anims.Hop                             | id=127182424544565  | len=0.5200 attrs={'Loop': 'false', 'Version': '2', 'OldId': 'rbxassetid://124651022632047', 'BeforeRebake': 'rbxassetid://128874613393221', 'Length': '0.5199999809265137', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before', 'Events': 'Hop 0.04, Land 0.33'}
+Models.TenShadows.Rabbit.Anims.Idle                            | id=115249161379118  | len=3.0000 attrs={'Loop': 'true', 'Version': '2', 'BeforeRebake': 'rbxassetid://77383382493192', 'Length': '3', 'OldId': 'rbxassetid://140629518426093', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before'}
+Models.TenShadows.Rabbit.Anims.Kick                            | id=96309154337605   | len=0.5500 attrs={'Loop': 'false', 'Version': '2', 'OldId': 'rbxassetid://79015540269238', 'BeforeRebake': 'rbxassetid://93540614014720', 'Length': '0.550000011920929', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before', 'Events': 'Kick 0.20, Land 0.36'}
+Models.TenShadows.Rabbit.Anims.Leap                            | id=132002833779057  | len=0.6000 attrs={'Loop': 'true', 'Version': '2', 'BeforeRebake': 'rbxassetid://138314446074588', 'Length': '0.6000000238418579', 'OldId': 'rbxassetid://123159991040794', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before'}
+Models.TenShadows.Rabbit.Anims.Run                             | id=128951628905364  | len=0.4000 attrs={'Loop': 'true', 'Version': '2', 'OldId': 'rbxassetid://101264966200977', 'BeforeRebake': 'rbxassetid://86906378561816', 'Length': '0.4000000059604645', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before', 'Events': 'Hop 0.00, Land 0.14'}
+Models.TenShadows.Rabbit.Anims.Spawn                           | id=85465448669222   | len=1.0000 attrs={'Loop': 'false', 'Version': '2', 'OldId': 'rbxassetid://78507569703960', 'BeforeRebake': 'rbxassetid://122650401722242', 'Length': '1', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before', 'Events': 'Pop 0.09'}
+Models.TenShadows.RoundDeer.Anims.Heal                         | id=123794488233872  | len=2.7000 attrs={'Length': '2.700000047683716', 'Events': 'Channel 0.85, Pulse 1.08, Pulse 1.48, Pulse 1.88, Release 2.10', 'Loop': 'false'}
+Models.TenShadows.RoundDeer.Anims.Idle                         | id=114336529450363  | len=4.0000 attrs={'Length': '4', 'Events': '', 'Loop': 'true'}
+Models.TenShadows.RoundDeer.Anims.Repel                        | id=82525914579892   | len=2.2000 attrs={'Length': '2.200000047683716', 'Events': 'Rear 0.45, Burst 1.14', 'Loop': 'false'}
+Models.TenShadows.RoundDeer.Anims.Spawn                        | id=73907750769680   | len=2.7000 attrs={'Length': '2.700000047683716', 'Events': 'Emerge 0.32, Land 1.33', 'Loop': 'false'}
+Models.TenShadows.RoundDeer.Anims.Walk                         | id=127608154735511  | len=1.1000 attrs={'StudsPerSecond': '4', 'Length': '1.100000023841858', 'Events': 'Step 0.00, Step 0.28, Step 0.55, Step 0.82', 'Loop': 'true'}
+Models.TenShadows.Toad.Anims.Grab                              | id=89780506142823   | len=1.3500 attrs={'Loop': 'false', 'Events': 'Lash 0.24, Catch 0.48, Reel 0.60, Hold 1.20', 'BeforeRebake': 'rbxassetid://75965961436596', 'Length': '1.350000023841858', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before'}
+Models.TenShadows.Toad.Anims.Hop                               | id=135679017108326  | len=1.0000 attrs={'Loop': 'false', 'Events': 'Takeoff 0.28, Land 0.72', 'BeforeRebake': 'rbxassetid://127097944926215', 'Length': '1', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before'}
+Models.TenShadows.Toad.Anims.Idle                              | id=108530289106945  | len=3.2000 attrs={'Loop': 'true', 'Events': '', 'BeforeRebake': 'rbxassetid://107844505003494', 'Length': '3.200000047683716', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before'}
+Models.TenShadows.Toad.Anims.Lash                              | id=92322175447312   | len=1.0500 attrs={'Loop': 'false', 'Events': 'Lash 0.24, Hit 0.36, Back 0.62', 'BeforeRebake': 'rbxassetid://85405662624908', 'Length': '1.0499999523162842', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before'}
+Models.TenShadows.Toad.Anims.Spawn                             | id=100612258077180  | len=1.5000 attrs={'Loop': 'false', 'Events': 'Emerge 0.12, Land 0.84', 'BeforeRebake': 'rbxassetid://129988757157461', 'Length': '1.5', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before'}
+Models.TenShadows.Toad.Anims.Spit                              | id=77951591304368   | len=1.1500 attrs={'Loop': 'false', 'Events': 'Spit 0.40', 'BeforeRebake': 'rbxassetid://98521675725367', 'Length': '1.149999976158142', 'Rebaked': 'ShikiBaker 2026-11-22 (D:/CW/shikigami/rebake1122): overlap, follow-through, planted feet - BeforeRebake = the clip before'}
+Models.Weapons.Axe.Anims.Block                                 | id=137921134947301  | len=0.0167 attrs={'AX2bId': 'rbxassetid://129858514367096', 'Before1203c': 'rbxassetid://129858514367096', 'Source': "the pack's Axe Block - arms only (b1203c H2): no legs, the torso only its twist - its left fist seated on our haft (b1203c H2 follow-up: an arm-only correction with the r6 skill's solver, Tools.Seat)", 'SourceBefore1126b': 'AxeAnims.Block', 'Before1126b': 'rbxassetid://100321316431139', 'SourceBefore1203c': 'AxeAnims.Block - arms only (axe1126b): no legs, the torso only its twist (no drop / tilt), arms + head keep their turn'}
+Models.Weapons.Axe.Anims.ClawSlam.Attacker                     | id=123140303330874  | len=1.7000
+Models.Weapons.Axe.Anims.ClawSlam.Rise                         | id=130370472974966  | len=1.0333
+Models.Weapons.Axe.Anims.ClawSlam.Victim                       | id=107981609647343  | len=1.0000 attrs={'Before1126b': 'rbxassetid://136454799130391'}
+Models.Weapons.Axe.Anims.Critical                              | id=85179806198173   | len=1.3715 attrs={'Source': 'AxeAnims.Heavy, retimed: Coil 0.25 Lift 0.467 Glint 0.7 Hit 0.817 End 0.883'}
+Models.Weapons.Axe.Anims.Equip                                 | id=94728672887478   | len=0.8000 attrs={'MadeBy': 'AX2b', 'Before1203c': 'rbxassetid://82205138698193', 'Source': "the axe's draw re-baked to land in the pack idle's carry (b1203c H2, D:/CW/batch1203c/h2/anim/draw2.py): 0.80 s, 'Grab' at 0.200 - the axe leaves the back, swept round behind over the top, down by the right leg - its left fist seated on our haft (b1203c H2 follow-up: an arm-only correction with the r6 skill's solver, Tools.Seat)", 'SourceBefore1203c': "the axe's draw (axe1126b, D:/CW/axe1126/ax2/anim/draw.py): 0.70 s, 'Grab' at 0.200 - the axe leaves the back"}
+Models.Weapons.Axe.Anims.Idle                                  | id=92030556390567   | len=2.6667 attrs={'Moving': 'rbxassetid://82234268300392', 'Before1203c': 'rbxassetid://113750400862174', 'Source': "the pack's Axe Idle (b1203c H2): carried behind the back - the right fist at the neck by the right hip, the head down by the right thigh, the butt in the left hand over the left shoulder - its left fist seated on our haft (b1203c H2 follow-up: an arm-only correction with the r6 skill's solver, Tools.Seat)", 'Before1203cMoving': 'rbxassetid://72011804848656', 'SourceBefore1203c': 'AxeAnims.Idle (the axe shouldered)'}
+Models.Weapons.Axe.Anims.Parried.1                             | id=79635741886060   | len=0.5000 attrs={'SourceBefore1126b': "AxeAnims.Parry Success - the parrier's react (Parrying.Success)", 'Before1126b': 'rbxassetid://72163212026260', 'Source': 'AxeAnims.Parry Success - arms only (axe1126b), as the Block', 'AX2bId': 'rbxassetid://79635741886060'}
+Models.Weapons.Axe.Anims.Parry                                 | id=126433267428965  | len=0.1333 attrs={'AX2bId': 'rbxassetid://96488658003495', 'Before1203c': 'rbxassetid://96488658003495', 'Source': "the pack's Axe Parry - arms only (b1203c H2), as the Block - its left fist seated on our haft (b1203c H2 follow-up: an arm-only correction with the r6 skill's solver, Tools.Seat)", 'SourceBefore1126b': 'AxeAnims.Parry Attempt', 'Before1126b': 'rbxassetid://128085896167267', 'SourceBefore1203c': 'AxeAnims.Parry Attempt - arms only (axe1126b), as the Block'}
+Models.Weapons.Axe.Anims.Run                                   | id=112136198938450  | len=0.6333 attrs={'Before1203c': 'rbxassetid://133680854571584', 'Source': "the pack's General_AxeRun re-baked onto Hilt (b1203c H2 follow-up): the drawn sprint - the axe carried behind the back, as the new idle; the pack's haft ran through the left side of the neck and the shoulder's top-back corner, so ours is turned about the right fist (3-15 deg, smoothed over the loop) to lie against them", 'SourceBefore1203c': 'AxeAnims.Run - the drawn sprint'}
+Models.Weapons.Axe.Anims.Swings.1                              | id=116313779610588  | len=0.6667 hitAt=0.3833 attrs={'Before1203c': 'rbxassetid://125365527237272', 'Source': "the Massive R6 pack's workspace.Axe Light1 re-baked onto Hilt (b1203c H2, D:/CW/batch1203c/h2/anim/make_clips.py): a forehand diagonal - Freeze 0.317 Spark 0.283 Hit 0.383 End 0.467 - its left fist seated on our haft (b1203c H2 follow-up: an arm-only correction with the r6 skill's solver, Tools.Seat)", 'SourceBefore1203c': 'AxeAnims.M1 re-baked onto Hilt, retimed: Freeze 0.317 Spark 0.467 Hit 0.617 End 0.717 (axe1126 AX2)'}
+Models.Weapons.Axe.Anims.Swings.2                              | id=133885005498321  | len=0.6667 hitAt=0.3667 attrs={'Before1203c': 'rbxassetid://95625411200611', 'Source': "the pack's Axe Light2 (b1203c H2): the backhand - Freeze 0.317 Spark 0.267 Hit 0.367 End 0.45 - its left fist seated on our haft (b1203c H2 follow-up: an arm-only correction with the r6 skill's solver, Tools.Seat)", 'SourceBefore1203c': 'AxeAnims.M2: Freeze 0.267 Spark 0.417 Hit 0.533 End 0.667'}
+Models.Weapons.Axe.Anims.Swings.3                              | id=85837361060590   | len=0.6667 hitAt=0.4167 attrs={'Before1203c': 'rbxassetid://129603701423888', 'Source': "the pack's Axe Light3 (b1203c H2): the overhead chop into the floor - Freeze 0.317 Spark 0.317 Hit 0.417 End 0.633 - its left fist seated on our haft (b1203c H2 follow-up: an arm-only correction with the r6 skill's solver, Tools.Seat)", 'SourceBefore1203c': 'AxeAnims.M3: Freeze 0.267 Spark 0.3 Hit 0.383 End 0.55'}
+Models.Weapons.Axe.Anims.Swings.4                              | id=79203493319419   | len=0.6667 hitAt=0.4167 attrs={'B1203c': 'H2', 'Source': "the pack's Axe Light4 (b1203c H2): a front kick (the left foot) off the planted axe - the string's last - Freeze 0.333 Spark 0.333 Hit 0.417 End 0.517 - its left fist seated on our haft (b1203c H2 follow-up: an arm-only correction with the r6 skill's solver, Tools.Seat)"}
+Models.Weapons.Bow.Anims.Heavy                                 | id=93580845880082   | len=0.4833 hitAt=0.2333 attrs={'Release': '0.2333', 'Note': "BowShot (the pack's Bow Shoot, retimed: Full 0.2, Hit 0.2333, End 0.4833) - one Animation per swing so each is its own track", 'Full': '0.2'}
+Models.Weapons.Bow.Anims.Idle                                  | id=123137085530179  | len=2.0000 attrs={'Moving': 'rbxassetid://114828947784491', 'Note': "BowIdle (the pack's Bow Idle on Hilts.Hilt2); Moving = BowIdleMoving, arms + Hilt2 only"}
+Models.Weapons.Bow.Anims.Rain                                  | id=78143091779610   | len=1.2333 attrs={'Begin': '0.2', 'Note': "bowbatch1205: Bow Rain - one steep shot loosed into the sky (the arrow leaves at ~70 deg up, straight ahead of the root). Priority Action2, not looped, 1.2333 s. Keys Hilt2 (the bow's wrist, under Left Arm). Markers Full 0.5 (full draw) and Loose 0.5667 (the string let go = Release). Begin 0.2 = the right hand reaches the string (BowString may hold the nock from Begin to Release). Starts and ends on the bow idle. UPRIGHT redo 2026-12-06 (the user: too much torso bending): at every key the torso turns at most 25 deg, bends back at most 6, to the side at most 3, drops at most 0.25 - the height comes from the raised bow arm, the head looking up, the draw hand at the chest under the arrow. The first clip (bent back) was 108389019208137. Made with the r6-animation skill: D:/CW/bowbatch1205/anim/NOTES.md. Rig + save: ServerStorage.BowRain_AnimRig.", 'End': '1.2333', 'Release': '0.5667', 'Full': '0.5'}
+Models.Weapons.Bow.Anims.Run                                   | id=97067259303164   | len=0.5667 attrs={'Note': "BowRun (the pack's Bow Run)"}
+Models.Weapons.Bow.Anims.Shot1                                 | id=93580845880082   | len=0.4833 hitAt=0.2333 attrs={'Release': '0.2333', 'Note': "BowShot (the pack's Bow Shoot, retimed: Full 0.2, Hit 0.2333, End 0.4833) - one Animation per swing so each is its own track", 'Full': '0.2'}
+Models.Weapons.Bow.Anims.Shot2                                 | id=93580845880082   | len=0.4833 hitAt=0.2333 attrs={'Release': '0.2333', 'Note': "BowShot (the pack's Bow Shoot, retimed: Full 0.2, Hit 0.2333, End 0.4833) - one Animation per swing so each is its own track", 'Full': '0.2'}
+Models.Weapons.Bow.Anims.Shot3                                 | id=93580845880082   | len=0.4833 hitAt=0.2333 attrs={'Release': '0.2333', 'Note': "BowShot (the pack's Bow Shoot, retimed: Full 0.2, Hit 0.2333, End 0.4833) - one Animation per swing so each is its own track", 'Full': '0.2'}
+Models.Weapons.DualPistols.Anims.Block                         | id=110089357436898  | len=3.2833 attrs={'Source': 'Block', 'Note': 'PistolsBlock: the guns crossed before the chest (loop)'}
+Models.Weapons.DualPistols.Anims.Critical                      | id=139865248758004  | len=1.2500 attrs={'Source': 'Gun Heavy', 'Note': 'PistolsHeavy: both guns - Aim 0.533, Hit 0.600'}
+Models.Weapons.DualPistols.Anims.Equip                         | id=107530416764102  | len=1.7000 attrs={'Source': 'Grip', 'Note': 'PistolsDraw: the draw (arms + guns + head)'}
+Models.Weapons.DualPistols.Anims.Idle                          | id=107673700241387  | len=4.1667 attrs={'Moving': 'rbxassetid://128008968483950', 'Note': 'PistolsIdle: drawn idle (loop); Moving = the arms-only copy', 'Source': 'Idle1'}
+Models.Weapons.DualPistols.Anims.Parry                         | id=82320347569738   | len=0.6833 attrs={'Source': 'Parry', 'Note': 'PistolsParry: swept out from the cross'}
+Models.Weapons.DualPistols.Anims.Reload                        | id=102761340251984  | len=2.1333 attrs={'Source': 'Reload', 'Note': "PistolsReload: after the string's last round"}
+Models.Weapons.DualPistols.Anims.Swings.1                      | id=109897397573410  | len=0.8500 hitAt=0.2 attrs={'Source': 'RightShot', 'Note': 'PistolsR1: the right gun - Aim 0.183, Hit 0.200'}
+Models.Weapons.DualPistols.Anims.Swings.2                      | id=123941658087022  | len=0.8500 hitAt=0.2 attrs={'Source': 'LeftShot', 'Note': 'PistolsL1: the left gun - Aim 0.183, Hit 0.200 (the kick on Hilt2)'}
+Models.Weapons.DualPistols.Anims.Swings.3                      | id=132525400882417  | len=0.7333 hitAt=0.1 attrs={'Source': 'Shot4', 'Note': 'PistolsR2: the right gun, quicker - Aim 0.083, Hit 0.100'}
+Models.Weapons.DualPistols.Anims.Swings.4                      | id=95443048065332   | len=0.7333 hitAt=0.1 attrs={'Source': 'Shot3', 'Note': 'PistolsL2: the left gun, the heavy round - Aim 0.083, Hit 0.100'}
+Models.Weapons.Glock.Anims.DoubleShot                          | id=94006091041374   | len=1.1667 attrs={'B1208H3': 'true', 'Note': "the user's 'glock crit' (batch1208): 1.167 s, shots 0.017 / 0.167, level 0.27, the spin 0.30-0.85 - Abilities.Glock"}
+Models.Weapons.Kamutoke.Anims.Block                            | id=87854309430673   | len=1.0000 attrs={'Kamutoke1204': 'Kamutoke', 'Source': "pack Dagger (V1) Block, arms only (the Playful Cloud's)"}
+Models.Weapons.Kamutoke.Anims.Critical                         | id=115817949566917  | len=1.3333 attrs={'Kamutoke1204': 'Kamutoke', 'Markers': 'Hit 0.9', 'Source': "pack Kamutoke (Dagger V2) Critical; kamufix5: every Hilt key re-gripped like the swings (fist on the handle's middle, tilted 45 forward); was 90601965377381", 'Hit': '0.9'}
+Models.Weapons.Kamutoke.Anims.Idle                             | id=73391271493495   | len=4.0000 attrs={'Kamutoke1204': 'Kamutoke', 'Source': "pack Dagger V2 Idle, HiltR re-baked onto Hilt (the Playful Cloud's idle before b1204)", 'Moving': 'rbxassetid://79614112750589'}
+Models.Weapons.Kamutoke.Anims.Parry                            | id=123670188744693  | len=0.1333 attrs={'Kamutoke1204': 'Kamutoke', 'Source': "pack Dagger (V1) Parry (the Playful Cloud's)"}
+Models.Weapons.Kamutoke.Anims.RainLightning                    | id=134424916727567  | len=0.3333 attrs={'Kamutoke1204': 'Kamutoke', 'Source': "the owner's hold-up clip: Rain Lightning holds its last frame while the key is held", 'WasId1209': 'rbxassetid://98413899889930'}
+Models.Weapons.Kamutoke.Anims.Run                              | id=85645665047200   | len=0.6333 attrs={'Kamutoke1204': 'Kamutoke', 'KamutokeFix5': 'true', 'Source': "kamufix5: the tanto's run (92430818587899) + the Kamutoke idle's Hilt key under the Right Arm (the generic sprint keys Hilt at rest, which dropped the weapon in line with the arm)"}
+Models.Weapons.Kamutoke.Anims.Swings.1                         | id=87976492209737   | len=0.6333 hitAt=0.4 attrs={'Source': 'pack Kamutoke (Dagger V2) Light1, HiltR re-baked onto Hilt', 'Hit': '0.4', 'Kamutoke1204': 'Kamutoke', 'Windup': '0.333', 'Markers': 'Spark 0.267 Freeze 0.333 Hit 0.4 End 0.5'}
+Models.Weapons.Kamutoke.Anims.Swings.2                         | id=73468041872357   | len=0.6667 hitAt=0.4 attrs={'Source': 'pack Kamutoke (Dagger V2) Light2', 'Hit': '0.4', 'Kamutoke1204': 'Kamutoke', 'Windup': '0.3', 'Markers': 'Spark 0.267 Freeze 0.3 Hit 0.4 End 0.5'}
+Models.Weapons.Kamutoke.Anims.Swings.3                         | id=113674790364890  | len=0.7333 hitAt=0.4167 attrs={'Source': 'pack Kamutoke (Dagger V2) Light3', 'Hit': '0.417', 'Kamutoke1204': 'Kamutoke', 'Windup': '0.383', 'Markers': 'Spark 0.283 Freeze 0.383 Hit 0.417 End 0.517'}
+Models.Weapons.Kamutoke.Anims.Swings.4                         | id=87054292547448   | len=0.6667 hitAt=0.3167 attrs={'Source': 'pack Kamutoke (Dagger V2) Light4', 'Hit': '0.317', 'Kamutoke1204': 'Kamutoke', 'Windup': '0.167', 'Markers': 'Freeze 0.167 Spark 0.183 Hit 0.317 End 0.417'}
+Models.Weapons.PlayfulCloud.Anims.Block                        | id=114658676516813  | len=1.0000 attrs={'Source': 'pack Dagger (V1) Block, arms only'}
+Models.Weapons.PlayfulCloud.Anims.Cloudburst                   | id=136263104302095  | len=0.9970 attrs={'B1210': 'Cloud', 'Hit': '0.615'}
+Models.Weapons.PlayfulCloud.Anims.Critical                     | id=81177407930567   | len=1.3333 attrs={'Source': 'pack Dagger V2 Critical', 'Hit': '0.9'}
+Models.Weapons.PlayfulCloud.Anims.Idle                         | id=102153179924415  | len=2.0333 attrs={'Moving': 'rbxassetid://140292877905561', 'WasId1204': 'rbxassetid://129613242279612', 'Source': "the user's PCIdle 78141416960347, its HiltR re-baked onto our Hilt (b1204 Coord)", 'WasMoving1204': 'rbxassetid://134479654353472'}
+Models.Weapons.PlayfulCloud.Anims.Parry                        | id=85392798504124   | len=0.1333 attrs={'Source': 'pack Dagger (V1) Parry'}
+Models.Weapons.PlayfulCloud.Anims.Swings.1                     | id=77614346729916   | len=0.6333 hitAt=0.4 attrs={'Windup': '0.333', 'Source': 'pack Dagger V2 Light1 (HiltR re-baked onto Hilt)', 'Hit': '0.4'}
+Models.Weapons.PlayfulCloud.Anims.Swings.2                     | id=92432336078269   | len=0.6667 hitAt=0.4 attrs={'Windup': '0.3', 'Source': 'pack Dagger V2 Light2', 'Hit': '0.4'}
+Models.Weapons.PlayfulCloud.Anims.Swings.3                     | id=100221521555535  | len=0.7333 hitAt=0.4167 attrs={'Windup': '0.383', 'Source': 'pack Dagger V2 Light3', 'Hit': '0.417'}
+Models.Weapons.PlayfulCloud.Anims.Swings.4                     | id=113083274222386  | len=0.6667 hitAt=0.3167 attrs={'Windup': '0.167', 'Source': 'pack Dagger V2 Light4', 'Hit': '0.317'}
+Models.Weapons.Rapier.Anims.Barrage                            | id=102943775686484  | len=1.5000 attrs={'B1208H3': 'true', 'Note': "the user's RapierBarrage (batch1208): 1.5 s, the lunge 0.25, stabs 0.367-1.0, the cut 1.017-1.067 - Abilities.Rapier"}
+Models.Weapons.Rapier.Anims.Block                              | id=119258021549712  | len=1.0000 attrs={'Before1215d': 'rbxassetid://137052529000434', 'B1215d': 'H3', 'Source': 'Massive pack Rapier / Block (Hilt keyed at rest)', 'SourceBefore1215d': 'pack Block'}
+Models.Weapons.Rapier.Anims.Critical                           | id=75398465664293   | len=0.8333 attrs={'B1215d': 'H3', 'Source': 'Massive pack Rapier / Critical (a spinning wind-up into one wide sweep)', 'SourceBefore1215d': 'pack RAPIER Heavy', 'Markers': 'Coil 0 Glint 0.2 Step 0.3 Cut 0.383 End 0.45', 'MarkersBefore1215d': 'Coil 0 Glint 0.183 Stab1 0.3 Stab2 0.467 Stab3 0.667 End 0.733', 'Before1215d': 'rbxassetid://76299949374196'}
+Models.Weapons.Rapier.Anims.Equip                              | id=136054454188333  | len=1.2333 attrs={'Before': 'rbxassetid://137304733970418 (the 22-degree worn tilt)', 'Markers': 'Grab 0.083', 'Source': 'pack Grip, re-baked (draw.py)'}
+Models.Weapons.Rapier.Anims.Idle                               | id=139503710086460  | len=4.0000 attrs={'Moving': 'rbxassetid://137559699371065', 'B1215d': 'H3', 'MovingWas1126d': 'rbxassetid://90738550933802', 'SourceBefore1215d': 'pack Idle', 'MovingBefore1215d': 'rbxassetid://116848457027108', 'Before1215d': 'rbxassetid://74523108370804', 'Source': 'Massive pack Rapier / Idle (the blade held upright)'}
+Models.Weapons.Rapier.Anims.Parried.1                          | id=87018022141338   | len=0.4000 attrs={'Source': 'pack Parry2'}
+Models.Weapons.Rapier.Anims.Parry                              | id=97142409473056   | len=0.1333 attrs={'Before1215d': 'rbxassetid://115020274310667', 'B1215d': 'H3', 'Source': 'Massive pack Rapier / Parry (Hilt keyed at rest)', 'SourceBefore1215d': 'pack Rapier Parry'}
+Models.Weapons.Rapier.Anims.Run                                | id=99512108767369   | len=0.6667 attrs={'New1215d': 'true', 'B1215d': 'H3', 'Source': 'Massive pack General / RapierRun (Hilt keyed at rest)'}
+Models.Weapons.Rapier.Anims.Swings.1                           | id=116036214859348  | len=0.5833 hitAt=0.3667 attrs={'B1215d': 'H3', 'Source': 'Massive R6 pack Rapier / Light1 (HiltR re-baked onto Hilt, body lifted off the floor)', 'SourceBefore1215d': 'pack Rapier Animations / M1 (rest key dropped, feet lifted)', 'Markers': 'Freeze 0.267 Spark 0.283 Hit 0.367 End 0.517', 'MarkersBefore1215d': 'Freeze 0.183 Spark 0.233 Hit 0.333 End 0.367', 'Before1215d': 'rbxassetid://138921846374123'}
+Models.Weapons.Rapier.Anims.Swings.2                           | id=123212570763147  | len=0.5833 hitAt=0.3667 attrs={'B1215d': 'H3', 'Source': 'Massive pack Rapier / Light2', 'SourceBefore1215d': 'pack M2', 'Markers': 'Freeze 0.267 Spark 0.283 Hit 0.367 End 0.5', 'MarkersBefore1215d': 'Freeze 0.2 Spark 0.217 Hit 0.3 End 0.367', 'Before1215d': 'rbxassetid://125691946759569'}
+Models.Weapons.Rapier.Anims.Swings.3                           | id=113221060146609  | len=0.5833 hitAt=0.3833 attrs={'B1215d': 'H3', 'Source': 'Massive pack Rapier / Light3', 'SourceBefore1215d': 'pack M3', 'Markers': 'Freeze 0.283 Spark 0.3 Hit 0.383 End 0.5', 'MarkersBefore1215d': 'Freeze 0.183 Spark 0.217 Hit 0.317 End 0.367', 'Before1215d': 'rbxassetid://73827212639594'}
+Models.Weapons.Rapier.Anims.Swings.4                           | id=72079164539979   | len=0.5833 hitAt=0.3833 attrs={'B1215d': 'H3', 'Source': 'Massive pack Rapier / Light4', 'SourceBefore1215d': 'pack M4', 'Markers': 'Freeze 0.25 Spark 0.283 Hit 0.383 End 0.533', 'MarkersBefore1215d': 'Freeze 0.2 Spark 0.25 Hit 0.35 End 0.367', 'Before1215d': 'rbxassetid://121173715389179'}
+Models.Weapons.SplitSoul.Anims.Block                           | id=138118622688747  | len=0.0167 attrs={'Source': 'pack Katana Block', 'Weapons1204': 'SoulSplit'}
+Models.Weapons.SplitSoul.Anims.BlockReact.1                    | id=120525568312195  | len=0.2500 attrs={'Source': 'pack Katana BlockHitstun1', 'Weapons1204': 'SoulSplit'}
+Models.Weapons.SplitSoul.Anims.BlockReact.2                    | id=98854823656789   | len=0.2500 attrs={'Source': 'pack Katana BlockHitstun2', 'Weapons1204': 'SoulSplit'}
+Models.Weapons.SplitSoul.Anims.Critical                        | id=122677797309770  | len=1.6833 attrs={'Weapons1204': 'SoulSplit', 'Markers': 'Coil 0 Sweep 0.467 Hit 0.5 Rise 0.75 Chop 1.233 DelayedHit 1.25', 'Source': 'pack Katana_Ronin Critical'}
+Models.Weapons.SplitSoul.Anims.Idle                            | id=87520473906888   | len=1.0000 attrs={'Weapons1204': 'SoulSplit', 'Source': 'pack Katana_Ronin Idle (keys the legs: its Moving attribute = the walking hold)', 'MovingNote': "the walking hold (r6-animation skill, 2026-12-04): arms only - the right fist low at the hip, the blade trailing back and down past the right leg, edge down; the idle keys the legs (a side-on ronin stance), so it can't be the walking copy", 'Moving': 'rbxassetid://124924534617148'}
+Models.Weapons.SplitSoul.Anims.Parry                           | id=114777601636615  | len=0.1167 attrs={'Weapons1204': 'SoulSplit', 'WasId1207b': 'rbxassetid://85428185901097', 'Source': 'pack Katana Parry', 'Note1207b': "the Split Soul's own parry: the katana parry's last keys with the hilt turned back 30 deg about the body's up axis (blade 9 deg off forward, was 39 out to the side) - the user: 'rotate too far to the side'"}
+Models.Weapons.SplitSoul.Anims.Swings.1                        | id=79550318979253   | len=0.5833 hitAt=0.3833 attrs={'Weapons1204': 'SoulSplit', 'Markers': 'Freeze 0.2 Spark 0.25 Hit 0.383 End 0.517', 'Source': 'pack Katana_Ronin Light1, HiltR re-baked onto Hilt'}
+Models.Weapons.SplitSoul.Anims.Swings.2                        | id=95544096191559   | len=0.5833 hitAt=0.3833 attrs={'Weapons1204': 'SoulSplit', 'Markers': 'Freeze 0.2 Spark 0.25 Hit 0.383 End 0.5', 'Source': 'pack Katana_Ronin Light2'}
+Models.Weapons.SplitSoul.Anims.Swings.3                        | id=115384582499378  | len=0.5833 hitAt=0.3833 attrs={'Weapons1204': 'SoulSplit', 'Markers': 'Freeze 0.3 Spark 0.333 Hit 0.383 End 0.517', 'Source': 'pack Katana_Ronin Light3'}
+Models.Weapons.SplitSoul.Anims.Swings.4                        | id=139313562097224  | len=0.5833 hitAt=0.3667 attrs={'Weapons1204': 'SoulSplit', 'Markers': 'Freeze 0.183 Spark 0.233 Hit 0.367 End 0.483', 'Source': 'pack Katana_Ronin Light4'}
+Models.Weapons.ThousandMiles.Anims.Block                       | id=114658676516813  | len=1.0000 attrs={'From': "Dagger V1 Block (the Playful Cloud's re-bake)"}
+Models.Weapons.ThousandMiles.Anims.Critical                    | id=81118066680964   | len=1.0833 attrs={'Lash': '0.383', 'Cut': '0.817', 'From': 'Dagger V1 Critical'}
+Models.Weapons.ThousandMiles.Anims.Idle                        | id=111026474913779  | len=2.0333 attrs={'Moving': 'rbxassetid://101243434433511', 'From': 'Dagger V1 Idle'}
+Models.Weapons.ThousandMiles.Anims.Parry                       | id=85392798504124   | len=0.1333 attrs={'From': "Dagger V1 Parry (the Playful Cloud's re-bake)"}
+Models.Weapons.ThousandMiles.Anims.Swings.1                    | id=91689246956989   | len=0.5833 hitAt=0.3167 attrs={'From': 'Dagger V1 Light1', 'Hit': '0.317'}
+Models.Weapons.ThousandMiles.Anims.Swings.2                    | id=125533154447488  | len=0.5833 hitAt=0.3 attrs={'From': 'Dagger V1 Light2', 'Hit': '0.3'}
+Models.Weapons.ThousandMiles.Anims.Swings.3                    | id=101881527397162  | len=0.5833 hitAt=0.3167 attrs={'From': 'Dagger V1 Light3', 'Hit': '0.317'}
+Models.Weapons.ThousandMiles.Anims.Swings.4                    | id=132824928477057  | len=0.5833 hitAt=0.2833 attrs={'From': 'Dagger V1 Light4', 'Hit': '0.283'}
+Models.Wicker.Anims.Hold                                       | id=72130815124433   | len=2.4000 attrs={'Note': "canon1202 H1: Hollow Wicker Basket's held sign (2.4 s loop, Action2) - made with the r6-animation skill (keys in D:\\CW\\canon1202\\h1\\wicker_keys.lua), NOT reviewed by a person in play"}
+Models.Wicker.Anims.Sign                                       | id=131695487651885  | len=0.5000 attrs={'Note': "canon1202 H1: Hollow Wicker Basket's hand sign (0.5 s, Action3, ends on the hold) - made with the r6-animation skill (keys in D:\\CW\\canon1202\\h1\\wicker_keys.lua), NOT reviewed by a person in play"}
+Titan.ChokeoutAnims.ChokeGrab                                  | id=118869594622349  | len=0.8333
+Titan.ChokeoutAnims.ChokeHold                                  | id=106471716716626  | len=1.8500
+Titan.ChokeoutAnims.ChokeLose                                  | id=136965506967755  | len=2.9000
+Titan.ChokeoutAnims.ChokeWin                                   | id=87509608990378   | len=0.3833
+Titan.ChokeoutAnims.ChokedEscape                               | id=79697924337517   | len=2.9000
+Titan.ChokeoutAnims.ChokedHold                                 | id=103982517703822  | len=1.1500
+Titan.ChokeoutAnims.ChokedOut                                  | id=98331428617514   | len=0.4667
+Titan.Kaisen.Anims.AdjustHeadwear                              | id=92587040819267   | len=2.4167
+Titan.Kaisen.Anims.BackCrawl                                   | id=78779296338944   | len=1.5833 attrs={'B1204': "H4 - the user's backcrawlstop.rbxm 'walkback', lifted onto the floor (D:\\CW\\batch1204\\h4\\NOTES.md)"}
+Titan.Kaisen.Anims.BoxingTrainer                               | id=138454587869751  | len=6.0000
+Titan.Kaisen.Anims.CarryBox                                    | id=95812051825153   | len=7.0833
+Titan.Kaisen.Anims.ClutchChest                                 | id=89531245786112   | len=5.0000
+Titan.Kaisen.Anims.CoachIdle                                   | id=100717120906707  | len=5.0000
+Titan.Kaisen.Anims.CoinToss                                    | id=127168349488891  | len=0.9500 attrs={'Uploaded': '2026-11-23 (Kaisen)'}
+Titan.Kaisen.Anims.Cough                                       | id=78060339431733   | len=1.3000
+Titan.Kaisen.Anims.CrateSittingIdle                            | id=124671988741370  | len=1.5667
+Titan.Kaisen.Anims.CrossedArms                                 | id=100269004539194  | len=3.9833
+Titan.Kaisen.Anims.CrossedArms2                                | id=125285908187042  | len=5.0000
+Titan.Kaisen.Anims.Dazed                                       | id=102858563366739  | len=0.0000
+Titan.Kaisen.Anims.Drinking                                    | id=82416919218535   | len=1.1667
+Titan.Kaisen.Anims.Eating                                      | id=120926619536009  | len=0.7833
+Titan.Kaisen.Anims.EyeDrops                                    | id=86167128700257   | len=0.9833 attrs={'Uploaded': '2026-11-23 (Kaisen)'}
+Titan.Kaisen.Anims.FeminineIdle                                | id=82051671325992   | len=5.0000
+Titan.Kaisen.Anims.Fishing                                     | id=107896533100855  | len=2.0000
+Titan.Kaisen.Anims.HandsBehindHead                             | id=133812012308513  | len=5.0000
+Titan.Kaisen.Anims.HandsCrossed                                | id=74219597315786   | len=1.0000
+Titan.Kaisen.Anims.HandsInPockets                              | id=125448510015738  | len=7.5000
+Titan.Kaisen.Anims.HandsInPockets2                             | id=107705219331338  | len=5.0000
+Titan.Kaisen.Anims.HeadRub                                     | id=129342698787460  | len=6.6667
+Titan.Kaisen.Anims.HoldItemClose                               | id=122429883811000  | len=1.0000
+Titan.Kaisen.Anims.HunterQuestIdle                             | id=118829269047388  | len=0.0000
+Titan.Kaisen.Anims.KarateTrainer                               | id=121457605202280  | len=8.0000
+Titan.Kaisen.Anims.KidIdle                                     | id=88219957745868   | len=5.0000
+Titan.Kaisen.Anims.Kneel                                       | id=97735399890563   | len=1.1000 attrs={'Added1124': 'true'}
+Titan.Kaisen.Anims.KneelHold                                   | id=89671969982463   | len=3.2000 attrs={'Added1124': 'true'}
+Titan.Kaisen.Anims.KneelRise                                   | id=90727788904801   | len=0.9333 attrs={'Added1124': 'true'}
+Titan.Kaisen.Anims.LazingAbout                                 | id=87207182509972   | len=7.5000
+Titan.Kaisen.Anims.Lean                                        | id=131830779061263  | len=0.0000
+Titan.Kaisen.Anims.LeaningOnWall                               | id=105813934856903  | len=5.0000
+Titan.Kaisen.Anims.LookingAround                               | id=84670561623019   | len=10.0000
+Titan.Kaisen.Anims.LookingAtWatch                              | id=138794555133769  | len=5.0000
+Titan.Kaisen.Anims.LyingDown                                   | id=94124478577365   | len=0.0000
+Titan.Kaisen.Anims.LyingDown_Bored                             | id=78500234289424   | len=0.0000
+Titan.Kaisen.Anims.Menacing                                    | id=107191670783845  | len=2.2500
+Titan.Kaisen.Anims.MopFloor                                    | id=96633256762545   | len=2.6667
+Titan.Kaisen.Anims.MuayThaiTrainer                             | id=139272583632242  | len=5.0000
+Titan.Kaisen.Anims.NeutralSit                                  | id=85508361090568   | len=7.5000
+Titan.Kaisen.Anims.NonchalantLeanBack                          | id=114703275072884  | len=7.5000
+Titan.Kaisen.Anims.Overconfident                               | id=88096542524116   | len=5.0000
+Titan.Kaisen.Anims.ReservedGuardIdle                           | id=137549113244819  | len=6.3333
+Titan.Kaisen.Anims.ScrubWall                                   | id=119220356228137  | len=2.9167
+Titan.Kaisen.Anims.Search                                      | id=102010880857797  | len=5.7500 attrs={'Uploaded': '2026-11-23 (Kaisen)'}
+Titan.Kaisen.Anims.SearchBox                                   | id=77247280381848   | len=3.0000
+Titan.Kaisen.Anims.SeatedIdle                                  | id=76143040746420   | len=5.0000
+Titan.Kaisen.Anims.SecurityGuardIdle                           | id=92536123997056   | len=8.1333
+Titan.Kaisen.Anims.ShopkeepIdle                                | id=103285661828663  | len=5.0000
+Titan.Kaisen.Anims.SittingEdgeIdle                             | id=119122498149106  | len=5.0000
+Titan.Kaisen.Anims.SittingHandsCrossed                         | id=119663791507656  | len=5.0000
+Titan.Kaisen.Anims.SittingPensive                              | id=131719995866421  | len=5.0000
+Titan.Kaisen.Anims.Slap                                        | id=121259932574169  | len=0.0000 attrs={'Uploaded': '2026-11-23 (Kaisen)'}
+Titan.Kaisen.Anims.SleepIdle1                                  | id=120671512402143  | len=3.3167
+Titan.Kaisen.Anims.SleepIdle2                                  | id=94493950038319   | len=0.0000
+Titan.Kaisen.Anims.SleepIdle3                                  | id=83353006459813   | len=3.3167
+Titan.Kaisen.Anims.SweepFloor                                  | id=114325805006744  | len=2.8333
+Titan.Kaisen.Anims.WarmUp                                      | id=98148120499526   | len=10.0000
+Titan.Kaisen.Anims.WatchGuardIdle                              | id=100530369380229  | len=10.0333
+Titan.Kaisen.Anims.WeaponGuardIdle                             | id=112266621778968  | len=1.0000
+Titan.Kaisen.Anims.WipeTable                                   | id=127667565817701  | len=4.0000
+Titan.Kaisen.Anims.WrestlingTrainer                            | id=88329405016931   | len=5.0000
+Titan.SwordClashAnims.FistLock                                 | id=77396126484638   | len=1.9833
+Titan.SwordClashAnims.FistLose                                 | id=80711178094164   | len=1.4667
+Titan.SwordClashAnims.FistWin                                  | id=78658936538268   | len=2.1500
+Titan.SwordClashAnims.Lock                                     | id=73801069401066   | len=1.9833
+Titan.SwordClashAnims.Lose                                     | id=101569656826584  | len=1.4000
+Titan.SwordClashAnims.Win                                      | id=83209451666259   | len=1.9167
+Titan.Townsfolk.Anims.AdjustHeadwear                           | id=92587040819267   | len=2.4167
+Titan.Townsfolk.Anims.BoxingTrainer                            | id=138454587869751  | len=6.0000
+Titan.Townsfolk.Anims.CarryBox                                 | id=95812051825153   | len=7.0833
+Titan.Townsfolk.Anims.ClutchChest                              | id=89531245786112   | len=5.0000
+Titan.Townsfolk.Anims.CoachIdle                                | id=100717120906707  | len=5.0000
+Titan.Townsfolk.Anims.Cough                                    | id=78060339431733   | len=1.3000
+Titan.Townsfolk.Anims.CrateSittingIdle                         | id=124671988741370  | len=1.5667
+Titan.Townsfolk.Anims.CrossedArms                              | id=100269004539194  | len=3.9833
+Titan.Townsfolk.Anims.CrossedArms2                             | id=125285908187042  | len=5.0000
+Titan.Townsfolk.Anims.Dazed                                    | id=102858563366739  | len=0.0000
+Titan.Townsfolk.Anims.Drinking                                 | id=82416919218535   | len=1.1667
+Titan.Townsfolk.Anims.Eating                                   | id=120926619536009  | len=0.7833
+Titan.Townsfolk.Anims.FeminineIdle                             | id=82051671325992   | len=5.0000
+Titan.Townsfolk.Anims.Fishing                                  | id=107896533100855  | len=2.0000
+Titan.Townsfolk.Anims.HandsBehindHead                          | id=133812012308513  | len=5.0000
+Titan.Townsfolk.Anims.HandsCrossed                             | id=74219597315786   | len=1.0000
+Titan.Townsfolk.Anims.HandsInPockets                           | id=125448510015738  | len=7.5000
+Titan.Townsfolk.Anims.HandsInPockets2                          | id=107705219331338  | len=5.0000
+Titan.Townsfolk.Anims.HeadRub                                  | id=129342698787460  | len=6.6667
+Titan.Townsfolk.Anims.HoldItemClose                            | id=122429883811000  | len=1.0000
+Titan.Townsfolk.Anims.HunterQuestIdle                          | id=118829269047388  | len=0.0000
+Titan.Townsfolk.Anims.KarateTrainer                            | id=121457605202280  | len=8.0000
+Titan.Townsfolk.Anims.KidIdle                                  | id=88219957745868   | len=5.0000
+Titan.Townsfolk.Anims.LazingAbout                              | id=87207182509972   | len=7.5000
+Titan.Townsfolk.Anims.Lean                                     | id=131830779061263  | len=0.0000
+Titan.Townsfolk.Anims.LeaningOnWall                            | id=105813934856903  | len=5.0000
+Titan.Townsfolk.Anims.LookingAround                            | id=84670561623019   | len=10.0000
+Titan.Townsfolk.Anims.LookingAtWatch                           | id=138794555133769  | len=5.0000
+Titan.Townsfolk.Anims.LyingDown                                | id=94124478577365   | len=0.0000
+Titan.Townsfolk.Anims.LyingDown_Bored                          | id=78500234289424   | len=0.0000
+Titan.Townsfolk.Anims.Menacing                                 | id=107191670783845  | len=2.2500
+Titan.Townsfolk.Anims.MopFloor                                 | id=96633256762545   | len=2.6667
+Titan.Townsfolk.Anims.MuayThaiTrainer                          | id=139272583632242  | len=5.0000
+Titan.Townsfolk.Anims.NeutralSit                               | id=85508361090568   | len=7.5000
+Titan.Townsfolk.Anims.NonchalantLeanBack                       | id=114703275072884  | len=7.5000
+Titan.Townsfolk.Anims.Overconfident                            | id=88096542524116   | len=5.0000
+Titan.Townsfolk.Anims.ReservedGuardIdle                        | id=137549113244819  | len=6.3333
+Titan.Townsfolk.Anims.ScrubWall                                | id=119220356228137  | len=2.9167
+Titan.Townsfolk.Anims.SearchBox                                | id=77247280381848   | len=3.0000
+Titan.Townsfolk.Anims.SeatedIdle                               | id=76143040746420   | len=5.0000
+Titan.Townsfolk.Anims.SecurityGuardIdle                        | id=92536123997056   | len=8.1333
+Titan.Townsfolk.Anims.ShopkeepIdle                             | id=103285661828663  | len=5.0000
+Titan.Townsfolk.Anims.SittingEdgeIdle                          | id=119122498149106  | len=5.0000
+Titan.Townsfolk.Anims.SittingHandsCrossed                      | id=119663791507656  | len=5.0000
+Titan.Townsfolk.Anims.SittingPensive                           | id=131719995866421  | len=5.0000
+Titan.Townsfolk.Anims.SleepIdle1                               | id=120671512402143  | len=3.3167
+Titan.Townsfolk.Anims.SleepIdle2                               | id=94493950038319   | len=0.0000
+Titan.Townsfolk.Anims.SleepIdle3                               | id=83353006459813   | len=3.3167
+Titan.Townsfolk.Anims.SweepFloor                               | id=114325805006744  | len=2.8333
+Titan.Townsfolk.Anims.WarmUp                                   | id=98148120499526   | len=10.0000
+Titan.Townsfolk.Anims.WatchGuardIdle                           | id=100530369380229  | len=10.0333
+Titan.Townsfolk.Anims.WeaponGuardIdle                          | id=112266621778968  | len=1.0000
+Titan.Townsfolk.Anims.WipeTable                                | id=127667565817701  | len=4.0000
+Titan.Townsfolk.Anims.WrestlingTrainer                         | id=88329405016931   | len=5.0000
+Utilities.Visuals.BackDash.Assets.dashBackward                 | id=72679704918800   | len=1.0333
+Utilities.Visuals.Rebirth.GettingUp                            | id=109331073666215  | len=3.4833 attrs={'Note': 'the uploaded getting-up clip goes here (D:/CW/tengen/words/anim/GettingUp.rbxm) - empty: Rebirth plays GettingUpKeys by hand', 'Uploaded': '2026-11-10, group 819859458, Approved'}
+Utilities.Visuals.Replicator.Abilities.Disaster Flames.EmberInsects.Cast | id=97915014095554   | len=0.8333 attrs={'Source': "the user's throwandjogo.rbxm 'Jogo' KeyframeSequence (one pose held 0.833 s) - batch 1125c H1"}
+Utilities.Visuals.Replicator.Abilities.Disaster Flames.VolcanicHail.Animation | id=139532254568755  | len=1.7500 attrs={'Source': "jogoyuh.rbxm 'Jogo' (1.75 s), uploaded alone, Loop off - batch 1125c H2"}
+Utilities.Visuals.Replicator.Abilities.Projection Sorcery.AfterimageRing.Barrage | id=87888222994154   | len=0.5000 attrs={'Note': "the user's 'Basic barrage' (2026-11-25): a 0.5 s loop, four punches - left out at 0 / 0.26, right at 0.09 / 0.35"}
+Utilities.Visuals.Replicator.Abilities.Technique Extinguishment.Angel.AngelCarried | id=87038462737423   | len=1.3167 attrs={'Source': "the user's angeldrag.rbxm (techtree1126 H6)"}
+Utilities.Visuals.Replicator.Abilities.Technique Extinguishment.Angel.AngelCarry | id=104825492151517  | len=1.3167 attrs={'Source': "the user's angeldrag.rbxm (techtree1126 H6)"}
+Utilities.Visuals.Replicator.Abilities.Ten Shadows.Nue.Hang    | id=90534581707621   | len=1.6000

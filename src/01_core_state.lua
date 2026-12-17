@@ -1,0 +1,504 @@
+-- ============================================================================
+-- FLUFFY (CALAMITY) — 01 CORE STATE, VERSION GUARD, LIMITS & LIFECYCLE
+-- Verified live on GameId = 10771959469, PlaceId = 92364864530407 (PlaceVersion 1295)
+-- ============================================================================
+if not game:IsLoaded() then
+	pcall(function() game.Loaded:Wait() end)
+end
+
+-- Unload previous instance cleanly on re-execute
+do
+	local e = type(getgenv) == "function" and getgenv() or _G
+	local seenPrev = {}
+	for _, envTbl in ipairs({ e, _G, shared }) do
+		if type(envTbl) == "table" then
+			local prev = rawget(envTbl, "__FluffyCalamityCtx")
+			if type(prev) == "table" and not seenPrev[prev] then
+				seenPrev[prev] = true
+				local unloadFn = prev.Unload or prev.unload
+				if type(unloadFn) == "function" and prev.Unloaded ~= true then
+					pcall(unloadFn, { isReexec = true })
+					task.wait(0.05)
+				end
+				if prev.Unloaded ~= true then
+					prev.Unloading = true
+					prev.Unloaded = true
+					for _, th in ipairs(prev.Threads or {}) do pcall(task.cancel, th) end
+					for _, fn in ipairs(prev.Cleanups or {}) do pcall(fn) end
+					for _, conn in ipairs(prev.Connections or {}) do pcall(function() conn:Disconnect() end) end
+				end
+			end
+		end
+	end
+end
+
+local ENV = (type(getgenv) == "function" and getgenv()) or _G
+local EPOCH = (tonumber(ENV.__FluffyCalamityEpoch) or 0) + 1
+ENV.__FluffyCalamityEpoch = EPOCH
+if type(setthreadidentity) == "function" then
+	pcall(setthreadidentity, 8)
+end
+
+local Players               = game:GetService("Players")
+local RunService            = game:GetService("RunService")
+local Workspace             = game:GetService("Workspace")
+local ReplicatedStorage     = game:GetService("ReplicatedStorage")
+local UserInputService      = game:GetService("UserInputService")
+local HttpService           = game:GetService("HttpService")
+local CollectionService     = game:GetService("CollectionService")
+local TeleportService       = game:GetService("TeleportService")
+local Stats                 = game:GetService("Stats")
+local CoreGui               = game:GetService("CoreGui")
+
+local LocalPlayer = Players.LocalPlayer
+while not LocalPlayer do
+	Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
+	LocalPlayer = Players.LocalPlayer
+end
+if not LocalPlayer:FindFirstChild("PlayerGui") then
+	pcall(function() LocalPlayer:WaitForChild("PlayerGui", 5) end)
+end
+
+-- Helper to obtain safe overlay root (strictly gethui() or CoreGui — NEVER PlayerGui,
+-- respecting PlayerScripts/InputWatchdog.luau's 60s PlayerGui opaque cover check).
+local function getOverlayParent()
+	if type(gethui) == "function" then
+		local ok, hui = pcall(gethui)
+		if ok and hui then return hui end
+	end
+	return CoreGui
+end
+
+-- Clean orphaned Fluffy / UI overlays across gethui(), CoreGui & PlayerGui
+do
+	local names = {
+		CalamityThreatHud = true,
+		CalamityHitboxViz = true,
+		CalamityLowPowerOverlay = true,
+		FluffyVersionWarning = true,
+	}
+	local roots = {}
+	if type(gethui) == "function" then
+		local okH, hui = pcall(gethui)
+		if okH and hui then roots[#roots + 1] = hui end
+	end
+	roots[#roots + 1] = CoreGui
+	local pg = LocalPlayer:FindFirstChild("PlayerGui")
+	if pg then roots[#roots + 1] = pg end
+	for _, root in ipairs(roots) do
+		if root then
+			for _, ch in ipairs(root:GetChildren()) do
+				if names[ch.Name] then
+					pcall(function() ch:Destroy() end)
+				elseif (ch:IsA("ScreenGui") or ch:IsA("Folder")) and (
+					ch:GetAttribute("FluffyOwner") == "Calamity"
+					or ch.Name == "BeverlyLib"
+					or ch.Name == "Obsidian"
+					or ch.Name == "ObsidianOverlay"
+					or ch.Name == "ObsidianLoading"
+				) then
+					pcall(function() ch:Destroy() end)
+				end
+			end
+		end
+	end
+end
+
+-- ============================================================================
+-- VERSION & UNIVERSE GUARD (VERIFIED BUILD PlaceVersion 1295)
+-- Provenance: CALAMITY Universe 10771959469 (2026-12-17, Composite Dump v1295)
+-- ============================================================================
+local SUPPORTED_PLACES = {
+	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, version = 1295, role = "gameplay" },
+	[106602008843053] = { name = "CALAMITY (Ranked)", gameId = 10771959469, version = nil,  role = "ranked" },
+	[113191753203169] = { name = "CALAMITY (Menu)",   gameId = 10771959469, version = 2404, role = "menu" },
+}
+
+local PLACE_ENTRY = SUPPORTED_PLACES[game.PlaceId]
+local UNIVERSE_VERIFIED = (game.GameId == 10771959469)
+local BUILD_VERIFIED = false
+do
+	if PLACE_ENTRY then
+		BUILD_VERIFIED = (PLACE_ENTRY.version == nil) or (game.PlaceVersion == PLACE_ENTRY.version)
+	end
+	if not UNIVERSE_VERIFIED then
+		warn(("[Fluffy Calamity] Universe mismatch: GameId=%s PlaceId=%s (expected GameId=10771959469)"):format(
+			tostring(game.GameId), tostring(game.PlaceId)
+		))
+	elseif not BUILD_VERIFIED then
+		warn(("[Fluffy Calamity] PlaceVersion notice: PlaceId=%s PlaceVersion=%s (verified baseline v%s)"):format(
+			tostring(game.PlaceId), tostring(game.PlaceVersion), tostring(PLACE_ENTRY and PLACE_ENTRY.version)
+		))
+	end
+end
+
+-- ============================================================================
+-- VERIFIED SERVER LIMITS & STAFF METADATA (PlaceVersion 1295)
+-- Provenance:
+--   ReplicatedStorage.Networking.Networker (init.luau:408-441)
+--   ReplicatedStorage.Titan.Config (SwordClash:1226-1264, Veil:463-472, Cooldowns:2153-2177)
+--   ReplicatedStorage.Titan.Guard (Knobs:7-98) & Titan.PerfectDodge (4-16)
+--   ReplicatedStorage.EarlyAccess.Team & GroupService(819859458)
+-- ============================================================================
+local AC_LIMITS = {
+	gameId = 10771959469,
+	gameplayPlaceId = 92364864530407,
+	verifiedPlaceVersion = 1295,
+	networker = {
+		maxFrameVirtualBytes = 8000,
+		minCallVirtualBytes  = 800, -- >10 raw FireServer calls/frame triggers "Flood"
+		safeActionsPerSec    = 28,
+		minToggleGapSec      = 0.025,
+	},
+	guard = {
+		baseParryWindowSec    = 0.30,  -- Base raise-guard parry window
+		perfectParryWindowSec = 0.10,  -- Guard.Knobs.PerfectWindow (first 100ms = guardbreak)
+		defReadScale          = 1.40,  -- SkillTree def_read (+40% parry window)
+		chainReadScale        = 2.00,  -- Guard.Knobs.Chain (10s after Perfect Parry)
+		riposteMissScale      = 1.50,  -- Keystones ks_counter (50% longer miss lockout)
+		parryMissCooldownSec  = 0.55,  -- Conservative post-drop/miss guard cooldown estimate
+		minHoldSec            = 0.14,  -- Minimum block hold to cover server tick + HitLength (0.08s)
+	},
+	dodge = {
+		perfectWindowSec = 0.14, -- PerfectDodge.Window
+		perfectAgainSec  = 1.20, -- PerfectDodge.Again
+		perfectReach     = 16.0, -- PerfectDodge.Reach
+		safeIFramesSec   = 0.40, -- Config Dodge IFrames (PerfectDodge.Safe = 0.45)
+		combatCooldown   = 2.00, -- Config.InCombat.Dash (min 1.40s, 0.5x with def_slip.side)
+	},
+	qte = {
+		clashServerMinSec  = 0.11,  -- Config.SwordClash.Least = 110ms (NEVER react faster!)
+		clashSafeMinMs     = 135,   -- Safe human floor above 110ms
+		clashSafeMaxMs     = 215,
+		clashKeyWindowSec  = 0.80,  -- Config.SwordClash.KeyWindow
+		veilKeyWindowSec   = 0.90,  -- Config.Veil.Window
+		veilSafeMinMs      = 135,
+		veilSafeMaxMs      = 210,
+		momentumEarlySec   = 0.05,  -- MomentumQTE.Early
+		momentumDefaultFor = 0.35,  -- MomentumQTE default MomentumFor
+		momentumSafeMinMs  = 55,
+		momentumSafeMaxMs  = 110,
+	},
+	unusedGuardedRemotes = {
+		GiveYen = true,
+		SetLevel = true,
+		AdminCommand = true,
+		AdminPanel = true,
+	},
+}
+
+local STAFF_META = {
+	groupId = 819859458, -- Sushi Deluxe Studios
+	minStaffRank = 100,  -- Tester=100, Staff=199, Asset Dev/Calamity=249, TC Dev=250, Admin/Co-Owner=254, Owner=255
+	knownDevs = {
+		[1931322923] = "celestialclozy (Owner & Scripter)",
+		[1738633046] = "Imnotgonnalikethis (Lead Scripter)",
+		[955206640]  = "dragonmaster3906ALT (Project Manager)",
+		[1043063009] = "DonHydraPlayz (Modeler)",
+		[1782643]    = "irix (VFX Artist)",
+		[3207108852] = "kixanimates (Animator)",
+		[2679510600] = "AM9FT (Clothing Artist)",
+		[3251335368] = "Javnaww (Building Contributor)",
+		[1509653611] = "Kckylan (Sound Design)",
+		[93430296]   = "jittabug (Map Design)",
+	},
+}
+
+-- ============================================================================
+-- LOAD BEVERLYLIB (OBSIDIAN-PLATINUM), THEMEMANAGER & SAVEMANAGER
+-- ============================================================================
+local Library, ThemeManager, SaveManager
+do
+	local LIB_REPO = "https://raw.githubusercontent.com/bevankeren/BeverlyLIB/refs/heads/main/"
+	local LIB_PIN  = "https://raw.githubusercontent.com/bevankeren/BeverlyLIB/b2dc65c/"
+	local LIB_REV  = "b2dc65c"
+	local LIB_URL  = LIB_REPO .. "Library.lua?v=" .. LIB_REV
+	local TM_URL   = LIB_REPO .. "addons/ThemeManager.lua?v=" .. LIB_REV
+	local SM_URL   = LIB_REPO .. "addons/SaveManager.lua?v=" .. LIB_REV
+
+	if type(_G.__ClientUISrcCacheByUrl) ~= "table" then
+		_G.__ClientUISrcCacheByUrl = {}
+	end
+	local urlCache = _G.__ClientUISrcCacheByUrl
+
+	local function safeFetchCode(url, fallbackPath)
+		if type(urlCache[url]) == "string" and #urlCache[url] > 200 then
+			return urlCache[url]
+		end
+		local ok, src = pcall(function() return game:HttpGet(url) end)
+		if ok and type(src) == "string" and #src > 200 then
+			urlCache[url] = src
+			return src
+		end
+		if fallbackPath and type(isfile) == "function" and type(readfile) == "function" then
+			local okF, ex = pcall(isfile, fallbackPath)
+			if okF and ex then
+				local okR, raw = pcall(readfile, fallbackPath)
+				if okR and type(raw) == "string" and #raw > 200 then
+					return raw
+				end
+			end
+		end
+		return nil
+	end
+
+	local libSrc = safeFetchCode(LIB_URL, "ClientUI/Library.lua")
+	if type(libSrc) == "string" and not libSrc:find("ObsidianOverlay", 1, true) then
+		local pinSrc = safeFetchCode(LIB_PIN .. "Library.lua", nil)
+		if type(pinSrc) == "string" and #pinSrc > 200 then
+			libSrc = pinSrc
+		end
+	end
+	assert(libSrc, "[Fluffy Calamity] Failed to load BeverlyLIB Library.lua")
+	Library = loadstring(libSrc)()
+	assert(type(Library) == "table", "[Fluffy Calamity] UI Library returned invalid table")
+
+	local tmSrc = safeFetchCode(TM_URL, "ClientUI/addons/ThemeManager.lua")
+	if tmSrc then
+		local okTm, mod = pcall(function() return loadstring(tmSrc)() end)
+		if okTm and type(mod) == "table" then ThemeManager = mod end
+	end
+
+	local smSrc = safeFetchCode(SM_URL, "ClientUI/addons/SaveManager.lua")
+	if smSrc then
+		local okSm, mod = pcall(function() return loadstring(smSrc)() end)
+		if okSm and type(mod) == "table" then SaveManager = mod end
+	end
+end
+
+-- ============================================================================
+-- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
+-- ============================================================================
+local ClientCtx = {
+	Version          = "1.1",
+	Edition          = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
+	AllowAutoQTE     = true,      -- Automatically forced false in main_free.lua
+	UniverseVerified = UNIVERSE_VERIFIED,
+	BuildVerified    = BUILD_VERIFIED,
+	PlaceRole        = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
+	Epoch            = EPOCH,
+	Unloading        = false,
+	Unloaded         = false,
+	StaffPaused      = false,
+	ActiveStaff      = {},
+	Connections      = {},
+	Threads          = {},
+	Cleanups         = {},
+	Toggles          = {},
+	Library          = Library,
+	ThemeManager     = ThemeManager,
+	SaveManager      = SaveManager,
+	Window           = nil,
+	AC_LIMITS        = AC_LIMITS,
+	STAFF_META       = STAFF_META,
+	getOverlayParent = getOverlayParent,
+}
+
+local S = {
+	version = ClientCtx.Version,
+	parry = {
+		enabled           = false,
+		mode              = "Smart (Parry+Dodge)", -- "Smart (Parry+Dodge)" | "Parry Only" | "Dodge Only"
+		parryChance       = 100,                   -- 1..100% per-threat activation roll
+		aimPerfectParry   = true,                  -- Aim inside first 100ms PerfectWindow
+		humanizerJitterMs = 12,                    -- 0..40ms random timing jitter
+		feintOwnSwing     = true,                  -- Auto M2-feint own windup before emergency Parry/Dodge
+		directionalRoll   = true,                  -- Roll laterally ("A"/"D") or back ("S") instead of neutral dash
+		cancelOnFeint     = true,                  -- Drop guard immediately when attacker feints/cancels
+		respectCounters   = true,                  -- Never false-parry CounterKick.Stance / MoonGuard.Pose
+		parryPlayers      = true,
+		parryNpcs         = true,                  -- Kaisen sorcerers, curse users, guards
+		parryCurses       = true,                  -- Curse spirits & mammoth encounters
+		parryShikigami    = true,                  -- Ten Shadows, Rika, Mahoraga
+		parryProjectiles  = true,                  -- Arrows, bullets, slashes, beams, thrown tools
+		parryAoE          = true,                  -- Domain/AoE bursts & ground eruptions
+		range             = 45,                    -- Melee/midrange scan buffer (+projectile dynamic range up to 260)
+		pingComp          = true,
+		pingWeight        = 0.92,
+		leadMs            = 18,                    -- Extra frame/dispatch lead in ms
+		holdMs            = 165,                   -- Block hold duration in ms
+		extraRange        = 2.5,                   -- Hitbox safety padding in studs
+		showHitboxes      = false,                 -- 3D Hitbox Visualizer in CoreGui
+		threatHud         = false,                 -- Compact floating threat & posture HUD
+		notifyResponse    = false,                 -- Toast alerts on parry/dodge
+	},
+	qte = {
+		autoClash       = false, -- ClashChant (SwordClash, FistClash, BeamClash)
+		clashMinMs      = 145,   -- Clamped >= 135ms (server Least = 110ms)
+		clashMaxMs      = 210,
+		autoVeilChant   = false, -- VeilChant ({Z, X, C})
+		veilMinMs       = 140,
+		veilMaxMs       = 205,
+		autoMomentum    = false, -- MomentumQTE (server-synced beat trigger)
+		momentumOffsetMs = 68,   -- Offset inside MomentumFor window (default 350ms)
+	},
+	guard = {
+		staffGuard  = true,
+		staffAction = "Pause", -- "Pause" | "Notify" | "Hop"
+		antiAfk     = true,
+	},
+	esp = {
+		combatInfo   = false, -- Lightweight read-only Enemy Posture / Weapon / Unsensed / Counter tag
+		maxDistance  = 350,
+		showPlayers  = true,
+		showBosses   = true,
+		showUnsensed = true,  -- Highlights Toji / MakiAwakened (Energy == "none") invisible to in-game Sense
+	},
+	perf = {
+		lowPower  = false,
+		fpsCap    = 0,
+		disable3d = false,
+	},
+	ui = {
+		hideName   = false,
+		showIsland = true,
+		autoReexec = false,
+	},
+}
+ClientCtx.S = S
+ENV.__FluffyCalamityCtx = ClientCtx
+
+-- ============================================================================
+-- LIFECYCLE, PING, NOTIFICATIONS & CLEAN UNLOAD
+-- ============================================================================
+local function isAliveEpoch()
+	return (not ClientCtx.Unloading) and (not ClientCtx.Unloaded) and ENV.__FluffyCalamityEpoch == EPOCH
+end
+ClientCtx.isAliveEpoch = isAliveEpoch
+
+local function regConn(conn)
+	if conn then table.insert(ClientCtx.Connections, conn) end
+	return conn
+end
+ClientCtx.regConn = regConn
+
+local function regTask(th)
+	if th then table.insert(ClientCtx.Threads, th) end
+	return th
+end
+ClientCtx.regTask = regTask
+
+local function regCleanup(fn)
+	if type(fn) == "function" then table.insert(ClientCtx.Cleanups, fn) end
+	return fn
+end
+ClientCtx.regCleanup = regCleanup
+
+local function spawnLoop(name, fn)
+	local th = task.spawn(function()
+		while isAliveEpoch() do
+			local ok, err = pcall(fn)
+			if not ok then
+				warn(("[Fluffy Calamity][%s] %s"):format(tostring(name), tostring(err)))
+				task.wait(0.5)
+			end
+		end
+	end)
+	return regTask(th)
+end
+ClientCtx.spawnLoop = spawnLoop
+
+local function notify(title, text, duration)
+	if Library and type(Library.Notify) == "function" then
+		pcall(Library.Notify, Library, {
+			Title = tostring(title or "Fluffy"),
+			Description = tostring(text or ""),
+			Time = tonumber(duration) or 3,
+		})
+	end
+end
+ClientCtx.notify = notify
+
+local smoothPingMs = 55
+local lastPingRead = 0
+local function getPingMs()
+	local t = os.clock()
+	if t - lastPingRead >= 0.25 then
+		lastPingRead = t
+		local rawMs = nil
+		pcall(function()
+			local net = Stats:FindFirstChild("Network")
+			local srv = net and net:FindFirstChild("ServerStatsItem")
+			local dp = srv and srv:FindFirstChild("Data Ping")
+			if dp and type(dp.GetValue) == "function" then
+				local v = tonumber(dp:GetValue())
+				if v and v > 0 and v < 2000 then rawMs = v end
+			end
+		end)
+		if not rawMs then
+			pcall(function()
+				local v = LocalPlayer:GetNetworkPing()
+				if type(v) == "number" and v > 0 and v < 2 then
+					rawMs = v * 1000
+				end
+			end)
+		end
+		if rawMs then
+			smoothPingMs = smoothPingMs * 0.7 + rawMs * 0.3
+		end
+	end
+	return math.clamp(math.floor(smoothPingMs + 0.5), 10, 800)
+end
+ClientCtx.getPingMs = getPingMs
+
+function ClientCtx.applyPerf()
+	pcall(function()
+		if type(setfpscap) == "function" then
+			if S.perf.lowPower then
+				setfpscap(25)
+			elseif tonumber(S.perf.fpsCap) and S.perf.fpsCap > 0 then
+				setfpscap(S.perf.fpsCap)
+			else
+				setfpscap(0)
+			end
+		end
+	end)
+	pcall(function()
+		RunService:Set3dRenderingEnabled(not S.perf.disable3d)
+	end)
+end
+
+local autoReexecQueued = false
+function ClientCtx.setupAutoReexec()
+	if autoReexecQueued then return end
+	local qot = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
+	if type(qot) ~= "function" then return end
+	autoReexecQueued = true
+	regConn(LocalPlayer.OnTeleport:Connect(function()
+		if not S.ui.autoReexec then return end
+		pcall(function()
+			local targetFile = (ClientCtx.Edition == "Free") and "loader_free.lua" or "loader.lua"
+			local url = "https://raw.githubusercontent.com/bevankeren/calamity/main/" .. targetFile
+			qot(('pcall(function() loadstring(game:HttpGet(%q .. "?t=" .. tostring(os.time()), true))() end)'):format(url))
+		end)
+	end))
+end
+
+function ClientCtx.Unload(opts)
+	if ClientCtx.Unloaded or ClientCtx.Unloading then return end
+	ClientCtx.Unloading = true
+	S.parry.enabled = false
+	S.qte.autoClash = false
+	S.qte.autoVeilChant = false
+	S.qte.autoMomentum = false
+	S.esp.combatInfo = false
+	pcall(function() RunService:Set3dRenderingEnabled(true) end)
+	pcall(function() if type(setfpscap) == "function" then setfpscap(0) end end)
+	for i = #ClientCtx.Cleanups, 1, -1 do
+		pcall(ClientCtx.Cleanups[i])
+	end
+	for _, th in ipairs(ClientCtx.Threads) do
+		pcall(task.cancel, th)
+	end
+	for _, conn in ipairs(ClientCtx.Connections) do
+		pcall(function() conn:Disconnect() end)
+	end
+	table.clear(ClientCtx.Cleanups)
+	table.clear(ClientCtx.Threads)
+	table.clear(ClientCtx.Connections)
+	if not (opts and opts.isReexec) and Library and type(Library.Unload) == "function" then
+		pcall(Library.Unload, Library)
+	end
+	ClientCtx.Unloaded = true
+	ClientCtx.Unloading = false
+end
