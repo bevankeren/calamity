@@ -369,7 +369,7 @@ do (function()
 			local tgInsta = gbInsta:AddToggle("InstaKillEnabled", {
 				Text    = "Insta Kill",
 				Default = S.farm.instaKill,
-				Tooltip = "Instantly kills nearby enemies once their HP drops under your threshold (works manually and with Auto Farm).",
+				Tooltip = "Finishes nearby damaged enemies automatically. Nearby enemies glow green when ready to claim, or red until you move closer / hit them.",
 				Callback = function(v)
 					S.farm.instaKill = v
 					if not v and InstaKill and type(InstaKill.reset) == "function" then
@@ -506,28 +506,34 @@ do (function()
 				Description = "Positioning style, skill weave & live queue readout",
 			})
 
+			local function syncFarmStopCleanup()
+				local anyOn = (Automation and type(Automation.isFarmRunning) == "function" and Automation.isFarmRunning())
+					or S.farm.enabled or S.farm.autoBoss or S.farm.autoRaid or S.farm.autoPhoneJobs or S.farm.autoClanQuests
+				if not anyOn then
+					if Automation and type(Automation.dismountUnderneath) == "function" then
+						Automation.dismountUnderneath()
+					end
+					Movement.setFarmDriving(false)
+					GameAdapter.setHoldAction("Charge", false)
+					if Automation then
+						Automation.status = "Idle"
+						Automation.activeTask = "None"
+						Automation.queueNote = "Auto Farm off"
+					end
+				end
+			end
+
 			local tgFarm = gbQueue:AddToggle("FarmEnabled", {
-				Text    = "Auto Farm",
+				Text    = "Priority Queue Auto Farm",
 				Default = S.farm.enabled,
-				Tooltip = "Runs your Priority Queue from Priority 1 to 5. Automatically finishes active raids or phone jobs, loots drops, heals, and yields to Auto Parry.",
+				Tooltip = "Runs Priority 1 to 5 in order (automatically falls through when bosses are on cooldown). Leave off if you prefer using a single tab's dedicated Auto toggle.",
 				Callback = function(v)
 					S.farm.enabled = v
-					if not v then
-						if Automation and type(Automation.dismountUnderneath) == "function" then
-							Automation.dismountUnderneath()
-						end
-						Movement.setFarmDriving(false)
-						GameAdapter.setHoldAction("Charge", false)
-						if Automation then
-							Automation.status = "Idle"
-							Automation.activeTask = "None"
-							Automation.queueNote = "Auto Farm off"
-						end
-					end
+					if not v then syncFarmStopCleanup() end
 				end,
 			})
 			ClientCtx.Toggles.FarmEnabled = tgFarm
-			tgFarm:AddKeyPicker("FarmKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Farm" })
+			tgFarm:AddKeyPicker("FarmKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Priority Queue" })
 
 			for slotIdx = 1, 5 do
 				local idxCopy = slotIdx
@@ -536,7 +542,7 @@ do (function()
 					Default = (type(S.farm.priority) == "table" and S.farm.priority[idxCopy]) or "None",
 					Values  = PRIORITY_OPTIONS,
 					Tooltip = (idxCopy == 1)
-						and "Highest priority activity. If all selected bosses are on cooldown, Auto Farm runs Priority 2 automatically."
+						and "Highest priority activity. If all selected bosses are on cooldown, Priority Queue runs Priority 2 automatically."
 						or ("Fallback activity #" .. idxCopy .. " when higher priorities are on cooldown or unavailable."),
 					Callback = function(v)
 						if type(S.farm.priority) ~= "table" then S.farm.priority = {} end
@@ -569,6 +575,13 @@ do (function()
 				Callback = function(v) S.farm.distance = v end,
 			})
 
+			gbCombat:AddToggle("FarmLowHpSafe", {
+				Text    = "Safe Retreat on Low HP",
+				Default = S.farm.lowHpSafe ~= false,
+				Tooltip = "Flies safely above combat and bandages when your HP drops under 25% until you recover above 55%. Turn off to keep fighting nonstop.",
+				Callback = function(v) S.farm.lowHpSafe = v end,
+			})
+
 			bindBooleanMap(gbCombat, "FarmSkills", "Use Skills", S.farm.skills, {
 				"Slot 1",
 				"Slot 2",
@@ -591,7 +604,7 @@ do (function()
 				Side        = "Left",
 				Name        = "Boss Selection",
 				IconName    = "target",
-				Description = "Pick which World & Veil bosses Boss Farm will hunt",
+				Description = "Dedicated boss farming — runs directly without needing Priority Queue",
 			})
 			local gbBossLive = subBoss:AddGroupbox({
 				Side        = "Right",
@@ -599,6 +612,18 @@ do (function()
 				IconName    = "clock",
 				Description = "Real-time spawn & reward cooldowns across the server",
 			})
+
+			local tgAutoBoss = gbBossCfg:AddToggle("FarmAutoBoss", {
+				Text    = "Auto Boss Farm",
+				Default = S.farm.autoBoss == true,
+				Tooltip = "Farms your selected bosses directly without needing Priority Queue enabled.",
+				Callback = function(v)
+					S.farm.autoBoss = v
+					if not v then syncFarmStopCleanup() end
+				end,
+			})
+			ClientCtx.Toggles.FarmAutoBoss = tgAutoBoss
+			tgAutoBoss:AddKeyPicker("AutoBossKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Boss Farm" })
 
 			bindBooleanMap(gbBossCfg, "FarmBossTargets", "Target Bosses", S.farm.bossTargets, {
 				"Choso",
@@ -612,7 +637,7 @@ do (function()
 			gbBossCfg:AddToggle("FarmBossSkipRewardCd", {
 				Text    = "Skip Bosses on Reward Cooldown",
 				Default = S.farm.bossSkipRewardCd ~= false,
-				Tooltip = "If your selected bosses are on respawn or reward cooldown, Priority Queue automatically moves to your next activity until a boss is ready.",
+				Tooltip = "Skips bosses whose reward cooldown is still ticking so Priority Queue moves on to your next activity.",
 				Callback = function(v) S.farm.bossSkipRewardCd = v end,
 			})
 
@@ -626,7 +651,7 @@ do (function()
 				Side        = "Left",
 				Name        = "Raid Setup",
 				IconName    = "swords",
-				Description = "Arena & difficulty used when Raids runs in your queue",
+				Description = "Dedicated wave raids — runs directly without needing Priority Queue",
 			})
 			local gbRaidLive = subRaid:AddGroupbox({
 				Side        = "Right",
@@ -634,6 +659,18 @@ do (function()
 				IconName    = "activity",
 				Description = "Live raid wave & readiness readout",
 			})
+
+			local tgAutoRaid = gbRaidCfg:AddToggle("FarmAutoRaid", {
+				Text    = "Auto Raid",
+				Default = S.farm.autoRaid == true,
+				Tooltip = "Enters and clears your chosen raid arena directly without needing Priority Queue enabled.",
+				Callback = function(v)
+					S.farm.autoRaid = v
+					if not v then syncFarmStopCleanup() end
+				end,
+			})
+			ClientCtx.Toggles.FarmAutoRaid = tgAutoRaid
+			tgAutoRaid:AddKeyPicker("AutoRaidKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Raid" })
 
 			gbRaidCfg:AddDropdown("FarmRaidArena", {
 				Text    = "Raid Location",
@@ -667,7 +704,7 @@ do (function()
 				Side        = "Left",
 				Name        = "Mission & Quest Options",
 				IconName    = "phone-call",
-				Description = "Smart pickup car boarding, sensing, witness talk & civilian safety built-in",
+				Description = "Dedicated Phone Jobs & Clan/Story farming — runs directly without Priority Queue",
 			})
 			local gbJobsLive = subJobs:AddGroupbox({
 				Side        = "Right",
@@ -675,6 +712,31 @@ do (function()
 				IconName    = "car",
 				Description = "Live phone status, pickup ride & active mission objective",
 			})
+
+			local tgAutoJobs = gbJobsCfg:AddToggle("FarmAutoPhoneJobs", {
+				Text    = "Auto Phone Jobs",
+				Default = S.farm.autoPhoneJobs == true,
+				Tooltip = "Clocks in, answers calls, boards your pickup car, takes lifts/doors into boss rooms, and completes phone jobs directly without Priority Queue.",
+				Callback = function(v)
+					S.farm.autoPhoneJobs = v
+					if not v then syncFarmStopCleanup() end
+				end,
+			})
+			ClientCtx.Toggles.FarmAutoPhoneJobs = tgAutoJobs
+			tgAutoJobs:AddKeyPicker("AutoJobsKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Phone Jobs" })
+
+			local tgAutoQuests = gbJobsCfg:AddToggle("FarmAutoClanQuests", {
+				Text    = "Auto Clan & Quests",
+				Default = S.farm.autoClanQuests == true,
+				Tooltip = "Completes active Clan Work trails and Story Quests directly without Priority Queue.",
+				Callback = function(v)
+					S.farm.autoClanQuests = v
+					if not v then syncFarmStopCleanup() end
+				end,
+			})
+			ClientCtx.Toggles.FarmAutoClanQuests = tgAutoQuests
+
+			gbJobsCfg:AddDivider("Job Preferences")
 
 			gbJobsCfg:AddToggle("FarmJobWaitEnemies", {
 				Text    = "Fight Nearby While Waiting for Call",
@@ -699,7 +761,7 @@ do (function()
 
 			ui.lblJobStatus = gbJobsLive:AddLabel("Clocked out — no active job", true)
 			gbJobsLive:AddDivider("Built-In Handling")
-			gbJobsLive:AddLabel("Automatically answers calls, walks into your pickup car circle, senses hidden curses, talks to witnesses, carries bodies/objects to extraction, and avoids hurting civilians.", true)
+			gbJobsLive:AddLabel("Automatically answers calls, boards your pickup car, uses lifts & mission doors, enters final boss rooms, talks to witnesses, carries objectives to exit, and avoids hurting civilians.", true)
 
 			-- 2E. STATS & SHRINES
 			local subStats = modAuto:AddSubTab("Stats & Shrines", "award", "Automatic Shrine stat spending & 1-click Shrine unlocker")
@@ -1309,7 +1371,14 @@ do (function()
 				else
 					if S.parry.enabled then activeTags[#activeTags + 1] = "Parry" end
 					if S.farm.instaKill then activeTags[#activeTags + 1] = "InstaKill" end
-					if S.farm.enabled then activeTags[#activeTags + 1] = "Farm" end
+					if S.farm.enabled then
+						activeTags[#activeTags + 1] = "Queue"
+					else
+						if S.farm.autoBoss then activeTags[#activeTags + 1] = "Boss" end
+						if S.farm.autoRaid then activeTags[#activeTags + 1] = "Raid" end
+						if S.farm.autoPhoneJobs then activeTags[#activeTags + 1] = "Jobs" end
+						if S.farm.autoClanQuests then activeTags[#activeTags + 1] = "Quests" end
+					end
 					if S.qte.autoClash or S.qte.autoVeilChant or S.qte.autoMomentum then
 						activeTags[#activeTags + 1] = "Clash"
 					end

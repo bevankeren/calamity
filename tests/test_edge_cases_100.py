@@ -578,7 +578,7 @@ def _():
     assert 'GameAdapter.tapAction("Execute")' in c09
 
 
-@case("EC-042", "Zero-HP / Died models skip Execute; Insta Kill enforces isnetworkowner, <=92% Boss cap & 0.95s anti-ghost HP restore")
+@case("EC-042", "Zero-HP / Died models skip Execute; Insta Kill enforces isnetworkowner, <=92% Boss cap, 0.95s HP restore & Green/Red ownership chams")
 def _():
     c09 = CODE["09_automation_engine.lua"]
     assert 'if not curHp or curHp <= 0 or model:GetAttribute("Died") == true then' in c09
@@ -587,6 +587,8 @@ def _():
     assert "rec.restoreAt = now + 0.95" in c09
     assert "pcall(function() rec.hum.Health = rec.beforeHp end)" in c09
     assert "hum:ChangeState(Enum.HumanoidStateType.Dead)" in c09
+    assert 'ikChamsFolder.Name = "CalamityInstaKillChams"' in c09
+    assert "local col = g.owned and IK_COL_OWNED or IK_COL_UNOWNED" in c09
 
 
 @case("EC-043", "LootBag collector checks For == nil or For == myMissionRunId()")
@@ -678,13 +680,16 @@ def _():
     assert 'GameAdapter.tapAction("CursedSense")' in c09
 
 
-@case("EC-056", "Investigation clue and search pins use MissionMarkers.State().targets & MissionPrompt")
+@case("EC-056", "Investigation pins, MissionKit lift/door transitions (Route.Via) & BossSpots room-entry trigger")
 def _():
     c08 = CODE["08_overlay_guards.lua"]
     c09 = CODE["09_automation_engine.lua"]
     assert "st.targets" in c08 and "st.targets" in c09
     assert 'pr:GetAttribute("MissionPrompt") == true' in c09
     assert "triggerPromptSafe(pr, now)" in c09
+    assert "stepMissionRouteDoor(myChar, myHrp, dt, now)" in c09
+    assert 'kit:FindFirstChild("BossSpots")' in c09
+    assert 'parentPart:GetAttribute("OneWay") == true' in c09
 
 
 @case("EC-057", "Witness NPC dialogue advances via server ev.Ask & choice.Id on MissionAction 'talk'")
@@ -984,6 +989,8 @@ def _():
     for sub_name in ("Priority Queue", "Boss Farm", "Raids", "Jobs & Quests", "Stats & Shrines"):
         assert f'AddSubTab("{sub_name}"' in auto_block, f"Missing Automation sub-tab '{sub_name}'"
     assert '"Stay Below"' in auto_block, "Missing Stay Below option in FarmCombatStyle"
+    for dedicated_id in ("FarmAutoBoss", "FarmAutoRaid", "FarmAutoPhoneJobs", "FarmAutoClanQuests", "FarmLowHpSafe"):
+        assert dedicated_id in auto_block, f"Missing dedicated/low-HP v1.9 toggle '{dedicated_id}'"
 
     banned_jargon = [
         "Telemetry", "Tween", "Heuristic", "Trajectory", "Sub-Readout",

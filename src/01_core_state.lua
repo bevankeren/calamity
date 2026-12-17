@@ -110,6 +110,7 @@ do
 		CalamityThreatHud_ESP = true,
 		CalamityEspOverlay = true,
 		CalamityChamsFolder = true,
+		CalamityInstaKillChams = true,
 		CalamityQuestOverlay = true,
 		CalamityQuestWorld = true,
 		CalamityHitboxViz = true,
@@ -352,7 +353,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "1.8",
+	Version            = "1.9",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -432,7 +433,12 @@ local S = {
 		tweenTarget   = "[Quest] Current Objective",
 	},
 	farm = {
-		enabled            = false,
+		enabled            = false, -- Priority Queue Auto Farm (runs Priority 1..5 in order)
+		autoBoss           = false, -- Dedicated Boss Farm toggle (standalone without Priority Queue)
+		autoRaid           = false, -- Dedicated Auto Raid toggle (standalone without Priority Queue)
+		autoPhoneJobs      = false, -- Dedicated Auto Phone Jobs toggle (standalone without Priority Queue)
+		autoClanQuests     = false, -- Dedicated Auto Clan & Quests toggle (standalone without Priority Queue)
+		lowHpSafe          = true,  -- Aerial safe retreat on <25% HP + Bandage (toggleable)
 		instaKill          = false,
 		instaKillThreshold = 85,  -- 5..100% HP threshold (capped <=92% on Bosses to guarantee drop credit)
 		instaKillRange     = 120, -- 15..250m scan radius
@@ -705,6 +711,10 @@ function ClientCtx.Unload(opts)
 	S.qte.autoVeilChant = false
 	S.qte.autoMomentum = false
 	S.farm.enabled = false
+	S.farm.autoBoss = false
+	S.farm.autoRaid = false
+	S.farm.autoPhoneJobs = false
+	S.farm.autoClanQuests = false
 	S.farm.instaKill = false
 	S.farm.autoStats = false
 	S.quest.enabled = false
