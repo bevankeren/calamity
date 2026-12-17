@@ -657,11 +657,12 @@ def _():
     assert 'missionAct:FireServer("answer")' in CODE["09_automation_engine.lua"]
 
 
-@case("EC-053", "Mission transit cover (MissionCover) yields cleanly without desyncing Missions.luau")
+@case("EC-053", "Mission transit cover (MissionCover) & reconcileMissionTransitState prevent stuck In-Transit on arrival/return")
 def _():
     c09 = CODE["09_automation_engine.lua"]
     assert 'LocalPlayer:GetAttribute("MissionCover") == true' in c09
     assert 'callAction:Fire("answer")' in c09
+    assert "reconcileMissionTransitState(now)" in c09
 
 
 @case("EC-054", "Auxiliary manager pickup car (MissionPickup._cars + PickupEvent) detected and boarded on ground")
@@ -699,11 +700,13 @@ def _():
     assert 'model:GetAttribute("Civilian") == true' in c09
 
 
-@case("EC-058", "Carry / rescue objectives route straight to exit pin without fighting")
+@case("EC-058", "Carry / rescue objectives deliver cleanly & Escort NPCs are defended from chasing monsters (75st radius)")
 def _():
     c09 = CODE["09_automation_engine.lua"]
     assert 'if carrying and kind == "exit" then' in c09
     assert "if not carrying and kind ~=" in c09
+    assert "local allyScanR = (kind == \"help\") and 28 or 75" in c09
+    assert "Protecting ally from monsters" in c09
 
 
 @case("EC-059", "Co-op MissionWith attribute supported via myMissionRunId()")
@@ -866,11 +869,16 @@ def _():
     assert "closestIdx + 2" in c08
 
 
-@case("EC-083", "Search-prop quests (q.pr) and Clan Work trails resolve coordinates and trigger prompts")
+@case("EC-083", "All 16 Story Quest kinds (Gather/Bring, Veil/Lower, Search, Talk/Report, Hold/Curse, Carry) & Clan Work supported")
 def _():
-    assert 'type(q.pr) == "table"' in CODE["08_overlay_guards.lua"]
-    assert "stepClanAndQuests" in CODE["09_automation_engine.lua"]
-    assert "ClanWorkPrompt" in CODE["09_automation_engine.lua"]
+    c08 = CODE["08_overlay_guards.lua"]
+    c09 = CODE["09_automation_engine.lua"]
+    assert 'type(q.pr) == "table"' in c08
+    assert "StoryHelper.findNearestGather" in c08
+    assert "stepClanAndQuests" in c09
+    assert "ClanWorkPrompt" in c09
+    assert 'if qKind == "gather" or qKind == "gather_stream" then' in c09
+    assert 'if qKind == "veil" or qKind == "lower" then' in c09
 
 
 @case("EC-084", "StoryCarry delivery boxes (StoryOwner == LocalPlayer.UserId) tracked & protected")

@@ -353,7 +353,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "1.9",
+	Version            = "2.0",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -5316,6 +5316,132 @@ do (function()
 		return nil
 	end
 
+	local StoryHelper = {
+		gatherCache   = {},
+		gatherCacheAt = 0,
+	}
+
+	function StoryHelper.pointPos(markerName)
+		if type(markerName) ~= "string" or markerName == "" then return nil end
+		local titan = ReplicatedStorage:FindFirstChild("Titan")
+		local stFolder = titan and titan:FindFirstChild("Story")
+		local pts = stFolder and stFolder:FindFirstChild("Points")
+		local ch = pts and pts:FindFirstChild(markerName)
+		if ch then
+			if ch:IsA("CFrameValue") then return ch.Value.Position end
+			if ch:IsA("Vector3Value") then return ch.Value end
+		end
+		return nil
+	end
+
+	function StoryHelper.personPos(personId)
+		if type(personId) ~= "string" or personId == "" then return nil, nil end
+		local mdl = findStoryPersonModel(personId)
+		local p = getModelPos(mdl)
+		if p then return p, mdl end
+		local pInfo = StoryMod and StoryMod.People and StoryMod.People[personId]
+		if pInfo and type(pInfo.Marker) == "string" then
+			return StoryHelper.pointPos(pInfo.Marker), nil
+		end
+		return nil, nil
+	end
+
+	function StoryHelper.regionAnchor(whereStr)
+		if type(whereStr) ~= "string" or whereStr == "" then return nil end
+		local wl = whereStr:lower()
+		local titan = ReplicatedStorage:FindFirstChild("Titan")
+		local neg = titan and titan:FindFirstChild("NegativityState")
+		if neg then
+			for _, pl in ipairs(neg:GetChildren()) do
+				local nl = pl.Name:lower()
+				if nl:find(wl, 1, true) or wl:find(nl, 1, true)
+					or (wl:find("wood", 1, true) and (nl:find("wood", 1, true) or nl:find("forest", 1, true) or nl:find("kagenuma", 1, true)))
+					or (wl:find("amber", 1, true) and (nl:find("amber", 1, true) or nl:find("kuchiba", 1, true)))
+				then
+					local anc = pl:GetAttribute("Anchor")
+					if typeof(anc) == "Vector3" then return anc end
+				end
+			end
+		end
+		local stFolder = titan and titan:FindFirstChild("Story")
+		local pts = stFolder and stFolder:FindFirstChild("Points")
+		if pts then
+			for _, pt in ipairs(pts:GetChildren()) do
+				local nl = pt.Name:lower()
+				if nl:find(wl, 1, true) or (wl:find("wood", 1, true) and (nl:find("wood", 1, true) or nl:find("forest", 1, true))) then
+					if pt:IsA("CFrameValue") then return pt.Value.Position end
+					if pt:IsA("Vector3Value") then return pt.Value end
+				end
+			end
+		end
+		return nil
+	end
+
+	function StoryHelper.refreshGatherCache(now)
+		if (now - StoryHelper.gatherCacheAt) < 1.0 and #StoryHelper.gatherCache > 0 then
+			return
+		end
+		StoryHelper.gatherCacheAt = now
+		table.clear(StoryHelper.gatherCache)
+		local mapFolder = Workspace:FindFirstChild("Map")
+		if not mapFolder then return end
+		for _, d in ipairs(mapFolder:GetDescendants()) do
+			if d:IsA("ProximityPrompt") and d.Name == "Gather" then
+				local p = getModelPos(d.Parent)
+				if p then
+					local gp = d.Parent and d.Parent.Parent
+					StoryHelper.gatherCache[#StoryHelper.gatherCache + 1] = {
+						prompt = d,
+						pos    = p,
+						act    = tostring(d.ActionText or ""):lower(),
+						obj    = tostring(d.ObjectText or ""):lower(),
+						gpName = gp and gp.Name:lower() or "",
+					}
+				end
+			end
+		end
+	end
+
+	function StoryHelper.findNearestGather(keywords, myPos, skipTable)
+		local now = os.clock()
+		StoryHelper.refreshGatherCache(now)
+		local bestPr, bestPos, bestAct, bestDist = nil, nil, nil, math.huge
+		for _, item in ipairs(StoryHelper.gatherCache) do
+			local pr = item.prompt
+			if pr and pr.Parent and pr.Enabled then
+				local skipExp = skipTable and skipTable[pr]
+				if not skipExp or now >= skipExp then
+					local matched = false
+					if not keywords or #keywords == 0 then
+						matched = true
+					else
+						for _, kw in ipairs(keywords) do
+							local kl = tostring(kw):lower()
+							if item.act:find(kl, 1, true) or item.obj:find(kl, 1, true) or item.gpName:find(kl, 1, true)
+								or (kl == "herb" and item.gpName:find("weed", 1, true))
+								or (kl == "wood" and item.act:find("bamboo", 1, true))
+							then
+								matched = true
+								break
+							end
+						end
+					end
+					if matched then
+						local p = getModelPos(pr.Parent) or item.pos
+						local d = (p - myPos).Magnitude
+						if d < bestDist then
+							bestDist = d
+							bestPr = pr
+							bestPos = p
+							bestAct = pr.ActionText
+						end
+					end
+				end
+			end
+		end
+		return bestPr, bestPos, bestAct, bestDist
+	end
+
 	local MISSION_KIND_RANK = {
 		boss     = 1,
 		item     = 2,
@@ -5592,8 +5718,12 @@ do (function()
 				end
 
 				local resolvedPos = nil
-				local resolvedKind = "onward"
+				local resolvedKind = tostring(q.k or "onward")
 				local resolvedSub = stepText
+				local resolvedPersonId = (type(q.p) == "table" and type(q.p.m) == "string") and q.p.m or nil
+				local resolvedGatherPrompt = nil
+				local qDef = StoryMod and StoryMod.Quests and StoryMod.Quests[q.id] or nil
+				local giverId = (qDef and type(qDef.Giver) == "string") and qDef.Giver or nil
 
 				-- A. Residue / Footprint Trail Quest (q.tr)
 				if type(q.tr) == "table" and #q.tr > 0 then
@@ -5611,7 +5741,6 @@ do (function()
 								closestIdx = i
 							end
 						end
-						-- If far from trail start (> 55 studs), guide to start; once on trail, lead 2 steps ahead toward final goal!
 						local targetIdx
 						if closestDist > 55 and closestIdx == 1 then
 							targetIdx = 1
@@ -5624,7 +5753,6 @@ do (function()
 						resolvedKind = "trail"
 						resolvedSub = ("%s (Trail %d/%d)"):format(stepText, targetIdx, #pts)
 
-						-- Populate 3D trail path orbs for primary quest
 						if #activeQuestPins == 0 and S.quest.showTrail then
 							local startNode = math.max(1, targetIdx - 1)
 							for i = startNode, math.min(#pts, startNode + 18) do
@@ -5637,11 +5765,16 @@ do (function()
 					end
 				end
 
-				-- B. Direct Pin / NPC (q.p)
+				-- B. Direct Pin / NPC (q.p) — preserves semantic step kind (veil, lower, hold, curse, lurk, talk, report, go, stay, boss, take)
 				if not resolvedPos and type(q.p) == "table" then
-					local npcModel = q.p.m and findStoryPersonModel(tostring(q.p.m)) or nil
-					resolvedPos = getModelPos(npcModel) or vecFromArr(q.p.a)
-					resolvedKind = tostring(q.p.k or "onward")
+					local npcPos = resolvedPersonId and StoryHelper.personPos(resolvedPersonId) or nil
+					resolvedPos = npcPos or vecFromArr(q.p.a)
+					local stepK = tostring(q.k or "")
+					if stepK ~= "" then
+						resolvedKind = stepK
+					else
+						resolvedKind = tostring(q.p.k or "onward")
+					end
 					if type(q.p.n) == "string" and q.p.n ~= "" then
 						resolvedSub = q.p.n
 					end
@@ -5657,25 +5790,83 @@ do (function()
 				-- D. Spawned Encounter / People (q.sp)
 				if not resolvedPos and type(q.sp) == "table" then
 					resolvedPos = vecFromArr(q.sp.a)
-					resolvedKind = "talk"
+					resolvedKind = (q.k == "curse" or q.k == "lurk" or q.k == "hold" or q.k == "boss") and q.k or "talk"
 				end
 
 				-- E. Kagemura Black Market objective (q.kg)
 				if not resolvedPos and q.kg == true then
-					local kg = findStoryPersonModel("kagemura")
-					resolvedPos = getModelPos(kg)
+					resolvedPos = StoryHelper.personPos("kagemura")
+					resolvedPersonId = "kagemura"
 					resolvedKind = "talk"
 					resolvedSub = "Talk to Kagemura (Black Market)"
 				end
 
+				-- F. Gather / Bring Material Quests (Short on Stock: Mushrooms/Herbs, Wood, Bamboo, Stone, Ice)
+				if not resolvedPos and (q.k == "bring" or q.s == "gather") then
+					local needWords = {}
+					local progressParts = {}
+					local allRowsDone = true
+					if type(q.rows) == "table" and #q.rows > 0 then
+						for _, r in ipairs(q.rows) do
+							if type(r) == "table" and not r.Done then
+								allRowsDone = false
+								local rt = tostring(r.Text or ""):lower()
+								if rt:find("mushroom", 1, true) then needWords[#needWords + 1] = "mushroom" end
+								if rt:find("herb", 1, true) then needWords[#needWords + 1] = "herb" end
+								if rt:find("bamboo", 1, true) then needWords[#needWords + 1] = "bamboo" end
+								if rt:find("stone", 1, true) or rt:find("rock", 1, true) then needWords[#needWords + 1] = "stone" end
+								if rt:find("ice", 1, true) then needWords[#needWords + 1] = "ice" end
+								if rt:find("wood", 1, true) then needWords[#needWords + 1] = "wood" end
+								progressParts[#progressParts + 1] = ("%s %d/%d"):format(tostring(r.Text or "Item"), tonumber(r.Count) or 0, tonumber(r.Of) or 1)
+							end
+						end
+					end
+					if not allRowsDone then
+						local gPr, gPos, gAct = StoryHelper.findNearestGather(needWords, myPos, nil)
+						if gPr and gPos then
+							resolvedPos = gPos
+							resolvedKind = "gather"
+							resolvedGatherPrompt = gPr
+							resolvedSub = (gAct and gAct ~= "" and gAct or "Gather") .. " · " .. table.concat(progressParts, ", ")
+						else
+							resolvedPos = StoryHelper.regionAnchor(q.w) or (giverId and StoryHelper.personPos(giverId))
+							resolvedKind = "gather_stream"
+							resolvedSub = "Go to " .. tostring(q.w or "woods") .. " · " .. table.concat(progressParts, ", ")
+						end
+					elseif giverId then
+						resolvedPos = StoryHelper.personPos(giverId)
+						resolvedPersonId = giverId
+						resolvedKind = "report"
+						resolvedSub = "Return to " .. tostring((StoryMod and StoryMod.People and StoryMod.People[giverId] and StoryMod.People[giverId].Name) or giverId)
+					end
+				end
+
+				-- G. Fallback for Talk / Report / Hunt / Raid / Go / Stay / Curse without inline coordinates
+				if not resolvedPos then
+					if q.k == "raid" then
+						resolvedPos = myPos
+						resolvedKind = "raid"
+						resolvedSub = stepText
+					elseif (q.k == "report" or q.k == "talk") and giverId then
+						resolvedPos = StoryHelper.personPos(giverId)
+						resolvedPersonId = giverId
+						resolvedKind = tostring(q.k)
+					else
+						resolvedPos = StoryHelper.regionAnchor(q.w) or (giverId and StoryHelper.personPos(giverId))
+					end
+				end
+
 				if resolvedPos then
 					activeQuestPins[#activeQuestPins + 1] = {
-						pos       = resolvedPos,
-						title     = qTitle,
-						sub       = resolvedSub,
-						kind      = resolvedKind,
-						color     = KIND_COLORS[resolvedKind] or KIND_COLORS.onward,
-						isPrimary = (#activeQuestPins == 0),
+						pos          = resolvedPos,
+						title        = qTitle,
+						sub          = resolvedSub,
+						kind         = resolvedKind,
+						color        = KIND_COLORS[resolvedKind] or KIND_COLORS.onward,
+						isPrimary    = (#activeQuestPins == 0),
+						qData        = q,
+						personId     = resolvedPersonId or giverId,
+						gatherPrompt = resolvedGatherPrompt,
 					}
 					if mode ~= "All Active Quests" then
 						return
@@ -6511,6 +6702,11 @@ do (function()
 		resolveQuestTargets(myPos or Vector3.zero)
 		return activeQuestPins[1], activeQuestPins, activeTrailNodes
 	end
+
+	Movement.findNearestGatherNode = StoryHelper.findNearestGather
+	Movement.resolveStoryPersonPos = StoryHelper.personPos
+	Movement.resolveStoryRegionPos = StoryHelper.regionAnchor
+	Movement.getDecodedQuestBook   = getDecodedQuestBook
 
 	-- Shared speed-clamped, void-floor-guarded CFrame stepper for Fast Travel & Auto Farm
 	function Movement.stepTowardPoint(ch, hrp, goalPos, reqSpeed, dt, liftClearance, lookTarget)
@@ -8221,7 +8417,11 @@ do (function()
 	local missionState = {
 		active           = false,
 		traveling        = false,
+		travelingSince   = 0,
+		returning        = false,
 		completePending  = false,
+		completeSince    = 0,
+		arriveAt         = 0,
 		jobId            = nil,
 		place            = nil,
 		phase            = "investigate",
@@ -8237,7 +8437,27 @@ do (function()
 		askedTalks       = {},
 		pickupCar        = nil,
 		lastTalkAdvance  = 0,
+		activeHoldPrompt = nil,
+		activeHoldKey    = nil,
+		lastStoryDiagAt  = 0,
+		lastVeilCastAt   = 0,
 	}
+
+	local function releaseActivePromptHold()
+		if missionState.activeHoldPrompt then
+			local pr = missionState.activeHoldPrompt
+			missionState.activeHoldPrompt = nil
+			pcall(function()
+				if pr and pr.Parent then pr:InputHoldEnd() end
+			end)
+		end
+		if missionState.activeHoldKey and VIM then
+			local kc = missionState.activeHoldKey
+			missionState.activeHoldKey = nil
+			pcall(function() VIM:SendKeyEvent(false, kc, false, game) end)
+		end
+		activePromptHoldTo = 0
+	end
 
 	local function dismountUnderneathIfNeeded(myChar, myHrp)
 		if underneathActive then
@@ -8274,6 +8494,7 @@ do (function()
 		stopChargingCe()
 		leaveShrineIfOwned()
 		dismountUnderneathIfNeeded()
+		releaseActivePromptHold()
 		resetInstaKillState()
 		Movement.setFarmDriving(false)
 		lowHpRetreating = false
@@ -8576,17 +8797,39 @@ do (function()
 						if isAliveEpoch() then handlePhoneCall() end
 					end)
 				elseif kind == "Drive" or kind == "Depart" or kind == "Return" then
-					missionState.traveling = true
-					missionState.pendingTalk = nil
-					missionState.route = nil
-					if kind == "Depart" or kind == "Return" then
+					local nowT = os.clock()
+					local isBack = (kind == "Return") or (kind == "Drive" and ev.Back == true)
+					if isBack then
+						missionState.returning = true
+						missionState.traveling = true
+						missionState.travelingSince = nowT
+						missionState.active = false
 						missionState.rawPins = {}
 						table.clear(missionState.friendlyModels)
+					else
+						local alreadyHere = missionState.active
+							and LocalPlayer:GetAttribute("MissionCover") ~= true
+							and (nowT - (missionState.arriveAt or 0)) < 12.0
+						if not alreadyHere then
+							missionState.traveling = true
+							missionState.travelingSince = nowT
+							missionState.returning = false
+						end
+						if kind == "Depart" then
+							missionState.rawPins = {}
+							table.clear(missionState.friendlyModels)
+						end
 					end
+					missionState.pendingTalk = nil
+					missionState.route = nil
 				elseif kind == "Arrive" then
 					missionState.active = true
 					missionState.traveling = false
+					missionState.travelingSince = 0
+					missionState.returning = false
 					missionState.completePending = false
+					missionState.completeSince = 0
+					missionState.arriveAt = os.clock()
 					missionState.jobId = ev.Id or missionState.jobId
 					missionState.place = ev.Place or missionState.place
 					missionState.phase = tostring(ev.Stage or "investigate")
@@ -8601,6 +8844,9 @@ do (function()
 					rebuildMissionFriendlies(missionState.rawPins)
 				elseif kind == "Objectives" then
 					missionState.active = true
+					if LocalPlayer:GetAttribute("MissionCover") ~= true then
+						missionState.traveling = false
+					end
 					if type(ev.List) == "table" then missionState.rows = ev.List end
 					if type(ev.Pins) == "table" then
 						missionState.rawPins = ev.Pins
@@ -8627,6 +8873,7 @@ do (function()
 					scheduleMissionTalkResponse(ev)
 				elseif kind == "Complete" then
 					missionState.completePending = true
+					missionState.completeSince = os.clock()
 					missionState.rawPins = {}
 					missionState.route = nil
 					missionState.pendingTalk = nil
@@ -8635,7 +8882,10 @@ do (function()
 				elseif kind == "Failed" or kind == "Home" then
 					missionState.active = false
 					missionState.traveling = false
+					missionState.travelingSince = 0
+					missionState.returning = false
 					missionState.completePending = false
+					missionState.completeSince = 0
 					missionState.rawPins = {}
 					missionState.rows = {}
 					missionState.route = nil
@@ -8751,27 +9001,62 @@ do (function()
 			return false
 		end
 
+		local isCritical = (prompt:GetAttribute("MissionPrompt") == true)
+			or (prompt:GetAttribute("StoryPrompt") == true)
+			or (prompt.Name == "Door")
+			or (prompt.Name == "ItemPrompt")
+			or (prompt.Name == "Gather")
+
 		local tries = (promptAttempts[prompt] or 0) + 1
 		promptAttempts[prompt] = tries
-		if tries > 3 then
-			promptBlacklist[prompt] = now + 25.0
+		if not isCritical then
+			if tries > 3 then
+				promptBlacklist[prompt] = now + 25.0
+				return false
+			end
+		elseif tries > 6 then
+			promptAttempts[prompt] = 0
+			promptBlacklist[prompt] = now + 2.5
 			return false
 		end
 
 		lastPromptAt = now
-		if firePromptFn then
+		local holdDur = math.clamp(tonumber(prompt.HoldDuration) or 0, 0, 6.0)
+
+		-- Instant prompts (HoldDuration <= 0.15): fireproximityprompt works reliably
+		if holdDur <= 0.15 and firePromptFn then
 			local ok = pcall(firePromptFn, prompt)
 			if ok then return true end
 		end
-		local holdDur = math.clamp(tonumber(prompt.HoldDuration) or 0, 0, 4.2)
+
+		-- Hold prompts (e.g. Lacquered box Seal it = 3.0s, Gather = 0.4..1.6s, Revive):
+		-- Perform an authentic InputHoldBegin + VIM key hold so the server accepts the full hold!
 		if holdDur > 0.05 then
-			activePromptHoldTo = math.max(activePromptHoldTo, now + holdDur + 0.14)
+			releaseActivePromptHold()
+			activePromptHoldTo = now + holdDur + 0.30
+			missionState.activeHoldPrompt = prompt
 		end
+		local kc = prompt.KeyboardKeyCode
+		if kc == Enum.KeyCode.Unknown then kc = Enum.KeyCode.E end
 		pcall(function()
 			prompt:InputHoldBegin()
-			task.delay(holdDur + 0.08, function()
+			if holdDur > 0.15 and VIM and kc then
+				missionState.activeHoldKey = kc
+				VIM:SendKeyEvent(true, kc, false, game)
+			end
+			task.delay(holdDur + 0.18, function()
 				if prompt and prompt.Parent then
 					pcall(function() prompt:InputHoldEnd() end)
+				end
+				if VIM and kc and missionState.activeHoldKey == kc then
+					missionState.activeHoldKey = nil
+					pcall(function() VIM:SendKeyEvent(false, kc, false, game) end)
+				end
+				if missionState.activeHoldPrompt == prompt then
+					missionState.activeHoldPrompt = nil
+				end
+				if holdDur > 0.15 and firePromptFn and prompt and prompt.Parent and prompt.Enabled then
+					pcall(firePromptFn, prompt)
 				end
 			end)
 		end)
@@ -9094,12 +9379,15 @@ do (function()
 			return false
 		end
 
-		-- Strict Mission Civilian / Witness / Escort Ally / Disguised protection (Missions.luau:1004,1211-1214)
+		-- Strict Mission Civilian / Witness / Escort Ally / Disguised / Story NPC protection (Missions.luau:1004,1211-1214)
 		if model:GetAttribute("Civilian") == true
 			or model:GetAttribute("Witness") == true
 			or model:GetAttribute("Ally") == true
 			or model:GetAttribute("Escort") == true
+			or model:GetAttribute("EscortAlly") == true
 			or model:GetAttribute("EscortOf") ~= nil
+			or model:GetAttribute("Friendly") == true
+			or model:GetAttribute("StoryPerson") ~= nil
 			or model:GetAttribute("Disguised") == true
 			or missionState.friendlyModels[model] == true
 		then
@@ -9120,6 +9408,7 @@ do (function()
 		local isBoss = CollectionService:HasTag(model, "Boss")
 			or model:GetAttribute("Boss") ~= nil
 			or model:GetAttribute("BossId") ~= nil
+			or model:GetAttribute("MissionBoss") == true
 			or model:GetAttribute("ChallengeBoss") ~= nil
 			or model:GetAttribute("Mammoth") ~= nil
 			or ((tonumber(model:GetAttribute("KaisenGrade")) or 0) >= 6)
@@ -9177,7 +9466,7 @@ do (function()
 	end
 
 	local function getPrettyEnemyName(model)
-		local raw = tostring(model:GetAttribute("Boss") or model:GetAttribute("KaisenName") or model:GetAttribute("CursePersona") or model.Name)
+		local raw = tostring(model:GetAttribute("CurseName") or model:GetAttribute("Boss") or model:GetAttribute("KaisenName") or model:GetAttribute("CursePersona") or model.Name)
 		if raw:match("^%x+%-%x+%-%x+") then
 			return (model:GetAttribute("Curse") or model:GetAttribute("CursePersona")) and "Curse Spirit" or "Sorcerer"
 		end
@@ -9826,7 +10115,68 @@ do (function()
 		return nil
 	end
 
+	-- Reconcile client-side transit / completion flags against authoritative MissionCover, MissionMarkers & MissionWith
+	-- so we NEVER remain stuck on "In transit" after arriving in a job OR after returning to town!
+	local function reconcileMissionTransitState(now)
+		local coverOn = (LocalPlayer:GetAttribute("MissionCover") == true)
+		local hasRun = (LocalPlayer:GetAttribute("MissionWith") ~= nil)
+		local mmOn, mmHasOwn = false, false
+		if MissionMarkers and type(MissionMarkers.State) == "function" then
+			local ok, st = pcall(MissionMarkers.State)
+			if ok and type(st) == "table" and st.on == true and not st.quiet then
+				mmOn = true
+				if type(st.targets) == "table" then
+					for _, t in ipairs(st.targets) do
+						if type(t) == "table" and t.own == true then
+							mmHasOwn = true
+							break
+						end
+					end
+				end
+			end
+		end
+
+		if missionState.traveling and not coverOn then
+			local elapsed = now - (missionState.travelingSince or 0)
+			if mmHasOwn or (not missionState.returning and mmOn and elapsed >= 1.2) or elapsed >= 2.2 then
+				missionState.traveling = false
+				missionState.travelingSince = 0
+				if missionState.returning and not mmOn and not hasRun then
+					missionState.returning = false
+					missionState.active = false
+					missionState.completePending = false
+					missionState.completeSince = 0
+					missionState.rawPins = {}
+				end
+			end
+		end
+
+		if missionState.completePending and not coverOn then
+			local cElapsed = now - (missionState.completeSince or 0)
+			if (not mmOn and not hasRun and cElapsed >= 2.5) or cElapsed >= 18.0 then
+				missionState.completePending = false
+				missionState.completeSince = 0
+				missionState.traveling = false
+				missionState.returning = false
+				if not mmOn and not hasRun then
+					missionState.active = false
+					missionState.rawPins = {}
+				end
+			end
+		end
+
+		if missionState.active and not coverOn and not mmOn and not hasRun and getActivePickupCar() == nil then
+			if (now - (missionState.arriveAt or 0)) >= 4.0 then
+				missionState.active = false
+				missionState.rawPins = {}
+				missionState.route = nil
+				table.clear(missionState.friendlyModels)
+			end
+		end
+	end
+
 	local function isInActiveMission()
+		reconcileMissionTransitState(os.clock())
 		if LocalPlayer:GetAttribute("MissionCover") == true or missionState.traveling or missionState.completePending then
 			return true
 		end
@@ -10210,16 +10560,20 @@ do (function()
 	end
 
 	local function stepActiveMission(myChar, myHrp, dt, now)
+		reconcileMissionTransitState(now)
+
 		if LocalPlayer:GetAttribute("MissionCover") == true or missionState.traveling then
+			releaseActivePromptHold()
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			Movement.setFarmDriving(false)
 			Automation.activeTask = "Phone Jobs"
-			Automation.status = "Riding to mission site..."
-			Automation.jobSummary = "In transit to mission..."
+			Automation.status = missionState.returning and "Returning from mission..." or "Riding to mission site..."
+			Automation.jobSummary = missionState.returning and "In transit back to town..." or "In transit to mission..."
 			return true
 		end
 
 		if missionState.completePending then
+			releaseActivePromptHold()
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			Movement.setFarmDriving(false)
 			Automation.activeTask = "Phone Jobs"
@@ -10229,6 +10583,7 @@ do (function()
 		end
 
 		if now < (missionState.doorFadeUntil or 0) then
+			releaseActivePromptHold()
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			Movement.setFarmDriving(false)
 			Automation.activeTask = "Phone Jobs"
@@ -10238,10 +10593,16 @@ do (function()
 		end
 
 		if now < activePromptHoldTo then
-			Movement.setFarmDriving(false)
-			Automation.activeTask = "Phone Jobs"
-			Automation.status = "Holding mission interaction..."
-			return true
+			local hpPr = missionState.activeHoldPrompt
+			local yieldNow = Automation.shouldYieldToDefense(now)
+			if yieldNow or (hpPr and (not hpPr.Parent or not hpPr.Enabled)) then
+				releaseActivePromptHold()
+			else
+				Movement.setFarmDriving(false)
+				Automation.activeTask = "Phone Jobs"
+				Automation.status = "Holding mission interaction..."
+				return true
+			end
 		end
 
 		-- If the server's active pathfinding route goes through a Door or Freight Elevator (route.via), take it FIRST!
@@ -10464,49 +10825,99 @@ do (function()
 			return true
 		end
 
-		-- D. Non-combat interactive objectives (`help`, `body`, `item`, `ally`, `clue`, `search`, `talk`, `onward`, `exit`)
-		-- Only self-defend if an actual hostile mob is right on top of us (<= 18st) and we are not carrying/reviving!
+		-- D. Non-combat interactive & escort objectives (`help`, `body`, `item`, `ally`, `clue`, `search`, `talk`, `onward`, `exit`)
+		-- 1. Detect active Escort Ally (from targets OR live World.Entities/Missions) and ALWAYS protect them from chasing monsters!
+		local escortAlly = nil
+		for _, tOther in ipairs(targets) do
+			if tOther.kind == "ally" or tOther.kind == "help" then
+				escortAlly = tOther
+				break
+			end
+		end
+		if not escortAlly then
+			local world = Workspace:FindFirstChild("World")
+			local ents = world and world:FindFirstChild("Entities")
+			if ents then
+				for _, m in ipairs(ents:GetChildren()) do
+					if m:IsA("Model") and (m:GetAttribute("Ally") == true or m:GetAttribute("Escort") == true or m:GetAttribute("EscortOf") == myMissionRunId()) then
+						local p = Movement.getModelPos(m)
+						if p then
+							escortAlly = { kind = "ally", pos = p, model = m, dist = (p - myHrp.Position).Magnitude }
+							break
+						end
+					end
+				end
+			end
+		end
+
+		if not carrying and escortAlly then
+			-- Kill ANY monster chasing or attacking the escorted NPC (75st around NPC, 55st around us)!
+			-- If ally is downed (`help`), still clear monsters within 28st of ally first so revive isn't interrupted!
+			local allyScanR = (kind == "help") and 28 or 75
+			local allyFoe, afHrp, afHp, afMax = scanNearestEnemy(myChar, escortAlly.pos, allyScanR, false, now)
+			if not allyFoe and kind ~= "help" then
+				allyFoe, afHrp, afHp, afMax = scanNearestEnemy(myChar, myHrp.Position, 55, false, now)
+			end
+			if allyFoe and afHrp then
+				Automation.jobSummary = "Job [escort]: Protecting ally from monsters"
+				return engageEnemy(myChar, myHrp, allyFoe, afHrp, afHp, afMax, dt, now)
+			end
+		end
+
+		-- Resolve the actual prompt early so we know its exact HoldDuration AND exact world position!
+		local pr = findMissionPromptNear(target.model, tPos, 24)
+		local prPos = (pr and Movement.getModelPos(pr.Parent)) or tPos
+		local prHold = (pr and tonumber(pr.HoldDuration)) or 0
+
+		-- 2. If not carrying & not reviving: clear close attackers (52st before Hold-E interactions like "Seal it", else 22st!)
 		if not carrying and kind ~= "help" then
-			local closeFoe, cfHrp, cfHp, cfMax = scanNearestEnemy(myChar, myHrp.Position, 18, false, now)
+			local clearRadius = (prHold > 0.15 or kind == "item" or kind == "body") and 52 or 22
+			local clearAnchor = (prHold > 0.15) and prPos or myHrp.Position
+			local closeFoe, cfHrp, cfHp, cfMax = scanNearestEnemy(myChar, clearAnchor, clearRadius, false, now)
 			if closeFoe and cfHrp then
 				return engageEnemy(myChar, myHrp, closeFoe, cfHrp, cfHp, cfMax, dt, now)
 			end
 		end
 
-		-- Escort leash guard: if leading an escort ally to `exit`, don't outrun them (> 32 studs)!
-		if kind == "exit" and not carrying then
-			for _, tOther in ipairs(targets) do
-				if tOther.kind == "ally" and tOther.dist > 32 then
-					dismountUnderneathIfNeeded(myChar, myHrp)
-					Movement.setFarmDriving(true)
-					Movement.stepTowardPoint(myChar, myHrp, tOther.pos + Vector3.new(0, 2.2, 0), S.move.tweenSpeed, dt, 0)
-					Automation.status = ("Regrouping with escort ally (%dm)"):format(math.floor(tOther.dist + 0.5))
-					return true
-				end
-			end
+		-- 3. Escort leash guard: keep escorted ally within 26 studs while walking to `exit`!
+		if kind == "exit" and not carrying and escortAlly and escortAlly.dist > 26 then
+			dismountUnderneathIfNeeded(myChar, myHrp)
+			Movement.setFarmDriving(true)
+			Movement.stepTowardPoint(myChar, myHrp, escortAlly.pos + Vector3.new(0, 2.2, 0), S.move.tweenSpeed, dt, 0)
+			Automation.status = ("Regrouping with escort ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
+			return true
 		end
 
 		dismountUnderneathIfNeeded(myChar, myHrp)
-		local arriveDist = (kind == "onward" or kind == "exit") and 5.0 or 7.0
-		if dist > arriveDist then
+		local goalPos = (pr and prPos) or tPos
+		local goalDist = (goalPos - myHrp.Position).Magnitude
+		local maxReach = pr and math.min((tonumber(pr.MaxActivationDistance) or 8) - 2.0, 4.2)
+			or ((kind == "onward" or kind == "exit") and 4.5 or 5.5)
+		local arriveDist = math.max(maxReach, 3.2)
+
+		if goalDist > arriveDist then
 			Movement.setFarmDriving(true)
-			-- Always lift = 0 inside missions so indoor multi-floor routing flies straight to the exact spot!
-			local travelSpd = (kind == "exit" and not carrying) and math.min(S.move.tweenSpeed, 44) or S.move.tweenSpeed
-			Movement.stepTowardPoint(myChar, myHrp, tPos + Vector3.new(0, 2.2, 0), travelSpd, dt, 0)
-			Automation.status = ("Mission: %s (%dm)"):format(target.name, math.floor(dist + 0.5))
+			local travelSpd = (kind == "exit" and not carrying and escortAlly) and math.min(S.move.tweenSpeed, 34)
+				or ((kind == "exit" and not carrying) and math.min(S.move.tweenSpeed, 44) or S.move.tweenSpeed)
+			Movement.stepTowardPoint(myChar, myHrp, goalPos + Vector3.new(0, 2.0, 0), travelSpd, dt, 0)
+			Automation.status = ("Mission: %s (%dm)"):format(target.name, math.floor(goalDist + 0.5))
 			return true
 		end
 
 		Movement.setFarmDriving(false)
-		if kind == "onward" or kind == "exit" then
+		if kind == "onward" or kind == "exit" or prHold > 0.15 then
 			Movement.armSoftLanding(0.5)
 		end
-		local pr = findMissionPromptNear(target.model, tPos, 18)
+		if not pr then
+			pr = findMissionPromptNear(target.model, tPos, 24)
+		end
 		if pr then
 			if triggerPromptSafe(pr, now) and pr.Name == "Door" then
 				missionState.doorUseCooldown[pr] = now + 6.0
 			end
-			Automation.status = "Interacting: " .. target.name
+			Automation.status = (prHold > 0.15)
+				and ("Holding %s (%ds)..."):format(tostring(pr.ActionText or target.name), math.ceil(prHold))
+				or ("Interacting: " .. target.name)
 			return true
 		end
 
@@ -10648,8 +11059,20 @@ do (function()
 		return false, "Cursed ground cleared"
 	end
 
-	-- Unified Clan Work + Story Quests / Grade Trials solver (ClanWork.luau & Story/Quests.luau)
-	local function stepClanAndQuests(myChar, myHrp, dt, now)
+	-- Unified Clan Work + ALL 16 Story Quest Step Kinds + Grade Trials solver (ClanWork.luau & Story/Quests.luau)
+	local function stepClanAndQuests(myChar, myHrp, myHum, dt, now)
+		if now < activePromptHoldTo then
+			local hpPr = missionState.activeHoldPrompt
+			if Automation.shouldYieldToDefense(now) or (hpPr and (not hpPr.Parent or not hpPr.Enabled)) then
+				releaseActivePromptHold()
+			else
+				Movement.setFarmDriving(false)
+				Automation.activeTask = "Clan & Quests"
+				Automation.status = "Gathering / interacting..."
+				return true
+			end
+		end
+
 		-- 1. Active Clan Work task (ClanWork.luau:419-686)
 		if S.farm.jobIncludeClan ~= false and LocalPlayer:GetAttribute("ClanJob") ~= nil then
 			local clanExtra = MissionMarkers and type(MissionMarkers.Extra) == "table" and MissionMarkers.Extra["clan_work"] or nil
@@ -10707,7 +11130,7 @@ do (function()
 			end
 		end
 
-		-- 2. Active Story Quests & Grade Trials (Story/Quests.luau)
+		-- 2. Active Story Quests & Grade Trials (ALL 16 step kinds: bring/gather, search, residue, talk, report, veil, lower, take, go, stay, curse, lurk, hold, boss, hunt, raid)
 		if S.farm.jobIncludeStory == false then
 			return false, "Story quests disabled"
 		end
@@ -10717,30 +11140,129 @@ do (function()
 		end
 
 		Automation.activeTask = "Clan & Quests"
+		local qKind = tostring(pin.kind or "onward")
+		local qData = type(pin.qData) == "table" and pin.qData or nil
 		local carrying = (myChar:GetAttribute("CarryBox") ~= nil) or (myChar:GetAttribute("StoryCarry") ~= nil)
-		local isInteractPin = (pin.kind == "talk" or pin.kind == "search" or pin.kind == "clue" or pin.kind == "item" or pin.kind == "trail")
-		local d = (pin.pos - myHrp.Position).Magnitude
 
-		-- Only clear enemies BEFORE interacting if it's a combat pin OR an enemy is right on top of us!
-		if not carrying then
-			local combatRadius = isInteractPin and 18 or 65
-			local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, isInteractPin and myHrp.Position or pin.pos, combatRadius, false, now)
-			if foe and fHrp then
-				return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
+		-- 2A. Raid Quest Step
+		if qKind == "raid" then
+			return stepWaveRaids(myChar, myHrp, myHum, dt, now)
+		end
+
+		-- 2B. Gather / Bring Materials (Mushrooms, Herbs, Bamboo, Stone, Ice, Wood)
+		if qKind == "gather" or qKind == "gather_stream" then
+			local gPr = (pin.gatherPrompt and pin.gatherPrompt.Parent and pin.gatherPrompt.Enabled) and pin.gatherPrompt or nil
+			local gPos = (gPr and Movement.getModelPos(gPr.Parent)) or pin.pos
+			local distG = (gPos - myHrp.Position).Magnitude
+
+			-- Self-defend only if an enemy is right on top of us
+			local nearFoe, nfHrp, nfHp, nfMax = scanNearestEnemy(myChar, myHrp.Position, 22, false, now)
+			if nearFoe and nfHrp then
+				return engageEnemy(myChar, myHrp, nearFoe, nfHrp, nfHp, nfMax, dt, now)
+			end
+
+			local reachG = gPr and math.min((tonumber(gPr.MaxActivationDistance) or 10) - 2.0, 4.5) or 18.0
+			if distG > math.max(reachG, 3.5) then
+				dismountUnderneathIfNeeded(myChar, myHrp)
+				Movement.setFarmDriving(true)
+				Movement.stepTowardPoint(myChar, myHrp, gPos + Vector3.new(0, 2.2, 0), S.move.tweenSpeed, dt, distG > 40 and 20 or 0)
+				Automation.status = ("%s (%dm)"):format(tostring(pin.sub or pin.title or "Gathering"), math.floor(distG + 0.5))
+				return true
+			end
+
+			dismountUnderneathIfNeeded(myChar, myHrp)
+			Movement.setFarmDriving(false)
+			if gPr then
+				triggerPromptSafe(gPr, now)
+				Automation.status = "Gathering: " .. tostring(gPr.ActionText or pin.sub or "material")
+				return true
+			end
+			Automation.status = "Scanning " .. tostring((qData and qData.w) or "woods") .. " for materials..."
+			return true
+		end
+
+		-- 2C. Veil Raise / Lower Quest Steps (Story/Quests.luau:295-331)
+		if qKind == "veil" or qKind == "lower" then
+			local dV = (pin.pos - myHrp.Position).Magnitude
+			if qKind == "veil" and dV > 12.0 then
+				dismountUnderneathIfNeeded(myChar, myHrp)
+				Movement.setFarmDriving(true)
+				Movement.stepTowardPoint(myChar, myHrp, pin.pos + Vector3.new(0, 2.5, 0), S.move.tweenSpeed, dt, 20)
+				Automation.status = ("Going to raise Veil (%dm)"):format(math.floor(dV + 0.5))
+				return true
+			end
+			dismountUnderneathIfNeeded(myChar, myHrp)
+			Movement.setFarmDriving(false)
+			local curCe = tonumber(myChar:GetAttribute("CursedEnergy") or LocalPlayer:GetAttribute("CursedEnergy")) or 100
+			if qKind == "veil" and LocalPlayer:GetAttribute("Energy") ~= "none" and curCe < 42 then
+				chargingCeNow = true
+				GameAdapter.setHoldAction("Charge", true)
+				Automation.status = ("Charging CE for Veil (%d/42)..."):format(math.floor(curCe))
+				return true
+			end
+			stopChargingCe()
+			if (now - (missionState.lastVeilCastAt or 0)) >= 2.2 then
+				missionState.lastVeilCastAt = now
+				GameAdapter.fireHotbarMove("Veil")
+			end
+			Automation.status = (qKind == "veil") and "Casting Veil..." or "Lowering Veil..."
+			return true
+		end
+
+		-- 2D. Residue / Footprint Trail Step -> Keep CursedSense (J) active while following trail!
+		if qKind == "trail" or qKind == "residue" then
+			if LocalPlayer:GetAttribute("CursedSensing") ~= true and (now - lastSenseAt) >= 2.5 then
+				lastSenseAt = now
+				GameAdapter.tapAction("CursedSense")
 			end
 		end
 
-		if d > 8.0 then
+		-- 2E. Combat Quest Steps (`curse`, `lurk`, `hold`, `boss`, `hunt`)
+		local isCombatStep = (qKind == "curse" or qKind == "lurk" or qKind == "hold" or qKind == "boss" or qKind == "hunt")
+		local d = (pin.pos - myHrp.Position).Magnitude
+		if not carrying then
+			if isCombatStep then
+				local scanR = (qKind == "hunt") and 160 or 95
+				local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, (d <= 85) and pin.pos or myHrp.Position, (d <= 85) and scanR or 35, false, now)
+				if foe and fHrp then
+					return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
+				end
+			else
+				local closeR = (qKind == "go" or qKind == "stay") and 42 or 20
+				local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, closeR, false, now)
+				if foe and fHrp then
+					return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
+				end
+			end
+		end
+
+		local arriveDist = (qKind == "talk" or qKind == "report" or qKind == "search" or qKind == "take" or qKind == "item") and 5.2 or 8.0
+		if d > arriveDist then
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			Movement.setFarmDriving(true)
-			Movement.stepTowardPoint(myChar, myHrp, pin.pos + Vector3.new(0, 2.6, 0), S.move.tweenSpeed, dt, 22)
+			Movement.stepTowardPoint(myChar, myHrp, pin.pos + Vector3.new(0, 2.4, 0), S.move.tweenSpeed, dt, d > 42 and 22 or 0)
 			Automation.status = ("Quest: %s (%dm)"):format(tostring(pin.title or "Objective"), math.floor(d + 0.5))
 			return true
 		end
 
 		dismountUnderneathIfNeeded(myChar, myHrp)
 		Movement.setFarmDriving(false)
-		-- Trigger StorySearch / StoryTalk / StoryQuestTalk / StoryCarry prompts first!
+		Movement.armSoftLanding(0.5)
+
+		-- 2F. Direct StorySearch remote fallback if StorySearch prop is ready
+		if qKind == "search" and qData and type(qData.pr) == "table" and type(qData.pr.sid) == "string" then
+			local stAct = getRemote("StoryAct", "RemoteFunction")
+			if stAct and (now - lastPromptAt) >= 1.2 then
+				lastPromptAt = now
+				task.spawn(function()
+					pcall(stAct.InvokeServer, stAct, "search", qData.pr.sid)
+				end)
+				Automation.status = "Searching: " .. tostring(pin.title or "quest clue")
+				return true
+			end
+		end
+
+		-- 2G. Trigger StorySearch / StoryTalk / StoryQuestTalk / StoryCarry prompts
 		for _, container in ipairs({ Workspace:FindFirstChild("StoryCarry"), Workspace:FindFirstChild("StoryPeople"), Workspace:FindFirstChild("StoryClient"), Workspace:FindFirstChild("World") }) do
 			if container then
 				for _, desc in ipairs(container:GetDescendants()) do
@@ -10757,6 +11279,13 @@ do (function()
 					end
 				end
 			end
+		end
+
+		if isCombatStep or qKind == "go" or qKind == "stay" then
+			Automation.status = (qKind == "hold" or qKind == "stay")
+				and ("Holding area: " .. tostring(pin.title or "Quest"))
+				or ("Waiting for quest enemies: " .. tostring(pin.title or "Quest"))
+			return true
 		end
 		return false, "Quest objective waiting"
 	end
@@ -10840,21 +11369,34 @@ do (function()
 		if LocalPlayer:GetAttribute("InDialogue") == true then
 			Movement.setFarmDriving(false)
 			stopChargingCe()
-			if isInActiveMission() and farmOn then
-				Automation.status = "Answering mission witness..."
-				if (now - missionState.lastTalkAdvance) >= 2.2 and (not missionState.pendingTalk or (now - missionState.pendingTalk.at) >= 2.0) then
-					missionState.lastTalkAdvance = now
-					tapKeyCodeSafe(Enum.KeyCode.E)
+			if farmOn then
+				if isInActiveMission() then
+					Automation.status = "Answering mission witness..."
+					if (now - missionState.lastTalkAdvance) >= 1.8 and (not missionState.pendingTalk or (now - missionState.pendingTalk.at) >= 1.8) then
+						missionState.lastTalkAdvance = now
+						tapKeyCodeSafe(Enum.KeyCode.E)
+					end
+				elseif S.farm.autoClanQuests or (S.farm.enabled and isPriorityActivityConfigured("Clan & Quests")) then
+					Automation.status = "Advancing Story Quest dialogue..."
+					if (now - (missionState.lastStoryDiagAt or 0)) >= 0.45 then
+						missionState.lastStoryDiagAt = now
+						-- StoryTalk binds E to advance lines and 1..4 to pick choices (Story/init.luau:230-249)
+						tapKeyCodeSafe(Enum.KeyCode.One)
+						tapKeyCodeSafe(Enum.KeyCode.E)
+					end
 				end
 			end
 			return
 		end
 
+		reconcileMissionTransitState(now)
+
 		if LocalPlayer:GetAttribute("MissionCover") == true then
+			releaseActivePromptHold()
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			Movement.setFarmDriving(false)
 			stopChargingCe()
-			Automation.status = "Traveling to mission..."
+			Automation.status = missionState.returning and "Returning from mission..." or "Traveling to mission..."
 			Automation.jobSummary = "In transit (MissionCover active)"
 			return
 		end
@@ -11005,7 +11547,7 @@ do (function()
 				end
 			end
 			if S.farm.autoClanQuests then
-				local ranQ, rsn = stepClanAndQuests(myChar, myHrp, dt, now)
+				local ranQ, rsn = stepClanAndQuests(myChar, myHrp, myHum, dt, now)
 				if ranQ then
 					Automation.queueNote = "Direct: Clan & Quests"
 					return
@@ -11053,7 +11595,7 @@ do (function()
 				elseif taskName == "Wanted Bounties" then
 					ran, skipReason = stepWantedBounties(myChar, myHrp, dt, now)
 				elseif taskName == "Clan & Quests" then
-					ran, skipReason = stepClanAndQuests(myChar, myHrp, dt, now)
+					ran, skipReason = stepClanAndQuests(myChar, myHrp, myHum, dt, now)
 				elseif taskName == "Cursed Grounds" then
 					ran, skipReason = stepCursedGrounds(myChar, myHrp, dt, now)
 				elseif taskName == "Nearby Enemies" then

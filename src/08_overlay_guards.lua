@@ -532,6 +532,132 @@ do (function()
 		return nil
 	end
 
+	local StoryHelper = {
+		gatherCache   = {},
+		gatherCacheAt = 0,
+	}
+
+	function StoryHelper.pointPos(markerName)
+		if type(markerName) ~= "string" or markerName == "" then return nil end
+		local titan = ReplicatedStorage:FindFirstChild("Titan")
+		local stFolder = titan and titan:FindFirstChild("Story")
+		local pts = stFolder and stFolder:FindFirstChild("Points")
+		local ch = pts and pts:FindFirstChild(markerName)
+		if ch then
+			if ch:IsA("CFrameValue") then return ch.Value.Position end
+			if ch:IsA("Vector3Value") then return ch.Value end
+		end
+		return nil
+	end
+
+	function StoryHelper.personPos(personId)
+		if type(personId) ~= "string" or personId == "" then return nil, nil end
+		local mdl = findStoryPersonModel(personId)
+		local p = getModelPos(mdl)
+		if p then return p, mdl end
+		local pInfo = StoryMod and StoryMod.People and StoryMod.People[personId]
+		if pInfo and type(pInfo.Marker) == "string" then
+			return StoryHelper.pointPos(pInfo.Marker), nil
+		end
+		return nil, nil
+	end
+
+	function StoryHelper.regionAnchor(whereStr)
+		if type(whereStr) ~= "string" or whereStr == "" then return nil end
+		local wl = whereStr:lower()
+		local titan = ReplicatedStorage:FindFirstChild("Titan")
+		local neg = titan and titan:FindFirstChild("NegativityState")
+		if neg then
+			for _, pl in ipairs(neg:GetChildren()) do
+				local nl = pl.Name:lower()
+				if nl:find(wl, 1, true) or wl:find(nl, 1, true)
+					or (wl:find("wood", 1, true) and (nl:find("wood", 1, true) or nl:find("forest", 1, true) or nl:find("kagenuma", 1, true)))
+					or (wl:find("amber", 1, true) and (nl:find("amber", 1, true) or nl:find("kuchiba", 1, true)))
+				then
+					local anc = pl:GetAttribute("Anchor")
+					if typeof(anc) == "Vector3" then return anc end
+				end
+			end
+		end
+		local stFolder = titan and titan:FindFirstChild("Story")
+		local pts = stFolder and stFolder:FindFirstChild("Points")
+		if pts then
+			for _, pt in ipairs(pts:GetChildren()) do
+				local nl = pt.Name:lower()
+				if nl:find(wl, 1, true) or (wl:find("wood", 1, true) and (nl:find("wood", 1, true) or nl:find("forest", 1, true))) then
+					if pt:IsA("CFrameValue") then return pt.Value.Position end
+					if pt:IsA("Vector3Value") then return pt.Value end
+				end
+			end
+		end
+		return nil
+	end
+
+	function StoryHelper.refreshGatherCache(now)
+		if (now - StoryHelper.gatherCacheAt) < 1.0 and #StoryHelper.gatherCache > 0 then
+			return
+		end
+		StoryHelper.gatherCacheAt = now
+		table.clear(StoryHelper.gatherCache)
+		local mapFolder = Workspace:FindFirstChild("Map")
+		if not mapFolder then return end
+		for _, d in ipairs(mapFolder:GetDescendants()) do
+			if d:IsA("ProximityPrompt") and d.Name == "Gather" then
+				local p = getModelPos(d.Parent)
+				if p then
+					local gp = d.Parent and d.Parent.Parent
+					StoryHelper.gatherCache[#StoryHelper.gatherCache + 1] = {
+						prompt = d,
+						pos    = p,
+						act    = tostring(d.ActionText or ""):lower(),
+						obj    = tostring(d.ObjectText or ""):lower(),
+						gpName = gp and gp.Name:lower() or "",
+					}
+				end
+			end
+		end
+	end
+
+	function StoryHelper.findNearestGather(keywords, myPos, skipTable)
+		local now = os.clock()
+		StoryHelper.refreshGatherCache(now)
+		local bestPr, bestPos, bestAct, bestDist = nil, nil, nil, math.huge
+		for _, item in ipairs(StoryHelper.gatherCache) do
+			local pr = item.prompt
+			if pr and pr.Parent and pr.Enabled then
+				local skipExp = skipTable and skipTable[pr]
+				if not skipExp or now >= skipExp then
+					local matched = false
+					if not keywords or #keywords == 0 then
+						matched = true
+					else
+						for _, kw in ipairs(keywords) do
+							local kl = tostring(kw):lower()
+							if item.act:find(kl, 1, true) or item.obj:find(kl, 1, true) or item.gpName:find(kl, 1, true)
+								or (kl == "herb" and item.gpName:find("weed", 1, true))
+								or (kl == "wood" and item.act:find("bamboo", 1, true))
+							then
+								matched = true
+								break
+							end
+						end
+					end
+					if matched then
+						local p = getModelPos(pr.Parent) or item.pos
+						local d = (p - myPos).Magnitude
+						if d < bestDist then
+							bestDist = d
+							bestPr = pr
+							bestPos = p
+							bestAct = pr.ActionText
+						end
+					end
+				end
+			end
+		end
+		return bestPr, bestPos, bestAct, bestDist
+	end
+
 	local MISSION_KIND_RANK = {
 		boss     = 1,
 		item     = 2,
@@ -808,8 +934,12 @@ do (function()
 				end
 
 				local resolvedPos = nil
-				local resolvedKind = "onward"
+				local resolvedKind = tostring(q.k or "onward")
 				local resolvedSub = stepText
+				local resolvedPersonId = (type(q.p) == "table" and type(q.p.m) == "string") and q.p.m or nil
+				local resolvedGatherPrompt = nil
+				local qDef = StoryMod and StoryMod.Quests and StoryMod.Quests[q.id] or nil
+				local giverId = (qDef and type(qDef.Giver) == "string") and qDef.Giver or nil
 
 				-- A. Residue / Footprint Trail Quest (q.tr)
 				if type(q.tr) == "table" and #q.tr > 0 then
@@ -827,7 +957,6 @@ do (function()
 								closestIdx = i
 							end
 						end
-						-- If far from trail start (> 55 studs), guide to start; once on trail, lead 2 steps ahead toward final goal!
 						local targetIdx
 						if closestDist > 55 and closestIdx == 1 then
 							targetIdx = 1
@@ -840,7 +969,6 @@ do (function()
 						resolvedKind = "trail"
 						resolvedSub = ("%s (Trail %d/%d)"):format(stepText, targetIdx, #pts)
 
-						-- Populate 3D trail path orbs for primary quest
 						if #activeQuestPins == 0 and S.quest.showTrail then
 							local startNode = math.max(1, targetIdx - 1)
 							for i = startNode, math.min(#pts, startNode + 18) do
@@ -853,11 +981,16 @@ do (function()
 					end
 				end
 
-				-- B. Direct Pin / NPC (q.p)
+				-- B. Direct Pin / NPC (q.p) — preserves semantic step kind (veil, lower, hold, curse, lurk, talk, report, go, stay, boss, take)
 				if not resolvedPos and type(q.p) == "table" then
-					local npcModel = q.p.m and findStoryPersonModel(tostring(q.p.m)) or nil
-					resolvedPos = getModelPos(npcModel) or vecFromArr(q.p.a)
-					resolvedKind = tostring(q.p.k or "onward")
+					local npcPos = resolvedPersonId and StoryHelper.personPos(resolvedPersonId) or nil
+					resolvedPos = npcPos or vecFromArr(q.p.a)
+					local stepK = tostring(q.k or "")
+					if stepK ~= "" then
+						resolvedKind = stepK
+					else
+						resolvedKind = tostring(q.p.k or "onward")
+					end
 					if type(q.p.n) == "string" and q.p.n ~= "" then
 						resolvedSub = q.p.n
 					end
@@ -873,25 +1006,83 @@ do (function()
 				-- D. Spawned Encounter / People (q.sp)
 				if not resolvedPos and type(q.sp) == "table" then
 					resolvedPos = vecFromArr(q.sp.a)
-					resolvedKind = "talk"
+					resolvedKind = (q.k == "curse" or q.k == "lurk" or q.k == "hold" or q.k == "boss") and q.k or "talk"
 				end
 
 				-- E. Kagemura Black Market objective (q.kg)
 				if not resolvedPos and q.kg == true then
-					local kg = findStoryPersonModel("kagemura")
-					resolvedPos = getModelPos(kg)
+					resolvedPos = StoryHelper.personPos("kagemura")
+					resolvedPersonId = "kagemura"
 					resolvedKind = "talk"
 					resolvedSub = "Talk to Kagemura (Black Market)"
 				end
 
+				-- F. Gather / Bring Material Quests (Short on Stock: Mushrooms/Herbs, Wood, Bamboo, Stone, Ice)
+				if not resolvedPos and (q.k == "bring" or q.s == "gather") then
+					local needWords = {}
+					local progressParts = {}
+					local allRowsDone = true
+					if type(q.rows) == "table" and #q.rows > 0 then
+						for _, r in ipairs(q.rows) do
+							if type(r) == "table" and not r.Done then
+								allRowsDone = false
+								local rt = tostring(r.Text or ""):lower()
+								if rt:find("mushroom", 1, true) then needWords[#needWords + 1] = "mushroom" end
+								if rt:find("herb", 1, true) then needWords[#needWords + 1] = "herb" end
+								if rt:find("bamboo", 1, true) then needWords[#needWords + 1] = "bamboo" end
+								if rt:find("stone", 1, true) or rt:find("rock", 1, true) then needWords[#needWords + 1] = "stone" end
+								if rt:find("ice", 1, true) then needWords[#needWords + 1] = "ice" end
+								if rt:find("wood", 1, true) then needWords[#needWords + 1] = "wood" end
+								progressParts[#progressParts + 1] = ("%s %d/%d"):format(tostring(r.Text or "Item"), tonumber(r.Count) or 0, tonumber(r.Of) or 1)
+							end
+						end
+					end
+					if not allRowsDone then
+						local gPr, gPos, gAct = StoryHelper.findNearestGather(needWords, myPos, nil)
+						if gPr and gPos then
+							resolvedPos = gPos
+							resolvedKind = "gather"
+							resolvedGatherPrompt = gPr
+							resolvedSub = (gAct and gAct ~= "" and gAct or "Gather") .. " · " .. table.concat(progressParts, ", ")
+						else
+							resolvedPos = StoryHelper.regionAnchor(q.w) or (giverId and StoryHelper.personPos(giverId))
+							resolvedKind = "gather_stream"
+							resolvedSub = "Go to " .. tostring(q.w or "woods") .. " · " .. table.concat(progressParts, ", ")
+						end
+					elseif giverId then
+						resolvedPos = StoryHelper.personPos(giverId)
+						resolvedPersonId = giverId
+						resolvedKind = "report"
+						resolvedSub = "Return to " .. tostring((StoryMod and StoryMod.People and StoryMod.People[giverId] and StoryMod.People[giverId].Name) or giverId)
+					end
+				end
+
+				-- G. Fallback for Talk / Report / Hunt / Raid / Go / Stay / Curse without inline coordinates
+				if not resolvedPos then
+					if q.k == "raid" then
+						resolvedPos = myPos
+						resolvedKind = "raid"
+						resolvedSub = stepText
+					elseif (q.k == "report" or q.k == "talk") and giverId then
+						resolvedPos = StoryHelper.personPos(giverId)
+						resolvedPersonId = giverId
+						resolvedKind = tostring(q.k)
+					else
+						resolvedPos = StoryHelper.regionAnchor(q.w) or (giverId and StoryHelper.personPos(giverId))
+					end
+				end
+
 				if resolvedPos then
 					activeQuestPins[#activeQuestPins + 1] = {
-						pos       = resolvedPos,
-						title     = qTitle,
-						sub       = resolvedSub,
-						kind      = resolvedKind,
-						color     = KIND_COLORS[resolvedKind] or KIND_COLORS.onward,
-						isPrimary = (#activeQuestPins == 0),
+						pos          = resolvedPos,
+						title        = qTitle,
+						sub          = resolvedSub,
+						kind         = resolvedKind,
+						color        = KIND_COLORS[resolvedKind] or KIND_COLORS.onward,
+						isPrimary    = (#activeQuestPins == 0),
+						qData        = q,
+						personId     = resolvedPersonId or giverId,
+						gatherPrompt = resolvedGatherPrompt,
 					}
 					if mode ~= "All Active Quests" then
 						return
@@ -1727,6 +1918,11 @@ do (function()
 		resolveQuestTargets(myPos or Vector3.zero)
 		return activeQuestPins[1], activeQuestPins, activeTrailNodes
 	end
+
+	Movement.findNearestGatherNode = StoryHelper.findNearestGather
+	Movement.resolveStoryPersonPos = StoryHelper.personPos
+	Movement.resolveStoryRegionPos = StoryHelper.regionAnchor
+	Movement.getDecodedQuestBook   = getDecodedQuestBook
 
 	-- Shared speed-clamped, void-floor-guarded CFrame stepper for Fast Travel & Auto Farm
 	function Movement.stepTowardPoint(ch, hrp, goalPos, reqSpeed, dt, liftClearance, lookTarget)
