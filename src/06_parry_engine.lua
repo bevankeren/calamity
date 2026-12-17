@@ -24,15 +24,17 @@ local ParryEngine = {
 			defBlock     = 0,
 			defDodge     = 0,
 			feintCancel  = 0,
+			unhandledHit = 0,
 			skip         = 0,
 			deltaCount   = 0,
 			deltaSumMs   = 0,
 		},
-		skipReasons = {},
-		logs        = {},
-		maxRetained = 350,
-		seq         = 0,
-		dropped     = 0,
+		skipReasons   = {},
+		recentPackets = {},
+		logs          = {},
+		maxRetained   = 350,
+		seq           = 0,
+		dropped       = 0,
 	},
 }
 ClientCtx.ParryEngine = ParryEngine
@@ -86,6 +88,7 @@ do
 			Telemetry.stats[k] = 0
 		end
 		table.clear(Telemetry.skipReasons)
+		table.clear(Telemetry.recentPackets)
 		table.clear(Telemetry.logs)
 		Telemetry.seq = 0
 		Telemetry.dropped = 0
@@ -151,8 +154,11 @@ do
 			return "self", false
 		end
 
-		-- Check if owned Shikigami / Rika belonging to LocalPlayer
-		local ownerId = model:GetAttribute("OwnerId") or model:GetAttribute("OwnerUserId") or model:GetAttribute("Owner")
+		-- Check if owned Shikigami / Rika belonging to LocalPlayer (includes Titan.BossFight SummonOfUserId!)
+		local ownerId = model:GetAttribute("SummonOf")
+			or model:GetAttribute("OwnerId")
+			or model:GetAttribute("OwnerUserId")
+			or model:GetAttribute("Owner")
 		local summoner = model:GetAttribute("Summoner")
 		if ownerId == LocalPlayer.UserId or ownerId == LocalPlayer.Name or summoner == LocalPlayer.Name or summoner == LocalPlayer.UserId then
 			return "ally_summon", false
@@ -174,15 +180,21 @@ do
 			return "player", S.parry.parryPlayers == true
 		end
 
+		local isBossModel = CollectionService:HasTag(model, "Boss")
+			or model:GetAttribute("Boss") ~= nil
+			or model:GetAttribute("BossId") ~= nil
+			or model:GetAttribute("ChallengeBoss") ~= nil
+
 		local mName = model.Name
 		local parentName = model.Parent and model.Parent.Name or ""
 		if parentName == "TenShadows"
+			or mName:find("Nue", 1, true)
 			or mName:find("Rika", 1, true)
 			or mName:find("Shadow", 1, true)
 			or mName:find("Mahoraga", 1, true)
 			or model:GetAttribute("Shikigami") == true
 		then
-			return "shikigami", S.parry.parryShikigami == true
+			return "shikigami", (S.parry.parryShikigami == true) or (isBossModel and S.parry.parryNpcs == true)
 		end
 
 		if model:GetAttribute("CursePersona") ~= nil
@@ -190,10 +202,9 @@ do
 			or model:GetAttribute("Mammoth") ~= nil
 			or mName:find("Curse", 1, true)
 		then
-			return "curse", S.parry.parryCurses == true
+			return "curse", (S.parry.parryCurses == true) or (isBossModel and S.parry.parryNpcs == true)
 		end
 
-		-- Friendly townsfolk non-aggro filter (only ignore if non-hostile folk without weapon swing)
 		return "npc", S.parry.parryNpcs == true
 	end
 
@@ -489,7 +500,7 @@ do
 			if not animator or rec.animator == animator then return end
 			rec.animator = animator
 			local c = animator.AnimationPlayed:Connect(function(track)
-				if not isAliveEpoch() or not S.parry.enabled then return end
+				if not isAliveEpoch() or (not S.parry.enabled and not S.parry.showHitboxes) then return end
 				ingestAnimationTrack(model, track, os.clock())
 			end)
 			rec.conns[#rec.conns + 1] = c
@@ -498,15 +509,33 @@ do
 
 		local hum = model:FindFirstChildOfClass("Humanoid")
 		local ac  = model:FindFirstChildOfClass("AnimationController")
-		local animObj = (hum and hum:FindFirstChildOfClass("Animator")) or (ac and ac:FindFirstChildOfClass("Animator"))
+		local animObj = (hum and hum:FindFirstChildOfClass("Animator"))
+			or (ac and ac:FindFirstChildOfClass("Animator"))
+			or model:FindFirstChildWhichIsA("Animator", true)
 		if animObj then
 			bindAnimator(animObj)
+		end
+
+		local soloBody = model:FindFirstChild("RikaSoloBody")
+		if soloBody and soloBody:IsA("ObjectValue") and soloBody.Value and soloBody.Value:IsA("Model") then
+			attachEntity(soloBody.Value)
 		end
 
 		local descConn = model.DescendantAdded:Connect(function(desc)
 			if not isAliveEpoch() then return end
 			if desc:IsA("Animator") then
 				bindAnimator(desc)
+			elseif desc.Name == "RikaSoloBody" and desc:IsA("ObjectValue") then
+				if desc.Value and desc.Value:IsA("Model") then
+					attachEntity(desc.Value)
+				end
+				local vc = desc:GetPropertyChangedSignal("Value"):Connect(function()
+					if isAliveEpoch() and desc.Value and desc.Value:IsA("Model") then
+						attachEntity(desc.Value)
+					end
+				end)
+				rec.conns[#rec.conns + 1] = vc
+				regConn(vc)
 			end
 		end)
 		rec.conns[#rec.conns + 1] = descConn
@@ -524,39 +553,89 @@ do
 	end
 
 	local function setupWorldEntityWatchers()
-		local function watchFolder(folder)
+		local function watchFolder(folder, watchDeepModels)
 			if not folder then return end
 			for _, ch in ipairs(folder:GetChildren()) do
 				if ch:IsA("Model") then attachEntity(ch) end
 			end
-			regConn(folder.ChildAdded:Connect(function(ch)
-				if isAliveEpoch() and ch:IsA("Model") then
-					attachEntity(ch)
+			if watchDeepModels then
+				for _, d in ipairs(folder:GetDescendants()) do
+					if d:IsA("Model") and (d:FindFirstChildOfClass("Humanoid") or d:FindFirstChildOfClass("AnimationController")) then
+						attachEntity(d)
+					end
 				end
-			end))
+				regConn(folder.DescendantAdded:Connect(function(d)
+					if not isAliveEpoch() then return end
+					if d:IsA("Animator") then
+						local mdl = d:FindFirstAncestorOfClass("Model")
+						if mdl then attachEntity(mdl) end
+					elseif d:IsA("Model") and (d:FindFirstChildOfClass("Humanoid") or d:FindFirstChildOfClass("AnimationController")) then
+						attachEntity(d)
+					end
+				end))
+			else
+				regConn(folder.ChildAdded:Connect(function(ch)
+					if isAliveEpoch() and ch:IsA("Model") then
+						attachEntity(ch)
+					end
+				end))
+			end
 			regConn(folder.ChildRemoved:Connect(function(ch)
 				detachEntity(ch)
 			end))
 		end
 
-		local world = Workspace:FindFirstChild("World")
-		if world then
-			watchFolder(world:FindFirstChild("Entities"))
-			regConn(world.ChildAdded:Connect(function(ch)
-				if isAliveEpoch() and ch.Name == "Entities" then
-					watchFolder(ch)
+		-- Watch CollectionService tags used by BossBar.luau & Titan combat rigs ("Boss", "Entity")
+		for _, tagName in ipairs({ "Boss", "Entity" }) do
+			for _, inst in ipairs(CollectionService:GetTagged(tagName)) do
+				if inst:IsA("Model") then
+					attachEntity(inst)
+				elseif inst:IsA("BasePart") and inst.Parent and inst.Parent:IsA("Model") then
+					attachEntity(inst.Parent)
+				end
+			end
+			regConn(CollectionService:GetInstanceAddedSignal(tagName):Connect(function(inst)
+				if not isAliveEpoch() then return end
+				if inst:IsA("Model") then
+					attachEntity(inst)
+				elseif inst:IsA("BasePart") and inst.Parent and inst.Parent:IsA("Model") then
+					attachEntity(inst.Parent)
 				end
 			end))
 		end
-		watchFolder(Workspace:FindFirstChild("TenShadows"))
+
+		local world = Workspace:FindFirstChild("World")
+		if world then
+			watchFolder(world:FindFirstChild("Entities"), true)
+			watchFolder(world:FindFirstChild("Missions"), true)
+			watchFolder(world:FindFirstChild("Debris"), true)
+			regConn(world.ChildAdded:Connect(function(ch)
+				if not isAliveEpoch() then return end
+				if ch.Name == "Entities" or ch.Name == "Missions" or ch.Name == "Debris" then
+					watchFolder(ch, true)
+				end
+			end))
+		end
+		watchFolder(Workspace:FindFirstChild("TenShadows"), true)
 		regConn(Workspace.ChildAdded:Connect(function(ch)
 			if not isAliveEpoch() then return end
 			if ch.Name == "World" then
-				local ent = ch:WaitForChild("Entities", 5)
-				if ent then watchFolder(ent) end
+				task.defer(function()
+					if not isAliveEpoch() then return end
+					for _, subName in ipairs({ "Entities", "Missions", "Debris" }) do
+						local sub = ch:FindFirstChild(subName)
+						if sub then watchFolder(sub, true) end
+					end
+				end)
 			elseif ch.Name == "TenShadows" then
-				watchFolder(ch)
-			elseif ch:IsA("Model") and (ch.Name:find("Rika", 1, true) or ch.Name:find("Mahoraga", 1, true)) then
+				watchFolder(ch, true)
+			elseif ch:IsA("Model") and (
+				ch.Name:find("Rika", 1, true)
+				or ch.Name:find("Mahoraga", 1, true)
+				or ch.Name:find("Nue", 1, true)
+				or ch:FindFirstChildOfClass("Humanoid")
+				or ch:FindFirstChildOfClass("AnimationController")
+			) then
 				attachEntity(ch)
 			end
 		end))
@@ -566,7 +645,7 @@ do
 	-- VISUALPACKET & COMBATFEEDBACK LISTENERS (Channel B + Ground-Truth Outcomes)
 	-- ========================================================================
 	local function extractOriginAndDir(props, attacker, myPos)
-		local attHrp = attacker and (attacker:FindFirstChild("HumanoidRootPart") or attacker.PrimaryPart)
+		local attHrp = attacker and GameAdapter.getModelRoot(attacker)
 		local origin = nil
 		for _, k in ipairs({ "Origin", "From", "Start", "Muzzle", "At", "Position", "Center", "Spot" }) do
 			local v = props[k]
@@ -590,7 +669,7 @@ do
 
 		local dir = nil
 		local inferredSpeed = nil
-		for _, k in ipairs({ "Direction", "Dir", "Look", "Normal" }) do
+		for _, k in ipairs({ "Direction", "Dir", "Look", "Normal", "Way" }) do
 			local v = props[k]
 			if typeof(v) == "Vector3" and v.Magnitude > 1e-3 then
 				dir = v.Unit
@@ -602,7 +681,7 @@ do
 			dir = props.Velocity.Unit
 		end
 		if not dir then
-			for _, k in ipairs({ "To", "Goal", "End", "HitPos", "Aim" }) do
+			for _, k in ipairs({ "To", "Strike", "Goal", "End", "HitPos", "Aim" }) do
 				local v = props[k]
 				if typeof(v) == "Vector3" and origin and (v - origin).Magnitude > 0.2 then
 					dir = (v - origin).Unit
@@ -615,8 +694,7 @@ do
 			if typeof(targ) == "Vector3" and origin and (targ - origin).Magnitude > 0.2 then
 				dir = (targ - origin).Unit
 			elseif typeof(targ) == "Instance" then
-				local part = targ:IsA("Model") and (targ:FindFirstChild("HumanoidRootPart") or targ.PrimaryPart)
-					or (targ:IsA("BasePart") and targ) or nil
+				local part = GameAdapter.getModelRoot(targ)
 				if part and origin and (part.Position - origin).Magnitude > 0.2 then
 					dir = (part.Position - origin).Unit
 				end
@@ -634,8 +712,59 @@ do
 		return origin, dir, inferredSpeed
 	end
 
+	local function captureForensicSnapshot(myPos)
+		local snap = { nearbyAnims = {}, recentPackets = {} }
+		if myPos then
+			for model, rec in pairs(ParryEngine.watchedEntities) do
+				if model and model.Parent and rec.animator then
+					local root = GameAdapter.getModelRoot(model)
+					local d = root and (root.Position - myPos).Magnitude or 999
+					if d <= 58 then
+						local okT, tracks = pcall(rec.animator.GetPlayingAnimationTracks, rec.animator)
+						if okT and type(tracks) == "table" then
+							for _, tr in ipairs(tracks) do
+								local aid = AnimCatalog.extractId(tr.Animation and tr.Animation.AnimationId)
+								if aid and not AnimCatalog.isNonThreat(aid) then
+									local sp = AnimCatalog.getAttack(aid)
+									snap.nearbyAnims[#snap.nearbyAnims + 1] = {
+										att   = model.Name,
+										dist  = round1(d),
+										id    = aid,
+										src   = sp and sp.src or "unknown",
+										tPos  = math.floor((tonumber(tr.TimePosition) or 0) * 1000 + 0.5) / 1000,
+										len   = math.floor((tonumber(tr.Length) or 0) * 1000 + 0.5) / 1000,
+										spd   = round1(tonumber(tr.Speed) or 1),
+										prio  = tostring(tr.Priority and tr.Priority.Name or ""),
+									}
+									if #snap.nearbyAnims >= 8 then break end
+								end
+							end
+						end
+					end
+				end
+				if #snap.nearbyAnims >= 8 then break end
+			end
+		end
+		local rp = Telemetry.recentPackets
+		local now = os.clock()
+		for i = math.max(1, #rp - 5), #rp do
+			local p = rp[i]
+			if p and (now - p.clk) <= 2.2 then
+				snap.recentPackets[#snap.recentPackets + 1] = {
+					key   = p.key,
+					idx   = p.idx,
+					att   = p.att,
+					ageMs = roundMs(now - p.clk),
+				}
+			end
+		end
+		return snap
+	end
+
+	local lastOutcomeClock = 0
 	local function recordServerOutcome(kind, attName, note)
 		local now = os.clock()
+		lastOutcomeClock = now
 		if kind == "PARRY" then
 			Telemetry.stats.parry = Telemetry.stats.parry + 1
 			GameAdapter.lastPerfectParryAt = now
@@ -667,22 +796,34 @@ do
 			end
 		end
 
+		local isUnhandled = (kind == "HIT" or kind == "GUARDBREAK") and (deltaMs == nil or deltaMs > 480)
+		local forensic = nil
+		if kind == "HIT" or kind == "GUARDBREAK" then
+			if isUnhandled then
+				Telemetry.stats.unhandledHit = Telemetry.stats.unhandledHit + 1
+			end
+			local _, myHrp = GameAdapter.getLocalCharacter()
+			forensic = captureForensicSnapshot(myHrp and myHrp.Position or nil)
+		end
+
 		ParryEngine.lastHudSummary = ("%s vs %s%s"):format(
 			kind,
 			tostring(attName or "Enemy"),
-			deltaMs and (" (" .. deltaMs .. "ms)") or ""
+			deltaMs and (" (" .. deltaMs .. "ms)") or (isUnhandled and " [UNHANDLED]" or "")
 		)
 
 		pushLog({
 			kind       = kind,
-			ev         = kind,
+			ev         = isUnhandled and "UNHANDLED_HIT" or kind,
 			stage      = "outcome",
 			sample     = "event",
 			att        = attName or "?",
 			attack     = matchedSrc or "-",
 			defenseSeq = defSeq,
 			deltaMs    = deltaMs,
+			unhandled  = isUnhandled or nil,
 			note       = note,
+			forensic   = forensic,
 		})
 	end
 
@@ -724,10 +865,27 @@ do
 			return
 		end
 
-		if not S.parry.enabled or not myChar or not myHrp then return end
+		if (not S.parry.enabled and not S.parry.showHitboxes) or not myChar or not myHrp then return end
 
+		if ReplicatorCatalog.isSelfAuthored(props, myChar, LocalPlayer.UserId) then
+			return
+		end
 		local attacker = ReplicatorCatalog.attackerOf(props)
 		if attacker == myChar then return end
+
+		-- Rolling recent VisualPacket blackbox for unhandled-hit diagnostics
+		do
+			local rp = Telemetry.recentPackets
+			rp[#rp + 1] = {
+				key = key,
+				idx = tostring(props.Index or "-"),
+				att = attacker and attacker.Name or "-",
+				clk = os.clock(),
+			}
+			if #rp > 16 then
+				table.remove(rp, 1)
+			end
+		end
 
 		-- Check entity category filter if attacker model is known
 		local entityCat = "unknown"
@@ -923,24 +1081,46 @@ do
 			if spec.kind == "beam" and not S.parry.parryProjectiles then return end
 
 			local delaySec = nil
-			if spec.strikeIdx and idx ~= nil and spec.strikeIdx[idx] ~= nil then
-				delaySec = tonumber(spec.strikeIdx[idx])
-			elseif spec.windupIdx and idx ~= nil and spec.windupIdx[idx] ~= nil then
-				delaySec = tonumber(spec.windupIdx[idx])
-			elseif idx == nil or (not spec.strikeIdx and not spec.windupIdx) then
-				delaySec = tonumber(props.Delay or props.Windup or props.Time) or spec.defaultStrike
+			if spec.usePropsTime and tonumber(props.Time or props.In or props.Delay) then
+				delaySec = math.clamp(tonumber(props.Time or props.In or props.Delay), 0.05, 2.5)
+			end
+			if not delaySec then
+				if spec.strikeIdx and idx ~= nil and spec.strikeIdx[idx] ~= nil then
+					delaySec = tonumber(spec.strikeIdx[idx])
+				elseif spec.windupIdx and idx ~= nil and spec.windupIdx[idx] ~= nil then
+					delaySec = tonumber(spec.windupIdx[idx])
+				elseif idx == nil or (not spec.strikeIdx and not spec.windupIdx) then
+					delaySec = tonumber(props.Delay or props.Windup or props.Time) or spec.defaultStrike
+				end
 			end
 			if not delaySec then return end
 
+			local isUnparry = runtimeUnparry
+			if not isUnparry then
+				if spec.unparryIdx then
+					isUnparry = (idx ~= nil and spec.unparryIdx[idx] == true)
+				else
+					isUnparry = (spec.unparryable == true)
+				end
+			end
+			local isDirectVictim = (ReplicatorCatalog.victimOf(props) == myChar)
+
 			-- Deduplicate / sharpen existing animation threat from same attacker
-			local existing = attacker and findMatchingAnimThreat(attacker, 0.55, now) or nil
+			local existing = attacker and findMatchingAnimThreat(attacker, 0.65, now) or nil
 			local origin, dir = extractOriginAndDir(props, attacker, myHrp.Position)
-			if existing and math.abs((existing.hitTime - now) - delaySec) <= 0.18 then
+			if spec.usePropsToAsCenter then
+				local impactPt = props.To or props.Strike or props.At
+				if typeof(impactPt) == "Vector3" then
+					origin = impactPt
+				end
+			end
+			if existing and math.abs((existing.hitTime - now) - delaySec) <= 0.24 then
 				existing.hitTime = now + delaySec
 				existing.replKey = key
 				if origin then existing.origin = origin end
 				if dir then existing.dir = dir end
-				if spec.unparryable or runtimeUnparry then
+				if isDirectVictim then existing.lockedOnMe = true end
+				if isUnparry then
 					existing.unparryable = true
 					existing.resp = "dodge"
 				end
@@ -950,9 +1130,9 @@ do
 			end
 
 			local shape = spec.shape or (spec.kind == "aoe" and "circle") or (spec.kind == "beam" and "ray") or "lane"
-			local reach = tonumber(props.Range or props.Radius) or spec.range or spec.reach or spec.radius or 12.0
+			local reach = tonumber(props.Reach or props.Range or props.Radius) or spec.range or spec.reach or spec.radius or 12.0
 			local width = (tonumber(props.Radius) or spec.radius or 5.0) * (shape == "circle" and 1 or 2)
-			local tKey = ("REPL:%s:%s"):format(tostring(attacker or origin or key), key)
+			local tKey = ("REPL:%s:%s:%s"):format(tostring(attacker or origin or key), key, tostring(idx or "0"))
 			ParryEngine.activeThreats[tKey] = {
 				id            = newThreatId(),
 				key           = tKey,
@@ -963,18 +1143,19 @@ do
 				entityCat     = entityCat,
 				origin        = origin,
 				dir           = dir,
+				lockedOnMe    = isDirectVictim or nil,
 				hitTime       = now + delaySec,
 				bornAt        = now,
 				src           = idx and ((spec.src or key) .. ":" .. tostring(idx)) or (spec.src or key),
 				reach         = reach,
 				width         = width,
 				shape         = shape,
-				resp          = (spec.unparryable or runtimeUnparry) and "dodge" or (spec.resp or "parry"),
-				unparryable   = (spec.unparryable == true) or runtimeUnparry,
-				blockBypass   = (spec.blockBypass == true) or runtimeUnparry,
+				resp          = isUnparry and "dodge" or ((spec.unparryIdx and "parry") or spec.resp or "parry"),
+				unparryable   = isUnparry,
+				blockBypass   = isUnparry or ((not spec.unparryIdx) and spec.blockBypass == true) or runtimeUnparry,
 				guardbreak    = spec.guardbreak == true,
-				isGrab        = spec.isGrab == true,
-				preferLateral = (spec.preferLateral == true) or (spec.kind == "beam" and spec.unparryable == true),
+				isGrab        = (spec.unparryIdx and isUnparry) or ((not spec.unparryIdx) and spec.isGrab == true),
+				preferLateral = (spec.preferLateral == true) or (spec.kind == "beam" and isUnparry),
 				jitterSec     = sampleJitterSec(),
 			}
 		end
@@ -1006,7 +1187,10 @@ do
 
 		local fired, status = false, nil
 		if action == "Parry" then
-			local holdSec = math.clamp((tonumber(S.parry.holdMs) or 165) / 1000, AC_LIMITS.guard.minHoldSec, 0.42)
+			-- Hold guard across full remaining ETA + server HitLength (0.08s) + tick margin,
+			-- staying inside server's 0.30s..0.42s parry window so delayed impacts never hit after drop!
+			local dynHold = math.max(tonumber(candidate.eta) or 0, 0) + 0.125
+			local holdSec = math.clamp(math.max(dynHold, (tonumber(S.parry.holdMs) or 195) / 1000), 0.185, 0.34)
 			fired, status = GameAdapter.pressBlock(holdSec, defState.swinging)
 			if fired then
 				ref.triggered = true
@@ -1130,12 +1314,7 @@ do
 			end
 		end
 
-		if not S.parry.enabled or ClientCtx.StaffPaused then
-			if S.parry.showHitboxes then HitboxMath.clearVisualizer() end
-			return
-		end
-
-		local myChar, myHrp = GameAdapter.getLocalCharacter()
+		local myChar, myHrp, myHum = GameAdapter.getLocalCharacter()
 		if not myChar or not myHrp then
 			if S.parry.showHitboxes then HitboxMath.clearVisualizer() end
 			return
@@ -1143,6 +1322,12 @@ do
 
 		local myPos = myHrp.Position
 		local myVel = myHrp.AssemblyLinearVelocity
+
+		if ClientCtx.StaffPaused or (not S.parry.enabled and not S.parry.showHitboxes) then
+			if S.parry.showHitboxes then HitboxMath.clearVisualizer() end
+			return
+		end
+
 		local scanRadius = math.max((tonumber(S.parry.range) or 45) + 35, 95)
 
 		-- Periodic track sweep (60Hz / every 30ms) to catch mid-animation entries & speed changes
@@ -1152,7 +1337,7 @@ do
 				if not model.Parent then
 					detachEntity(model)
 				else
-					local hrp = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+					local hrp = GameAdapter.getModelRoot(model)
 					if hrp and (hrp.Position - myPos).Magnitude <= scanRadius and not isAttackerIncapacitated(model) then
 						local animator = rec.animator
 						if animator then
@@ -1217,7 +1402,7 @@ do
 							end
 							ParryEngine.activeThreats[k] = nil
 						else
-							local attHrp = att and (att:FindFirstChild("HumanoidRootPart") or att.PrimaryPart)
+							local attHrp = att and GameAdapter.getModelRoot(att)
 							local origin = th.origin or (attHrp and attHrp.Position)
 							local dir    = th.dir or (attHrp and attHrp.CFrame.LookVector) or Vector3.new(0, 0, -1)
 							local attVel = attHrp and attHrp.AssemblyLinearVelocity or Vector3.zero
@@ -1226,7 +1411,9 @@ do
 								local curDist = (myPos - origin).Magnitude
 								local inBox, facingDeg = false, 0
 
-								if th.shape == "lockon" then
+								if th.lockedOnMe then
+									inBox = curDist <= math.max((th.reach or 16) + extraPad + 6, 26)
+								elseif th.shape == "lockon" then
 									inBox = curDist <= (th.reach or 140) + extraPad
 								elseif th.deferProjectile and curDist > 10 then
 									inBox = false
@@ -1335,11 +1522,34 @@ do
 		end
 
 		if S.parry.showHitboxes then
-			HitboxMath.renderThreats(ParryEngine.visualThreats)
+			if #ParryEngine.visualThreats == 0 then
+				for model in pairs(ParryEngine.watchedEntities) do
+					if model and model.Parent and not isAttackerIncapacitated(model) then
+						local _, allowed = ParryEngine.classifyEntity(model)
+						if allowed then
+							local root = GameAdapter.getModelRoot(model)
+							if root and (root.Position - myPos).Magnitude <= 34 then
+								local wName = tostring(model:GetAttribute("Weapon") or "Fist")
+								local wReach = AnimCatalog.WEAPON_REACH[wName] or 8.5
+								ParryEngine.visualThreats[#ParryEngine.visualThreats + 1] = {
+									origin      = root.Position,
+									dir         = root.CFrame.LookVector,
+									reach       = wReach + extraPad,
+									width       = 6.8,
+									shape       = "lane",
+									idlePreview = true,
+								}
+								if #ParryEngine.visualThreats >= 5 then break end
+							end
+						end
+					end
+				end
+			end
+			HitboxMath.renderThreats(ParryEngine.visualThreats, myHrp)
 		end
 
 		-- 3. Trigger earliest imminent threat if inside its calibrated window
-		if bestCandidate then
+		if S.parry.enabled and bestCandidate then
 			local defState = GameAdapter.getDefenseState()
 			local action, fallbackNote = ParryEngine.chooseAction(bestCandidate.ref, defState, S.parry)
 			if action then
@@ -1355,6 +1565,35 @@ do
 	-- BIND SIGNALS & HEARTBEAT
 	-- ========================================================================
 	setupWorldEntityWatchers()
+
+	-- Catch silent boss / skill HP drops that do not emit VisualPacket Combat/Hits
+	local function hookLocalHealthDiagnostics(char)
+		if not char then return end
+		task.spawn(function()
+			local hum = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 5)
+			if not hum or not isAliveEpoch() then return end
+			local prevHp = hum.Health
+			regConn(hum.HealthChanged:Connect(function(newHp)
+				if not isAliveEpoch() then return end
+				local drop = prevHp - newHp
+				prevHp = newHp
+				if drop >= 1.5 and S.parry.enabled then
+					task.delay(0.14, function()
+						if not isAliveEpoch() then return end
+						if (os.clock() - lastOutcomeClock) > 0.22 then
+							recordServerOutcome("HIT", "?", ("HealthDrop(-%.1f)"):format(drop))
+						end
+					end)
+				end
+			end))
+		end)
+	end
+	if LocalPlayer.Character then
+		hookLocalHealthDiagnostics(LocalPlayer.Character)
+	end
+	regConn(LocalPlayer.CharacterAdded:Connect(function(ch)
+		if isAliveEpoch() then hookLocalHealthDiagnostics(ch) end
+	end))
 
 	if GameAdapter.VisualPacket and GameAdapter.VisualPacket.OnClientEvent then
 		regConn(GameAdapter.VisualPacket.OnClientEvent:Connect(function(packet)

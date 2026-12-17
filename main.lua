@@ -78,6 +78,7 @@ do
 		CalamityQuestOverlay = true,
 		CalamityQuestWorld = true,
 		CalamityHitboxViz = true,
+		CalamityCursorOverlay = true,
 		CalamityLowPowerOverlay = true,
 		FluffyVersionWarning = true,
 	}
@@ -274,7 +275,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version          = "1.2",
+	Version          = "1.3",
 	Edition          = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
 	AllowAutoQTE     = true,      -- Automatically forced false in main_free.lua
 	UniverseVerified = UNIVERSE_VERIFIED,
@@ -314,7 +315,7 @@ local S = {
 		respectCounters   = true,
 		pingComp          = true,
 		pingWeight        = 0.92,
-		holdMs            = 165,
+		holdMs            = 195,
 		extraRange        = 2.5,
 		range             = 48,
 		-- Clean buyer-friendly target groups
@@ -629,6 +630,21 @@ do
 		return rig and rig.Behavior or nil
 	end
 
+	function GameAdapter.getModelRoot(model)
+		if typeof(model) ~= "Instance" then return nil end
+		if model:IsA("BasePart") then return model end
+		if not model:IsA("Model") then return nil end
+		local hrp = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+		if hrp and hrp:IsA("BasePart") then return hrp end
+		for _, partName in ipairs({ "Root", "RootPart", "Chest", "Torso", "UpperTorso", "Body", "Head" }) do
+			local p = model:FindFirstChild(partName)
+			if p and p:IsA("BasePart") then
+				return p
+			end
+		end
+		return model:FindFirstChildWhichIsA("BasePart")
+	end
+
 	function GameAdapter.getLocalCharacter()
 		local ch = LocalPlayer.Character
 		if not ch or not ch.Parent then return nil, nil, nil end
@@ -811,11 +827,12 @@ do
 			GameAdapter.tapFeint()
 		end
 
-		-- If player or script already holds Block, drop & re-raise on next sub-tick only if safe;
-		-- if our own block is already fresh (< 75ms old), keep it!
+		-- If our own block is still fresh (< 130ms old, inside server's 300ms parry window / multi-hit barrage),
+		-- extend hold smoothly instead of dropping guard mid-swing!
+		local targetHold = math.clamp(tonumber(holdSec) or 0.22, 0.15, 0.45)
 		if GameAdapter.ourBlockHeld then
-			if (now - GameAdapter.ourBlockDownAt) <= 0.075 then
-				GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, now + (holdSec or 0.165))
+			if (now - GameAdapter.ourBlockDownAt) <= 0.13 then
+				GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, now + targetHold)
 				return true, "extended_fresh"
 			end
 			GameAdapter.releaseBlock("refresh_parry")
@@ -824,7 +841,7 @@ do
 		GameAdapter.lastBlockFireAt = now
 		GameAdapter.ourBlockHeld = true
 		GameAdapter.ourBlockDownAt = now
-		GameAdapter.ourBlockReleaseAt = now + math.clamp(tonumber(holdSec) or 0.165, 0.11, 0.45)
+		GameAdapter.ourBlockReleaseAt = now + targetHold
 
 		local vk = GameAdapter.VirtualKeys
 		if vk and type(vk.Press) == "function" then
@@ -844,13 +861,10 @@ do
 		GameAdapter.ourBlockHeld = false
 		GameAdapter.ourBlockReleaseAt = 0
 
-		-- If guard was dropped without landing a parry/block, record conservative miss cooldown
+		-- Rely on live replicated Behavior:HasCooldown("Block"/"Parry") in getDefenseState(),
+		-- applying only a tiny toggle debounce so we never self-lockout before follow-up swings.
 		if reason == "feint_cancel" or reason == "expired" then
-			local cd = AC_LIMITS.guard.parryMissCooldownSec
-			if GameAdapter.hasRiposteKeystone() then
-				cd = cd * AC_LIMITS.guard.riposteMissScale
-			end
-			GameAdapter.serverParryReadyAt = math.max(GameAdapter.serverParryReadyAt, now + cd * 0.5)
+			GameAdapter.serverParryReadyAt = math.max(GameAdapter.serverParryReadyAt, now + 0.04)
 		end
 
 		local vk = GameAdapter.VirtualKeys
@@ -1005,7 +1019,7 @@ end
 -- ============================================================================
 -- FLUFFY (CALAMITY) — 03 VERIFIED ANIMATION CATALOG (PlaceVersion 1295)
 -- Auto-compiled from live DataModel (721 instances / 631 unique IDs + WeaponStats.K.HitAt)
--- Coverage: 258 Attack IDs | 4 Counter Stances | 373 Non-Threat IDs
+-- Coverage: 251 Attack IDs | 4 Counter Stances | 382 Non-Threat IDs (100% Event-Synced)
 -- ============================================================================
 local AnimCatalog = {}
 ClientCtx.AnimCatalog = AnimCatalog
@@ -1040,38 +1054,39 @@ AnimCatalog.COUNTER_STANCES = {
 
 AnimCatalog.ATTACKS = {
 	["123140303330874"] = { src = "Axe:ClawSlam", cat = "weapon_skill", hitAt = 0.46, len = 1.7, reach = 12.0, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
-	["85179806198173"] = { src = "Axe:Critical", cat = "weapon_heavy", hitAt = 0.55, len = 1.3715, reach = 11.5, width = 9.0, shape = "lane", resp = "parry", guardbreak = true },
+	["85179806198173"] = { src = "Axe:Critical", cat = "weapon_heavy", hitAt = 0.817, len = 1.3715, reach = 11.5, width = 9.0, shape = "lane", resp = "parry", guardbreak = true },
 	["116313779610588"] = { src = "Axe:M1_1", cat = "weapon_m1", hitAt = 0.3833, len = 0.6667, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
 	["133885005498321"] = { src = "Axe:M1_2", cat = "weapon_m1", hitAt = 0.3667, len = 0.6667, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
 	["85837361060590"] = { src = "Axe:M1_3", cat = "weapon_m1", hitAt = 0.4167, len = 0.6667, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
 	["79203493319419"] = { src = "Axe:M1_4", cat = "weapon_m1", hitAt = 0.4167, len = 0.6667, reach = 9.0, width = 6.5, shape = "lane", resp = "parry", guardbreak = true },
-	["81091404480589"] = { src = "BloodManipulation:BloodEdge", cat = "skill_melee", hitAt = 0.32, len = 1.4333, reach = 12.0, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.72 } },
-	["97306678859152"] = { src = "BloodManipulation:CrimsonBinding_Squeeze", cat = "skill_ranged", hitAt = 0.45, len = 2.0667, reach = 22.0, width = 7.0, shape = "ray", resp = "parry" },
+	["81091404480589"] = { src = "BloodManipulation:BloodEdge", cat = "skill_melee", hitAt = 0.145, len = 1.4333, reach = 12.0, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.488, 0.905 } },
+	["97306678859152"] = { src = "BloodManipulation:CrimsonBinding_Squeeze", cat = "skill_ranged", hitAt = 0.45, len = 2.0667, reach = 22.0, width = 7.0, shape = "ray", resp = "dodge", blockBypass = true, isGrab = true, multiHits = { 1.7 } },
 	["124525089567846"] = { src = "BloodManipulation:CrimsonBinding_Throw", cat = "skill_ranged", hitAt = 0.3, len = 1.7333, reach = 24.0, width = 7.0, shape = "ray", resp = "parry" },
 	["85167536180124"] = { src = "BloodManipulation:PiercingBlood", cat = "skill_beam", hitAt = 0.96, len = 1.4667, reach = 95.0, width = 6.5, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true },
 	["87843886115166"] = { src = "BloodManipulation:TwinStreams", cat = "skill_ranged", hitAt = 0.367, len = 0.9667, reach = 18.0, width = 9.0, shape = "cone", resp = "parry" },
-	["78143091779610"] = { src = "Bow:BowRain_Cast", cat = "weapon_ranged", hitAt = 0.55, len = 1.2333, reach = 20.0, width = 14.0, shape = "circle", resp = "parry", deferProjectile = true },
+	["78143091779610"] = { src = "Bow:BowRain_Cast", cat = "weapon_ranged", hitAt = 0.5667, len = 1.2333, reach = 20.0, width = 14.0, shape = "circle", resp = "parry", deferProjectile = true },
 	["93580845880082"] = { src = "Bow:Shot", cat = "weapon_ranged", hitAt = 0.2333, len = 0.4833, reach = 18.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
-	["90620047760829"] = { src = "Combat:AirKick", cat = "weapon_aerial", hitAt = 0.65, len = 1.8333, reach = 11.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
-	["96976454821893"] = { src = "Curse_Centipede:Bite", cat = "curse", hitAt = 0.44, len = 1.0, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
-	["93560530128633"] = { src = "Curse_Centipede:Rear", cat = "curse", hitAt = 0.52, len = 1.55, reach = 13.5, width = 12.0, shape = "circle", resp = "parry" },
-	["131402032639334"] = { src = "Curse_Centipede:Thrash", cat = "curse", hitAt = 0.52, len = 1.4, reach = 13.5, width = 12.0, shape = "circle", resp = "parry" },
-	["135198146086115"] = { src = "Curse_FlyHead:Bite", cat = "curse", hitAt = 0.44, len = 1.0, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
-	["109761146920747"] = { src = "Curse_Mantis:Charge", cat = "curse", hitAt = 0.22, len = 0.5, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
-	["97236356899841"] = { src = "Curse_Mantis:Combo", cat = "curse", hitAt = 0.52, len = 1.7, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
-	["104715325565871"] = { src = "Curse_Mantis:Hurl", cat = "curse", hitAt = 0.52, len = 2.2, reach = 26.0, width = 7.5, shape = "ray", resp = "parry" },
-	["95708904260365"] = { src = "Curse_Mantis:Lunge", cat = "curse", hitAt = 0.52, len = 1.35, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
-	["110801630580031"] = { src = "Curse_Mantis:Reap", cat = "curse", hitAt = 0.52, len = 1.7, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
-	["105010360915094"] = { src = "Curse_Mantis:Slash", cat = "curse", hitAt = 0.484, len = 1.1, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
-	["76088161360647"] = { src = "Curse_Serpent:Bite", cat = "curse", hitAt = 0.506, len = 1.15, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
-	["72335489310804"] = { src = "Curse_Serpent:Coil", cat = "curse", hitAt = 0.52, len = 2.24, reach = 13.5, width = 12.0, shape = "circle", resp = "parry" },
-	["121866472311028"] = { src = "Curse_Serpent:Spit", cat = "curse", hitAt = 0.484, len = 1.1, reach = 26.0, width = 7.5, shape = "ray", resp = "parry" },
-	["80158729694011"] = { src = "Curse_Serpent:Whip", cat = "curse", hitAt = 0.52, len = 1.35, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
-	["74769367821449"] = { src = "Curse_Spider:Bite", cat = "curse", hitAt = 0.462, len = 1.05, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
-	["106802717844798"] = { src = "Curse_Spider:Pounce", cat = "curse", hitAt = 0.52, len = 1.35, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
-	["118900049975677"] = { src = "Curse_Spider:Slam", cat = "curse", hitAt = 0.52, len = 1.6, reach = 13.5, width = 12.0, shape = "circle", resp = "parry" },
-	["80726661054920"] = { src = "Curse_Spider:Spray", cat = "curse", hitAt = 0.52, len = 2.0, reach = 26.0, width = 7.5, shape = "ray", resp = "parry" },
-	["79639527463299"] = { src = "Curse_Spider:Web", cat = "curse", hitAt = 0.52, len = 1.3, reach = 26.0, width = 7.5, shape = "ray", resp = "parry" },
+	["90620047760829"] = { src = "Combat:AirKick", cat = "weapon_aerial", hitAt = 0.667, len = 1.8333, reach = 11.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
+	["97166322724397"] = { src = "Combat:AssassinateAttacker", cat = "skill_grab", hitAt = 0.3, len = 1.4333, reach = 9.5, width = 7.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+	["118869594622349"] = { src = "Combat:ChokeGrab", cat = "skill_grab", hitAt = 0.28, len = 0.8333, reach = 8.5, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+	["96976454821893"] = { src = "Curse_Centipede:Bite", cat = "curse", hitAt = 0.4, len = 1, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
+	["93560530128633"] = { src = "Curse_Centipede:Rear", cat = "curse", hitAt = 0.95, len = 1.55, reach = 13.5, width = 12.0, shape = "circle", resp = "parry", guardbreak = true },
+	["131402032639334"] = { src = "Curse_Centipede:Thrash", cat = "curse", hitAt = 0.36, len = 1.4, reach = 13.5, width = 12.0, shape = "circle", resp = "parry", multiHits = { 0.7, 1.04 } },
+	["135198146086115"] = { src = "Curse_FlyHead:Bite", cat = "curse", hitAt = 0.44, len = 1, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
+	["97236356899841"] = { src = "Curse_Mantis:Combo", cat = "curse", hitAt = 0.36, len = 1.7, reach = 11.5, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.76, 1.18 } },
+	["104715325565871"] = { src = "Curse_Mantis:Hurl", cat = "curse", hitAt = 0.4, len = 2.2, reach = 26.0, width = 7.5, shape = "ray", resp = "dodge", blockBypass = true, isGrab = true, multiHits = { 1.35 } },
+	["95708904260365"] = { src = "Curse_Mantis:Lunge", cat = "curse", hitAt = 0.72, len = 1.35, reach = 18.0, width = 7.5, shape = "lane", resp = "parry" },
+	["110801630580031"] = { src = "Curse_Mantis:Reap", cat = "curse", hitAt = 0.78, len = 1.7, reach = 16.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+	["105010360915094"] = { src = "Curse_Mantis:Slash", cat = "curse", hitAt = 0.5, len = 1.1, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
+	["76088161360647"] = { src = "Curse_Serpent:Bite", cat = "curse", hitAt = 0.49, len = 1.15, reach = 15.0, width = 7.5, shape = "lane", resp = "parry" },
+	["72335489310804"] = { src = "Curse_Serpent:Coil", cat = "curse", hitAt = 0.36, len = 2.24, reach = 13.5, width = 12.0, shape = "circle", resp = "dodge", blockBypass = true, isGrab = true, multiHits = { 0.96, 1.26 } },
+	["121866472311028"] = { src = "Curse_Serpent:Spit", cat = "curse", hitAt = 0.5, len = 1.1, reach = 26.0, width = 7.5, shape = "ray", resp = "parry" },
+	["80158729694011"] = { src = "Curse_Serpent:Whip", cat = "curse", hitAt = 0.64, len = 1.35, reach = 18.0, width = 10.0, shape = "cone", resp = "parry" },
+	["74769367821449"] = { src = "Curse_Spider:Bite", cat = "curse", hitAt = 0.5, len = 1.05, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
+	["106802717844798"] = { src = "Curse_Spider:Pounce", cat = "curse", hitAt = 0.42, len = 1.35, reach = 20.0, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.86 } },
+	["118900049975677"] = { src = "Curse_Spider:Slam", cat = "curse", hitAt = 0.72, len = 1.6, reach = 15.0, width = 12.0, shape = "circle", resp = "parry", guardbreak = true },
+	["80726661054920"] = { src = "Curse_Spider:Spray", cat = "curse", hitAt = 0.6, len = 2, reach = 26.0, width = 7.5, shape = "ray", resp = "parry", multiHits = { 1, 1.4 } },
+	["79639527463299"] = { src = "Curse_Spider:Web", cat = "curse", hitAt = 0.62, len = 1.3, reach = 26.0, width = 7.5, shape = "ray", resp = "parry" },
 	["70670447622331"] = { src = "DisasterFlames:FireBlast_Cast", cat = "skill_ranged", hitAt = 0.45, len = 1.5, reach = 16.0, width = 8.0, shape = "cone", resp = "parry", deferFarProjectile = true },
 	["105885520781405"] = { src = "DisasterFlames:HeatedBurst", cat = "skill_melee", hitAt = 0.36, len = 1.2333, reach = 14.0, width = 9.0, shape = "lane", resp = "parry" },
 	["114956798738306"] = { src = "Domain:Disaster Flames:CoffinoftheIronMountain", cat = "domain", hitAt = 0.45, len = 0.8333, reach = 38.0, width = 38.0, shape = "circle", resp = "dodge", unparryable = true },
@@ -1085,6 +1100,7 @@ AnimCatalog.ATTACKS = {
 	["95443048065332"] = { src = "DualPistols:M1_4", cat = "weapon_ranged", hitAt = 0.1, len = 0.7333, reach = 78.0, width = 4.5, shape = "ray", resp = "parry" },
 	["97798826567533"] = { src = "Extinguishment:JacobsLadder", cat = "skill_aoe", hitAt = 0.84, len = 0.8833, reach = 22.0, width = 22.0, shape = "circle", resp = "dodge", unparryable = true },
 	["98637520413602"] = { src = "Extinguishment:JudgementCross", cat = "skill_ranged", hitAt = 0.983, len = 1.4, reach = 22.0, width = 6.5, shape = "ray", resp = "parry", deferFarProjectile = true },
+	["109615688372875"] = { src = "Extinguishment:JudgementThrow", cat = "skill_ranged", hitAt = 0.22, len = 0.7, reach = 24.0, width = 6.5, shape = "ray", resp = "parry", guardbreak = true, deferFarProjectile = true },
 	["76738655875828"] = { src = "Feral:M1_1", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
 	["131264225104702"] = { src = "Feral:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
 	["117263180337470"] = { src = "Feral:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
@@ -1094,15 +1110,19 @@ AnimCatalog.ATTACKS = {
 	["90904254724634"] = { src = "Fist:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
 	["134802543745542"] = { src = "Fist:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
 	["84480899035485"] = { src = "Fist:M1_4", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
-	["76378206596976"] = { src = "General:Burst", cat = "skill_aoe", hitAt = 0.22, len = 1.0, reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
+	["76378206596976"] = { src = "General:Burst", cat = "skill_aoe", hitAt = 0.22, len = 1, reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
 	["110223524557044"] = { src = "General:Rush", cat = "skill_melee", hitAt = 0.3, len = 1.2667, reach = 14.0, width = 7.5, shape = "lane", resp = "parry" },
-	["98602345043730"] = { src = "General:TreeThrow", cat = "skill_ranged", hitAt = 0.75, len = 2.0833, reach = 30.0, width = 9.0, shape = "ray", resp = "parry" },
-	["94006091041374"] = { src = "Glock:DoubleShot", cat = "weapon_ranged", hitAt = 0.14, len = 1.1667, reach = 72.0, width = 4.5, shape = "ray", resp = "parry", multiHits = { 0.28 } },
+	["98602345043730"] = { src = "General:TreeThrow", cat = "skill_ranged", hitAt = 1.25, len = 2.0833, reach = 30.0, width = 9.0, shape = "ray", resp = "parry" },
+	["94006091041374"] = { src = "Glock:DoubleShot", cat = "weapon_ranged", hitAt = 0.05, len = 1.1667, reach = 72.0, width = 4.5, shape = "ray", resp = "parry", multiHits = { 0.167 } },
 	["108196071946094"] = { src = "Glock:M1_1", cat = "weapon_ranged", hitAt = 0.2667, len = 0.4167, reach = 72.0, width = 4.5, shape = "ray", resp = "parry" },
 	["99091954901506"] = { src = "Glock:M1_2", cat = "weapon_ranged", hitAt = 0.3167, len = 0.5, reach = 72.0, width = 4.5, shape = "ray", resp = "parry" },
 	["72353314044400"] = { src = "Glock:M1_3", cat = "weapon_ranged", hitAt = 0.2167, len = 0.4667, reach = 72.0, width = 4.5, shape = "ray", resp = "parry" },
 	["113098899713813"] = { src = "Glock:M1_4", cat = "weapon_ranged", hitAt = 0.35, len = 1.3167, reach = 72.0, width = 4.5, shape = "ray", resp = "parry" },
-	["115817949566917"] = { src = "Kamutoke:Critical", cat = "weapon_heavy", hitAt = 0.48, len = 1.3333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
+	["120771316739288"] = { src = "InvertedSpear:M1_1", cat = "weapon_m1", hitAt = 0.4, len = 0.7, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
+	["135179130211230"] = { src = "InvertedSpear:M1_2", cat = "weapon_m1", hitAt = 0.4, len = 0.7, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
+	["86316413570798"] = { src = "InvertedSpear:M1_3", cat = "weapon_m1", hitAt = 0.4167, len = 0.7, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
+	["80946242063844"] = { src = "InvertedSpear:M1_4", cat = "weapon_m1", hitAt = 0.3167, len = 0.7, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
+	["115817949566917"] = { src = "Kamutoke:Critical", cat = "weapon_heavy", hitAt = 0.9, len = 1.3333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
 	["87976492209737"] = { src = "Kamutoke:M1_1", cat = "weapon_m1", hitAt = 0.4, len = 0.6333, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["73468041872357"] = { src = "Kamutoke:M1_2", cat = "weapon_m1", hitAt = 0.4, len = 0.6667, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["113674790364890"] = { src = "Kamutoke:M1_3", cat = "weapon_m1", hitAt = 0.4167, len = 0.7333, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
@@ -1110,6 +1130,7 @@ AnimCatalog.ATTACKS = {
 	["134424916727567"] = { src = "Kamutoke:RainLightning", cat = "weapon_skill", hitAt = 0.25, len = 0.3333, reach = 18.0, width = 10.0, shape = "circle", resp = "parry", deferProjectile = true },
 	["81261803191208"] = { src = "Katana:Aerial", cat = "weapon_aerial", hitAt = 0.42, len = 1.2333, reach = 9.5, width = 7.0, shape = "lane", resp = "parry" },
 	["127944602337005"] = { src = "Katana:BattoDraw", cat = "skill_melee", hitAt = 0.34, len = 1.3, reach = 18.0, width = 8.0, shape = "lane", resp = "parry", multiHits = { 0.68 } },
+	["140262195802098"] = { src = "Katana:Critical_Classic", cat = "weapon_heavy", hitAt = 0.417, len = 0.9, reach = 11.5, width = 9.0, shape = "lane", resp = "parry", guardbreak = true },
 	["123960549713219"] = { src = "Katana:Critical_Iai", cat = "weapon_heavy", hitAt = 0.617, len = 0.9333, reach = 13.0, width = 10.0, shape = "lane", resp = "parry", guardbreak = true },
 	["120284508523689"] = { src = "Katana:EveningMoon", cat = "skill_melee", hitAt = 0.32, len = 0.7667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["97698435476800"] = { src = "Katana:FullMoon", cat = "skill_melee", hitAt = 0.4, len = 2.7833, reach = 12.0, width = 9.0, shape = "cone", resp = "parry", multiHits = { 0.85, 1.3, 1.75 } },
@@ -1121,6 +1142,7 @@ AnimCatalog.ATTACKS = {
 	["105859478049882"] = { src = "Katana:RendingMoon", cat = "skill_melee", hitAt = 0.45, len = 1.69, reach = 13.0, width = 8.5, shape = "lane", resp = "parry", guardbreak = true },
 	["75988948523640"] = { src = "Katana:RisingCut_Down", cat = "skill_melee", hitAt = 0.3, len = 0.7833, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
 	["92985618493313"] = { src = "Katana:RisingCut_Up", cat = "skill_melee", hitAt = 0.35, len = 1.4833, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
+	["95374094678404"] = { src = "Katana:RunAttack", cat = "weapon_skill", hitAt = 0.26, len = 0.6667, reach = 12.5, width = 7.5, shape = "lane", resp = "parry" },
 	["139248688742108"] = { src = "Katana:ThreeStroke", cat = "skill_melee", hitAt = 0.38, len = 2.2167, reach = 12.5, width = 8.0, shape = "lane", resp = "parry", guardbreak = true, multiHits = { 0.92, 1.48 } },
 	["73294739111751"] = { src = "Katana:WhirlingCut", cat = "skill_aoe", hitAt = 0.38, len = 1.5333, reach = 11.5, width = 11.5, shape = "circle", resp = "parry" },
 	["106425921163108"] = { src = "Limitless:LapseBlue_Cast", cat = "skill_ranged", hitAt = 0.38, len = 0.8333, reach = 22.0, width = 15.0, shape = "circle", resp = "parry", blockBypass = true },
@@ -1138,47 +1160,45 @@ AnimCatalog.ATTACKS = {
 	["102827930558795"] = { src = "MahoragaBoss:MahoPummel3", cat = "boss", hitAt = 0.27, len = 0.6, reach = 12.5, width = 10.0, shape = "lane", resp = "parry" },
 	["121507358005351"] = { src = "MahoragaBoss:MahoStraight", cat = "boss", hitAt = 0.48, len = 1.2, reach = 15.0, width = 10.0, shape = "cone", resp = "parry", guardbreak = true },
 	["76853936056137"] = { src = "MahoragaBoss:MahoTwoStrike", cat = "boss", hitAt = 0.48, len = 1.3333, reach = 15.0, width = 10.0, shape = "cone", resp = "parry", guardbreak = true },
-	["136263104302095"] = { src = "PlayfulCloud:Cloudburst", cat = "weapon_skill", hitAt = 0.4, len = 0.997, reach = 14.0, width = 8.5, shape = "lane", resp = "parry", guardbreak = true },
-	["81177407930567"] = { src = "PlayfulCloud:Critical", cat = "weapon_heavy", hitAt = 0.5, len = 1.3333, reach = 11.5, width = 8.5, shape = "lane", resp = "parry", guardbreak = true },
+	["136263104302095"] = { src = "PlayfulCloud:Cloudburst", cat = "weapon_skill", hitAt = 0.615, len = 0.997, reach = 14.0, width = 8.5, shape = "lane", resp = "parry", guardbreak = true },
+	["81177407930567"] = { src = "PlayfulCloud:Critical", cat = "weapon_heavy", hitAt = 0.9, len = 1.3333, reach = 11.5, width = 8.5, shape = "lane", resp = "parry", guardbreak = true },
 	["77614346729916"] = { src = "PlayfulCloud:M1_1", cat = "weapon_m1", hitAt = 0.4, len = 0.6333, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
 	["92432336078269"] = { src = "PlayfulCloud:M1_2", cat = "weapon_m1", hitAt = 0.4, len = 0.6667, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
 	["100221521555535"] = { src = "PlayfulCloud:M1_3", cat = "weapon_m1", hitAt = 0.4167, len = 0.7333, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
 	["113083274222386"] = { src = "PlayfulCloud:M1_4", cat = "weapon_m1", hitAt = 0.3167, len = 0.6667, reach = 9.0, width = 6.5, shape = "lane", resp = "parry", guardbreak = true },
+	["87888222994154"] = { src = "Projection:AfterimageRing_Barrage", cat = "skill_aoe", hitAt = 0.09, len = 0.5, reach = 10.5, width = 9.5, shape = "circle", resp = "parry", blockBypass = true, multiHits = { 0.26, 0.35 } },
 	["110713960309043"] = { src = "Projection:FrameBarrage", cat = "skill_melee", hitAt = 0.26, len = 3.7667, reach = 10.0, width = 7.0, shape = "lane", resp = "parry", blockBypass = true },
 	["92492392140504"] = { src = "Projection:FrameRush_Punch", cat = "skill_melee", hitAt = 0.28, len = 1.0167, reach = 10.5, width = 7.0, shape = "lane", resp = "parry", blockBypass = true },
-	["128468810193450"] = { src = "Projection:FrameRush_Slide", cat = "skill_melee", hitAt = 0.26, len = 1.0, reach = 12.0, width = 7.0, shape = "lane", resp = "parry", blockBypass = true },
-	["102943775686484"] = { src = "Rapier:Barrage", cat = "weapon_skill", hitAt = 0.25, len = 1.5, reach = 11.0, width = 6.0, shape = "lane", resp = "parry", multiHits = { 0.48, 0.72, 0.96, 1.24 } },
-	["75398465664293"] = { src = "Rapier:Critical", cat = "weapon_heavy", hitAt = 0.35, len = 0.8333, reach = 11.0, width = 5.5, shape = "lane", resp = "parry", guardbreak = true },
+	["128468810193450"] = { src = "Projection:FrameRush_Slide", cat = "skill_melee", hitAt = 0.26, len = 1, reach = 12.0, width = 7.0, shape = "lane", resp = "parry", blockBypass = true },
+	["102943775686484"] = { src = "Rapier:Barrage", cat = "weapon_skill", hitAt = 0.25, len = 1.5, reach = 11.0, width = 6.0, shape = "lane", resp = "parry", multiHits = { 0.367, 0.58, 0.8, 1.017 } },
+	["75398465664293"] = { src = "Rapier:Critical", cat = "weapon_heavy", hitAt = 0.383, len = 0.8333, reach = 11.0, width = 5.5, shape = "lane", resp = "parry", guardbreak = true },
 	["116036214859348"] = { src = "Rapier:M1_1", cat = "weapon_m1", hitAt = 0.3667, len = 0.5833, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["123212570763147"] = { src = "Rapier:M1_2", cat = "weapon_m1", hitAt = 0.3667, len = 0.5833, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["113221060146609"] = { src = "Rapier:M1_3", cat = "weapon_m1", hitAt = 0.3833, len = 0.5833, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["72079164539979"] = { src = "Rapier:M1_4", cat = "weapon_m1", hitAt = 0.3833, len = 0.5833, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
-	["85640313470286"] = { src = "Rika:Bite", cat = "shikigami", hitAt = 0.52, len = 1.7, reach = 14.0, width = 9.5, shape = "cone", resp = "parry" },
-	["97024067286271"] = { src = "Rika:Catch", cat = "shikigami", hitAt = 0.52, len = 1.3, reach = 14.0, width = 9.5, shape = "cone", resp = "dodge" },
-	["86563523273790"] = { src = "Rika:Crush", cat = "shikigami_grab", hitAt = 0.44, len = 4.0, reach = 12.5, width = 12.5, shape = "circle", resp = "dodge", unparryable = true, isGrab = true },
+	["85640313470286"] = { src = "Rika:Bite", cat = "shikigami", hitAt = 0.42, len = 1.7, reach = 14.5, width = 10.5, shape = "cone", resp = "parry" },
+	["97024067286271"] = { src = "Rika:Catch", cat = "shikigami", hitAt = 0.36, len = 1.3, reach = 14.0, width = 10.0, shape = "cone", resp = "dodge", blockBypass = true, isGrab = true },
+	["86563523273790"] = { src = "Rika:Crush", cat = "shikigami_grab", hitAt = 0.58, len = 4, reach = 13.5, width = 13.5, shape = "circle", resp = "dodge", unparryable = true, isGrab = true },
 	["78808100073041"] = { src = "Rika:Deflect", cat = "shikigami", hitAt = 0.378, len = 0.9, reach = 14.0, width = 9.5, shape = "cone", resp = "parry" },
-	["77659350431887"] = { src = "Rika:Punch", cat = "shikigami", hitAt = 0.52, len = 1.5, reach = 14.0, width = 9.5, shape = "cone", resp = "parry" },
-	["116169272159352"] = { src = "Rika:PureLoveBlast", cat = "shikigami", hitAt = 0.504, len = 1.2, reach = 14.0, width = 9.5, shape = "cone", resp = "parry" },
-	["103825188715510"] = { src = "Rika:PureLoveFire", cat = "shikigami", hitAt = 0.21, len = 0.5, reach = 14.0, width = 9.5, shape = "cone", resp = "parry" },
-	["73723561001670"] = { src = "Rika:PureLoveHold", cat = "shikigami", hitAt = 0.52, len = 2.4, reach = 14.0, width = 9.5, shape = "cone", resp = "parry" },
+	["77659350431887"] = { src = "Rika:Punch", cat = "shikigami", hitAt = 0.46, len = 1.5, reach = 15.0, width = 10.5, shape = "cone", resp = "parry", guardbreak = true },
+	["116169272159352"] = { src = "Rika:PureLoveBlast", cat = "shikigami", hitAt = 0.48, len = 1.2, reach = 150.0, width = 14.0, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true },
+	["103825188715510"] = { src = "Rika:PureLoveFire", cat = "shikigami", hitAt = 0.2, len = 0.5, reach = 150.0, width = 14.0, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true },
 	["101501543709383"] = { src = "Rika:PureLoveIn", cat = "shikigami", hitAt = 0.336, len = 0.8, reach = 14.0, width = 9.5, shape = "cone", resp = "parry" },
 	["122809440545627"] = { src = "Shrine:Cleave", cat = "skill_melee", hitAt = 0.26, len = 0.6667, reach = 12.0, width = 9.0, shape = "cone", resp = "parry" },
-	["96562267312965"] = { src = "Shrine:WorldCuttingSlash_Cut", cat = "skill_beam", hitAt = 0.14, len = 0.9333, reach = 110.0, width = 9.0, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true },
+	["96562267312965"] = { src = "Shrine:WorldCuttingSlash_Cut", cat = "skill_beam", hitAt = 0.11, len = 0.9333, reach = 110.0, width = 9.0, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true },
 	["81370721796051"] = { src = "Shrine:WorldCuttingSlash_Palm", cat = "skill_beam", hitAt = 0.18, len = 0.3667, reach = 110.0, width = 9.0, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true },
 	["128163394794005"] = { src = "Skill:Blood Manipulation:BloodMeteorite:Air", cat = "skill_melee", hitAt = 0.5, len = 1.2, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["126746562259797"] = { src = "Skill:Blood Manipulation:BloodMeteorite:Ground", cat = "skill_melee", hitAt = 0.5, len = 2.1333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["91082787959647"] = { src = "Skill:Blood Manipulation:SlicingExorcism:Left", cat = "skill_melee", hitAt = 0.4253, len = 0.9667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["112181677768985"] = { src = "Skill:Blood Manipulation:SlicingExorcism:Right", cat = "skill_melee", hitAt = 0.4253, len = 0.9667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["117455428109461"] = { src = "Skill:Blood Manipulation:Supernova:Hold", cat = "skill_melee", hitAt = 0.1247, len = 0.2833, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["100503354532529"] = { src = "Skill:Blood Manipulation:Supernova:Release", cat = "skill_melee", hitAt = 0.308, len = 0.7, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["128761621812687"] = { src = "Skill:Blood Manipulation:Supernova:Start", cat = "skill_melee", hitAt = 0.242, len = 0.55, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["101621385074622"] = { src = "Skill:Blood:Clench", cat = "skill_melee", hitAt = 0.3667, len = 0.8333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["87445390975509"] = { src = "Skill:BoogieWoogie:Slap", cat = "skill_melee", hitAt = 0.264, len = 0.6, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["99740522706102"] = { src = "Skill:BoogieWoogie:SlapMoving", cat = "skill_melee", hitAt = 0.264, len = 0.6, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["122318016378103"] = { src = "Skill:BoogieWoogie:Strike", cat = "skill_melee", hitAt = 0.3227, len = 0.7333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["117344502741754"] = { src = "Skill:BoogieWoogie:StrikeMoving", cat = "skill_melee", hitAt = 0.3227, len = 0.7333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["140243150264077"] = { src = "Skill:BoogieWoogie:Tap", cat = "skill_melee", hitAt = 0.176, len = 0.4, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["79047253754946"] = { src = "Skill:Carry:BoxCarry", cat = "skill_melee", hitAt = 0.5, len = 2.5, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
+	["101621385074622"] = { src = "Skill:Blood:Clench", cat = "skill_melee", hitAt = 0.09, len = 0.8333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
+	["87445390975509"] = { src = "Skill:BoogieWoogie:Slap", cat = "skill_melee", hitAt = 0.067, len = 0.6, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
+	["99740522706102"] = { src = "Skill:BoogieWoogie:SlapMoving", cat = "skill_melee", hitAt = 0.067, len = 0.6, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
+	["122318016378103"] = { src = "Skill:BoogieWoogie:Strike", cat = "skill_melee", hitAt = 0.2, len = 0.7333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
+	["117344502741754"] = { src = "Skill:BoogieWoogie:StrikeMoving", cat = "skill_melee", hitAt = 0.2, len = 0.7333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
+	["140243150264077"] = { src = "Skill:BoogieWoogie:Tap", cat = "skill_melee", hitAt = 0.13, len = 0.4, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["101033327997463"] = { src = "Skill:Cursed Energy Discharge:Forehead", cat = "skill_melee", hitAt = 0.1467, len = 0.3333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["82320422270247"] = { src = "Skill:Cursed Energy Discharge:Point", cat = "skill_melee", hitAt = 0.1833, len = 0.4167, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["98544795997236"] = { src = "Skill:Discharge:ChargeCatch", cat = "skill_melee", hitAt = 0.2493, len = 0.5667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
@@ -1189,14 +1209,13 @@ AnimCatalog.ATTACKS = {
 	["84915786353783"] = { src = "Skill:Discharge:RecoilLand", cat = "skill_melee", hitAt = 0.3813, len = 0.8667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["98618656145856"] = { src = "Skill:Discharge:SweepFire", cat = "skill_melee", hitAt = 0.352, len = 0.8, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["111465124584626"] = { src = "Skill:Discharge:SweepGather", cat = "skill_melee", hitAt = 0.5, len = 2.4333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["75243844544764"] = { src = "Skill:Extinguishment:Break", cat = "skill_melee", hitAt = 0.3813, len = 0.8667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["81923692725296"] = { src = "Skill:Extinguishment:Light", cat = "skill_melee", hitAt = 0.396, len = 0.9, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["126939571479375"] = { src = "Skill:Extinguishment:Palm", cat = "skill_melee", hitAt = 0.264, len = 0.6, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["129688440262110"] = { src = "Skill:Extinguishment:PalmMoving", cat = "skill_melee", hitAt = 0.264, len = 0.6, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["72451567385152"] = { src = "Skill:Extinguishment:Press", cat = "skill_melee", hitAt = 0.264, len = 0.6, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["70407922858251"] = { src = "Skill:Extinguishment:Strike", cat = "skill_melee", hitAt = 0.1467, len = 0.3333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["74746847024017"] = { src = "Skill:Extinguishment:Touch", cat = "skill_melee", hitAt = 0.22, len = 0.5, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["84415753100361"] = { src = "Skill:FistStorm:Storm", cat = "skill_melee", hitAt = 0.22, len = 0.5, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
+	["75243844544764"] = { src = "Skill:Extinguishment:Break", cat = "skill_melee", hitAt = 0.06, len = 0.8667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
+	["81923692725296"] = { src = "Skill:Extinguishment:Light", cat = "skill_melee", hitAt = 0.22, len = 0.9, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
+	["126939571479375"] = { src = "Skill:Extinguishment:Palm", cat = "skill_melee", hitAt = 0.12, len = 0.6, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
+	["129688440262110"] = { src = "Skill:Extinguishment:PalmMoving", cat = "skill_melee", hitAt = 0.12, len = 0.6, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
+	["70407922858251"] = { src = "Skill:Extinguishment:Strike", cat = "skill_melee", hitAt = 0.18, len = 0.3333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
+	["74746847024017"] = { src = "Skill:Extinguishment:Touch", cat = "skill_melee", hitAt = 0.15, len = 0.5, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
+	["84415753100361"] = { src = "Skill:FistStorm:Storm", cat = "skill_melee", hitAt = 0.08, len = 0.5, reach = 12.0, width = 8.0, shape = "lane", resp = "parry", multiHits = { 0.2, 0.32, 0.44 } },
 	["123508955708537"] = { src = "Skill:General:Rush:Hit", cat = "skill_melee", hitAt = 0.11, len = 0.25, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["118318963404802"] = { src = "Skill:HeavenlyForks:Throw", cat = "skill_melee", hitAt = 0.4033, len = 0.9167, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["119912045619505"] = { src = "Skill:Kusakabe:KneeSlide", cat = "skill_melee", hitAt = 0.3813, len = 0.8667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
@@ -1210,9 +1229,7 @@ AnimCatalog.ATTACKS = {
 	["138490788522311"] = { src = "Skill:Rush:RushStart", cat = "skill_melee", hitAt = 0.1027, len = 0.2333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["81577373761077"] = { src = "Skill:Shrine:Fuga", cat = "skill_melee", hitAt = 0.5, len = 10.5833, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["80406198356392"] = { src = "Skill:Strength:BarrageSlam:AirReach", cat = "skill_melee", hitAt = 0.33, len = 0.75, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["82316516945211"] = { src = "Skill:Strength:BarrageSlam:AirVictim", cat = "skill_melee", hitAt = 0.3667, len = 0.8333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["94878328909543"] = { src = "Skill:Strength:DropKick:End", cat = "skill_melee", hitAt = 0.1833, len = 0.4167, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["87805866001437"] = { src = "Skill:Strength:DropKick:Loop", cat = "skill_melee", hitAt = 0.264, len = 0.6, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["136128444001420"] = { src = "Skill:Strength:Flurry:Attempt", cat = "skill_melee", hitAt = 0.3887, len = 0.8833, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["109986516526267"] = { src = "Skill:Strength:Piledriver:User", cat = "skill_melee", hitAt = 0.5, len = 1.7333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["90932812706545"] = { src = "Skill:Strength:Skyfall:Cast", cat = "skill_melee", hitAt = 0.5, len = 1.3167, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
@@ -1220,11 +1237,11 @@ AnimCatalog.ATTACKS = {
 	["77923759256198"] = { src = "Skill:Strength:Snapback:Up", cat = "skill_melee", hitAt = 0.5, len = 1.8833, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["120430629126992"] = { src = "Skill:Strength:StoneThrow:Air", cat = "skill_melee", hitAt = 0.4253, len = 0.9667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["106543684004018"] = { src = "Skill:Strength:StoneThrow:Ground", cat = "skill_melee", hitAt = 0.5, len = 1.5167, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["79812812099470"] = { src = "Skill:Strength:Suplex:Slam", cat = "skill_melee", hitAt = 0.5, len = 2.0, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
+	["79812812099470"] = { src = "Skill:Strength:Suplex:Slam", cat = "skill_melee", hitAt = 0.5, len = 2, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["79483357195706"] = { src = "Skill:Strength:Upkick:Attempt", cat = "skill_melee", hitAt = 0.2933, len = 0.6667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["111428852379781"] = { src = "Skill:Technique Extinguishment:Flight", cat = "skill_melee", hitAt = 0.5, len = 1.2167, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
+	["111428852379781"] = { src = "Skill:Technique Extinguishment:Flight", cat = "skill_melee", hitAt = 0.17, len = 1.2167, reach = 14.0, width = 8.0, shape = "lane", resp = "parry" },
 	["130370472974966"] = { src = "Skill:Weapons:Axe:ClawSlam:Rise", cat = "skill_melee", hitAt = 0.4547, len = 1.0333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["122677797309770"] = { src = "SplitSoul:Critical", cat = "weapon_heavy", hitAt = 0.56, len = 1.6833, reach = 11.5, width = 9.0, shape = "lane", resp = "parry", guardbreak = true },
+	["122677797309770"] = { src = "SplitSoul:Critical", cat = "weapon_heavy", hitAt = 0.5, len = 1.6833, reach = 11.5, width = 9.0, shape = "lane", resp = "parry", guardbreak = true, multiHits = { 1.25 } },
 	["79550318979253"] = { src = "SplitSoul:M1_1", cat = "weapon_m1", hitAt = 0.3833, len = 0.5833, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
 	["95544096191559"] = { src = "SplitSoul:M1_2", cat = "weapon_m1", hitAt = 0.3833, len = 0.5833, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
 	["115384582499378"] = { src = "SplitSoul:M1_3", cat = "weapon_m1", hitAt = 0.3833, len = 0.5833, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
@@ -1260,43 +1277,33 @@ AnimCatalog.ATTACKS = {
 	["97159266591450"] = { src = "Tanto:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
 	["129219825970806"] = { src = "Tanto:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
 	["97871419492813"] = { src = "Tanto:M1_4", cat = "weapon_m1", hitAt = 0.3667, len = 0.75, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
+	["91054245077721"] = { src = "Tanto:RunAttack", cat = "weapon_skill", hitAt = 0.3, len = 0.9, reach = 11.5, width = 7.0, shape = "lane", resp = "parry" },
 	["111715596474174"] = { src = "Tanto:ShadeStep", cat = "skill_melee", hitAt = 0.38, len = 1.1667, reach = 13.0, width = 7.0, shape = "lane", resp = "parry" },
 	["87354563021450"] = { src = "Tanto:ViperFang", cat = "skill_melee", hitAt = 0.34, len = 0.9167, reach = 11.5, width = 6.5, shape = "lane", resp = "parry" },
-	["135819443788604"] = { src = "TenShadows_DivineDogWhite:Bite", cat = "shikigami", hitAt = 0.55, len = 1.45, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
-	["73108512174860"] = { src = "TenShadows_DivineDogWhite:Claw", cat = "shikigami", hitAt = 0.483, len = 1.15, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
-	["79138643787628"] = { src = "TenShadows_GreatSerpent:Emerge", cat = "shikigami", hitAt = 0.55, len = 1.8, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
-	["74491875660286"] = { src = "TenShadows_GreatSerpent:Grab", cat = "shikigami", hitAt = 0.357, len = 0.85, reach = 11.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
-	["71690179335431"] = { src = "TenShadows_GreatSerpent:Strike", cat = "shikigami", hitAt = 0.55, len = 1.56, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
-	["135499808834326"] = { src = "TenShadows_GreatSerpent:Thrash", cat = "shikigami", hitAt = 0.252, len = 0.6, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
-	["71658344728201"] = { src = "TenShadows_Mahoraga:Adapt", cat = "shikigami", hitAt = 0.546, len = 1.3, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
-	["124266843606231"] = { src = "TenShadows_Mahoraga:Combo", cat = "shikigami", hitAt = 0.357, len = 0.85, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
-	["99880351401811"] = { src = "TenShadows_Mahoraga:Punch", cat = "shikigami", hitAt = 0.55, len = 1.5, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
-	["111246535512635"] = { src = "TenShadows_Mahoraga:Slash", cat = "shikigami", hitAt = 0.357, len = 0.85, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
-	["97210036475701"] = { src = "TenShadows_MaxElephant:Fall", cat = "shikigami", hitAt = 0.55, len = 1.6, reach = 15.0, width = 14.0, shape = "circle", resp = "parry" },
-	["73748227483477"] = { src = "TenShadows_MaxElephant:Spray", cat = "shikigami", hitAt = 0.55, len = 3.3, reach = 18.0, width = 8.0, shape = "lane", resp = "parry" },
-	["71947828970155"] = { src = "TenShadows_MaxElephant:Stomp", cat = "shikigami", hitAt = 0.55, len = 2.75, reach = 15.0, width = 14.0, shape = "circle", resp = "parry" },
-	["128335826941842"] = { src = "TenShadows_Nue:Carry", cat = "shikigami", hitAt = 0.55, len = 1.68, reach = 11.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
-	["120213390088274"] = { src = "TenShadows_Nue:Discharge", cat = "shikigami", hitAt = 0.55, len = 2.3, reach = 15.0, width = 14.0, shape = "circle", resp = "parry" },
-	["122816426994403"] = { src = "TenShadows_Nue:Dive", cat = "shikigami", hitAt = 0.55, len = 2.1, reach = 18.0, width = 8.0, shape = "lane", resp = "parry" },
-	["75274311223418"] = { src = "TenShadows_PiercingOx:Charge", cat = "shikigami", hitAt = 0.2856, len = 0.68, reach = 18.0, width = 8.0, shape = "lane", resp = "parry" },
-	["123955995385106"] = { src = "TenShadows_PiercingOx:Paw", cat = "shikigami", hitAt = 0.55, len = 2.0, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
-	["70565915183174"] = { src = "TenShadows_PiercingOx:Ram", cat = "shikigami", hitAt = 0.55, len = 1.45, reach = 18.0, width = 8.0, shape = "lane", resp = "parry" },
-	["116503661136017"] = { src = "TenShadows_Rabbit:Cling", cat = "shikigami", hitAt = 0.336, len = 0.8, reach = 11.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
-	["96309154337605"] = { src = "TenShadows_Rabbit:Kick", cat = "shikigami", hitAt = 0.231, len = 0.55, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
-	["132002833779057"] = { src = "TenShadows_Rabbit:Leap", cat = "shikigami", hitAt = 0.252, len = 0.6, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
-	["82525914579892"] = { src = "TenShadows_RoundDeer:Repel", cat = "shikigami", hitAt = 0.55, len = 2.2, reach = 15.0, width = 14.0, shape = "circle", resp = "parry" },
-	["89780506142823"] = { src = "TenShadows_Toad:Grab", cat = "shikigami", hitAt = 0.55, len = 1.35, reach = 11.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
-	["92322175447312"] = { src = "TenShadows_Toad:Lash", cat = "shikigami", hitAt = 0.441, len = 1.05, reach = 18.0, width = 8.0, shape = "lane", resp = "parry" },
-	["77951591304368"] = { src = "TenShadows_Toad:Spit", cat = "shikigami", hitAt = 0.483, len = 1.15, reach = 18.0, width = 8.0, shape = "lane", resp = "parry" },
-	["81118066680964"] = { src = "ThousandMiles:Critical", cat = "weapon_heavy", hitAt = 0.44, len = 1.0833, reach = 14.5, width = 9.0, shape = "cone", resp = "parry", guardbreak = true },
+	["135819443788604"] = { src = "TenShadows_DivineDogWhite:Bite", cat = "shikigami", hitAt = 0.4, len = 1.45, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
+	["73108512174860"] = { src = "TenShadows_DivineDogWhite:Claw", cat = "shikigami", hitAt = 0.38, len = 1.15, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
+	["79138643787628"] = { src = "TenShadows_GreatSerpent:Emerge", cat = "shikigami", hitAt = 0.42, len = 1.8, reach = 12.0, width = 12.0, shape = "circle", resp = "parry" },
+	["74491875660286"] = { src = "TenShadows_GreatSerpent:Grab", cat = "shikigami", hitAt = 0.64, len = 3.06, reach = 12.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true, multiHits = { 0.8, 2.24 } },
+	["71690179335431"] = { src = "TenShadows_GreatSerpent:Strike", cat = "shikigami", hitAt = 0.64, len = 1.56, reach = 22.0, width = 9.0, shape = "lane", resp = "parry", multiHits = { 0.8 } },
+	["124266843606231"] = { src = "TenShadows_Mahoraga:Combo", cat = "shikigami", hitAt = 0.47, len = 2.5, reach = 14.5, width = 10.0, shape = "lane", resp = "parry", multiHits = { 1.07, 1.73 } },
+	["99880351401811"] = { src = "TenShadows_Mahoraga:Punch", cat = "shikigami", hitAt = 0.67, len = 1.5, reach = 14.5, width = 10.0, shape = "lane", resp = "parry", guardbreak = true },
+	["111246535512635"] = { src = "TenShadows_Mahoraga:Slash", cat = "shikigami", hitAt = 0.63, len = 1.7, reach = 15.0, width = 10.0, shape = "lane", resp = "parry" },
+	["73748227483477"] = { src = "TenShadows_MaxElephant:Spray", cat = "shikigami", hitAt = 0.85, len = 3.3, reach = 42.0, width = 12.0, shape = "cone", resp = "parry" },
+	["71947828970155"] = { src = "TenShadows_MaxElephant:Stomp", cat = "shikigami", hitAt = 1.3, len = 2.75, reach = 16.0, width = 16.0, shape = "circle", resp = "parry", guardbreak = true },
+	["120213390088274"] = { src = "TenShadows_Nue:Discharge", cat = "shikigami", hitAt = 1.25, len = 2.3, reach = 17.5, width = 17.5, shape = "circle", resp = "parry" },
+	["122816426994403"] = { src = "TenShadows_Nue:Dive", cat = "shikigami", hitAt = 1.12, len = 2.1, reach = 20.0, width = 11.0, shape = "cone", resp = "parry" },
+	["123955995385106"] = { src = "TenShadows_PiercingOx:Paw", cat = "shikigami", hitAt = 0.56, len = 2, reach = 11.0, width = 8.0, shape = "lane", resp = "parry", multiHits = { 1.08 } },
+	["70565915183174"] = { src = "TenShadows_PiercingOx:Ram", cat = "shikigami", hitAt = 0.34, len = 1.45, reach = 18.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true, multiHits = { 0.66 } },
+	["96309154337605"] = { src = "TenShadows_Rabbit:Kick", cat = "shikigami", hitAt = 0.2, len = 0.55, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
+	["82525914579892"] = { src = "TenShadows_RoundDeer:Repel", cat = "shikigami", hitAt = 1.14, len = 2.2, reach = 15.0, width = 14.0, shape = "circle", resp = "parry" },
+	["89780506142823"] = { src = "TenShadows_Toad:Grab", cat = "shikigami", hitAt = 0.24, len = 1.35, reach = 20.0, width = 6.5, shape = "ray", resp = "dodge", blockBypass = true, isGrab = true, multiHits = { 0.48 } },
+	["92322175447312"] = { src = "TenShadows_Toad:Lash", cat = "shikigami", hitAt = 0.36, len = 1.05, reach = 20.0, width = 8.0, shape = "lane", resp = "parry" },
+	["77951591304368"] = { src = "TenShadows_Toad:Spit", cat = "shikigami", hitAt = 0.4, len = 1.15, reach = 22.0, width = 8.0, shape = "lane", resp = "parry" },
+	["81118066680964"] = { src = "ThousandMiles:Critical", cat = "weapon_heavy", hitAt = 0.383, len = 1.0833, reach = 14.5, width = 9.0, shape = "cone", resp = "parry", guardbreak = true, multiHits = { 0.817 } },
 	["91689246956989"] = { src = "ThousandMiles:M1_1", cat = "weapon_m1", hitAt = 0.3167, len = 0.5833, reach = 9.8, width = 6.5, shape = "lane", resp = "parry" },
 	["125533154447488"] = { src = "ThousandMiles:M1_2", cat = "weapon_m1", hitAt = 0.3, len = 0.5833, reach = 9.8, width = 6.5, shape = "lane", resp = "parry" },
 	["101881527397162"] = { src = "ThousandMiles:M1_3", cat = "weapon_m1", hitAt = 0.3167, len = 0.5833, reach = 9.8, width = 6.5, shape = "lane", resp = "parry" },
 	["132824928477057"] = { src = "ThousandMiles:M1_4", cat = "weapon_m1", hitAt = 0.2833, len = 0.5833, reach = 9.8, width = 6.5, shape = "lane", resp = "parry" },
-	["86316413570798"] = { src = "Weapon:Swing_0798", cat = "weapon_m1", hitAt = 0.4167, len = 0.7, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
-	["135179130211230"] = { src = "Weapon:Swing_1230", cat = "weapon_m1", hitAt = 0.4, len = 0.7, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
-	["80946242063844"] = { src = "Weapon:Swing_3844", cat = "weapon_m1", hitAt = 0.3167, len = 0.7, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
-	["120771316739288"] = { src = "Weapon:Swing_9288", cat = "weapon_m1", hitAt = 0.4, len = 0.7, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 }
 
 AnimCatalog.NON_THREATS = {
@@ -1308,61 +1315,62 @@ AnimCatalog.NON_THREATS = {
 	["105686687194041"] = true, ["105813829547459"] = true, ["105813934856903"] = true, ["106471716716626"] = true, ["106479636881492"] = true, ["106487120876757"] = true,
 	["107191670783845"] = true, ["107478671298702"] = true, ["107501987671688"] = true, ["107530416764102"] = true, ["107673700241387"] = true, ["107705219331338"] = true,
 	["107896533100855"] = true, ["107903817321448"] = true, ["107981609647343"] = true, ["108484082608609"] = true, ["108530289106945"] = true, ["109331073666215"] = true,
-	["109926577898680"] = true, ["110089357436898"] = true, ["110216964535412"] = true, ["110752709489911"] = true, ["111026474913779"] = true, ["111413179977913"] = true,
-	["112136198938450"] = true, ["112266621778968"] = true, ["112304446454886"] = true, ["112407883408215"] = true, ["112485258107228"] = true, ["112962909160983"] = true,
-	["112973293622044"] = true, ["113097940919176"] = true, ["113345083247298"] = true, ["113500459167898"] = true, ["113596712607663"] = true, ["113710741620518"] = true,
-	["114112922531206"] = true, ["114324525096011"] = true, ["114325805006744"] = true, ["114336529450363"] = true, ["114658676516813"] = true, ["114703275072884"] = true,
-	["114777601636615"] = true, ["114890595019337"] = true, ["115222539355944"] = true, ["115249161379118"] = true, ["115405946141092"] = true, ["115571350561409"] = true,
-	["116041758743250"] = true, ["116292581611588"] = true, ["116370420502282"] = true, ["116606079459552"] = true, ["117192478466832"] = true, ["117337659451272"] = true,
-	["117417354064594"] = true, ["117653543856042"] = true, ["118028966790288"] = true, ["118711501248639"] = true, ["118791030740049"] = true, ["118829269047388"] = true,
-	["118867591671225"] = true, ["118869594622349"] = true, ["119105382919692"] = true, ["119122498149106"] = true, ["119220356228137"] = true, ["119258021549712"] = true,
-	["119663791507656"] = true, ["120071070452239"] = true, ["120241677694880"] = true, ["120525568312195"] = true, ["120671512402143"] = true, ["120926619536009"] = true,
-	["121259932574169"] = true, ["121457605202280"] = true, ["122077815750244"] = true, ["122246199639572"] = true, ["122383869873409"] = true, ["122429883811000"] = true,
-	["122953822358350"] = true, ["123137085530179"] = true, ["123234862157544"] = true, ["123670188744693"] = true, ["123794488233872"] = true, ["124153387411425"] = true,
-	["124238685578112"] = true, ["124238820736527"] = true, ["124671988741370"] = true, ["124859002196023"] = true, ["125188794974665"] = true, ["125285908187042"] = true,
-	["125373647306263"] = true, ["125448510015738"] = true, ["125558079661990"] = true, ["125750702"] = true, ["126433267428965"] = true, ["126531895016242"] = true,
-	["126676868661234"] = true, ["126683632716299"] = true, ["126929719970131"] = true, ["127168349488891"] = true, ["127182424544565"] = true, ["127237560761562"] = true,
-	["127511284728416"] = true, ["127608154735511"] = true, ["127667565817701"] = true, ["128446270571514"] = true, ["128651791660563"] = true, ["128735067433307"] = true,
-	["128837933928838"] = true, ["128863971810497"] = true, ["128951628905364"] = true, ["129000457197925"] = true, ["129342698787460"] = true, ["129835446332642"] = true,
-	["130008976858836"] = true, ["130385706162698"] = true, ["130436045740704"] = true, ["130554425206747"] = true, ["130740901213258"] = true, ["131352859485424"] = true,
-	["131633233316490"] = true, ["131695487651885"] = true, ["131719995866421"] = true, ["131763981073730"] = true, ["131830779061263"] = true, ["132104409803780"] = true,
-	["132374813082023"] = true, ["132410199485006"] = true, ["133187200749674"] = true, ["133479605733989"] = true, ["133812012308513"] = true, ["134348674008087"] = true,
-	["134799690411107"] = true, ["134920144347293"] = true, ["135232962322373"] = true, ["135375169525786"] = true, ["135544960723629"] = true, ["135679017108326"] = true,
-	["135732303674929"] = true, ["136054454188333"] = true, ["136237015170785"] = true, ["136439712286133"] = true, ["136447817346949"] = true, ["136675542359254"] = true,
-	["136965506967755"] = true, ["137063077112136"] = true, ["137549113244819"] = true, ["137788053448623"] = true, ["137906063282057"] = true, ["137921134947301"] = true,
-	["138100703653625"] = true, ["138118622688747"] = true, ["138454587869751"] = true, ["138638362222561"] = true, ["138692959809212"] = true, ["138794555133769"] = true,
-	["138958340369198"] = true, ["139272583632242"] = true, ["139503710086460"] = true, ["139532254568755"] = true, ["139700320235631"] = true, ["140082182252230"] = true,
-	["140419329377074"] = true, ["140613693876129"] = true, ["178130996"] = true, ["180435571"] = true, ["180435792"] = true, ["180436334"] = true,
-	["182393478"] = true, ["70426971874495"] = true, ["70757391216916"] = true, ["71471008090973"] = true, ["71597558449829"] = true, ["71920311799966"] = true,
-	["72127080749532"] = true, ["72130815124433"] = true, ["72414414771613"] = true, ["72567858413968"] = true, ["72652054530555"] = true, ["72658989817106"] = true,
-	["72679704918800"] = true, ["72884106332819"] = true, ["73327517881347"] = true, ["73391271493495"] = true, ["73408097308194"] = true, ["73556261803582"] = true,
-	["73801069401066"] = true, ["73850143904115"] = true, ["73907750769680"] = true, ["74219597315786"] = true, ["74766512385588"] = true, ["75216135481712"] = true,
-	["75225935296436"] = true, ["75331713361605"] = true, ["75876393616546"] = true, ["76143040746420"] = true, ["76237752167611"] = true, ["76486070865896"] = true,
-	["77166948730993"] = true, ["77199095980086"] = true, ["77247280381848"] = true, ["77311107577518"] = true, ["77396126484638"] = true, ["77752578653392"] = true,
-	["78060339431733"] = true, ["78077552217835"] = true, ["78321845578481"] = true, ["78438174384512"] = true, ["78500234289424"] = true, ["78542892554104"] = true,
-	["78545768859673"] = true, ["78658936538268"] = true, ["78779296338944"] = true, ["78789755698468"] = true, ["78992265832806"] = true, ["79247633024566"] = true,
-	["79256709188535"] = true, ["79635741886060"] = true, ["79697924337517"] = true, ["80022839770862"] = true, ["80038282231457"] = true, ["80094788158867"] = true,
-	["80452368756792"] = true, ["80567499086562"] = true, ["80711178094164"] = true, ["80837918324341"] = true, ["80867825335132"] = true, ["82051671325992"] = true,
-	["82258550948777"] = true, ["82294863521911"] = true, ["82320347569738"] = true, ["82415332624459"] = true, ["82416919218535"] = true, ["82954847495000"] = true,
-	["82976539199649"] = true, ["83056247231203"] = true, ["83209451666259"] = true, ["83231657657097"] = true, ["83345429457978"] = true, ["83353006459813"] = true,
-	["83357116295868"] = true, ["83405281911211"] = true, ["83504401287283"] = true, ["83608383353481"] = true, ["83636799883997"] = true, ["84018839832389"] = true,
-	["84021366917658"] = true, ["84057834271944"] = true, ["84560647004307"] = true, ["84670561623019"] = true, ["84795287566677"] = true, ["85370473295003"] = true,
-	["85392798504124"] = true, ["85465448669222"] = true, ["85508361090568"] = true, ["85645665047200"] = true, ["85848388989248"] = true, ["86128271270418"] = true,
-	["86167128700257"] = true, ["86658178559568"] = true, ["86768044063096"] = true, ["87018022141338"] = true, ["87038462737423"] = true, ["87181873073057"] = true,
-	["87207182509972"] = true, ["87259159251266"] = true, ["87509608990378"] = true, ["87520473906888"] = true, ["87530198701970"] = true, ["87663477397524"] = true,
-	["87854309430673"] = true, ["87888222994154"] = true, ["87995152547345"] = true, ["88096542524116"] = true, ["88116609123540"] = true, ["88219957745868"] = true,
-	["88329405016931"] = true, ["88396214391803"] = true, ["88562662108424"] = true, ["88957272031510"] = true, ["89220896737959"] = true, ["89280642693589"] = true,
-	["89531245786112"] = true, ["89561803045470"] = true, ["89671969982463"] = true, ["89684382666790"] = true, ["89989105577386"] = true, ["89996450440907"] = true,
-	["90534581707621"] = true, ["90558356296323"] = true, ["90727788904801"] = true, ["90835234425225"] = true, ["90860672242410"] = true, ["91042732977904"] = true,
-	["91054245077721"] = true, ["91122606180297"] = true, ["91190600675220"] = true, ["91811454074427"] = true, ["91901887583151"] = true, ["92030556390567"] = true,
-	["92193341192402"] = true, ["92430818587899"] = true, ["92536123997056"] = true, ["92587040819267"] = true, ["92725747927087"] = true, ["93182199592574"] = true,
-	["93195892213126"] = true, ["93267439774789"] = true, ["93387942142722"] = true, ["93677277462544"] = true, ["94049653739502"] = true, ["94124478577365"] = true,
-	["94142665155859"] = true, ["94152850543407"] = true, ["94493950038319"] = true, ["94714333204722"] = true, ["94728672887478"] = true, ["95374094678404"] = true,
-	["95533173964177"] = true, ["95808532067360"] = true, ["95812051825153"] = true, ["96327272806796"] = true, ["96370851696401"] = true, ["96633256762545"] = true,
-	["97067259303164"] = true, ["97142409473056"] = true, ["97166322724397"] = true, ["97412861307652"] = true, ["97735399890563"] = true, ["97915014095554"] = true,
-	["97945566647681"] = true, ["98121277123313"] = true, ["98148120499526"] = true, ["98331428617514"] = true, ["98489548837779"] = true, ["98561405445607"] = true,
-	["98708007021294"] = true, ["98834975462297"] = true, ["98854823656789"] = true, ["99250154253323"] = true, ["99338593010325"] = true, ["99457644625425"] = true,
-	["99512108767369"] = true,
+	["109761146920747"] = true, ["109926577898680"] = true, ["110089357436898"] = true, ["110216964535412"] = true, ["110752709489911"] = true, ["111026474913779"] = true,
+	["111413179977913"] = true, ["112136198938450"] = true, ["112266621778968"] = true, ["112304446454886"] = true, ["112407883408215"] = true, ["112485258107228"] = true,
+	["112962909160983"] = true, ["112973293622044"] = true, ["113097940919176"] = true, ["113345083247298"] = true, ["113500459167898"] = true, ["113596712607663"] = true,
+	["113710741620518"] = true, ["114112922531206"] = true, ["114324525096011"] = true, ["114325805006744"] = true, ["114336529450363"] = true, ["114658676516813"] = true,
+	["114703275072884"] = true, ["114777601636615"] = true, ["114890595019337"] = true, ["115222539355944"] = true, ["115249161379118"] = true, ["115405946141092"] = true,
+	["115571350561409"] = true, ["116041758743250"] = true, ["116292581611588"] = true, ["116370420502282"] = true, ["116503661136017"] = true, ["116606079459552"] = true,
+	["117192478466832"] = true, ["117337659451272"] = true, ["117417354064594"] = true, ["117455428109461"] = true, ["117653543856042"] = true, ["118028966790288"] = true,
+	["118711501248639"] = true, ["118791030740049"] = true, ["118829269047388"] = true, ["118867591671225"] = true, ["119105382919692"] = true, ["119122498149106"] = true,
+	["119220356228137"] = true, ["119258021549712"] = true, ["119663791507656"] = true, ["120071070452239"] = true, ["120241677694880"] = true, ["120525568312195"] = true,
+	["120671512402143"] = true, ["120926619536009"] = true, ["121259932574169"] = true, ["121457605202280"] = true, ["122077815750244"] = true, ["122246199639572"] = true,
+	["122383869873409"] = true, ["122429883811000"] = true, ["122953822358350"] = true, ["123137085530179"] = true, ["123234862157544"] = true, ["123670188744693"] = true,
+	["123794488233872"] = true, ["124153387411425"] = true, ["124238685578112"] = true, ["124238820736527"] = true, ["124671988741370"] = true, ["124859002196023"] = true,
+	["125188794974665"] = true, ["125285908187042"] = true, ["125373647306263"] = true, ["125448510015738"] = true, ["125558079661990"] = true, ["125750702"] = true,
+	["126433267428965"] = true, ["126531895016242"] = true, ["126676868661234"] = true, ["126683632716299"] = true, ["126929719970131"] = true, ["127168349488891"] = true,
+	["127182424544565"] = true, ["127237560761562"] = true, ["127511284728416"] = true, ["127608154735511"] = true, ["127667565817701"] = true, ["128335826941842"] = true,
+	["128446270571514"] = true, ["128651791660563"] = true, ["128735067433307"] = true, ["128837933928838"] = true, ["128863971810497"] = true, ["128951628905364"] = true,
+	["129000457197925"] = true, ["129342698787460"] = true, ["129835446332642"] = true, ["130008976858836"] = true, ["130385706162698"] = true, ["130436045740704"] = true,
+	["130554425206747"] = true, ["130740901213258"] = true, ["131352859485424"] = true, ["131633233316490"] = true, ["131695487651885"] = true, ["131719995866421"] = true,
+	["131763981073730"] = true, ["131830779061263"] = true, ["132002833779057"] = true, ["132104409803780"] = true, ["132374813082023"] = true, ["132410199485006"] = true,
+	["133187200749674"] = true, ["133479605733989"] = true, ["133812012308513"] = true, ["134348674008087"] = true, ["134799690411107"] = true, ["134920144347293"] = true,
+	["135232962322373"] = true, ["135375169525786"] = true, ["135499808834326"] = true, ["135544960723629"] = true, ["135679017108326"] = true, ["135732303674929"] = true,
+	["136054454188333"] = true, ["136237015170785"] = true, ["136439712286133"] = true, ["136447817346949"] = true, ["136675542359254"] = true, ["136965506967755"] = true,
+	["137063077112136"] = true, ["137549113244819"] = true, ["137788053448623"] = true, ["137906063282057"] = true, ["137921134947301"] = true, ["138100703653625"] = true,
+	["138118622688747"] = true, ["138454587869751"] = true, ["138638362222561"] = true, ["138692959809212"] = true, ["138794555133769"] = true, ["138958340369198"] = true,
+	["139272583632242"] = true, ["139503710086460"] = true, ["139532254568755"] = true, ["139700320235631"] = true, ["140082182252230"] = true, ["140419329377074"] = true,
+	["140613693876129"] = true, ["178130996"] = true, ["180435571"] = true, ["180435792"] = true, ["180436334"] = true, ["182393478"] = true,
+	["70426971874495"] = true, ["70757391216916"] = true, ["71471008090973"] = true, ["71597558449829"] = true, ["71658344728201"] = true, ["71920311799966"] = true,
+	["72127080749532"] = true, ["72130815124433"] = true, ["72414414771613"] = true, ["72451567385152"] = true, ["72567858413968"] = true, ["72652054530555"] = true,
+	["72658989817106"] = true, ["72679704918800"] = true, ["72884106332819"] = true, ["73327517881347"] = true, ["73391271493495"] = true, ["73408097308194"] = true,
+	["73556261803582"] = true, ["73723561001670"] = true, ["73801069401066"] = true, ["73850143904115"] = true, ["73907750769680"] = true, ["74219597315786"] = true,
+	["74766512385588"] = true, ["75216135481712"] = true, ["75225935296436"] = true, ["75274311223418"] = true, ["75331713361605"] = true, ["75876393616546"] = true,
+	["76143040746420"] = true, ["76237752167611"] = true, ["76486070865896"] = true, ["77166948730993"] = true, ["77199095980086"] = true, ["77247280381848"] = true,
+	["77311107577518"] = true, ["77396126484638"] = true, ["77752578653392"] = true, ["78060339431733"] = true, ["78077552217835"] = true, ["78321845578481"] = true,
+	["78438174384512"] = true, ["78500234289424"] = true, ["78542892554104"] = true, ["78545768859673"] = true, ["78658936538268"] = true, ["78779296338944"] = true,
+	["78789755698468"] = true, ["78992265832806"] = true, ["79047253754946"] = true, ["79247633024566"] = true, ["79256709188535"] = true, ["79635741886060"] = true,
+	["79697924337517"] = true, ["80022839770862"] = true, ["80038282231457"] = true, ["80094788158867"] = true, ["80452368756792"] = true, ["80567499086562"] = true,
+	["80711178094164"] = true, ["80837918324341"] = true, ["80867825335132"] = true, ["82051671325992"] = true, ["82258550948777"] = true, ["82294863521911"] = true,
+	["82316516945211"] = true, ["82320347569738"] = true, ["82415332624459"] = true, ["82416919218535"] = true, ["82954847495000"] = true, ["82976539199649"] = true,
+	["83056247231203"] = true, ["83209451666259"] = true, ["83231657657097"] = true, ["83345429457978"] = true, ["83353006459813"] = true, ["83357116295868"] = true,
+	["83405281911211"] = true, ["83504401287283"] = true, ["83608383353481"] = true, ["83636799883997"] = true, ["84018839832389"] = true, ["84021366917658"] = true,
+	["84057834271944"] = true, ["84560647004307"] = true, ["84670561623019"] = true, ["84795287566677"] = true, ["85370473295003"] = true, ["85392798504124"] = true,
+	["85465448669222"] = true, ["85508361090568"] = true, ["85645665047200"] = true, ["85848388989248"] = true, ["86128271270418"] = true, ["86167128700257"] = true,
+	["86658178559568"] = true, ["86768044063096"] = true, ["87018022141338"] = true, ["87038462737423"] = true, ["87181873073057"] = true, ["87207182509972"] = true,
+	["87259159251266"] = true, ["87509608990378"] = true, ["87520473906888"] = true, ["87530198701970"] = true, ["87663477397524"] = true, ["87805866001437"] = true,
+	["87854309430673"] = true, ["87995152547345"] = true, ["88096542524116"] = true, ["88116609123540"] = true, ["88219957745868"] = true, ["88329405016931"] = true,
+	["88396214391803"] = true, ["88562662108424"] = true, ["88957272031510"] = true, ["89220896737959"] = true, ["89280642693589"] = true, ["89531245786112"] = true,
+	["89561803045470"] = true, ["89671969982463"] = true, ["89684382666790"] = true, ["89989105577386"] = true, ["89996450440907"] = true, ["90534581707621"] = true,
+	["90558356296323"] = true, ["90727788904801"] = true, ["90835234425225"] = true, ["90860672242410"] = true, ["91042732977904"] = true, ["91122606180297"] = true,
+	["91190600675220"] = true, ["91811454074427"] = true, ["91901887583151"] = true, ["92030556390567"] = true, ["92193341192402"] = true, ["92430818587899"] = true,
+	["92536123997056"] = true, ["92587040819267"] = true, ["92725747927087"] = true, ["93182199592574"] = true, ["93195892213126"] = true, ["93267439774789"] = true,
+	["93387942142722"] = true, ["93677277462544"] = true, ["94049653739502"] = true, ["94124478577365"] = true, ["94142665155859"] = true, ["94152850543407"] = true,
+	["94493950038319"] = true, ["94714333204722"] = true, ["94728672887478"] = true, ["95533173964177"] = true, ["95808532067360"] = true, ["95812051825153"] = true,
+	["96327272806796"] = true, ["96370851696401"] = true, ["96633256762545"] = true, ["97067259303164"] = true, ["97142409473056"] = true, ["97210036475701"] = true,
+	["97412861307652"] = true, ["97735399890563"] = true, ["97915014095554"] = true, ["97945566647681"] = true, ["98121277123313"] = true, ["98148120499526"] = true,
+	["98331428617514"] = true, ["98489548837779"] = true, ["98561405445607"] = true, ["98708007021294"] = true, ["98834975462297"] = true, ["98854823656789"] = true,
+	["99250154253323"] = true, ["99338593010325"] = true, ["99457644625425"] = true, ["99512108767369"] = true,
 }
 
 function AnimCatalog.extractId(animIdStr)
@@ -1403,20 +1411,67 @@ do
 		if not sub then return nil end
 		sub = sub:gsub("%.", "/")
 		sub = sub:gsub("/init$", "")
+		-- Normalize Roblox Instance folder spaces (e.g. "Ten Shadows" -> "Ten-Shadows",
+		-- "Blood Manipulation" -> "Blood-Manipulation") to match canonical SPECS keys.
+		if not ReplicatorCatalog.SPECS[sub] then
+			local hyph = sub:gsub("%s+", "-")
+			if ReplicatorCatalog.SPECS[hyph] then
+				sub = hyph
+			end
+		end
 		pathCache[visualModule] = sub
 		return sub
 	end
 
-	-- Extract attacker/caster Model from standardized Silhouette.ByRoles fields
+	-- Extract true attacker/caster Model from Silhouette.ByRoles fields.
+	-- IMPORTANT: Never treat Props.Victim / Props.Target / Props.Model as attacker when targeting us!
 	function ReplicatorCatalog.attackerOf(props)
 		if type(props) ~= "table" then return nil end
-		for _, k in ipairs({ "Character", "Caster", "Attacker", "By", "Model", "Spirit" }) do
+		for _, k in ipairs({ "Character", "Caster", "Attacker", "Owner" }) do
+			local v = props[k]
+			if typeof(v) == "Instance" and v:IsA("Model") then
+				return v
+			end
+		end
+		local by = props.By
+		if typeof(by) == "Instance" and by:IsA("Model") then
+			return by
+		elseif type(by) == "number" then
+			local plr = Players:GetPlayerByUserId(by)
+			if plr and plr.Character then
+				return plr.Character
+			end
+		end
+		-- Summon body fallback ONLY when no Victim/Target override collides with Body
+		local body = props.Body
+		if typeof(body) == "Instance" and body:IsA("Model") and body ~= props.Victim and body ~= props.Target then
+			return body
+		end
+		return nil
+	end
+
+	function ReplicatorCatalog.victimOf(props)
+		if type(props) ~= "table" then return nil end
+		for _, k in ipairs({ "Victim", "Target" }) do
 			local v = props[k]
 			if typeof(v) == "Instance" and v:IsA("Model") then
 				return v
 			end
 		end
 		return nil
+	end
+
+	function ReplicatorCatalog.isSelfAuthored(props, myChar, myUserId)
+		if type(props) ~= "table" then return false end
+		if type(props.By) == "number" and myUserId and props.By == myUserId then
+			return true
+		end
+		for _, k in ipairs({ "Character", "Caster", "Attacker", "Owner" }) do
+			if props[k] ~= nil and myChar and props[k] == myChar then
+				return true
+			end
+		end
+		return false
 	end
 
 	-- Universal cancel/fizzle/end check on Props
@@ -1551,8 +1606,8 @@ do
 		},
 		["Weapons/RunAttack"] = {
 			kind = "melee_tele", src = "Weapon:RunAttack",
-			windupIdx = { [1] = 0.24 }, strikeIdx = { [2] = 0.08 },
-			reach = 11.0, radius = 7.5, shape = "lane", resp = "parry",
+			windupIdx = { [1] = 0.22 }, endIdx = { [2] = true },
+			reach = 13.5, radius = 7.5, shape = "lane", resp = "parry",
 		},
 
 		-- Limitless
@@ -1762,9 +1817,11 @@ do
 			speed = 210, range = 155, radius = 9.0, resp = "dodge", unparryable = true, guardbreak = true, preferLateral = true,
 		},
 		["Abilities/Rika/Rika"] = {
-			kind = "aoe", src = "Rika:CrushAndStrike",
-			strikeIdx = { [3] = 0.22, [4] = 0.25, [10] = 0.26, [14] = 0.22 },
-			radius = 12.0, resp = "dodge", unparryable = true, blockBypass = true, isGrab = true,
+			kind = "aoe", src = "Rika:Strike",
+			strikeIdx = { [2] = 0.28, [3] = 0.42, [4] = 0.40, [10] = 0.54, [23] = 0.36, [24] = 0.36, [25] = 0.40, [26] = 0.42 },
+			unparryIdx = { [10] = true, [23] = true, [24] = true, [25] = true, [26] = true },
+			endIdx = { [0] = true, [15] = true },
+			radius = 15.0, resp = "dodge", unparryable = true, blockBypass = true, isGrab = true,
 		},
 		["Abilities/Rika/Rika/Tree1126"] = {
 			kind = "aoe", src = "Rika:ManifestArsenal",
@@ -1790,10 +1847,12 @@ do
 			speed = 70, range = 95, radius = 6.5, resp = "dodge", guardbreak = true, preferLateral = true,
 		},
 		["Abilities/Ten-Shadows/Nue"] = {
-			kind = "projectile", src = "TenShadows:Nue",
-			windupIdx = { Charge = 0.34 }, launchIdx = { Dive = true, Swoop = true, Bolt = true, Discharge = true },
-			endIdx = { Vanish = true, Land = true, Killed = true },
-			speed = 95, range = 85, radius = 9.0, resp = "parry",
+			kind = "aoe", src = "TenShadows:Nue",
+			windupIdx = { Out = 0.44, Charge = 0.68 },
+			strikeIdx = { Dive = 0.28, Swoop = 0.22, Gust = 0.16, Sky = 0.16 },
+			endIdx = { Vanish = true, Land = true, Killed = true, Release = true },
+			usePropsTime = true, usePropsToAsCenter = true,
+			radius = 16.5, resp = "parry",
 		},
 		["Abilities/Ten-Shadows/Toad"] = {
 			kind = "melee_tele", src = "TenShadows:ToadTongue",
@@ -1954,8 +2013,11 @@ do
 			reach = 15.0, radius = 9.0, shape = "circle", resp = "parry", blockBypass = true,
 		},
 		["Bosses/Mahoraga"] = {
-			kind = "aoe", src = "Boss_Mahoraga:Shockwave",
-			defaultStrike = 0.32, radius = 18.0, resp = "parry", guardbreak = true,
+			kind = "aoe", src = "Boss_Mahoraga:Strike",
+			windupIdx = { Raise = 0.40, Lunge = 0.34 },
+			strikeIdx = { Slash = 0.16, Wave = 0.22, Stamp = 0.18, Smash = 0.18 },
+			usePropsTime = true,
+			radius = 18.5, resp = "parry", guardbreak = true,
 		},
 		["Curses/Beasts"] = {
 			kind = "aoe", src = "Curse:BeastStrike",
@@ -2172,61 +2234,117 @@ do
 
 	function HitboxMath.clearVisualizer()
 		for _, item in ipairs(vizPool) do
-			if item.adorn then item.adorn.Visible = false end
+			if item.box then item.box.Visible = false end
+			if item.cyl then item.cyl.Visible = false end
+			if item.line then item.line.Visible = false end
 		end
 	end
 
-	function HitboxMath.renderThreats(threats)
+	function HitboxMath.renderThreats(threats, anchorPart)
 		if not S.parry.showHitboxes or ClientCtx.Unloading or ClientCtx.Unloaded then
 			HitboxMath.clearVisualizer()
 			return
 		end
+		local myHrp = anchorPart
+		if not myHrp or not myHrp.Parent then
+			local ch = LocalPlayer.Character
+			myHrp = ch and (ch:FindFirstChild("HumanoidRootPart") or ch.PrimaryPart)
+		end
+		if not myHrp or not myHrp:IsA("BasePart") then
+			HitboxMath.clearVisualizer()
+			return
+		end
+
 		local folder = ensureVizFolder()
-		local terrain = Workspace:FindFirstChildOfClass("Terrain") or Workspace
+		local baseCF = myHrp.CFrame
 		local idx = 0
 
 		for _, th in ipairs(threats) do
-			if idx >= 10 then break end
-			idx = idx + 1
-			local slot = vizPool[idx]
-			if not slot or not slot.adorn or not slot.adorn.Parent then
-				local box = Instance.new("BoxHandleAdornment")
-				box.Name = "ThreatBox" .. idx
-				box.Adornee = terrain
-				box.AlwaysOnTop = true
-				box.ZIndex = 4
-				box.Transparency = 0.62
-				box.Parent = folder
-				slot = { adorn = box }
-				vizPool[idx] = slot
-			end
-
-			local box = slot.adorn
-			local reach = tonumber(th.reach) or 9
-			local width = tonumber(th.width) or 7
+			if idx >= 14 then break end
 			local origin = th.curPos or th.origin
-			local dir = th.dir or Vector3.new(0, 0, -1)
 			if origin then
-				if th.shape == "circle" then
-					box.Size = Vector3.new(reach * 2, 5, reach * 2)
-					box.CFrame = CFrame.new(origin)
+				idx = idx + 1
+				local slot = vizPool[idx]
+				if not slot or not slot.box or not slot.box.Parent then
+					local box = Instance.new("BoxHandleAdornment")
+					box.Name = "ThreatBox" .. idx
+					box.AlwaysOnTop = true
+					box.ZIndex = 4
+					box.Transparency = 0.62
+					box.Parent = folder
+
+					local cyl = Instance.new("CylinderHandleAdornment")
+					cyl.Name = "ThreatDisc" .. idx
+					cyl.AlwaysOnTop = true
+					cyl.ZIndex = 4
+					cyl.Transparency = 0.60
+					cyl.Height = 0.35
+					cyl.Parent = folder
+
+					local line = Instance.new("LineHandleAdornment")
+					line.Name = "ThreatAxis" .. idx
+					line.AlwaysOnTop = true
+					line.ZIndex = 5
+					line.Thickness = 3
+					line.Transparency = 0.15
+					line.Parent = folder
+
+					slot = { box = box, cyl = cyl, line = line }
+					vizPool[idx] = slot
+				end
+
+				local reach = math.clamp(tonumber(th.reach) or 9, 2, 110)
+				local width = math.clamp(tonumber(th.width) or 7, 2, 60)
+				local dir = th.dir or Vector3.new(0, 0, -1)
+				local col = th.idlePreview and Color3.fromRGB(176, 170, 160)
+					or (th.unparryable and Color3.fromRGB(226, 104, 86))
+					or (th.triggered and Color3.fromRGB(130, 228, 162))
+					or Color3.fromRGB(232, 200, 130)
+
+				slot.box.Adornee = myHrp
+				slot.cyl.Adornee = myHrp
+				slot.line.Adornee = myHrp
+
+				if th.shape == "circle" or th.shape == "lockon" then
+					local worldDiscCF = CFrame.new(origin - Vector3.new(0, 2.2, 0)) * CFrame.Angles(math.rad(90), 0, 0)
+					slot.cyl.Radius = reach
+					slot.cyl.Height = th.idlePreview and 0.18 or 0.45
+					slot.cyl.Color3 = col
+					slot.cyl.Transparency = th.idlePreview and 0.80 or 0.60
+					slot.cyl.CFrame = baseCF:ToObjectSpace(worldDiscCF)
+					slot.cyl.Visible = true
+					slot.box.Visible = false
+					slot.line.Visible = false
 				else
 					local flat = Vector3.new(dir.X, 0, dir.Z)
 					if flat.Magnitude < 0.01 then flat = Vector3.new(0, 0, -1) else flat = flat.Unit end
-					box.Size = Vector3.new(math.max(width, 2.5), 5.5, math.min(reach, 80))
-					box.CFrame = CFrame.lookAt(origin + flat * (math.min(reach, 80) * 0.5), origin + flat * (math.min(reach, 80) + 1))
+					local len = math.min(reach, 85)
+					local worldBoxCF = CFrame.lookAt(origin + flat * (len * 0.5), origin + flat * (len + 1))
+					local worldLineCF = CFrame.lookAt(origin, origin + flat * len)
+
+					slot.box.Size = Vector3.new(math.max(width, 2.4), th.idlePreview and 0.25 or 4.8, len)
+					slot.box.Color3 = col
+					slot.box.Transparency = th.idlePreview and 0.82 or 0.64
+					slot.box.CFrame = baseCF:ToObjectSpace(worldBoxCF)
+					slot.box.Visible = true
+
+					slot.line.Length = len
+					slot.line.Color3 = col
+					slot.line.Transparency = th.idlePreview and 0.55 or 0.15
+					slot.line.CFrame = baseCF:ToObjectSpace(worldLineCF)
+					slot.line.Visible = true
+
+					slot.cyl.Visible = false
 				end
-				box.Color3 = th.unparryable and Color3.fromRGB(255, 75, 75)
-					or (th.triggered and Color3.fromRGB(80, 255, 150) or Color3.fromRGB(255, 200, 70))
-				box.Visible = true
-			else
-				box.Visible = false
 			end
 		end
 
 		for j = idx + 1, #vizPool do
-			if vizPool[j] and vizPool[j].adorn then
-				vizPool[j].adorn.Visible = false
+			local s = vizPool[j]
+			if s then
+				if s.box then s.box.Visible = false end
+				if s.cyl then s.cyl.Visible = false end
+				if s.line then s.line.Visible = false end
 			end
 		end
 	end
@@ -2258,15 +2376,17 @@ local ParryEngine = {
 			defBlock     = 0,
 			defDodge     = 0,
 			feintCancel  = 0,
+			unhandledHit = 0,
 			skip         = 0,
 			deltaCount   = 0,
 			deltaSumMs   = 0,
 		},
-		skipReasons = {},
-		logs        = {},
-		maxRetained = 350,
-		seq         = 0,
-		dropped     = 0,
+		skipReasons   = {},
+		recentPackets = {},
+		logs          = {},
+		maxRetained   = 350,
+		seq           = 0,
+		dropped       = 0,
 	},
 }
 ClientCtx.ParryEngine = ParryEngine
@@ -2320,6 +2440,7 @@ do
 			Telemetry.stats[k] = 0
 		end
 		table.clear(Telemetry.skipReasons)
+		table.clear(Telemetry.recentPackets)
 		table.clear(Telemetry.logs)
 		Telemetry.seq = 0
 		Telemetry.dropped = 0
@@ -2385,8 +2506,11 @@ do
 			return "self", false
 		end
 
-		-- Check if owned Shikigami / Rika belonging to LocalPlayer
-		local ownerId = model:GetAttribute("OwnerId") or model:GetAttribute("OwnerUserId") or model:GetAttribute("Owner")
+		-- Check if owned Shikigami / Rika belonging to LocalPlayer (includes Titan.BossFight SummonOfUserId!)
+		local ownerId = model:GetAttribute("SummonOf")
+			or model:GetAttribute("OwnerId")
+			or model:GetAttribute("OwnerUserId")
+			or model:GetAttribute("Owner")
 		local summoner = model:GetAttribute("Summoner")
 		if ownerId == LocalPlayer.UserId or ownerId == LocalPlayer.Name or summoner == LocalPlayer.Name or summoner == LocalPlayer.UserId then
 			return "ally_summon", false
@@ -2408,15 +2532,21 @@ do
 			return "player", S.parry.parryPlayers == true
 		end
 
+		local isBossModel = CollectionService:HasTag(model, "Boss")
+			or model:GetAttribute("Boss") ~= nil
+			or model:GetAttribute("BossId") ~= nil
+			or model:GetAttribute("ChallengeBoss") ~= nil
+
 		local mName = model.Name
 		local parentName = model.Parent and model.Parent.Name or ""
 		if parentName == "TenShadows"
+			or mName:find("Nue", 1, true)
 			or mName:find("Rika", 1, true)
 			or mName:find("Shadow", 1, true)
 			or mName:find("Mahoraga", 1, true)
 			or model:GetAttribute("Shikigami") == true
 		then
-			return "shikigami", S.parry.parryShikigami == true
+			return "shikigami", (S.parry.parryShikigami == true) or (isBossModel and S.parry.parryNpcs == true)
 		end
 
 		if model:GetAttribute("CursePersona") ~= nil
@@ -2424,10 +2554,9 @@ do
 			or model:GetAttribute("Mammoth") ~= nil
 			or mName:find("Curse", 1, true)
 		then
-			return "curse", S.parry.parryCurses == true
+			return "curse", (S.parry.parryCurses == true) or (isBossModel and S.parry.parryNpcs == true)
 		end
 
-		-- Friendly townsfolk non-aggro filter (only ignore if non-hostile folk without weapon swing)
 		return "npc", S.parry.parryNpcs == true
 	end
 
@@ -2723,7 +2852,7 @@ do
 			if not animator or rec.animator == animator then return end
 			rec.animator = animator
 			local c = animator.AnimationPlayed:Connect(function(track)
-				if not isAliveEpoch() or not S.parry.enabled then return end
+				if not isAliveEpoch() or (not S.parry.enabled and not S.parry.showHitboxes) then return end
 				ingestAnimationTrack(model, track, os.clock())
 			end)
 			rec.conns[#rec.conns + 1] = c
@@ -2732,15 +2861,33 @@ do
 
 		local hum = model:FindFirstChildOfClass("Humanoid")
 		local ac  = model:FindFirstChildOfClass("AnimationController")
-		local animObj = (hum and hum:FindFirstChildOfClass("Animator")) or (ac and ac:FindFirstChildOfClass("Animator"))
+		local animObj = (hum and hum:FindFirstChildOfClass("Animator"))
+			or (ac and ac:FindFirstChildOfClass("Animator"))
+			or model:FindFirstChildWhichIsA("Animator", true)
 		if animObj then
 			bindAnimator(animObj)
+		end
+
+		local soloBody = model:FindFirstChild("RikaSoloBody")
+		if soloBody and soloBody:IsA("ObjectValue") and soloBody.Value and soloBody.Value:IsA("Model") then
+			attachEntity(soloBody.Value)
 		end
 
 		local descConn = model.DescendantAdded:Connect(function(desc)
 			if not isAliveEpoch() then return end
 			if desc:IsA("Animator") then
 				bindAnimator(desc)
+			elseif desc.Name == "RikaSoloBody" and desc:IsA("ObjectValue") then
+				if desc.Value and desc.Value:IsA("Model") then
+					attachEntity(desc.Value)
+				end
+				local vc = desc:GetPropertyChangedSignal("Value"):Connect(function()
+					if isAliveEpoch() and desc.Value and desc.Value:IsA("Model") then
+						attachEntity(desc.Value)
+					end
+				end)
+				rec.conns[#rec.conns + 1] = vc
+				regConn(vc)
 			end
 		end)
 		rec.conns[#rec.conns + 1] = descConn
@@ -2758,39 +2905,89 @@ do
 	end
 
 	local function setupWorldEntityWatchers()
-		local function watchFolder(folder)
+		local function watchFolder(folder, watchDeepModels)
 			if not folder then return end
 			for _, ch in ipairs(folder:GetChildren()) do
 				if ch:IsA("Model") then attachEntity(ch) end
 			end
-			regConn(folder.ChildAdded:Connect(function(ch)
-				if isAliveEpoch() and ch:IsA("Model") then
-					attachEntity(ch)
+			if watchDeepModels then
+				for _, d in ipairs(folder:GetDescendants()) do
+					if d:IsA("Model") and (d:FindFirstChildOfClass("Humanoid") or d:FindFirstChildOfClass("AnimationController")) then
+						attachEntity(d)
+					end
 				end
-			end))
+				regConn(folder.DescendantAdded:Connect(function(d)
+					if not isAliveEpoch() then return end
+					if d:IsA("Animator") then
+						local mdl = d:FindFirstAncestorOfClass("Model")
+						if mdl then attachEntity(mdl) end
+					elseif d:IsA("Model") and (d:FindFirstChildOfClass("Humanoid") or d:FindFirstChildOfClass("AnimationController")) then
+						attachEntity(d)
+					end
+				end))
+			else
+				regConn(folder.ChildAdded:Connect(function(ch)
+					if isAliveEpoch() and ch:IsA("Model") then
+						attachEntity(ch)
+					end
+				end))
+			end
 			regConn(folder.ChildRemoved:Connect(function(ch)
 				detachEntity(ch)
 			end))
 		end
 
-		local world = Workspace:FindFirstChild("World")
-		if world then
-			watchFolder(world:FindFirstChild("Entities"))
-			regConn(world.ChildAdded:Connect(function(ch)
-				if isAliveEpoch() and ch.Name == "Entities" then
-					watchFolder(ch)
+		-- Watch CollectionService tags used by BossBar.luau & Titan combat rigs ("Boss", "Entity")
+		for _, tagName in ipairs({ "Boss", "Entity" }) do
+			for _, inst in ipairs(CollectionService:GetTagged(tagName)) do
+				if inst:IsA("Model") then
+					attachEntity(inst)
+				elseif inst:IsA("BasePart") and inst.Parent and inst.Parent:IsA("Model") then
+					attachEntity(inst.Parent)
+				end
+			end
+			regConn(CollectionService:GetInstanceAddedSignal(tagName):Connect(function(inst)
+				if not isAliveEpoch() then return end
+				if inst:IsA("Model") then
+					attachEntity(inst)
+				elseif inst:IsA("BasePart") and inst.Parent and inst.Parent:IsA("Model") then
+					attachEntity(inst.Parent)
 				end
 			end))
 		end
-		watchFolder(Workspace:FindFirstChild("TenShadows"))
+
+		local world = Workspace:FindFirstChild("World")
+		if world then
+			watchFolder(world:FindFirstChild("Entities"), true)
+			watchFolder(world:FindFirstChild("Missions"), true)
+			watchFolder(world:FindFirstChild("Debris"), true)
+			regConn(world.ChildAdded:Connect(function(ch)
+				if not isAliveEpoch() then return end
+				if ch.Name == "Entities" or ch.Name == "Missions" or ch.Name == "Debris" then
+					watchFolder(ch, true)
+				end
+			end))
+		end
+		watchFolder(Workspace:FindFirstChild("TenShadows"), true)
 		regConn(Workspace.ChildAdded:Connect(function(ch)
 			if not isAliveEpoch() then return end
 			if ch.Name == "World" then
-				local ent = ch:WaitForChild("Entities", 5)
-				if ent then watchFolder(ent) end
+				task.defer(function()
+					if not isAliveEpoch() then return end
+					for _, subName in ipairs({ "Entities", "Missions", "Debris" }) do
+						local sub = ch:FindFirstChild(subName)
+						if sub then watchFolder(sub, true) end
+					end
+				end)
 			elseif ch.Name == "TenShadows" then
-				watchFolder(ch)
-			elseif ch:IsA("Model") and (ch.Name:find("Rika", 1, true) or ch.Name:find("Mahoraga", 1, true)) then
+				watchFolder(ch, true)
+			elseif ch:IsA("Model") and (
+				ch.Name:find("Rika", 1, true)
+				or ch.Name:find("Mahoraga", 1, true)
+				or ch.Name:find("Nue", 1, true)
+				or ch:FindFirstChildOfClass("Humanoid")
+				or ch:FindFirstChildOfClass("AnimationController")
+			) then
 				attachEntity(ch)
 			end
 		end))
@@ -2800,7 +2997,7 @@ do
 	-- VISUALPACKET & COMBATFEEDBACK LISTENERS (Channel B + Ground-Truth Outcomes)
 	-- ========================================================================
 	local function extractOriginAndDir(props, attacker, myPos)
-		local attHrp = attacker and (attacker:FindFirstChild("HumanoidRootPart") or attacker.PrimaryPart)
+		local attHrp = attacker and GameAdapter.getModelRoot(attacker)
 		local origin = nil
 		for _, k in ipairs({ "Origin", "From", "Start", "Muzzle", "At", "Position", "Center", "Spot" }) do
 			local v = props[k]
@@ -2824,7 +3021,7 @@ do
 
 		local dir = nil
 		local inferredSpeed = nil
-		for _, k in ipairs({ "Direction", "Dir", "Look", "Normal" }) do
+		for _, k in ipairs({ "Direction", "Dir", "Look", "Normal", "Way" }) do
 			local v = props[k]
 			if typeof(v) == "Vector3" and v.Magnitude > 1e-3 then
 				dir = v.Unit
@@ -2836,7 +3033,7 @@ do
 			dir = props.Velocity.Unit
 		end
 		if not dir then
-			for _, k in ipairs({ "To", "Goal", "End", "HitPos", "Aim" }) do
+			for _, k in ipairs({ "To", "Strike", "Goal", "End", "HitPos", "Aim" }) do
 				local v = props[k]
 				if typeof(v) == "Vector3" and origin and (v - origin).Magnitude > 0.2 then
 					dir = (v - origin).Unit
@@ -2849,8 +3046,7 @@ do
 			if typeof(targ) == "Vector3" and origin and (targ - origin).Magnitude > 0.2 then
 				dir = (targ - origin).Unit
 			elseif typeof(targ) == "Instance" then
-				local part = targ:IsA("Model") and (targ:FindFirstChild("HumanoidRootPart") or targ.PrimaryPart)
-					or (targ:IsA("BasePart") and targ) or nil
+				local part = GameAdapter.getModelRoot(targ)
 				if part and origin and (part.Position - origin).Magnitude > 0.2 then
 					dir = (part.Position - origin).Unit
 				end
@@ -2868,8 +3064,59 @@ do
 		return origin, dir, inferredSpeed
 	end
 
+	local function captureForensicSnapshot(myPos)
+		local snap = { nearbyAnims = {}, recentPackets = {} }
+		if myPos then
+			for model, rec in pairs(ParryEngine.watchedEntities) do
+				if model and model.Parent and rec.animator then
+					local root = GameAdapter.getModelRoot(model)
+					local d = root and (root.Position - myPos).Magnitude or 999
+					if d <= 58 then
+						local okT, tracks = pcall(rec.animator.GetPlayingAnimationTracks, rec.animator)
+						if okT and type(tracks) == "table" then
+							for _, tr in ipairs(tracks) do
+								local aid = AnimCatalog.extractId(tr.Animation and tr.Animation.AnimationId)
+								if aid and not AnimCatalog.isNonThreat(aid) then
+									local sp = AnimCatalog.getAttack(aid)
+									snap.nearbyAnims[#snap.nearbyAnims + 1] = {
+										att   = model.Name,
+										dist  = round1(d),
+										id    = aid,
+										src   = sp and sp.src or "unknown",
+										tPos  = math.floor((tonumber(tr.TimePosition) or 0) * 1000 + 0.5) / 1000,
+										len   = math.floor((tonumber(tr.Length) or 0) * 1000 + 0.5) / 1000,
+										spd   = round1(tonumber(tr.Speed) or 1),
+										prio  = tostring(tr.Priority and tr.Priority.Name or ""),
+									}
+									if #snap.nearbyAnims >= 8 then break end
+								end
+							end
+						end
+					end
+				end
+				if #snap.nearbyAnims >= 8 then break end
+			end
+		end
+		local rp = Telemetry.recentPackets
+		local now = os.clock()
+		for i = math.max(1, #rp - 5), #rp do
+			local p = rp[i]
+			if p and (now - p.clk) <= 2.2 then
+				snap.recentPackets[#snap.recentPackets + 1] = {
+					key   = p.key,
+					idx   = p.idx,
+					att   = p.att,
+					ageMs = roundMs(now - p.clk),
+				}
+			end
+		end
+		return snap
+	end
+
+	local lastOutcomeClock = 0
 	local function recordServerOutcome(kind, attName, note)
 		local now = os.clock()
+		lastOutcomeClock = now
 		if kind == "PARRY" then
 			Telemetry.stats.parry = Telemetry.stats.parry + 1
 			GameAdapter.lastPerfectParryAt = now
@@ -2901,22 +3148,34 @@ do
 			end
 		end
 
+		local isUnhandled = (kind == "HIT" or kind == "GUARDBREAK") and (deltaMs == nil or deltaMs > 480)
+		local forensic = nil
+		if kind == "HIT" or kind == "GUARDBREAK" then
+			if isUnhandled then
+				Telemetry.stats.unhandledHit = Telemetry.stats.unhandledHit + 1
+			end
+			local _, myHrp = GameAdapter.getLocalCharacter()
+			forensic = captureForensicSnapshot(myHrp and myHrp.Position or nil)
+		end
+
 		ParryEngine.lastHudSummary = ("%s vs %s%s"):format(
 			kind,
 			tostring(attName or "Enemy"),
-			deltaMs and (" (" .. deltaMs .. "ms)") or ""
+			deltaMs and (" (" .. deltaMs .. "ms)") or (isUnhandled and " [UNHANDLED]" or "")
 		)
 
 		pushLog({
 			kind       = kind,
-			ev         = kind,
+			ev         = isUnhandled and "UNHANDLED_HIT" or kind,
 			stage      = "outcome",
 			sample     = "event",
 			att        = attName or "?",
 			attack     = matchedSrc or "-",
 			defenseSeq = defSeq,
 			deltaMs    = deltaMs,
+			unhandled  = isUnhandled or nil,
 			note       = note,
+			forensic   = forensic,
 		})
 	end
 
@@ -2958,10 +3217,27 @@ do
 			return
 		end
 
-		if not S.parry.enabled or not myChar or not myHrp then return end
+		if (not S.parry.enabled and not S.parry.showHitboxes) or not myChar or not myHrp then return end
 
+		if ReplicatorCatalog.isSelfAuthored(props, myChar, LocalPlayer.UserId) then
+			return
+		end
 		local attacker = ReplicatorCatalog.attackerOf(props)
 		if attacker == myChar then return end
+
+		-- Rolling recent VisualPacket blackbox for unhandled-hit diagnostics
+		do
+			local rp = Telemetry.recentPackets
+			rp[#rp + 1] = {
+				key = key,
+				idx = tostring(props.Index or "-"),
+				att = attacker and attacker.Name or "-",
+				clk = os.clock(),
+			}
+			if #rp > 16 then
+				table.remove(rp, 1)
+			end
+		end
 
 		-- Check entity category filter if attacker model is known
 		local entityCat = "unknown"
@@ -3157,24 +3433,46 @@ do
 			if spec.kind == "beam" and not S.parry.parryProjectiles then return end
 
 			local delaySec = nil
-			if spec.strikeIdx and idx ~= nil and spec.strikeIdx[idx] ~= nil then
-				delaySec = tonumber(spec.strikeIdx[idx])
-			elseif spec.windupIdx and idx ~= nil and spec.windupIdx[idx] ~= nil then
-				delaySec = tonumber(spec.windupIdx[idx])
-			elseif idx == nil or (not spec.strikeIdx and not spec.windupIdx) then
-				delaySec = tonumber(props.Delay or props.Windup or props.Time) or spec.defaultStrike
+			if spec.usePropsTime and tonumber(props.Time or props.In or props.Delay) then
+				delaySec = math.clamp(tonumber(props.Time or props.In or props.Delay), 0.05, 2.5)
+			end
+			if not delaySec then
+				if spec.strikeIdx and idx ~= nil and spec.strikeIdx[idx] ~= nil then
+					delaySec = tonumber(spec.strikeIdx[idx])
+				elseif spec.windupIdx and idx ~= nil and spec.windupIdx[idx] ~= nil then
+					delaySec = tonumber(spec.windupIdx[idx])
+				elseif idx == nil or (not spec.strikeIdx and not spec.windupIdx) then
+					delaySec = tonumber(props.Delay or props.Windup or props.Time) or spec.defaultStrike
+				end
 			end
 			if not delaySec then return end
 
+			local isUnparry = runtimeUnparry
+			if not isUnparry then
+				if spec.unparryIdx then
+					isUnparry = (idx ~= nil and spec.unparryIdx[idx] == true)
+				else
+					isUnparry = (spec.unparryable == true)
+				end
+			end
+			local isDirectVictim = (ReplicatorCatalog.victimOf(props) == myChar)
+
 			-- Deduplicate / sharpen existing animation threat from same attacker
-			local existing = attacker and findMatchingAnimThreat(attacker, 0.55, now) or nil
+			local existing = attacker and findMatchingAnimThreat(attacker, 0.65, now) or nil
 			local origin, dir = extractOriginAndDir(props, attacker, myHrp.Position)
-			if existing and math.abs((existing.hitTime - now) - delaySec) <= 0.18 then
+			if spec.usePropsToAsCenter then
+				local impactPt = props.To or props.Strike or props.At
+				if typeof(impactPt) == "Vector3" then
+					origin = impactPt
+				end
+			end
+			if existing and math.abs((existing.hitTime - now) - delaySec) <= 0.24 then
 				existing.hitTime = now + delaySec
 				existing.replKey = key
 				if origin then existing.origin = origin end
 				if dir then existing.dir = dir end
-				if spec.unparryable or runtimeUnparry then
+				if isDirectVictim then existing.lockedOnMe = true end
+				if isUnparry then
 					existing.unparryable = true
 					existing.resp = "dodge"
 				end
@@ -3184,9 +3482,9 @@ do
 			end
 
 			local shape = spec.shape or (spec.kind == "aoe" and "circle") or (spec.kind == "beam" and "ray") or "lane"
-			local reach = tonumber(props.Range or props.Radius) or spec.range or spec.reach or spec.radius or 12.0
+			local reach = tonumber(props.Reach or props.Range or props.Radius) or spec.range or spec.reach or spec.radius or 12.0
 			local width = (tonumber(props.Radius) or spec.radius or 5.0) * (shape == "circle" and 1 or 2)
-			local tKey = ("REPL:%s:%s"):format(tostring(attacker or origin or key), key)
+			local tKey = ("REPL:%s:%s:%s"):format(tostring(attacker or origin or key), key, tostring(idx or "0"))
 			ParryEngine.activeThreats[tKey] = {
 				id            = newThreatId(),
 				key           = tKey,
@@ -3197,18 +3495,19 @@ do
 				entityCat     = entityCat,
 				origin        = origin,
 				dir           = dir,
+				lockedOnMe    = isDirectVictim or nil,
 				hitTime       = now + delaySec,
 				bornAt        = now,
 				src           = idx and ((spec.src or key) .. ":" .. tostring(idx)) or (spec.src or key),
 				reach         = reach,
 				width         = width,
 				shape         = shape,
-				resp          = (spec.unparryable or runtimeUnparry) and "dodge" or (spec.resp or "parry"),
-				unparryable   = (spec.unparryable == true) or runtimeUnparry,
-				blockBypass   = (spec.blockBypass == true) or runtimeUnparry,
+				resp          = isUnparry and "dodge" or ((spec.unparryIdx and "parry") or spec.resp or "parry"),
+				unparryable   = isUnparry,
+				blockBypass   = isUnparry or ((not spec.unparryIdx) and spec.blockBypass == true) or runtimeUnparry,
 				guardbreak    = spec.guardbreak == true,
-				isGrab        = spec.isGrab == true,
-				preferLateral = (spec.preferLateral == true) or (spec.kind == "beam" and spec.unparryable == true),
+				isGrab        = (spec.unparryIdx and isUnparry) or ((not spec.unparryIdx) and spec.isGrab == true),
+				preferLateral = (spec.preferLateral == true) or (spec.kind == "beam" and isUnparry),
 				jitterSec     = sampleJitterSec(),
 			}
 		end
@@ -3240,7 +3539,10 @@ do
 
 		local fired, status = false, nil
 		if action == "Parry" then
-			local holdSec = math.clamp((tonumber(S.parry.holdMs) or 165) / 1000, AC_LIMITS.guard.minHoldSec, 0.42)
+			-- Hold guard across full remaining ETA + server HitLength (0.08s) + tick margin,
+			-- staying inside server's 0.30s..0.42s parry window so delayed impacts never hit after drop!
+			local dynHold = math.max(tonumber(candidate.eta) or 0, 0) + 0.125
+			local holdSec = math.clamp(math.max(dynHold, (tonumber(S.parry.holdMs) or 195) / 1000), 0.185, 0.34)
 			fired, status = GameAdapter.pressBlock(holdSec, defState.swinging)
 			if fired then
 				ref.triggered = true
@@ -3364,12 +3666,7 @@ do
 			end
 		end
 
-		if not S.parry.enabled or ClientCtx.StaffPaused then
-			if S.parry.showHitboxes then HitboxMath.clearVisualizer() end
-			return
-		end
-
-		local myChar, myHrp = GameAdapter.getLocalCharacter()
+		local myChar, myHrp, myHum = GameAdapter.getLocalCharacter()
 		if not myChar or not myHrp then
 			if S.parry.showHitboxes then HitboxMath.clearVisualizer() end
 			return
@@ -3377,6 +3674,12 @@ do
 
 		local myPos = myHrp.Position
 		local myVel = myHrp.AssemblyLinearVelocity
+
+		if ClientCtx.StaffPaused or (not S.parry.enabled and not S.parry.showHitboxes) then
+			if S.parry.showHitboxes then HitboxMath.clearVisualizer() end
+			return
+		end
+
 		local scanRadius = math.max((tonumber(S.parry.range) or 45) + 35, 95)
 
 		-- Periodic track sweep (60Hz / every 30ms) to catch mid-animation entries & speed changes
@@ -3386,7 +3689,7 @@ do
 				if not model.Parent then
 					detachEntity(model)
 				else
-					local hrp = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+					local hrp = GameAdapter.getModelRoot(model)
 					if hrp and (hrp.Position - myPos).Magnitude <= scanRadius and not isAttackerIncapacitated(model) then
 						local animator = rec.animator
 						if animator then
@@ -3451,7 +3754,7 @@ do
 							end
 							ParryEngine.activeThreats[k] = nil
 						else
-							local attHrp = att and (att:FindFirstChild("HumanoidRootPart") or att.PrimaryPart)
+							local attHrp = att and GameAdapter.getModelRoot(att)
 							local origin = th.origin or (attHrp and attHrp.Position)
 							local dir    = th.dir or (attHrp and attHrp.CFrame.LookVector) or Vector3.new(0, 0, -1)
 							local attVel = attHrp and attHrp.AssemblyLinearVelocity or Vector3.zero
@@ -3460,7 +3763,9 @@ do
 								local curDist = (myPos - origin).Magnitude
 								local inBox, facingDeg = false, 0
 
-								if th.shape == "lockon" then
+								if th.lockedOnMe then
+									inBox = curDist <= math.max((th.reach or 16) + extraPad + 6, 26)
+								elseif th.shape == "lockon" then
 									inBox = curDist <= (th.reach or 140) + extraPad
 								elseif th.deferProjectile and curDist > 10 then
 									inBox = false
@@ -3569,11 +3874,34 @@ do
 		end
 
 		if S.parry.showHitboxes then
-			HitboxMath.renderThreats(ParryEngine.visualThreats)
+			if #ParryEngine.visualThreats == 0 then
+				for model in pairs(ParryEngine.watchedEntities) do
+					if model and model.Parent and not isAttackerIncapacitated(model) then
+						local _, allowed = ParryEngine.classifyEntity(model)
+						if allowed then
+							local root = GameAdapter.getModelRoot(model)
+							if root and (root.Position - myPos).Magnitude <= 34 then
+								local wName = tostring(model:GetAttribute("Weapon") or "Fist")
+								local wReach = AnimCatalog.WEAPON_REACH[wName] or 8.5
+								ParryEngine.visualThreats[#ParryEngine.visualThreats + 1] = {
+									origin      = root.Position,
+									dir         = root.CFrame.LookVector,
+									reach       = wReach + extraPad,
+									width       = 6.8,
+									shape       = "lane",
+									idlePreview = true,
+								}
+								if #ParryEngine.visualThreats >= 5 then break end
+							end
+						end
+					end
+				end
+			end
+			HitboxMath.renderThreats(ParryEngine.visualThreats, myHrp)
 		end
 
 		-- 3. Trigger earliest imminent threat if inside its calibrated window
-		if bestCandidate then
+		if S.parry.enabled and bestCandidate then
 			local defState = GameAdapter.getDefenseState()
 			local action, fallbackNote = ParryEngine.chooseAction(bestCandidate.ref, defState, S.parry)
 			if action then
@@ -3589,6 +3917,35 @@ do
 	-- BIND SIGNALS & HEARTBEAT
 	-- ========================================================================
 	setupWorldEntityWatchers()
+
+	-- Catch silent boss / skill HP drops that do not emit VisualPacket Combat/Hits
+	local function hookLocalHealthDiagnostics(char)
+		if not char then return end
+		task.spawn(function()
+			local hum = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 5)
+			if not hum or not isAliveEpoch() then return end
+			local prevHp = hum.Health
+			regConn(hum.HealthChanged:Connect(function(newHp)
+				if not isAliveEpoch() then return end
+				local drop = prevHp - newHp
+				prevHp = newHp
+				if drop >= 1.5 and S.parry.enabled then
+					task.delay(0.14, function()
+						if not isAliveEpoch() then return end
+						if (os.clock() - lastOutcomeClock) > 0.22 then
+							recordServerOutcome("HIT", "?", ("HealthDrop(-%.1f)"):format(drop))
+						end
+					end)
+				end
+			end))
+		end)
+	end
+	if LocalPlayer.Character then
+		hookLocalHealthDiagnostics(LocalPlayer.Character)
+	end
+	regConn(LocalPlayer.CharacterAdded:Connect(function(ch)
+		if isAliveEpoch() then hookLocalHealthDiagnostics(ch) end
+	end))
 
 	if GameAdapter.VisualPacket and GameAdapter.VisualPacket.OnClientEvent then
 		regConn(GameAdapter.VisualPacket.OnClientEvent:Connect(function(packet)
@@ -3929,6 +4286,160 @@ do
 	end)
 
 	-- ========================================================================
+	-- NATIVE CALAMITY ART DIRECTION (UIKit.luau + MomentumQTE + MissionMarkers.Art)
+	-- ========================================================================
+	local FONT_BOLD = Font.new("rbxasset://fonts/families/Sarpanch.json", Enum.FontWeight.Bold)
+	local FONT_SEMI = Font.new("rbxasset://fonts/families/Sarpanch.json", Enum.FontWeight.SemiBold)
+
+	local PAL = {
+		Ink   = Color3.fromRGB(12, 11, 10),
+		Plate = Color3.fromRGB(16, 15, 14),
+		Bone  = Color3.fromRGB(246, 243, 236),
+		Soft  = Color3.fromRGB(206, 200, 190),
+		Dim   = Color3.fromRGB(176, 170, 160),
+		Line  = Color3.fromRGB(222, 218, 210),
+		Gold  = Color3.fromRGB(232, 200, 130),
+		Ember = Color3.fromRGB(226, 104, 86),
+		Slate = Color3.fromRGB(150, 192, 240),
+		Curse = Color3.fromRGB(186, 152, 214),
+		Sage  = Color3.fromRGB(164, 210, 176),
+	}
+
+	local MARKER_SHEET = "rbxassetid://93830898841247"
+	local MARKER_RECTS = {
+		pin        = { 0, 0, 21, 21 },
+		pin_lit    = { 23, 0, 21, 21 },
+		ico_talk   = { 46, 0, 15, 15 },
+		ico_clue   = { 63, 0, 15, 15 },
+		ico_curse  = { 80, 0, 15, 15 },
+		ico_boss   = { 97, 0, 15, 15 },
+		ico_onward = { 0, 23, 15, 15 },
+		ico_seen   = { 68, 79, 15, 15 },
+		ico_help   = { 85, 79, 15, 15 },
+		ico_ally   = { 102, 79, 15, 15 },
+		ico_exit   = { 0, 118, 15, 15 },
+		ico_body   = { 17, 118, 15, 15 },
+		ico_item   = { 34, 118, 15, 15 },
+		up         = { 91, 23, 9, 8 },
+		down       = { 102, 23, 9, 8 },
+	}
+
+	local KIND_TO_ICON = {
+		boss     = "ico_boss",
+		curse    = "ico_curse",
+		presence = "ico_curse",
+		clue     = "ico_clue",
+		search   = "ico_clue",
+		trail    = "ico_clue",
+		seen     = "ico_seen",
+		item     = "ico_item",
+		body     = "ico_body",
+		ally     = "ico_ally",
+		help     = "ico_help",
+		talk     = "ico_talk",
+		offer    = "ico_talk",
+		exit     = "ico_exit",
+		onward   = "ico_onward",
+	}
+
+	local function applyMarkerRect(img, key)
+		local r = MARKER_RECTS[key] or MARKER_RECTS.ico_onward
+		img.Image = MARKER_SHEET
+		img.ResampleMode = Enum.ResamplerMode.Pixelated
+		img.ImageRectOffset = Vector2.new(r[1], r[2])
+		img.ImageRectSize = Vector2.new(r[3], r[4])
+	end
+
+	local function addInkStroke(lbl, thickness, transparency)
+		local st = Instance.new("UIStroke")
+		st.Color = PAL.Ink
+		st.Thickness = thickness or 1.6
+		st.Transparency = transparency or 0.08
+		st.LineJoinMode = Enum.LineJoinMode.Miter
+		st.Parent = lbl
+		return st
+	end
+
+	-- ========================================================================
+	-- 0. UI CURSOR RESTORER (Defeats TitanCrosshair MouseIconEnabled = false)
+	-- Renders a sub-pixel-accurate tactical pointer above CoreGui/gethui()
+	-- AND unlocks ShiftLock/mouse-lock via Modal button ONLY while UI is open.
+	-- ========================================================================
+	local cursorGui, cursorModalBtn, cursorRoot
+	local function ensureCursorOverlay()
+		if cursorGui and cursorGui.Parent then return cursorGui end
+		cursorGui = Instance.new("ScreenGui")
+		cursorGui.Name = "CalamityCursorOverlay"
+		cursorGui.ResetOnSpawn = false
+		cursorGui.IgnoreGuiInset = true
+		cursorGui.DisplayOrder = 2147483645
+		cursorGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+		cursorGui:SetAttribute("FluffyOwner", "Calamity")
+		cursorGui.Parent = ClientCtx.getOverlayParent()
+
+		cursorModalBtn = Instance.new("TextButton")
+		cursorModalBtn.Name = "ModalUnlock"
+		cursorModalBtn.Size = UDim2.fromOffset(1, 1)
+		cursorModalBtn.Position = UDim2.fromOffset(-10, -10)
+		cursorModalBtn.BackgroundTransparency = 1
+		cursorModalBtn.Text = ""
+		cursorModalBtn.AutoButtonColor = false
+		cursorModalBtn.Modal = true
+		cursorModalBtn.Visible = false
+		cursorModalBtn.Parent = cursorGui
+
+		cursorRoot = Instance.new("Frame")
+		cursorRoot.Name = "Pointer"
+		cursorRoot.Size = UDim2.fromOffset(20, 20)
+		cursorRoot.BackgroundTransparency = 1
+		cursorRoot.Active = false
+		pcall(function() cursorRoot.Interactable = false end)
+		cursorRoot.Visible = false
+		cursorRoot.ZIndex = 100
+		cursorRoot.Parent = cursorGui
+
+		local function makeBlade(name, x, y, w, h, rot, col, z)
+			local f = Instance.new("Frame")
+			f.Name = name
+			f.AnchorPoint = Vector2.new(0, 0)
+			f.Position = UDim2.fromOffset(x, y)
+			f.Size = UDim2.fromOffset(w, h)
+			f.Rotation = rot
+			f.BackgroundColor3 = col
+			f.BorderSizePixel = 0
+			f.Active = false
+			pcall(function() f.Interactable = false end)
+			f.ZIndex = z
+			f.Parent = cursorRoot
+			local st = Instance.new("UIStroke")
+			st.Color = PAL.Ink
+			st.Thickness = 1.3
+			st.LineJoinMode = Enum.LineJoinMode.Miter
+			st.Parent = f
+			return f
+		end
+
+		-- Sharp asymmetric tactical pointer arrow with exact (0, 0) hotspot tip
+		makeBlade("LeftEdge",  1, 1, 2, 15, 0,   PAL.Bone, 102)
+		makeBlade("TopDiag",   1, 1, 2, 14, -42, PAL.Bone, 102)
+		makeBlade("InnerFill", 3, 4, 4, 8,  -21, PAL.Bone, 101)
+		makeBlade("Stem",      5, 9, 2, 7,  -24, PAL.Gold, 102)
+
+		local tip = Instance.new("Frame")
+		tip.Name = "Hotspot"
+		tip.Size = UDim2.fromOffset(2, 2)
+		tip.Position = UDim2.fromOffset(0, 0)
+		tip.BackgroundColor3 = PAL.Gold
+		tip.BorderSizePixel = 0
+		tip.Active = false
+		pcall(function() tip.Interactable = false end)
+		tip.ZIndex = 104
+		tip.Parent = cursorRoot
+
+		return cursorGui
+	end
+
+	-- ========================================================================
 	-- 1. SERVER HOPPER & MODERATOR PROTECTION
 	-- ========================================================================
 	function Guards.serverHop()
@@ -4054,9 +4565,9 @@ do
 	end))
 
 	-- ========================================================================
-	-- 3. CLEAN ON-SCREEN STATUS PILL (OPTIONAL FLOATING COMBAT CARD)
+	-- 3. NATIVE TACTICAL STATUS BAR (SHARP 0PX CALAMITY HUD CARD)
 	-- ========================================================================
-	local hudGui, hudFrame, hudTitle, hudStats
+	local hudGui, hudFrame, hudAccent, hudTitle, hudStats
 	local function ensureStatusHud()
 		if hudGui and hudGui.Parent then return hudGui end
 		hudGui = Instance.new("ScreenGui")
@@ -4069,45 +4580,51 @@ do
 
 		hudFrame = Instance.new("Frame")
 		hudFrame.Name = "Card"
-		hudFrame.Size = UDim2.fromOffset(250, 54)
-		hudFrame.Position = UDim2.new(0.5, -125, 0, 52)
-		hudFrame.BackgroundColor3 = Color3.fromRGB(14, 15, 20)
-		hudFrame.BackgroundTransparency = 0.16
+		hudFrame.Size = UDim2.fromOffset(264, 48)
+		hudFrame.Position = UDim2.new(0.5, -132, 0, 52)
+		hudFrame.BackgroundColor3 = PAL.Ink
+		hudFrame.BackgroundTransparency = 0.22
 		hudFrame.BorderSizePixel = 0
 		hudFrame.Active = true
 		hudFrame.Parent = hudGui
 
-		local corner = Instance.new("UICorner")
-		corner.CornerRadius = UDim.new(0, 8)
-		corner.Parent = hudFrame
-
 		local stroke = Instance.new("UIStroke")
-		stroke.Color = Color3.fromRGB(120, 105, 235)
-		stroke.Thickness = 1.2
-		stroke.Transparency = 0.28
+		stroke.Color = PAL.Line
+		stroke.Thickness = 1
+		stroke.Transparency = 0.62
+		stroke.LineJoinMode = Enum.LineJoinMode.Miter
 		stroke.Parent = hudFrame
+
+		hudAccent = Instance.new("Frame")
+		hudAccent.Name = "LeftRule"
+		hudAccent.Size = UDim2.new(0, 2, 1, 0)
+		hudAccent.BackgroundColor3 = PAL.Gold
+		hudAccent.BorderSizePixel = 0
+		hudAccent.Parent = hudFrame
 
 		hudTitle = Instance.new("TextLabel")
 		hudTitle.BackgroundTransparency = 1
-		hudTitle.Position = UDim2.fromOffset(12, 7)
-		hudTitle.Size = UDim2.new(1, -24, 0, 18)
-		hudTitle.Font = Enum.Font.GothamBold
-		hudTitle.TextSize = 12
-		hudTitle.TextColor3 = Color3.fromRGB(235, 240, 255)
+		hudTitle.Position = UDim2.fromOffset(10, 5)
+		hudTitle.Size = UDim2.new(1, -18, 0, 18)
+		hudTitle.FontFace = FONT_BOLD
+		hudTitle.TextSize = 13
+		hudTitle.TextColor3 = PAL.Bone
 		hudTitle.TextXAlignment = Enum.TextXAlignment.Left
-		hudTitle.Text = "Auto Parry · Ready"
+		hudTitle.Text = "AUTO PARRY  //  READY"
 		hudTitle.Parent = hudFrame
+		addInkStroke(hudTitle, 1.5, 0.1)
 
 		hudStats = Instance.new("TextLabel")
 		hudStats.BackgroundTransparency = 1
-		hudStats.Position = UDim2.fromOffset(12, 27)
-		hudStats.Size = UDim2.new(1, -24, 0, 18)
-		hudStats.Font = Enum.Font.GothamMedium
+		hudStats.Position = UDim2.fromOffset(10, 25)
+		hudStats.Size = UDim2.new(1, -18, 0, 16)
+		hudStats.FontFace = FONT_SEMI
 		hudStats.TextSize = 11
-		hudStats.TextColor3 = Color3.fromRGB(170, 180, 205)
+		hudStats.TextColor3 = PAL.Dim
 		hudStats.TextXAlignment = Enum.TextXAlignment.Left
-		hudStats.Text = "Parries: 0 · Dodges: 0 · Clashes: 0"
+		hudStats.Text = "PARRY 0   DODGE 0   CLASH 0"
 		hudStats.Parent = hudFrame
+		addInkStroke(hudStats, 1.3, 0.15)
 
 		local dragging, dragStart, startPos = false, nil, nil
 		regConn(hudFrame.InputBegan:Connect(function(inp)
@@ -4232,15 +4749,15 @@ do
 	}
 
 	local KIND_COLORS = {
-		boss   = Color3.fromRGB(255, 95, 95),
-		curse  = Color3.fromRGB(205, 125, 255),
-		clue   = Color3.fromRGB(120, 225, 255),
-		search = Color3.fromRGB(120, 225, 255),
-		trail  = Color3.fromRGB(150, 240, 185),
-		item   = Color3.fromRGB(255, 220, 105),
-		talk   = Color3.fromRGB(255, 215, 125),
-		offer  = Color3.fromRGB(175, 220, 255),
-		onward = Color3.fromRGB(255, 210, 110),
+		boss   = PAL.Ember,
+		curse  = PAL.Curse,
+		clue   = PAL.Slate,
+		search = PAL.Slate,
+		trail  = PAL.Sage,
+		item   = PAL.Gold,
+		talk   = PAL.Gold,
+		offer  = PAL.Bone,
+		onward = PAL.Gold,
 	}
 
 	local cachedQuestBookRaw = nil
@@ -4588,11 +5105,12 @@ do
 		end
 	end
 
-	-- Quest Arrow UI & 3D World Beacon Adornments
-	local questGui, arrowRoot, arrowChevronL, arrowChevronR, arrowCard, arrowTitle, arrowSub
+	-- Quest Arrow UI & 3D World Beacon Adornments (Native CALAMITY MissionMarkers.Art + Sarpanch)
+	local questGui, arrowRoot, arrowChevronL, arrowChevronR, arrowTail, arrowCard, arrowRule, arrowTitle, arrowSub
 	local questPinCards = {}
 	local questWorldFolder = nil
 	local beaconAdorn = nil
+	local beaconRingAdorn = nil
 	local trailAdorns = {}
 
 	local function ensureQuestOverlay()
@@ -4607,86 +5125,109 @@ do
 		questGui:SetAttribute("FluffyOwner", "Calamity")
 		questGui.Parent = parent
 
-		-- Rotating directional chevron container
+		-- Razor-sharp 0px tactical directional reticle (no rounded capsule bars)
 		arrowRoot = Instance.new("Frame")
 		arrowRoot.Name = "CompassArrow"
-		arrowRoot.Size = UDim2.fromOffset(36, 36)
+		arrowRoot.Size = UDim2.fromOffset(32, 32)
 		arrowRoot.AnchorPoint = Vector2.new(0.5, 0.5)
 		arrowRoot.BackgroundTransparency = 1
 		arrowRoot.Visible = false
 		arrowRoot.ZIndex = 10
 		arrowRoot.Parent = questGui
 
-		-- Crisp geometric chevron (two angled blades forming a sharp pointer pointing UP at Rotation = 0)
 		arrowChevronL = Instance.new("Frame")
-		arrowChevronL.Size = UDim2.fromOffset(5, 18)
+		arrowChevronL.Size = UDim2.fromOffset(2, 14)
 		arrowChevronL.AnchorPoint = Vector2.new(0.5, 0.5)
-		arrowChevronL.Position = UDim2.fromOffset(13, 16)
-		arrowChevronL.Rotation = 34
-		arrowChevronL.BackgroundColor3 = Color3.fromRGB(255, 215, 105)
+		arrowChevronL.Position = UDim2.fromOffset(12, 12)
+		arrowChevronL.Rotation = 32
+		arrowChevronL.BackgroundColor3 = PAL.Gold
 		arrowChevronL.BorderSizePixel = 0
-		arrowChevronL.ZIndex = 11
+		arrowChevronL.ZIndex = 12
 		arrowChevronL.Parent = arrowRoot
-		Instance.new("UICorner", arrowChevronL).CornerRadius = UDim.new(1, 0)
 		local stL = Instance.new("UIStroke", arrowChevronL)
-		stL.Color = Color3.fromRGB(10, 12, 16)
-		stL.Thickness = 1.6
+		stL.Color = PAL.Ink
+		stL.Thickness = 1.4
+		stL.LineJoinMode = Enum.LineJoinMode.Miter
 
 		arrowChevronR = Instance.new("Frame")
-		arrowChevronR.Size = UDim2.fromOffset(5, 18)
+		arrowChevronR.Size = UDim2.fromOffset(2, 14)
 		arrowChevronR.AnchorPoint = Vector2.new(0.5, 0.5)
-		arrowChevronR.Position = UDim2.fromOffset(23, 16)
-		arrowChevronR.Rotation = -34
-		arrowChevronR.BackgroundColor3 = Color3.fromRGB(255, 215, 105)
+		arrowChevronR.Position = UDim2.fromOffset(20, 12)
+		arrowChevronR.Rotation = -32
+		arrowChevronR.BackgroundColor3 = PAL.Gold
 		arrowChevronR.BorderSizePixel = 0
-		arrowChevronR.ZIndex = 11
+		arrowChevronR.ZIndex = 12
 		arrowChevronR.Parent = arrowRoot
-		Instance.new("UICorner", arrowChevronR).CornerRadius = UDim.new(1, 0)
 		local stR = Instance.new("UIStroke", arrowChevronR)
-		stR.Color = Color3.fromRGB(10, 12, 16)
-		stR.Thickness = 1.6
+		stR.Color = PAL.Ink
+		stR.Thickness = 1.4
+		stR.LineJoinMode = Enum.LineJoinMode.Miter
 
-		-- Floating label pill beside directional arrow
+		arrowTail = Instance.new("Frame")
+		arrowTail.Size = UDim2.fromOffset(4, 4)
+		arrowTail.AnchorPoint = Vector2.new(0.5, 0.5)
+		arrowTail.Position = UDim2.fromOffset(16, 18)
+		arrowTail.Rotation = 45
+		arrowTail.BackgroundColor3 = PAL.Bone
+		arrowTail.BorderSizePixel = 0
+		arrowTail.ZIndex = 11
+		arrowTail.Parent = arrowRoot
+		local stT = Instance.new("UIStroke", arrowTail)
+		stT.Color = PAL.Ink
+		stT.Thickness = 1.2
+		stT.LineJoinMode = Enum.LineJoinMode.Miter
+
+		-- Minimalist flat readout plate with 2px left rule (0px corners, Sarpanch font)
 		arrowCard = Instance.new("Frame")
-		arrowCard.Name = "QuestBadge"
-		arrowCard.Size = UDim2.fromOffset(220, 40)
+		arrowCard.Name = "QuestReadout"
+		arrowCard.Size = UDim2.fromOffset(224, 36)
 		arrowCard.AnchorPoint = Vector2.new(0.5, 0.5)
-		arrowCard.BackgroundColor3 = Color3.fromRGB(14, 16, 22)
-		arrowCard.BackgroundTransparency = 0.18
+		arrowCard.BackgroundColor3 = PAL.Ink
+		arrowCard.BackgroundTransparency = 0.28
 		arrowCard.BorderSizePixel = 0
 		arrowCard.Visible = false
 		arrowCard.ZIndex = 10
 		arrowCard.Parent = questGui
-		Instance.new("UICorner", arrowCard).CornerRadius = UDim.new(0, 7)
-		local cardSt = Instance.new("UIStroke", arrowCard)
-		cardSt.Name = "AccentStroke"
-		cardSt.Color = Color3.fromRGB(255, 215, 105)
-		cardSt.Thickness = 1.2
-		cardSt.Transparency = 0.25
+
+		local cardEdge = Instance.new("UIStroke", arrowCard)
+		cardEdge.Color = PAL.Line
+		cardEdge.Thickness = 1
+		cardEdge.Transparency = 0.68
+		cardEdge.LineJoinMode = Enum.LineJoinMode.Miter
+
+		arrowRule = Instance.new("Frame")
+		arrowRule.Name = "LeftRule"
+		arrowRule.Size = UDim2.new(0, 2, 1, 0)
+		arrowRule.BackgroundColor3 = PAL.Gold
+		arrowRule.BorderSizePixel = 0
+		arrowRule.ZIndex = 11
+		arrowRule.Parent = arrowCard
 
 		arrowTitle = Instance.new("TextLabel")
 		arrowTitle.BackgroundTransparency = 1
-		arrowTitle.Position = UDim2.fromOffset(9, 4)
-		arrowTitle.Size = UDim2.new(1, -18, 0, 16)
-		arrowTitle.Font = Enum.Font.GothamBold
+		arrowTitle.Position = UDim2.fromOffset(9, 2)
+		arrowTitle.Size = UDim2.new(1, -14, 0, 16)
+		arrowTitle.FontFace = FONT_BOLD
 		arrowTitle.TextSize = 12
-		arrowTitle.TextColor3 = Color3.fromRGB(255, 238, 185)
+		arrowTitle.TextColor3 = PAL.Bone
 		arrowTitle.TextXAlignment = Enum.TextXAlignment.Left
 		arrowTitle.TextTruncate = Enum.TextTruncate.AtEnd
 		arrowTitle.ZIndex = 11
 		arrowTitle.Parent = arrowCard
+		addInkStroke(arrowTitle, 1.5, 0.1)
 
 		arrowSub = Instance.new("TextLabel")
 		arrowSub.BackgroundTransparency = 1
-		arrowSub.Position = UDim2.fromOffset(9, 20)
-		arrowSub.Size = UDim2.new(1, -18, 0, 15)
-		arrowSub.Font = Enum.Font.GothamMedium
+		arrowSub.Position = UDim2.fromOffset(9, 18)
+		arrowSub.Size = UDim2.new(1, -14, 0, 14)
+		arrowSub.FontFace = FONT_SEMI
 		arrowSub.TextSize = 11
-		arrowSub.TextColor3 = Color3.fromRGB(185, 198, 220)
+		arrowSub.TextColor3 = PAL.Dim
 		arrowSub.TextXAlignment = Enum.TextXAlignment.Left
 		arrowSub.TextTruncate = Enum.TextTruncate.AtEnd
 		arrowSub.ZIndex = 11
 		arrowSub.Parent = arrowCard
+		addInkStroke(arrowSub, 1.3, 0.15)
 
 		questWorldFolder = Instance.new("Folder")
 		questWorldFolder.Name = "CalamityQuestWorld"
@@ -4700,49 +5241,68 @@ do
 
 		local root = Instance.new("Frame")
 		root.Name = "WorldPin" .. idx
-		root.Size = UDim2.fromOffset(180, 44)
+		root.Size = UDim2.fromOffset(210, 62)
 		root.AnchorPoint = Vector2.new(0.5, 1)
 		root.BackgroundTransparency = 1
 		root.Visible = false
 		root.ZIndex = 8
 		root.Parent = questGui
 
-		local diamond = Instance.new("Frame")
-		diamond.Size = UDim2.fromOffset(12, 12)
-		diamond.AnchorPoint = Vector2.new(0.5, 0.5)
-		diamond.Position = UDim2.new(0.5, 0, 1, -6)
-		diamond.Rotation = 45
-		diamond.BackgroundColor3 = Color3.fromRGB(255, 215, 105)
-		diamond.BorderSizePixel = 0
-		diamond.ZIndex = 9
-		diamond.Parent = root
-		local dSt = Instance.new("UIStroke", diamond)
-		dSt.Color = Color3.fromRGB(10, 12, 16)
-		dSt.Thickness = 1.8
+		-- Native CALAMITY pixel-art pin frame & icon from MissionMarkers/Art.luau
+		local pinImg = Instance.new("ImageLabel")
+		pinImg.Name = "PinFrame"
+		pinImg.BackgroundTransparency = 1
+		pinImg.AnchorPoint = Vector2.new(0.5, 1)
+		pinImg.Position = UDim2.new(0.5, 0, 1, 0)
+		pinImg.Size = UDim2.fromOffset(30, 30)
+		applyMarkerRect(pinImg, "pin_lit")
+		pinImg.ZIndex = 9
+		pinImg.Parent = root
+
+		local icoImg = Instance.new("ImageLabel")
+		icoImg.Name = "PinIcon"
+		icoImg.BackgroundTransparency = 1
+		icoImg.AnchorPoint = Vector2.new(0.5, 0.5)
+		icoImg.Position = UDim2.fromScale(0.5, 0.46)
+		icoImg.Size = UDim2.fromOffset(16, 16)
+		applyMarkerRect(icoImg, "ico_onward")
+		icoImg.ZIndex = 10
+		icoImg.Parent = pinImg
+
+		local elevImg = Instance.new("ImageLabel")
+		elevImg.Name = "ElevSprite"
+		elevImg.BackgroundTransparency = 1
+		elevImg.AnchorPoint = Vector2.new(0, 0.5)
+		elevImg.Position = UDim2.new(1, 3, 0.45, 0)
+		elevImg.Size = UDim2.fromOffset(9, 8)
+		applyMarkerRect(elevImg, "up")
+		elevImg.Visible = false
+		elevImg.ZIndex = 10
+		elevImg.Parent = pinImg
 
 		local title = Instance.new("TextLabel")
 		title.BackgroundTransparency = 1
 		title.Position = UDim2.fromOffset(0, 0)
 		title.Size = UDim2.new(1, 0, 0, 16)
-		title.Font = Enum.Font.GothamBold
+		title.FontFace = FONT_BOLD
 		title.TextSize = 12
-		title.TextStrokeTransparency = 0.2
-		title.TextColor3 = Color3.fromRGB(255, 240, 195)
+		title.TextColor3 = PAL.Bone
 		title.ZIndex = 9
 		title.Parent = root
+		addInkStroke(title, 1.6, 0.08)
 
 		local sub = Instance.new("TextLabel")
 		sub.BackgroundTransparency = 1
 		sub.Position = UDim2.fromOffset(0, 15)
 		sub.Size = UDim2.new(1, 0, 0, 14)
-		sub.Font = Enum.Font.GothamMedium
+		sub.FontFace = FONT_SEMI
 		sub.TextSize = 11
-		sub.TextStrokeTransparency = 0.25
-		sub.TextColor3 = Color3.fromRGB(200, 215, 238)
+		sub.TextColor3 = PAL.Dim
 		sub.ZIndex = 9
 		sub.Parent = root
+		addInkStroke(sub, 1.4, 0.12)
 
-		slot = { root = root, diamond = diamond, title = title, sub = sub }
+		slot = { root = root, pinImg = pinImg, icoImg = icoImg, elevImg = elevImg, title = title, sub = sub }
 		questPinCards[idx] = slot
 		return slot
 	end
@@ -4754,27 +5314,28 @@ do
 			if s.root then s.root.Visible = false end
 		end
 		if beaconAdorn then beaconAdorn.Visible = false end
+		if beaconRingAdorn then beaconRingAdorn.Visible = false end
 		for _, a in ipairs(trailAdorns) do
 			if a then a.Visible = false end
 		end
 	end
 
 	-- ========================================================================
-	-- 5. UPGRADED 2D VIEWPORT + CHAMS ESP (PLAYERS, BOSSES, CURSES, LOOT, SHRINES)
+	-- 5. TACTICAL CALAMITY-NATIVE 2D L-BRACKET + CHAMS ESP (ZERO AI CLUTTER)
 	-- ========================================================================
 	local espGui = nil
-	local espSlots = {}     -- pooled 2D viewport HUD slots
-	local chamsPool = {}    -- pooled Highlight instances in CoreGui
+	local espSlots = {}       -- pooled 2D viewport HUD slots
+	local chamsPool = {}      -- pooled Highlight instances in CoreGui
 	local trackedTargets = {} -- refreshed at 4 Hz
 
 	local ESP_COLORS = {
-		player   = Color3.fromRGB(120, 215, 255),
-		boss     = Color3.fromRGB(255, 105, 95),
-		sorcerer = Color3.fromRGB(255, 195, 110),
-		curse    = Color3.fromRGB(200, 125, 255),
-		loot     = Color3.fromRGB(95, 245, 165),
-		drop     = Color3.fromRGB(255, 222, 95),
-		shrine   = Color3.fromRGB(130, 235, 225),
+		player   = PAL.Bone,
+		boss     = PAL.Ember,
+		sorcerer = PAL.Slate,
+		curse    = PAL.Curse,
+		loot     = PAL.Sage,
+		drop     = PAL.Gold,
+		shrine   = PAL.Slate,
 	}
 
 	local function ensureEspOverlay()
@@ -4788,6 +5349,13 @@ do
 		espGui.Parent = ClientCtx.getOverlayParent()
 	end
 
+	local CORNER_SIGNS = {
+		{ ax = 0, ay = 0, px = 0, py = 0 }, -- Top-Left
+		{ ax = 1, ay = 0, px = 1, py = 0 }, -- Top-Right
+		{ ax = 0, ay = 1, px = 0, py = 1 }, -- Bottom-Left
+		{ ax = 1, ay = 1, px = 1, py = 1 }, -- Bottom-Right
+	}
+
 	local function getEspSlot(idx)
 		local slot = espSlots[idx]
 		if slot and slot.holder and slot.holder.Parent then return slot end
@@ -4799,92 +5367,138 @@ do
 		holder.ZIndex = 4
 		holder.Parent = espGui
 
+		-- 4 sharp L-shaped corner brackets (MomentumQTE tactical style, 0px corners)
 		local box = Instance.new("Frame")
-		box.Name = "Box"
+		box.Name = "CornerFrame"
 		box.Size = UDim2.fromScale(1, 1)
 		box.BackgroundTransparency = 1
 		box.BorderSizePixel = 0
 		box.ZIndex = 5
 		box.Parent = holder
 
-		local boxOuter = Instance.new("UIStroke", box)
-		boxOuter.Color = Color3.fromRGB(12, 14, 18)
-		boxOuter.Thickness = 2.2
-		boxOuter.Transparency = 0.25
+		local corners = {}
+		for ci, cs in ipairs(CORNER_SIGNS) do
+			local hArm = Instance.new("Frame")
+			hArm.Name = "H" .. ci
+			hArm.AnchorPoint = Vector2.new(cs.ax, cs.ay)
+			hArm.Position = UDim2.fromScale(cs.px, cs.py)
+			hArm.Size = UDim2.fromOffset(9, 2)
+			hArm.BackgroundColor3 = PAL.Bone
+			hArm.BorderSizePixel = 0
+			hArm.ZIndex = 6
+			hArm.Parent = box
+			local hSt = Instance.new("UIStroke", hArm)
+			hSt.Color = PAL.Ink
+			hSt.Thickness = 1
+			hSt.LineJoinMode = Enum.LineJoinMode.Miter
 
-		local boxInner = Instance.new("Frame")
-		boxInner.Size = UDim2.new(1, -2, 1, -2)
-		boxInner.Position = UDim2.fromOffset(1, 1)
-		boxInner.BackgroundTransparency = 1
-		boxInner.ZIndex = 6
-		boxInner.Parent = box
-		local boxStroke = Instance.new("UIStroke", boxInner)
-		boxStroke.Thickness = 1.1
+			local vArm = Instance.new("Frame")
+			vArm.Name = "V" .. ci
+			vArm.AnchorPoint = Vector2.new(cs.ax, cs.ay)
+			vArm.Position = UDim2.fromScale(cs.px, cs.py)
+			vArm.Size = UDim2.fromOffset(2, 9)
+			vArm.BackgroundColor3 = PAL.Bone
+			vArm.BorderSizePixel = 0
+			vArm.ZIndex = 6
+			vArm.Parent = box
+			local vSt = Instance.new("UIStroke", vArm)
+			vSt.Color = PAL.Ink
+			vSt.Thickness = 1
+			vSt.LineJoinMode = Enum.LineJoinMode.Miter
 
-		-- Vertical HP Bar (left of box)
+			corners[ci] = { h = hArm, v = vArm }
+		end
+
+		-- Sharp rotated 0px diamond tick for point items (Loot, Drops, Shrines)
+		local pointTick = Instance.new("Frame")
+		pointTick.Name = "PointTick"
+		pointTick.AnchorPoint = Vector2.new(0.5, 0.5)
+		pointTick.Position = UDim2.fromScale(0.5, 0.5)
+		pointTick.Size = UDim2.fromOffset(7, 7)
+		pointTick.Rotation = 45
+		pointTick.BackgroundColor3 = PAL.Gold
+		pointTick.BorderSizePixel = 0
+		pointTick.Visible = false
+		pointTick.ZIndex = 6
+		pointTick.Parent = holder
+		local ptSt = Instance.new("UIStroke", pointTick)
+		ptSt.Color = PAL.Ink
+		ptSt.Thickness = 1.4
+		ptSt.LineJoinMode = Enum.LineJoinMode.Miter
+
+		-- Vertical HP Micro-Bar (BossBar bone-white/gold/ember palette, 1px ink rim)
 		local hpBg = Instance.new("Frame")
-		hpBg.Size = UDim2.new(0, 4, 1, 0)
-		hpBg.Position = UDim2.fromOffset(-7, 0)
-		hpBg.BackgroundColor3 = Color3.fromRGB(15, 17, 22)
+		hpBg.Size = UDim2.new(0, 2, 1, 0)
+		hpBg.Position = UDim2.fromOffset(-6, 0)
+		hpBg.BackgroundColor3 = PAL.Ink
+		hpBg.BackgroundTransparency = 0.15
 		hpBg.BorderSizePixel = 0
 		hpBg.ZIndex = 5
 		hpBg.Parent = holder
+		local hpSt = Instance.new("UIStroke", hpBg)
+		hpSt.Color = PAL.Ink
+		hpSt.Thickness = 1
 
 		local hpFill = Instance.new("Frame")
 		hpFill.AnchorPoint = Vector2.new(0, 1)
 		hpFill.Position = UDim2.fromScale(0, 1)
 		hpFill.Size = UDim2.fromScale(1, 1)
-		hpFill.BackgroundColor3 = Color3.fromRGB(95, 240, 145)
+		hpFill.BackgroundColor3 = PAL.Bone
 		hpFill.BorderSizePixel = 0
 		hpFill.ZIndex = 6
 		hpFill.Parent = hpBg
 
-		-- Horizontal Posture Bar (below box)
+		-- Horizontal Posture Micro-Bar (below frame)
 		local posBg = Instance.new("Frame")
-		posBg.Size = UDim2.new(1, 0, 0, 3)
+		posBg.Size = UDim2.new(1, 0, 0, 2)
 		posBg.Position = UDim2.new(0, 0, 1, 3)
-		posBg.BackgroundColor3 = Color3.fromRGB(15, 17, 22)
+		posBg.BackgroundColor3 = PAL.Ink
+		posBg.BackgroundTransparency = 0.15
 		posBg.BorderSizePixel = 0
 		posBg.ZIndex = 5
 		posBg.Parent = holder
+		local posSt = Instance.new("UIStroke", posBg)
+		posSt.Color = PAL.Ink
+		posSt.Thickness = 1
 
 		local posFill = Instance.new("Frame")
 		posFill.Size = UDim2.fromScale(0, 1)
-		posFill.BackgroundColor3 = Color3.fromRGB(120, 210, 255)
+		posFill.BackgroundColor3 = PAL.Slate
 		posFill.BorderSizePixel = 0
 		posFill.ZIndex = 6
 		posFill.Parent = posBg
 
-		-- Top Name + Alert Label
+		-- Top Name + Distance + Tactical Tag Label (Sarpanch Bold)
 		local topLbl = Instance.new("TextLabel")
 		topLbl.BackgroundTransparency = 1
 		topLbl.AnchorPoint = Vector2.new(0.5, 1)
-		topLbl.Position = UDim2.new(0.5, 0, 0, -3)
-		topLbl.Size = UDim2.fromOffset(240, 16)
-		topLbl.Font = Enum.Font.GothamBold
+		topLbl.Position = UDim2.new(0.5, 0, 0, -4)
+		topLbl.Size = UDim2.fromOffset(250, 15)
+		topLbl.FontFace = FONT_BOLD
 		topLbl.TextSize = 12
-		topLbl.TextStrokeTransparency = 0.2
-		topLbl.TextColor3 = Color3.fromRGB(240, 244, 255)
+		topLbl.TextColor3 = PAL.Bone
 		topLbl.ZIndex = 7
 		topLbl.Parent = holder
+		addInkStroke(topLbl, 1.6, 0.08)
 
-		-- Bottom Weapon / Detail Label
+		-- Bottom Weapon / Sub-Readout Label (Sarpanch SemiBold)
 		local botLbl = Instance.new("TextLabel")
 		botLbl.BackgroundTransparency = 1
 		botLbl.AnchorPoint = Vector2.new(0.5, 0)
-		botLbl.Position = UDim2.new(0.5, 0, 1, 7)
-		botLbl.Size = UDim2.fromOffset(220, 14)
-		botLbl.Font = Enum.Font.GothamMedium
+		botLbl.Position = UDim2.new(0.5, 0, 1, 6)
+		botLbl.Size = UDim2.fromOffset(220, 13)
+		botLbl.FontFace = FONT_SEMI
 		botLbl.TextSize = 11
-		botLbl.TextStrokeTransparency = 0.25
-		botLbl.TextColor3 = Color3.fromRGB(190, 205, 228)
+		botLbl.TextColor3 = PAL.Dim
 		botLbl.ZIndex = 7
 		botLbl.Parent = holder
+		addInkStroke(botLbl, 1.4, 0.12)
 
 		slot = {
 			holder    = holder,
 			box       = box,
-			boxStroke = boxStroke,
+			corners   = corners,
+			pointTick = pointTick,
 			hpBg      = hpBg,
 			hpFill    = hpFill,
 			posBg     = posBg,
@@ -4925,10 +5539,10 @@ do
 	regCleanup(function()
 		hideAllQuestVisuals()
 		hideAllEspVisuals()
-		for _, g in ipairs({ hudGui, questGui, questWorldFolder, espGui }) do
+		for _, g in ipairs({ cursorGui, hudGui, questGui, questWorldFolder, espGui }) do
 			if g then pcall(function() g:Destroy() end) end
 		end
-		hudGui, questGui, questWorldFolder, espGui = nil, nil, nil, nil
+		cursorGui, hudGui, questGui, questWorldFolder, espGui = nil, nil, nil, nil, nil
 	end)
 
 	local function myMissionRunId()
@@ -4939,79 +5553,109 @@ do
 	local function scanEspWorld(myChar, myPos)
 		table.clear(trackedTargets)
 		local maxDist = tonumber(S.esp.maxDistance) or 650
+		local seenModels = {}
 
-		-- 1. Living Entities (Players, Bosses, Sorcerers, Curse Spirits)
+		local function considerModel(model)
+			if not model or model == myChar or seenModels[model] or not model:IsA("Model") then return end
+			seenModels[model] = true
+			local hrp = GameAdapter.getModelRoot(model)
+			local hum = model:FindFirstChildOfClass("Humanoid")
+			local maxHp = hum and hum.MaxHealth or tonumber(model:GetAttribute("MaxHealth"))
+			local curHp = hum and hum.Health or tonumber(model:GetAttribute("Health"))
+			if not hrp then return end
+			if hum and hum.Health <= 0 then return end
+			if not hum and (not curHp or curHp <= 0) and not CollectionService:HasTag(model, "Boss") then return end
+
+			local dist = (hrp.Position - myPos).Magnitude
+			if dist > maxDist then return end
+
+			local ownerId = model:GetAttribute("SummonOf") or model:GetAttribute("OwnerId") or model:GetAttribute("OwnerUserId")
+			if ownerId == LocalPlayer.UserId then return end
+
+			local plr = Players:GetPlayerFromCharacter(model)
+			local isBoss = (not plr) and (
+				CollectionService:HasTag(model, "Boss")
+				or model:GetAttribute("Boss") ~= nil
+				or model:GetAttribute("BossId") ~= nil
+				or model:GetAttribute("ChallengeBoss") ~= nil
+				or model:GetAttribute("Mammoth") ~= nil
+				or ((tonumber(model:GetAttribute("KaisenGrade")) or 99) <= 1)
+			)
+			local isCurse = (not plr) and (not isBoss) and (
+				model:GetAttribute("CursePersona") ~= nil
+				or model:GetAttribute("Curse") == true
+				or model.Name:find("Curse", 1, true) ~= nil
+				or (model.Parent and model.Parent.Name == "TenShadows")
+			)
+			local isFriendlyFolk = (not plr) and (not isBoss) and (not isCurse)
+				and (model:GetAttribute("KaisenFolk") == true)
+				and (tonumber(model:GetAttribute("KaisenAggro") or 0) == 0)
+
+			local category, allowed, rank = nil, false, 5
+			if plr then
+				category = "player"
+				allowed = (S.esp.showPlayers == true)
+				rank = 1
+			elseif isBoss then
+				category = "boss"
+				allowed = (S.esp.showBosses == true)
+				rank = 1
+			elseif isCurse then
+				category = "curse"
+				allowed = (S.esp.showCurses == true)
+				rank = 2
+			elseif not isFriendlyFolk then
+				category = "sorcerer"
+				allowed = (S.esp.showBosses == true)
+				rank = 3
+			end
+
+			if allowed then
+				local dispName = plr and plr.DisplayName
+					or tostring(model:GetAttribute("Boss") or model:GetAttribute("KaisenName") or model:GetAttribute("CursePersona") or model.Name)
+				if dispName:match("^%x+%-%x+%-%x+") then
+					dispName = isCurse and "Curse Spirit" or "Sorcerer"
+				end
+				local isStealth = (plr and plr:GetAttribute("Energy") == "none")
+					or (model:GetAttribute("GuardUnseen") == true)
+
+				trackedTargets[#trackedTargets + 1] = {
+					isChar   = true,
+					model    = model,
+					hrp      = hrp,
+					hum      = hum,
+					curHp    = curHp or 100,
+					maxHp    = maxHp or 100,
+					name     = dispName,
+					category = category,
+					color    = ESP_COLORS[category] or ESP_COLORS.sorcerer,
+					stealth  = isStealth,
+					isBoss   = isBoss,
+					dist     = dist,
+					rank     = rank,
+				}
+			end
+		end
+
+		-- 1. Living Entities (World.Entities + Boss-tagged + TenShadows)
 		local world = Workspace:FindFirstChild("World")
 		local entities = world and world:FindFirstChild("Entities")
 		if entities then
 			for _, model in ipairs(entities:GetChildren()) do
-				if model ~= myChar and model:IsA("Model") then
-					local hrp = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
-					local hum = model:FindFirstChildOfClass("Humanoid")
-					if hrp and hum and hum.Health > 0 then
-						local dist = (hrp.Position - myPos).Magnitude
-						if dist <= maxDist then
-							local plr = Players:GetPlayerFromCharacter(model)
-							local isCurse = (not plr) and (
-								model:GetAttribute("CursePersona") ~= nil
-								or model:GetAttribute("Curse") == true
-								or model.Name:find("Curse", 1, true) ~= nil
-							)
-							local isBoss = (not plr) and (
-								model:GetAttribute("Boss") ~= nil
-								or model:GetAttribute("BossId") ~= nil
-								or model:GetAttribute("Mammoth") ~= nil
-								or ((tonumber(model:GetAttribute("KaisenGrade")) or 99) <= 1)
-							)
-							local isFriendlyFolk = (not plr) and (not isBoss) and (not isCurse)
-								and (model:GetAttribute("KaisenFolk") == true)
-								and (tonumber(model:GetAttribute("KaisenAggro") or 0) == 0)
-
-							local category, allowed, rank = nil, false, 5
-							if plr then
-								category = "player"
-								allowed = (S.esp.showPlayers == true)
-								rank = 1
-							elseif isBoss then
-								category = "boss"
-								allowed = (S.esp.showBosses == true)
-								rank = 1
-							elseif isCurse then
-								category = "curse"
-								allowed = (S.esp.showCurses == true)
-								rank = 2
-							elseif not isFriendlyFolk then
-								category = "sorcerer"
-								allowed = (S.esp.showBosses == true)
-								rank = 3
-							end
-
-							if allowed then
-								local dispName = plr and plr.DisplayName
-									or tostring(model:GetAttribute("KaisenName") or model:GetAttribute("CursePersona") or model.Name)
-								if dispName:match("^%x+%-%x+%-%x+") then
-									dispName = isCurse and "Curse Spirit" or "Sorcerer"
-								end
-								local isStealth = (plr and plr:GetAttribute("Energy") == "none")
-									or (model:GetAttribute("GuardUnseen") == true)
-
-								trackedTargets[#trackedTargets + 1] = {
-									isChar   = true,
-									model    = model,
-									hrp      = hrp,
-									hum      = hum,
-									name     = dispName,
-									category = category,
-									color    = ESP_COLORS[category] or ESP_COLORS.sorcerer,
-									stealth  = isStealth,
-									isBoss   = isBoss,
-									dist     = dist,
-									rank     = rank,
-								}
-							end
-						end
-					end
-				end
+				considerModel(model)
+			end
+		end
+		for _, bossInst in ipairs(CollectionService:GetTagged("Boss")) do
+			if bossInst:IsA("Model") then
+				considerModel(bossInst)
+			elseif bossInst.Parent and bossInst.Parent:IsA("Model") then
+				considerModel(bossInst.Parent)
+			end
+		end
+		local tsFolder = Workspace:FindFirstChild("TenShadows")
+		if tsFolder then
+			for _, model in ipairs(tsFolder:GetChildren()) do
+				considerModel(model)
 			end
 		end
 
@@ -5117,23 +5761,26 @@ do
 		if (now - lastScanAt) < 0.22 then return end
 		lastScanAt = now
 
-		-- Status Pill
+		-- Status Card (Native CALAMITY Sarpanch style)
 		if S.parry.threatHud then
 			ensureStatusHud()
 			hudGui.Enabled = true
 			local st = ParryEngine.Telemetry.stats
 			local clashes = Minigames.stats.clashSolved + Minigames.stats.veilSolved + Minigames.stats.momentumSolved
 			if ClientCtx.StaffPaused then
-				hudTitle.Text = "Auto Parry · Paused (Staff)"
-				hudTitle.TextColor3 = Color3.fromRGB(255, 115, 100)
+				hudTitle.Text = "AUTO PARRY  //  PAUSED (STAFF)"
+				hudTitle.TextColor3 = PAL.Ember
+				if hudAccent then hudAccent.BackgroundColor3 = PAL.Ember end
 			elseif S.parry.enabled then
-				hudTitle.Text = ("Auto Parry · Active (%d%%)"):format(tonumber(S.parry.parryChance) or 100)
-				hudTitle.TextColor3 = Color3.fromRGB(135, 245, 175)
+				hudTitle.Text = ("AUTO PARRY  //  ACTIVE %d%%"):format(tonumber(S.parry.parryChance) or 100)
+				hudTitle.TextColor3 = PAL.Bone
+				if hudAccent then hudAccent.BackgroundColor3 = PAL.Gold end
 			else
-				hudTitle.Text = "Auto Parry · Off"
-				hudTitle.TextColor3 = Color3.fromRGB(185, 195, 215)
+				hudTitle.Text = "AUTO PARRY  //  STANDBY"
+				hudTitle.TextColor3 = PAL.Dim
+				if hudAccent then hudAccent.BackgroundColor3 = PAL.Dim end
 			end
-			hudStats.Text = ("Parries: %d · Dodges: %d · Clashes: %d"):format(
+			hudStats.Text = ("PARRY %d   DODGE %d   CLASH %d"):format(
 				st.parry + st.block, st.perfectDodge, clashes
 			)
 		elseif hudGui then
@@ -5175,6 +5822,26 @@ do
 
 	regConn(RunService.RenderStepped:Connect(function()
 		if not isAliveEpoch() then return end
+
+		-- 0. Render Custom UI Mouse Pointer & Modal Mouse-Unlock whenever Fluffy UI is visible
+		do
+			local lib = ClientCtx.Library
+			local mPos = UserInputService:GetMouseLocation()
+			local fullOpen = (lib ~= nil) and (lib.Toggled == true) and (lib.Minimized ~= true)
+			local pillHover = (lib ~= nil) and (lib.Minimized == true) and (S.ui.showIsland ~= false) and (mPos.Y <= 74)
+			if fullOpen or pillHover then
+				ensureCursorOverlay()
+				cursorGui.Enabled = true
+				cursorModalBtn.Visible = fullOpen
+				cursorRoot.Position = UDim2.fromOffset(mPos.X, mPos.Y)
+				cursorRoot.Visible = true
+			elseif cursorGui then
+				cursorModalBtn.Visible = false
+				cursorRoot.Visible = false
+				cursorGui.Enabled = false
+			end
+		end
+
 		local cam = Workspace.CurrentCamera
 		local myChar, myHrp = GameAdapter.getLocalCharacter()
 		if not cam or not myChar or not myHrp then
@@ -5187,24 +5854,24 @@ do
 		if vpSize.X < 20 or vpSize.Y < 20 then return end
 		local center = vpSize * 0.5
 		local myPos = myHrp.Position
+		local baseCF = myHrp.CFrame
 		local now = os.clock()
 
-		-- A. Render Quest Arrow, World Waypoint Pins & 3D Trail Path
+		-- A. Render Quest Arrow, Native MissionMarkers.Art World Pins & 3D Trail Rings
 		if S.quest.enabled and #activeQuestPins > 0 then
 			ensureQuestOverlay()
 			questGui.Enabled = true
-			local terrain = Workspace:FindFirstChildOfClass("Terrain") or Workspace
 
 			local primary = activeQuestPins[1]
 			local pPos = primary.pos
 			local dist = math.floor((pPos - myPos).Magnitude + 0.5)
 			local dy = pPos.Y - myPos.Y
-			local elevTag = (dy > 18 and " ▲ Above") or (dy < -18 and " ▼ Below") or ""
+			local elevTag = (dy > 18 and "  //  UP") or (dy < -18 and "  //  DOWN") or ""
 
-			local vp, onScreen = cam:WorldToViewportPoint(pPos + Vector3.new(0, 2.5, 0))
+			local vp, onScreen = cam:WorldToViewportPoint(pPos + Vector3.new(0, 2.6, 0))
 			local screenPt = Vector2.new(vp.X, vp.Y)
 			local delta2D = screenPt - center
-			local ringRadius = math.clamp(math.min(vpSize.X, vpSize.Y) * 0.22, 115, 175)
+			local ringRadius = math.clamp(math.min(vpSize.X, vpSize.Y) * 0.21, 110, 168)
 
 			local showCompassArrow = (vp.Z <= 0) or (not onScreen) or (delta2D.Magnitude > ringRadius * 0.85 and dist > 20)
 			if showCompassArrow then
@@ -5223,17 +5890,17 @@ do
 				arrowRoot.Rotation = deg
 				arrowChevronL.BackgroundColor3 = primary.color
 				arrowChevronR.BackgroundColor3 = primary.color
+				if arrowTail then arrowTail.BackgroundColor3 = PAL.Bone end
 				arrowRoot.Visible = true
 
-				local cardPos = arrowPos + Vector2.new(0, (dir2D.Y > 0.35) and -38 or 38)
+				local cardPos = arrowPos + Vector2.new(0, (dir2D.Y > 0.35) and -34 or 34)
 				cardPos = Vector2.new(
-					math.clamp(cardPos.X, 125, vpSize.X - 125),
-					math.clamp(cardPos.Y, 36, vpSize.Y - 36)
+					math.clamp(cardPos.X, 122, vpSize.X - 122),
+					math.clamp(cardPos.Y, 32, vpSize.Y - 32)
 				)
 				arrowCard.Position = UDim2.fromOffset(cardPos.X, cardPos.Y)
-				local st = arrowCard:FindFirstChild("AccentStroke")
-				if st then st.Color = primary.color end
-				arrowTitle.Text = ("%s · %dm%s"):format(primary.title, dist, elevTag)
+				if arrowRule then arrowRule.BackgroundColor3 = primary.color end
+				arrowTitle.Text = ("%s   %dM%s"):format(string.upper(primary.title), dist, elevTag)
 				arrowSub.Text = primary.sub
 				arrowCard.Visible = true
 			else
@@ -5241,7 +5908,7 @@ do
 				arrowCard.Visible = false
 			end
 
-			-- Render on-screen world diamond pins (primary + secondary quests)
+			-- Render on-screen native MissionMarkers.Art sprite pins
 			local pinUsed = 0
 			for i = 1, math.min(#activeQuestPins, 6) do
 				local qPin = activeQuestPins[i]
@@ -5250,10 +5917,21 @@ do
 					pinUsed = pinUsed + 1
 					local card = getQuestPinCard(pinUsed)
 					local qDist = math.floor((qPin.pos - myPos).Magnitude + 0.5)
+					local qDy = qPin.pos.Y - myPos.Y
 					card.root.Position = UDim2.fromOffset(qVp.X, qVp.Y)
-					card.diamond.BackgroundColor3 = qPin.color
-					card.title.Text = ("%s [%dm]"):format(qPin.title, qDist)
-					card.title.TextColor3 = qPin.color
+					applyMarkerRect(card.pinImg, qPin.isPrimary and "pin_lit" or "pin")
+					card.pinImg.ImageColor3 = qPin.color
+					applyMarkerRect(card.icoImg, KIND_TO_ICON[qPin.kind] or "ico_onward")
+					card.icoImg.ImageColor3 = PAL.Bone
+					if math.abs(qDy) > 18 then
+						applyMarkerRect(card.elevImg, qDy > 0 and "up" or "down")
+						card.elevImg.ImageColor3 = qPin.color
+						card.elevImg.Visible = true
+					else
+						card.elevImg.Visible = false
+					end
+					card.title.Text = ("%s   %dM"):format(string.upper(qPin.title), qDist)
+					card.title.TextColor3 = qPin.isPrimary and PAL.Bone or PAL.Soft
 					card.sub.Text = qPin.sub
 					card.root.Visible = true
 				end
@@ -5264,47 +5942,66 @@ do
 				end
 			end
 
-			-- 3D Destination Beacon Pillar
+			-- 3D Destination Hairline Beacon + Ground Ring (Adorneed to myHrp so it renders 100% reliably!)
 			if S.quest.showBeacon then
 				if not beaconAdorn or not beaconAdorn.Parent then
 					beaconAdorn = Instance.new("CylinderHandleAdornment")
 					beaconAdorn.Name = "QuestBeacon"
-					beaconAdorn.Adornee = terrain
 					beaconAdorn.AlwaysOnTop = true
-					beaconAdorn.Height = 28
-					beaconAdorn.Radius = 0.65
-					beaconAdorn.Transparency = 0.45
+					beaconAdorn.Height = 24
+					beaconAdorn.Radius = 0.16
+					beaconAdorn.Transparency = 0.42
 					beaconAdorn.ZIndex = 3
 					beaconAdorn.Parent = questWorldFolder
 				end
+				if not beaconRingAdorn or not beaconRingAdorn.Parent then
+					beaconRingAdorn = Instance.new("CylinderHandleAdornment")
+					beaconRingAdorn.Name = "QuestRing"
+					beaconRingAdorn.AlwaysOnTop = true
+					beaconRingAdorn.Height = 0.14
+					beaconRingAdorn.Radius = 2.2
+					beaconRingAdorn.InnerRadius = 1.85
+					beaconRingAdorn.Transparency = 0.28
+					beaconRingAdorn.ZIndex = 4
+					beaconRingAdorn.Parent = questWorldFolder
+				end
+				beaconAdorn.Adornee = myHrp
 				beaconAdorn.Color3 = primary.color
-				beaconAdorn.CFrame = CFrame.new(pPos + Vector3.new(0, 14, 0)) * CFrame.Angles(math.rad(90), 0, 0)
+				beaconAdorn.CFrame = baseCF:ToObjectSpace(CFrame.new(pPos + Vector3.new(0, 12, 0)) * CFrame.Angles(math.rad(90), 0, 0))
 				beaconAdorn.Visible = (dist >= 12)
-			elseif beaconAdorn then
-				beaconAdorn.Visible = false
+
+				beaconRingAdorn.Adornee = myHrp
+				beaconRingAdorn.Color3 = primary.color
+				beaconRingAdorn.CFrame = baseCF:ToObjectSpace(CFrame.new(pPos + Vector3.new(0, 0.2, 0)) * CFrame.Angles(math.rad(90), 0, 0))
+				beaconRingAdorn.Visible = (dist >= 6)
+			else
+				if beaconAdorn then beaconAdorn.Visible = false end
+				if beaconRingAdorn then beaconRingAdorn.Visible = false end
 			end
 
-			-- 3D glowing trail path orbs for residue quests
+			-- 3D Flat Tactical Ground Ring Steps for residue/clue trails (Adorneed to myHrp)
 			local trailUsed = 0
 			if S.quest.showTrail and #activeTrailNodes > 0 then
 				for i, pt in ipairs(activeTrailNodes) do
 					trailUsed = trailUsed + 1
-					local orb = trailAdorns[trailUsed]
-					if not orb or not orb.Parent then
-						orb = Instance.new("SphereHandleAdornment")
-						orb.Name = "TrailStep" .. trailUsed
-						orb.Adornee = terrain
-						orb.AlwaysOnTop = true
-						orb.ZIndex = 4
-						orb.Parent = questWorldFolder
-						trailAdorns[trailUsed] = orb
+					local ring = trailAdorns[trailUsed]
+					if not ring or not ring.Parent then
+						ring = Instance.new("CylinderHandleAdornment")
+						ring.Name = "TrailRing" .. trailUsed
+						ring.AlwaysOnTop = true
+						ring.Height = 0.12
+						ring.ZIndex = 4
+						ring.Parent = questWorldFolder
+						trailAdorns[trailUsed] = ring
 					end
 					local isGoal = (i == #activeTrailNodes)
-					orb.Radius = isGoal and 1.35 or 0.72
-					orb.Color3 = isGoal and Color3.fromRGB(255, 215, 95) or Color3.fromRGB(130, 245, 185)
-					orb.Transparency = isGoal and 0.20 or 0.35
-					orb.CFrame = CFrame.new(pt + Vector3.new(0, 1.4, 0))
-					orb.Visible = true
+					ring.Adornee = myHrp
+					ring.Radius = isGoal and 1.65 or 0.85
+					ring.InnerRadius = isGoal and 1.25 or 0.58
+					ring.Color3 = isGoal and PAL.Gold or PAL.Sage
+					ring.Transparency = isGoal and 0.20 or 0.35
+					ring.CFrame = baseCF:ToObjectSpace(CFrame.new(pt + Vector3.new(0, 0.25, 0)) * CFrame.Angles(math.rad(90), 0, 0))
+					ring.Visible = true
 				end
 			end
 			for j = trailUsed + 1, #trailAdorns do
@@ -5314,7 +6011,7 @@ do
 			hideAllQuestVisuals()
 		end
 
-		-- B. Render 2D Viewport + Chams ESP
+		-- B. Render Tactical CALAMITY L-Bracket + Chams ESP
 		if S.esp.enabled and #trackedTargets > 0 then
 			ensureEspOverlay()
 			espGui.Enabled = true
@@ -5327,17 +6024,21 @@ do
 				if t.isChar then
 					local hrp = t.hrp
 					local hum = t.hum
-					if hrp and hrp.Parent and hum and hum.Health > 0 then
+					local curHp = (hum and hum.Health) or t.curHp or 0
+					local maxHp = (hum and hum.MaxHealth) or t.maxHp or 100
+					if hrp and hrp.Parent and curHp > 0 then
 						local wPos = hrp.Position
 						local dist = math.floor((wPos - myPos).Magnitude + 0.5)
 
-						-- Optional Highlight Chams (nearest 16 characters)
+						-- Subtle muted character Highlight Chams (nearest 16 characters)
 						if S.esp.showChams and chamUsed < 16 and t.model and t.model.Parent then
 							chamUsed = chamUsed + 1
 							local hl = getChamSlot(chamUsed)
 							hl.Adornee = t.model
 							hl.FillColor = t.color
 							hl.OutlineColor = t.color
+							hl.FillTransparency = 0.82
+							hl.OutlineTransparency = 0.32
 							hl.Enabled = true
 						end
 
@@ -5350,47 +6051,58 @@ do
 							slotUsed = slotUsed + 1
 							local slot = getEspSlot(slotUsed)
 							local h = math.clamp(math.abs(botVp.Y - topVp.Y), 14, vpSize.Y * 0.75)
-							local w = math.clamp(h * 0.60, 10, vpSize.X * 0.45)
-							local x = (topVp.X + botVp.X) * 0.5 - w * 0.5
-							local y = topVp.Y
+							local w = math.clamp(h * 0.58, 10, vpSize.X * 0.45)
+							local x = math.floor((topVp.X + botVp.X) * 0.5 - w * 0.5 + 0.5)
+							local y = math.floor(topVp.Y + 0.5)
 
 							slot.holder.Position = UDim2.fromOffset(x, y)
 							slot.holder.Size = UDim2.fromOffset(w, h)
-
-							local showBoxNow = S.esp.showBoxes and (dist <= 340) and (h >= 18)
-							slot.box.Visible = showBoxNow
-							if showBoxNow then
-								slot.boxStroke.Color = t.color
-							end
+							slot.pointTick.Visible = false
 
 							local inCounter = S.esp.showAlerts and ParryEngine.isInCounterStance(t.model, now)
-							local badges = ""
-							if inCounter then
-								badges = " [COUNTER]"
-							elseif S.esp.showAlerts and t.stealth then
-								badges = " [STEALTH]"
-							elseif t.isBoss then
-								badges = " [BOSS]"
+							local frameColor = inCounter and PAL.Ember or t.color
+
+							local showBoxNow = S.esp.showBoxes and (dist <= 360) and (h >= 16)
+							slot.box.Visible = showBoxNow
+							if showBoxNow then
+								local arm = math.clamp(math.floor(math.min(w, h) * 0.25), 4, 12)
+								for _, c in ipairs(slot.corners) do
+									c.h.Size = UDim2.fromOffset(arm, 2)
+									c.v.Size = UDim2.fromOffset(2, arm)
+									c.h.BackgroundColor3 = frameColor
+									c.v.BackgroundColor3 = frameColor
+								end
 							end
 
-							slot.topLbl.Text = ("%s [%dm]%s"):format(t.name, dist, badges)
-							slot.topLbl.TextColor3 = inCounter and Color3.fromRGB(255, 85, 85)
-								or (t.stealth and S.esp.showAlerts and Color3.fromRGB(255, 220, 105))
+							local stateTag = ""
+							if inCounter then
+								stateTag = "  //  COUNTER"
+							elseif S.esp.showAlerts and t.stealth then
+								stateTag = "  //  UNSEEN"
+							elseif t.isBoss then
+								stateTag = "  //  BOSS"
+							end
+
+							slot.topLbl.Text = ("%s   %dM%s"):format(t.name, dist, stateTag)
+							slot.topLbl.TextColor3 = inCounter and PAL.Ember
+								or (t.stealth and S.esp.showAlerts and PAL.Gold)
 								or t.color
 
-							if S.esp.showBars and h >= 20 then
-								local hpRatio = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+							if S.esp.showBars and h >= 18 then
+								local hpRatio = math.clamp(curHp / math.max(maxHp, 1), 0, 1)
 								slot.hpBg.Visible = true
 								slot.hpFill.Size = UDim2.fromScale(1, hpRatio)
-								slot.hpFill.BackgroundColor3 = Color3.fromHSV(hpRatio * 0.33, 0.82, 0.96)
+								slot.hpFill.BackgroundColor3 = (hpRatio <= 0.28 and PAL.Ember)
+									or (hpRatio <= 0.58 and PAL.Gold)
+									or PAL.Bone
 
 								local posture = math.clamp((tonumber(t.model:GetAttribute("Posture")) or 0) / 100, 0, 1)
 								if posture > 0.02 then
 									slot.posBg.Visible = true
 									slot.posFill.Size = UDim2.fromScale(posture, 1)
-									slot.posFill.BackgroundColor3 = (posture >= 0.80 and Color3.fromRGB(255, 90, 85))
-										or (posture >= 0.55 and Color3.fromRGB(255, 195, 95))
-										or Color3.fromRGB(115, 210, 255)
+									slot.posFill.BackgroundColor3 = (posture >= 0.78 and PAL.Ember)
+										or (posture >= 0.52 and PAL.Gold)
+										or PAL.Slate
 								else
 									slot.posBg.Visible = false
 								end
@@ -5401,7 +6113,7 @@ do
 
 							if S.esp.showWeapon then
 								local wpn = formatWeapon(tostring(t.model:GetAttribute("Weapon") or "Fist"))
-								slot.botLbl.Text = wpn
+								slot.botLbl.Text = string.upper(wpn)
 								slot.botLbl.Visible = true
 							else
 								slot.botLbl.Visible = false
@@ -5411,20 +6123,21 @@ do
 						end
 					end
 				elseif t.pos then
-					-- World Item / Loot / Shrine Point Marker
-					local pVp = cam:WorldToViewportPoint(t.pos + Vector3.new(0, 1.6, 0))
+					-- World Item / Loot / Shrine Sharp Diamond Marker (zero emojis)
+					local pVp = cam:WorldToViewportPoint(t.pos + Vector3.new(0, 1.5, 0))
 					if pVp.Z > 0 and pVp.X >= -40 and pVp.X <= vpSize.X + 40 and pVp.Y >= -40 and pVp.Y <= vpSize.Y + 40 then
 						slotUsed = slotUsed + 1
 						local slot = getEspSlot(slotUsed)
 						local dist = math.floor((t.pos - myPos).Magnitude + 0.5)
 
-						slot.holder.Position = UDim2.fromOffset(pVp.X - 6, pVp.Y - 6)
+						slot.holder.Position = UDim2.fromOffset(math.floor(pVp.X - 6 + 0.5), math.floor(pVp.Y - 6 + 0.5))
 						slot.holder.Size = UDim2.fromOffset(12, 12)
-						slot.box.Visible = true
-						slot.boxStroke.Color = t.color
+						slot.box.Visible = false
+						slot.pointTick.BackgroundColor3 = t.color
+						slot.pointTick.Visible = true
 						slot.hpBg.Visible = false
 						slot.posBg.Visible = false
-						slot.topLbl.Text = ("◆ %s [%dm]"):format(t.name, dist)
+						slot.topLbl.Text = ("%s   %dM"):format(string.upper(t.name), dist)
 						slot.topLbl.TextColor3 = t.color
 						slot.botLbl.Visible = false
 						slot.holder.Visible = true
@@ -5552,9 +6265,9 @@ do (function()
 		S.parry.pingComp          = true
 		S.parry.pingWeight        = 0.92
 		S.parry.humanizerJitterMs = 10
-		S.parry.holdMs            = 165
+		S.parry.holdMs            = 195
 		S.parry.extraRange        = 2.5
-		S.parry.showHitboxes      = false
+		S.parry.showHitboxes      = S.parry.showHitboxes == true
 		S.qte.clashMinMs          = 145
 		S.qte.clashMaxMs          = 205
 		S.qte.veilMinMs           = 140
@@ -5839,10 +6552,22 @@ do (function()
 				{ "Projectiles & Skills", { "parryProjectiles", "parryAoE" } },
 			}, "Select which enemy types and attacks trigger automatic defense.")
 
+			gbParry:AddToggle("ParryShowHitboxes", {
+				Text    = "Hitbox Visualizer",
+				Default = S.parry.showHitboxes,
+				Tooltip = "Renders 3D attack lanes, AoE rings, and projectile trajectories in real time.",
+				Callback = function(v)
+					S.parry.showHitboxes = v
+					if not v and ClientCtx.HitboxMath then
+						ClientCtx.HitboxMath.clearVisualizer()
+					end
+				end,
+			})
+
 			gbParry:AddToggle("ParryThreatHud", {
 				Text    = "On-Screen Status Card",
 				Default = S.parry.threatHud,
-				Tooltip = "Displays a compact draggable status pill on screen.",
+				Tooltip = "Displays a compact draggable status bar on screen.",
 				Callback = function(v) S.parry.threatHud = v end,
 			})
 
@@ -5892,8 +6617,55 @@ do (function()
 				end,
 			})
 
-			gbQte:AddDivider("Session Summary")
-			ui.lblCombatStats = gbQte:AddLabel("Parries: 0 · Dodges: 0 · Clashes: 0", true)
+			local gbTelemetry = tabCombat:AddGroupbox({
+				Side        = "Right",
+				Name        = "Combat Telemetry & Logger",
+				IconName    = "activity",
+				Description = "Live defense metrics & forensic JSON log export",
+			})
+
+			ui.lblCombatStats = gbTelemetry:AddLabel("Parry: 0 · Dodge: 0 · Block: 0 · Hit: 0", true)
+			ui.lblLastEvent   = gbTelemetry:AddLabel("Last: Idle — Watching threats", true)
+
+			gbTelemetry:AddButton({
+				Text    = "Copy Telemetry JSON",
+				Tooltip = "Copies your session combat log JSON to clipboard.",
+				Func    = function()
+					local jsonStr, meta = ParryEngine.exportTelemetryJson(false)
+					if jsonStr and meta and meta.copied then
+						notify("Telemetry Copied", ("Copied %d combat log entries to clipboard."):format(meta.count or 0), 3)
+					elseif jsonStr then
+						notify("Clipboard Unavailable", "Executor does not expose setclipboard; use Save Telemetry File.", 3.5)
+					else
+						notify("Export Failed", "Could not encode telemetry JSON.", 3)
+					end
+				end,
+			})
+
+			gbTelemetry:AddButton({
+				Text    = "Save Telemetry File",
+				Tooltip = "Saves calamity_ap_telemetry.json into your executor workspace folder.",
+				Func    = function()
+					local jsonStr, meta = ParryEngine.exportTelemetryJson(true)
+					if jsonStr and meta and meta.savedFile then
+						notify("Telemetry Saved", ("Saved %d entries to calamity_ap_telemetry.json"):format(meta.count or 0), 3.5)
+					elseif jsonStr and meta and meta.copied then
+						notify("Telemetry Copied", "writefile unavailable — copied JSON to clipboard instead.", 3.5)
+					else
+						notify("Save Failed", "Could not write calamity_ap_telemetry.json.", 3)
+					end
+				end,
+			})
+
+			gbTelemetry:AddButton({
+				Text    = "Reset Session Log",
+				Tooltip = "Clears current session counters and retained telemetry entries.",
+				Func    = function()
+					ParryEngine.resetTelemetry()
+					ParryEngine.lastHudSummary = "Idle — Session log reset"
+					notify("Telemetry Reset", "Cleared combat counters and log buffer.", 2.5)
+				end,
+			})
 		end
 
 		-- ====================================================================
@@ -6150,8 +6922,12 @@ do (function()
 				if uiOpen then
 					local st = ParryEngine.Telemetry.stats
 					local qteTotal = Minigames.stats.clashSolved + Minigames.stats.veilSolved + Minigames.stats.momentumSolved
-					setLbl(ui.lblCombatStats, ("Parries: %d · Dodges: %d · Clashes: %d"):format(
-						st.parry + st.block, st.perfectDodge, qteTotal
+					setLbl(ui.lblCombatStats, ("Parry: %d · Dodge: %d · Block: %d · Hit: %d (Miss: %d) · QTE: %d"):format(
+						st.parry, st.perfectDodge, st.block, st.hit + st.guardbreak, st.unhandledHit or 0, qteTotal
+					))
+					setLbl(ui.lblLastEvent, ("Last: %s (%d logs)"):format(
+						tostring(ParryEngine.lastHudSummary or "Idle"),
+						#(ParryEngine.Telemetry.logs or {})
 					))
 
 					if S.quest.enabled then

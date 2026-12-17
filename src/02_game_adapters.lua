@@ -104,6 +104,21 @@ do
 		return rig and rig.Behavior or nil
 	end
 
+	function GameAdapter.getModelRoot(model)
+		if typeof(model) ~= "Instance" then return nil end
+		if model:IsA("BasePart") then return model end
+		if not model:IsA("Model") then return nil end
+		local hrp = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+		if hrp and hrp:IsA("BasePart") then return hrp end
+		for _, partName in ipairs({ "Root", "RootPart", "Chest", "Torso", "UpperTorso", "Body", "Head" }) do
+			local p = model:FindFirstChild(partName)
+			if p and p:IsA("BasePart") then
+				return p
+			end
+		end
+		return model:FindFirstChildWhichIsA("BasePart")
+	end
+
 	function GameAdapter.getLocalCharacter()
 		local ch = LocalPlayer.Character
 		if not ch or not ch.Parent then return nil, nil, nil end
@@ -286,11 +301,12 @@ do
 			GameAdapter.tapFeint()
 		end
 
-		-- If player or script already holds Block, drop & re-raise on next sub-tick only if safe;
-		-- if our own block is already fresh (< 75ms old), keep it!
+		-- If our own block is still fresh (< 130ms old, inside server's 300ms parry window / multi-hit barrage),
+		-- extend hold smoothly instead of dropping guard mid-swing!
+		local targetHold = math.clamp(tonumber(holdSec) or 0.22, 0.15, 0.45)
 		if GameAdapter.ourBlockHeld then
-			if (now - GameAdapter.ourBlockDownAt) <= 0.075 then
-				GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, now + (holdSec or 0.165))
+			if (now - GameAdapter.ourBlockDownAt) <= 0.13 then
+				GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, now + targetHold)
 				return true, "extended_fresh"
 			end
 			GameAdapter.releaseBlock("refresh_parry")
@@ -299,7 +315,7 @@ do
 		GameAdapter.lastBlockFireAt = now
 		GameAdapter.ourBlockHeld = true
 		GameAdapter.ourBlockDownAt = now
-		GameAdapter.ourBlockReleaseAt = now + math.clamp(tonumber(holdSec) or 0.165, 0.11, 0.45)
+		GameAdapter.ourBlockReleaseAt = now + targetHold
 
 		local vk = GameAdapter.VirtualKeys
 		if vk and type(vk.Press) == "function" then
@@ -319,13 +335,10 @@ do
 		GameAdapter.ourBlockHeld = false
 		GameAdapter.ourBlockReleaseAt = 0
 
-		-- If guard was dropped without landing a parry/block, record conservative miss cooldown
+		-- Rely on live replicated Behavior:HasCooldown("Block"/"Parry") in getDefenseState(),
+		-- applying only a tiny toggle debounce so we never self-lockout before follow-up swings.
 		if reason == "feint_cancel" or reason == "expired" then
-			local cd = AC_LIMITS.guard.parryMissCooldownSec
-			if GameAdapter.hasRiposteKeystone() then
-				cd = cd * AC_LIMITS.guard.riposteMissScale
-			end
-			GameAdapter.serverParryReadyAt = math.max(GameAdapter.serverParryReadyAt, now + cd * 0.5)
+			GameAdapter.serverParryReadyAt = math.max(GameAdapter.serverParryReadyAt, now + 0.04)
 		end
 
 		local vk = GameAdapter.VirtualKeys

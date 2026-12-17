@@ -78,6 +78,7 @@ do
 		CalamityQuestOverlay = true,
 		CalamityQuestWorld = true,
 		CalamityHitboxViz = true,
+		CalamityCursorOverlay = true,
 		CalamityLowPowerOverlay = true,
 		FluffyVersionWarning = true,
 	}
@@ -274,7 +275,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version          = "1.2",
+	Version          = "1.3",
 	Edition          = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
 	AllowAutoQTE     = true,      -- Automatically forced false in main_free.lua
 	UniverseVerified = UNIVERSE_VERIFIED,
@@ -314,7 +315,7 @@ local S = {
 		respectCounters   = true,
 		pingComp          = true,
 		pingWeight        = 0.92,
-		holdMs            = 165,
+		holdMs            = 195,
 		extraRange        = 2.5,
 		range             = 48,
 		-- Clean buyer-friendly target groups

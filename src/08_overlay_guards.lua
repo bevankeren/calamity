@@ -34,6 +34,160 @@ do
 	end)
 
 	-- ========================================================================
+	-- NATIVE CALAMITY ART DIRECTION (UIKit.luau + MomentumQTE + MissionMarkers.Art)
+	-- ========================================================================
+	local FONT_BOLD = Font.new("rbxasset://fonts/families/Sarpanch.json", Enum.FontWeight.Bold)
+	local FONT_SEMI = Font.new("rbxasset://fonts/families/Sarpanch.json", Enum.FontWeight.SemiBold)
+
+	local PAL = {
+		Ink   = Color3.fromRGB(12, 11, 10),
+		Plate = Color3.fromRGB(16, 15, 14),
+		Bone  = Color3.fromRGB(246, 243, 236),
+		Soft  = Color3.fromRGB(206, 200, 190),
+		Dim   = Color3.fromRGB(176, 170, 160),
+		Line  = Color3.fromRGB(222, 218, 210),
+		Gold  = Color3.fromRGB(232, 200, 130),
+		Ember = Color3.fromRGB(226, 104, 86),
+		Slate = Color3.fromRGB(150, 192, 240),
+		Curse = Color3.fromRGB(186, 152, 214),
+		Sage  = Color3.fromRGB(164, 210, 176),
+	}
+
+	local MARKER_SHEET = "rbxassetid://93830898841247"
+	local MARKER_RECTS = {
+		pin        = { 0, 0, 21, 21 },
+		pin_lit    = { 23, 0, 21, 21 },
+		ico_talk   = { 46, 0, 15, 15 },
+		ico_clue   = { 63, 0, 15, 15 },
+		ico_curse  = { 80, 0, 15, 15 },
+		ico_boss   = { 97, 0, 15, 15 },
+		ico_onward = { 0, 23, 15, 15 },
+		ico_seen   = { 68, 79, 15, 15 },
+		ico_help   = { 85, 79, 15, 15 },
+		ico_ally   = { 102, 79, 15, 15 },
+		ico_exit   = { 0, 118, 15, 15 },
+		ico_body   = { 17, 118, 15, 15 },
+		ico_item   = { 34, 118, 15, 15 },
+		up         = { 91, 23, 9, 8 },
+		down       = { 102, 23, 9, 8 },
+	}
+
+	local KIND_TO_ICON = {
+		boss     = "ico_boss",
+		curse    = "ico_curse",
+		presence = "ico_curse",
+		clue     = "ico_clue",
+		search   = "ico_clue",
+		trail    = "ico_clue",
+		seen     = "ico_seen",
+		item     = "ico_item",
+		body     = "ico_body",
+		ally     = "ico_ally",
+		help     = "ico_help",
+		talk     = "ico_talk",
+		offer    = "ico_talk",
+		exit     = "ico_exit",
+		onward   = "ico_onward",
+	}
+
+	local function applyMarkerRect(img, key)
+		local r = MARKER_RECTS[key] or MARKER_RECTS.ico_onward
+		img.Image = MARKER_SHEET
+		img.ResampleMode = Enum.ResamplerMode.Pixelated
+		img.ImageRectOffset = Vector2.new(r[1], r[2])
+		img.ImageRectSize = Vector2.new(r[3], r[4])
+	end
+
+	local function addInkStroke(lbl, thickness, transparency)
+		local st = Instance.new("UIStroke")
+		st.Color = PAL.Ink
+		st.Thickness = thickness or 1.6
+		st.Transparency = transparency or 0.08
+		st.LineJoinMode = Enum.LineJoinMode.Miter
+		st.Parent = lbl
+		return st
+	end
+
+	-- ========================================================================
+	-- 0. UI CURSOR RESTORER (Defeats TitanCrosshair MouseIconEnabled = false)
+	-- Renders a sub-pixel-accurate tactical pointer above CoreGui/gethui()
+	-- AND unlocks ShiftLock/mouse-lock via Modal button ONLY while UI is open.
+	-- ========================================================================
+	local cursorGui, cursorModalBtn, cursorRoot
+	local function ensureCursorOverlay()
+		if cursorGui and cursorGui.Parent then return cursorGui end
+		cursorGui = Instance.new("ScreenGui")
+		cursorGui.Name = "CalamityCursorOverlay"
+		cursorGui.ResetOnSpawn = false
+		cursorGui.IgnoreGuiInset = true
+		cursorGui.DisplayOrder = 2147483645
+		cursorGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+		cursorGui:SetAttribute("FluffyOwner", "Calamity")
+		cursorGui.Parent = ClientCtx.getOverlayParent()
+
+		cursorModalBtn = Instance.new("TextButton")
+		cursorModalBtn.Name = "ModalUnlock"
+		cursorModalBtn.Size = UDim2.fromOffset(1, 1)
+		cursorModalBtn.Position = UDim2.fromOffset(-10, -10)
+		cursorModalBtn.BackgroundTransparency = 1
+		cursorModalBtn.Text = ""
+		cursorModalBtn.AutoButtonColor = false
+		cursorModalBtn.Modal = true
+		cursorModalBtn.Visible = false
+		cursorModalBtn.Parent = cursorGui
+
+		cursorRoot = Instance.new("Frame")
+		cursorRoot.Name = "Pointer"
+		cursorRoot.Size = UDim2.fromOffset(20, 20)
+		cursorRoot.BackgroundTransparency = 1
+		cursorRoot.Active = false
+		pcall(function() cursorRoot.Interactable = false end)
+		cursorRoot.Visible = false
+		cursorRoot.ZIndex = 100
+		cursorRoot.Parent = cursorGui
+
+		local function makeBlade(name, x, y, w, h, rot, col, z)
+			local f = Instance.new("Frame")
+			f.Name = name
+			f.AnchorPoint = Vector2.new(0, 0)
+			f.Position = UDim2.fromOffset(x, y)
+			f.Size = UDim2.fromOffset(w, h)
+			f.Rotation = rot
+			f.BackgroundColor3 = col
+			f.BorderSizePixel = 0
+			f.Active = false
+			pcall(function() f.Interactable = false end)
+			f.ZIndex = z
+			f.Parent = cursorRoot
+			local st = Instance.new("UIStroke")
+			st.Color = PAL.Ink
+			st.Thickness = 1.3
+			st.LineJoinMode = Enum.LineJoinMode.Miter
+			st.Parent = f
+			return f
+		end
+
+		-- Sharp asymmetric tactical pointer arrow with exact (0, 0) hotspot tip
+		makeBlade("LeftEdge",  1, 1, 2, 15, 0,   PAL.Bone, 102)
+		makeBlade("TopDiag",   1, 1, 2, 14, -42, PAL.Bone, 102)
+		makeBlade("InnerFill", 3, 4, 4, 8,  -21, PAL.Bone, 101)
+		makeBlade("Stem",      5, 9, 2, 7,  -24, PAL.Gold, 102)
+
+		local tip = Instance.new("Frame")
+		tip.Name = "Hotspot"
+		tip.Size = UDim2.fromOffset(2, 2)
+		tip.Position = UDim2.fromOffset(0, 0)
+		tip.BackgroundColor3 = PAL.Gold
+		tip.BorderSizePixel = 0
+		tip.Active = false
+		pcall(function() tip.Interactable = false end)
+		tip.ZIndex = 104
+		tip.Parent = cursorRoot
+
+		return cursorGui
+	end
+
+	-- ========================================================================
 	-- 1. SERVER HOPPER & MODERATOR PROTECTION
 	-- ========================================================================
 	function Guards.serverHop()
@@ -159,9 +313,9 @@ do
 	end))
 
 	-- ========================================================================
-	-- 3. CLEAN ON-SCREEN STATUS PILL (OPTIONAL FLOATING COMBAT CARD)
+	-- 3. NATIVE TACTICAL STATUS BAR (SHARP 0PX CALAMITY HUD CARD)
 	-- ========================================================================
-	local hudGui, hudFrame, hudTitle, hudStats
+	local hudGui, hudFrame, hudAccent, hudTitle, hudStats
 	local function ensureStatusHud()
 		if hudGui and hudGui.Parent then return hudGui end
 		hudGui = Instance.new("ScreenGui")
@@ -174,45 +328,51 @@ do
 
 		hudFrame = Instance.new("Frame")
 		hudFrame.Name = "Card"
-		hudFrame.Size = UDim2.fromOffset(250, 54)
-		hudFrame.Position = UDim2.new(0.5, -125, 0, 52)
-		hudFrame.BackgroundColor3 = Color3.fromRGB(14, 15, 20)
-		hudFrame.BackgroundTransparency = 0.16
+		hudFrame.Size = UDim2.fromOffset(264, 48)
+		hudFrame.Position = UDim2.new(0.5, -132, 0, 52)
+		hudFrame.BackgroundColor3 = PAL.Ink
+		hudFrame.BackgroundTransparency = 0.22
 		hudFrame.BorderSizePixel = 0
 		hudFrame.Active = true
 		hudFrame.Parent = hudGui
 
-		local corner = Instance.new("UICorner")
-		corner.CornerRadius = UDim.new(0, 8)
-		corner.Parent = hudFrame
-
 		local stroke = Instance.new("UIStroke")
-		stroke.Color = Color3.fromRGB(120, 105, 235)
-		stroke.Thickness = 1.2
-		stroke.Transparency = 0.28
+		stroke.Color = PAL.Line
+		stroke.Thickness = 1
+		stroke.Transparency = 0.62
+		stroke.LineJoinMode = Enum.LineJoinMode.Miter
 		stroke.Parent = hudFrame
+
+		hudAccent = Instance.new("Frame")
+		hudAccent.Name = "LeftRule"
+		hudAccent.Size = UDim2.new(0, 2, 1, 0)
+		hudAccent.BackgroundColor3 = PAL.Gold
+		hudAccent.BorderSizePixel = 0
+		hudAccent.Parent = hudFrame
 
 		hudTitle = Instance.new("TextLabel")
 		hudTitle.BackgroundTransparency = 1
-		hudTitle.Position = UDim2.fromOffset(12, 7)
-		hudTitle.Size = UDim2.new(1, -24, 0, 18)
-		hudTitle.Font = Enum.Font.GothamBold
-		hudTitle.TextSize = 12
-		hudTitle.TextColor3 = Color3.fromRGB(235, 240, 255)
+		hudTitle.Position = UDim2.fromOffset(10, 5)
+		hudTitle.Size = UDim2.new(1, -18, 0, 18)
+		hudTitle.FontFace = FONT_BOLD
+		hudTitle.TextSize = 13
+		hudTitle.TextColor3 = PAL.Bone
 		hudTitle.TextXAlignment = Enum.TextXAlignment.Left
-		hudTitle.Text = "Auto Parry · Ready"
+		hudTitle.Text = "AUTO PARRY  //  READY"
 		hudTitle.Parent = hudFrame
+		addInkStroke(hudTitle, 1.5, 0.1)
 
 		hudStats = Instance.new("TextLabel")
 		hudStats.BackgroundTransparency = 1
-		hudStats.Position = UDim2.fromOffset(12, 27)
-		hudStats.Size = UDim2.new(1, -24, 0, 18)
-		hudStats.Font = Enum.Font.GothamMedium
+		hudStats.Position = UDim2.fromOffset(10, 25)
+		hudStats.Size = UDim2.new(1, -18, 0, 16)
+		hudStats.FontFace = FONT_SEMI
 		hudStats.TextSize = 11
-		hudStats.TextColor3 = Color3.fromRGB(170, 180, 205)
+		hudStats.TextColor3 = PAL.Dim
 		hudStats.TextXAlignment = Enum.TextXAlignment.Left
-		hudStats.Text = "Parries: 0 · Dodges: 0 · Clashes: 0"
+		hudStats.Text = "PARRY 0   DODGE 0   CLASH 0"
 		hudStats.Parent = hudFrame
+		addInkStroke(hudStats, 1.3, 0.15)
 
 		local dragging, dragStart, startPos = false, nil, nil
 		regConn(hudFrame.InputBegan:Connect(function(inp)
@@ -337,15 +497,15 @@ do
 	}
 
 	local KIND_COLORS = {
-		boss   = Color3.fromRGB(255, 95, 95),
-		curse  = Color3.fromRGB(205, 125, 255),
-		clue   = Color3.fromRGB(120, 225, 255),
-		search = Color3.fromRGB(120, 225, 255),
-		trail  = Color3.fromRGB(150, 240, 185),
-		item   = Color3.fromRGB(255, 220, 105),
-		talk   = Color3.fromRGB(255, 215, 125),
-		offer  = Color3.fromRGB(175, 220, 255),
-		onward = Color3.fromRGB(255, 210, 110),
+		boss   = PAL.Ember,
+		curse  = PAL.Curse,
+		clue   = PAL.Slate,
+		search = PAL.Slate,
+		trail  = PAL.Sage,
+		item   = PAL.Gold,
+		talk   = PAL.Gold,
+		offer  = PAL.Bone,
+		onward = PAL.Gold,
 	}
 
 	local cachedQuestBookRaw = nil
@@ -693,11 +853,12 @@ do
 		end
 	end
 
-	-- Quest Arrow UI & 3D World Beacon Adornments
-	local questGui, arrowRoot, arrowChevronL, arrowChevronR, arrowCard, arrowTitle, arrowSub
+	-- Quest Arrow UI & 3D World Beacon Adornments (Native CALAMITY MissionMarkers.Art + Sarpanch)
+	local questGui, arrowRoot, arrowChevronL, arrowChevronR, arrowTail, arrowCard, arrowRule, arrowTitle, arrowSub
 	local questPinCards = {}
 	local questWorldFolder = nil
 	local beaconAdorn = nil
+	local beaconRingAdorn = nil
 	local trailAdorns = {}
 
 	local function ensureQuestOverlay()
@@ -712,86 +873,109 @@ do
 		questGui:SetAttribute("FluffyOwner", "Calamity")
 		questGui.Parent = parent
 
-		-- Rotating directional chevron container
+		-- Razor-sharp 0px tactical directional reticle (no rounded capsule bars)
 		arrowRoot = Instance.new("Frame")
 		arrowRoot.Name = "CompassArrow"
-		arrowRoot.Size = UDim2.fromOffset(36, 36)
+		arrowRoot.Size = UDim2.fromOffset(32, 32)
 		arrowRoot.AnchorPoint = Vector2.new(0.5, 0.5)
 		arrowRoot.BackgroundTransparency = 1
 		arrowRoot.Visible = false
 		arrowRoot.ZIndex = 10
 		arrowRoot.Parent = questGui
 
-		-- Crisp geometric chevron (two angled blades forming a sharp pointer pointing UP at Rotation = 0)
 		arrowChevronL = Instance.new("Frame")
-		arrowChevronL.Size = UDim2.fromOffset(5, 18)
+		arrowChevronL.Size = UDim2.fromOffset(2, 14)
 		arrowChevronL.AnchorPoint = Vector2.new(0.5, 0.5)
-		arrowChevronL.Position = UDim2.fromOffset(13, 16)
-		arrowChevronL.Rotation = 34
-		arrowChevronL.BackgroundColor3 = Color3.fromRGB(255, 215, 105)
+		arrowChevronL.Position = UDim2.fromOffset(12, 12)
+		arrowChevronL.Rotation = 32
+		arrowChevronL.BackgroundColor3 = PAL.Gold
 		arrowChevronL.BorderSizePixel = 0
-		arrowChevronL.ZIndex = 11
+		arrowChevronL.ZIndex = 12
 		arrowChevronL.Parent = arrowRoot
-		Instance.new("UICorner", arrowChevronL).CornerRadius = UDim.new(1, 0)
 		local stL = Instance.new("UIStroke", arrowChevronL)
-		stL.Color = Color3.fromRGB(10, 12, 16)
-		stL.Thickness = 1.6
+		stL.Color = PAL.Ink
+		stL.Thickness = 1.4
+		stL.LineJoinMode = Enum.LineJoinMode.Miter
 
 		arrowChevronR = Instance.new("Frame")
-		arrowChevronR.Size = UDim2.fromOffset(5, 18)
+		arrowChevronR.Size = UDim2.fromOffset(2, 14)
 		arrowChevronR.AnchorPoint = Vector2.new(0.5, 0.5)
-		arrowChevronR.Position = UDim2.fromOffset(23, 16)
-		arrowChevronR.Rotation = -34
-		arrowChevronR.BackgroundColor3 = Color3.fromRGB(255, 215, 105)
+		arrowChevronR.Position = UDim2.fromOffset(20, 12)
+		arrowChevronR.Rotation = -32
+		arrowChevronR.BackgroundColor3 = PAL.Gold
 		arrowChevronR.BorderSizePixel = 0
-		arrowChevronR.ZIndex = 11
+		arrowChevronR.ZIndex = 12
 		arrowChevronR.Parent = arrowRoot
-		Instance.new("UICorner", arrowChevronR).CornerRadius = UDim.new(1, 0)
 		local stR = Instance.new("UIStroke", arrowChevronR)
-		stR.Color = Color3.fromRGB(10, 12, 16)
-		stR.Thickness = 1.6
+		stR.Color = PAL.Ink
+		stR.Thickness = 1.4
+		stR.LineJoinMode = Enum.LineJoinMode.Miter
 
-		-- Floating label pill beside directional arrow
+		arrowTail = Instance.new("Frame")
+		arrowTail.Size = UDim2.fromOffset(4, 4)
+		arrowTail.AnchorPoint = Vector2.new(0.5, 0.5)
+		arrowTail.Position = UDim2.fromOffset(16, 18)
+		arrowTail.Rotation = 45
+		arrowTail.BackgroundColor3 = PAL.Bone
+		arrowTail.BorderSizePixel = 0
+		arrowTail.ZIndex = 11
+		arrowTail.Parent = arrowRoot
+		local stT = Instance.new("UIStroke", arrowTail)
+		stT.Color = PAL.Ink
+		stT.Thickness = 1.2
+		stT.LineJoinMode = Enum.LineJoinMode.Miter
+
+		-- Minimalist flat readout plate with 2px left rule (0px corners, Sarpanch font)
 		arrowCard = Instance.new("Frame")
-		arrowCard.Name = "QuestBadge"
-		arrowCard.Size = UDim2.fromOffset(220, 40)
+		arrowCard.Name = "QuestReadout"
+		arrowCard.Size = UDim2.fromOffset(224, 36)
 		arrowCard.AnchorPoint = Vector2.new(0.5, 0.5)
-		arrowCard.BackgroundColor3 = Color3.fromRGB(14, 16, 22)
-		arrowCard.BackgroundTransparency = 0.18
+		arrowCard.BackgroundColor3 = PAL.Ink
+		arrowCard.BackgroundTransparency = 0.28
 		arrowCard.BorderSizePixel = 0
 		arrowCard.Visible = false
 		arrowCard.ZIndex = 10
 		arrowCard.Parent = questGui
-		Instance.new("UICorner", arrowCard).CornerRadius = UDim.new(0, 7)
-		local cardSt = Instance.new("UIStroke", arrowCard)
-		cardSt.Name = "AccentStroke"
-		cardSt.Color = Color3.fromRGB(255, 215, 105)
-		cardSt.Thickness = 1.2
-		cardSt.Transparency = 0.25
+
+		local cardEdge = Instance.new("UIStroke", arrowCard)
+		cardEdge.Color = PAL.Line
+		cardEdge.Thickness = 1
+		cardEdge.Transparency = 0.68
+		cardEdge.LineJoinMode = Enum.LineJoinMode.Miter
+
+		arrowRule = Instance.new("Frame")
+		arrowRule.Name = "LeftRule"
+		arrowRule.Size = UDim2.new(0, 2, 1, 0)
+		arrowRule.BackgroundColor3 = PAL.Gold
+		arrowRule.BorderSizePixel = 0
+		arrowRule.ZIndex = 11
+		arrowRule.Parent = arrowCard
 
 		arrowTitle = Instance.new("TextLabel")
 		arrowTitle.BackgroundTransparency = 1
-		arrowTitle.Position = UDim2.fromOffset(9, 4)
-		arrowTitle.Size = UDim2.new(1, -18, 0, 16)
-		arrowTitle.Font = Enum.Font.GothamBold
+		arrowTitle.Position = UDim2.fromOffset(9, 2)
+		arrowTitle.Size = UDim2.new(1, -14, 0, 16)
+		arrowTitle.FontFace = FONT_BOLD
 		arrowTitle.TextSize = 12
-		arrowTitle.TextColor3 = Color3.fromRGB(255, 238, 185)
+		arrowTitle.TextColor3 = PAL.Bone
 		arrowTitle.TextXAlignment = Enum.TextXAlignment.Left
 		arrowTitle.TextTruncate = Enum.TextTruncate.AtEnd
 		arrowTitle.ZIndex = 11
 		arrowTitle.Parent = arrowCard
+		addInkStroke(arrowTitle, 1.5, 0.1)
 
 		arrowSub = Instance.new("TextLabel")
 		arrowSub.BackgroundTransparency = 1
-		arrowSub.Position = UDim2.fromOffset(9, 20)
-		arrowSub.Size = UDim2.new(1, -18, 0, 15)
-		arrowSub.Font = Enum.Font.GothamMedium
+		arrowSub.Position = UDim2.fromOffset(9, 18)
+		arrowSub.Size = UDim2.new(1, -14, 0, 14)
+		arrowSub.FontFace = FONT_SEMI
 		arrowSub.TextSize = 11
-		arrowSub.TextColor3 = Color3.fromRGB(185, 198, 220)
+		arrowSub.TextColor3 = PAL.Dim
 		arrowSub.TextXAlignment = Enum.TextXAlignment.Left
 		arrowSub.TextTruncate = Enum.TextTruncate.AtEnd
 		arrowSub.ZIndex = 11
 		arrowSub.Parent = arrowCard
+		addInkStroke(arrowSub, 1.3, 0.15)
 
 		questWorldFolder = Instance.new("Folder")
 		questWorldFolder.Name = "CalamityQuestWorld"
@@ -805,49 +989,68 @@ do
 
 		local root = Instance.new("Frame")
 		root.Name = "WorldPin" .. idx
-		root.Size = UDim2.fromOffset(180, 44)
+		root.Size = UDim2.fromOffset(210, 62)
 		root.AnchorPoint = Vector2.new(0.5, 1)
 		root.BackgroundTransparency = 1
 		root.Visible = false
 		root.ZIndex = 8
 		root.Parent = questGui
 
-		local diamond = Instance.new("Frame")
-		diamond.Size = UDim2.fromOffset(12, 12)
-		diamond.AnchorPoint = Vector2.new(0.5, 0.5)
-		diamond.Position = UDim2.new(0.5, 0, 1, -6)
-		diamond.Rotation = 45
-		diamond.BackgroundColor3 = Color3.fromRGB(255, 215, 105)
-		diamond.BorderSizePixel = 0
-		diamond.ZIndex = 9
-		diamond.Parent = root
-		local dSt = Instance.new("UIStroke", diamond)
-		dSt.Color = Color3.fromRGB(10, 12, 16)
-		dSt.Thickness = 1.8
+		-- Native CALAMITY pixel-art pin frame & icon from MissionMarkers/Art.luau
+		local pinImg = Instance.new("ImageLabel")
+		pinImg.Name = "PinFrame"
+		pinImg.BackgroundTransparency = 1
+		pinImg.AnchorPoint = Vector2.new(0.5, 1)
+		pinImg.Position = UDim2.new(0.5, 0, 1, 0)
+		pinImg.Size = UDim2.fromOffset(30, 30)
+		applyMarkerRect(pinImg, "pin_lit")
+		pinImg.ZIndex = 9
+		pinImg.Parent = root
+
+		local icoImg = Instance.new("ImageLabel")
+		icoImg.Name = "PinIcon"
+		icoImg.BackgroundTransparency = 1
+		icoImg.AnchorPoint = Vector2.new(0.5, 0.5)
+		icoImg.Position = UDim2.fromScale(0.5, 0.46)
+		icoImg.Size = UDim2.fromOffset(16, 16)
+		applyMarkerRect(icoImg, "ico_onward")
+		icoImg.ZIndex = 10
+		icoImg.Parent = pinImg
+
+		local elevImg = Instance.new("ImageLabel")
+		elevImg.Name = "ElevSprite"
+		elevImg.BackgroundTransparency = 1
+		elevImg.AnchorPoint = Vector2.new(0, 0.5)
+		elevImg.Position = UDim2.new(1, 3, 0.45, 0)
+		elevImg.Size = UDim2.fromOffset(9, 8)
+		applyMarkerRect(elevImg, "up")
+		elevImg.Visible = false
+		elevImg.ZIndex = 10
+		elevImg.Parent = pinImg
 
 		local title = Instance.new("TextLabel")
 		title.BackgroundTransparency = 1
 		title.Position = UDim2.fromOffset(0, 0)
 		title.Size = UDim2.new(1, 0, 0, 16)
-		title.Font = Enum.Font.GothamBold
+		title.FontFace = FONT_BOLD
 		title.TextSize = 12
-		title.TextStrokeTransparency = 0.2
-		title.TextColor3 = Color3.fromRGB(255, 240, 195)
+		title.TextColor3 = PAL.Bone
 		title.ZIndex = 9
 		title.Parent = root
+		addInkStroke(title, 1.6, 0.08)
 
 		local sub = Instance.new("TextLabel")
 		sub.BackgroundTransparency = 1
 		sub.Position = UDim2.fromOffset(0, 15)
 		sub.Size = UDim2.new(1, 0, 0, 14)
-		sub.Font = Enum.Font.GothamMedium
+		sub.FontFace = FONT_SEMI
 		sub.TextSize = 11
-		sub.TextStrokeTransparency = 0.25
-		sub.TextColor3 = Color3.fromRGB(200, 215, 238)
+		sub.TextColor3 = PAL.Dim
 		sub.ZIndex = 9
 		sub.Parent = root
+		addInkStroke(sub, 1.4, 0.12)
 
-		slot = { root = root, diamond = diamond, title = title, sub = sub }
+		slot = { root = root, pinImg = pinImg, icoImg = icoImg, elevImg = elevImg, title = title, sub = sub }
 		questPinCards[idx] = slot
 		return slot
 	end
@@ -859,27 +1062,28 @@ do
 			if s.root then s.root.Visible = false end
 		end
 		if beaconAdorn then beaconAdorn.Visible = false end
+		if beaconRingAdorn then beaconRingAdorn.Visible = false end
 		for _, a in ipairs(trailAdorns) do
 			if a then a.Visible = false end
 		end
 	end
 
 	-- ========================================================================
-	-- 5. UPGRADED 2D VIEWPORT + CHAMS ESP (PLAYERS, BOSSES, CURSES, LOOT, SHRINES)
+	-- 5. TACTICAL CALAMITY-NATIVE 2D L-BRACKET + CHAMS ESP (ZERO AI CLUTTER)
 	-- ========================================================================
 	local espGui = nil
-	local espSlots = {}     -- pooled 2D viewport HUD slots
-	local chamsPool = {}    -- pooled Highlight instances in CoreGui
+	local espSlots = {}       -- pooled 2D viewport HUD slots
+	local chamsPool = {}      -- pooled Highlight instances in CoreGui
 	local trackedTargets = {} -- refreshed at 4 Hz
 
 	local ESP_COLORS = {
-		player   = Color3.fromRGB(120, 215, 255),
-		boss     = Color3.fromRGB(255, 105, 95),
-		sorcerer = Color3.fromRGB(255, 195, 110),
-		curse    = Color3.fromRGB(200, 125, 255),
-		loot     = Color3.fromRGB(95, 245, 165),
-		drop     = Color3.fromRGB(255, 222, 95),
-		shrine   = Color3.fromRGB(130, 235, 225),
+		player   = PAL.Bone,
+		boss     = PAL.Ember,
+		sorcerer = PAL.Slate,
+		curse    = PAL.Curse,
+		loot     = PAL.Sage,
+		drop     = PAL.Gold,
+		shrine   = PAL.Slate,
 	}
 
 	local function ensureEspOverlay()
@@ -893,6 +1097,13 @@ do
 		espGui.Parent = ClientCtx.getOverlayParent()
 	end
 
+	local CORNER_SIGNS = {
+		{ ax = 0, ay = 0, px = 0, py = 0 }, -- Top-Left
+		{ ax = 1, ay = 0, px = 1, py = 0 }, -- Top-Right
+		{ ax = 0, ay = 1, px = 0, py = 1 }, -- Bottom-Left
+		{ ax = 1, ay = 1, px = 1, py = 1 }, -- Bottom-Right
+	}
+
 	local function getEspSlot(idx)
 		local slot = espSlots[idx]
 		if slot and slot.holder and slot.holder.Parent then return slot end
@@ -904,92 +1115,138 @@ do
 		holder.ZIndex = 4
 		holder.Parent = espGui
 
+		-- 4 sharp L-shaped corner brackets (MomentumQTE tactical style, 0px corners)
 		local box = Instance.new("Frame")
-		box.Name = "Box"
+		box.Name = "CornerFrame"
 		box.Size = UDim2.fromScale(1, 1)
 		box.BackgroundTransparency = 1
 		box.BorderSizePixel = 0
 		box.ZIndex = 5
 		box.Parent = holder
 
-		local boxOuter = Instance.new("UIStroke", box)
-		boxOuter.Color = Color3.fromRGB(12, 14, 18)
-		boxOuter.Thickness = 2.2
-		boxOuter.Transparency = 0.25
+		local corners = {}
+		for ci, cs in ipairs(CORNER_SIGNS) do
+			local hArm = Instance.new("Frame")
+			hArm.Name = "H" .. ci
+			hArm.AnchorPoint = Vector2.new(cs.ax, cs.ay)
+			hArm.Position = UDim2.fromScale(cs.px, cs.py)
+			hArm.Size = UDim2.fromOffset(9, 2)
+			hArm.BackgroundColor3 = PAL.Bone
+			hArm.BorderSizePixel = 0
+			hArm.ZIndex = 6
+			hArm.Parent = box
+			local hSt = Instance.new("UIStroke", hArm)
+			hSt.Color = PAL.Ink
+			hSt.Thickness = 1
+			hSt.LineJoinMode = Enum.LineJoinMode.Miter
 
-		local boxInner = Instance.new("Frame")
-		boxInner.Size = UDim2.new(1, -2, 1, -2)
-		boxInner.Position = UDim2.fromOffset(1, 1)
-		boxInner.BackgroundTransparency = 1
-		boxInner.ZIndex = 6
-		boxInner.Parent = box
-		local boxStroke = Instance.new("UIStroke", boxInner)
-		boxStroke.Thickness = 1.1
+			local vArm = Instance.new("Frame")
+			vArm.Name = "V" .. ci
+			vArm.AnchorPoint = Vector2.new(cs.ax, cs.ay)
+			vArm.Position = UDim2.fromScale(cs.px, cs.py)
+			vArm.Size = UDim2.fromOffset(2, 9)
+			vArm.BackgroundColor3 = PAL.Bone
+			vArm.BorderSizePixel = 0
+			vArm.ZIndex = 6
+			vArm.Parent = box
+			local vSt = Instance.new("UIStroke", vArm)
+			vSt.Color = PAL.Ink
+			vSt.Thickness = 1
+			vSt.LineJoinMode = Enum.LineJoinMode.Miter
 
-		-- Vertical HP Bar (left of box)
+			corners[ci] = { h = hArm, v = vArm }
+		end
+
+		-- Sharp rotated 0px diamond tick for point items (Loot, Drops, Shrines)
+		local pointTick = Instance.new("Frame")
+		pointTick.Name = "PointTick"
+		pointTick.AnchorPoint = Vector2.new(0.5, 0.5)
+		pointTick.Position = UDim2.fromScale(0.5, 0.5)
+		pointTick.Size = UDim2.fromOffset(7, 7)
+		pointTick.Rotation = 45
+		pointTick.BackgroundColor3 = PAL.Gold
+		pointTick.BorderSizePixel = 0
+		pointTick.Visible = false
+		pointTick.ZIndex = 6
+		pointTick.Parent = holder
+		local ptSt = Instance.new("UIStroke", pointTick)
+		ptSt.Color = PAL.Ink
+		ptSt.Thickness = 1.4
+		ptSt.LineJoinMode = Enum.LineJoinMode.Miter
+
+		-- Vertical HP Micro-Bar (BossBar bone-white/gold/ember palette, 1px ink rim)
 		local hpBg = Instance.new("Frame")
-		hpBg.Size = UDim2.new(0, 4, 1, 0)
-		hpBg.Position = UDim2.fromOffset(-7, 0)
-		hpBg.BackgroundColor3 = Color3.fromRGB(15, 17, 22)
+		hpBg.Size = UDim2.new(0, 2, 1, 0)
+		hpBg.Position = UDim2.fromOffset(-6, 0)
+		hpBg.BackgroundColor3 = PAL.Ink
+		hpBg.BackgroundTransparency = 0.15
 		hpBg.BorderSizePixel = 0
 		hpBg.ZIndex = 5
 		hpBg.Parent = holder
+		local hpSt = Instance.new("UIStroke", hpBg)
+		hpSt.Color = PAL.Ink
+		hpSt.Thickness = 1
 
 		local hpFill = Instance.new("Frame")
 		hpFill.AnchorPoint = Vector2.new(0, 1)
 		hpFill.Position = UDim2.fromScale(0, 1)
 		hpFill.Size = UDim2.fromScale(1, 1)
-		hpFill.BackgroundColor3 = Color3.fromRGB(95, 240, 145)
+		hpFill.BackgroundColor3 = PAL.Bone
 		hpFill.BorderSizePixel = 0
 		hpFill.ZIndex = 6
 		hpFill.Parent = hpBg
 
-		-- Horizontal Posture Bar (below box)
+		-- Horizontal Posture Micro-Bar (below frame)
 		local posBg = Instance.new("Frame")
-		posBg.Size = UDim2.new(1, 0, 0, 3)
+		posBg.Size = UDim2.new(1, 0, 0, 2)
 		posBg.Position = UDim2.new(0, 0, 1, 3)
-		posBg.BackgroundColor3 = Color3.fromRGB(15, 17, 22)
+		posBg.BackgroundColor3 = PAL.Ink
+		posBg.BackgroundTransparency = 0.15
 		posBg.BorderSizePixel = 0
 		posBg.ZIndex = 5
 		posBg.Parent = holder
+		local posSt = Instance.new("UIStroke", posBg)
+		posSt.Color = PAL.Ink
+		posSt.Thickness = 1
 
 		local posFill = Instance.new("Frame")
 		posFill.Size = UDim2.fromScale(0, 1)
-		posFill.BackgroundColor3 = Color3.fromRGB(120, 210, 255)
+		posFill.BackgroundColor3 = PAL.Slate
 		posFill.BorderSizePixel = 0
 		posFill.ZIndex = 6
 		posFill.Parent = posBg
 
-		-- Top Name + Alert Label
+		-- Top Name + Distance + Tactical Tag Label (Sarpanch Bold)
 		local topLbl = Instance.new("TextLabel")
 		topLbl.BackgroundTransparency = 1
 		topLbl.AnchorPoint = Vector2.new(0.5, 1)
-		topLbl.Position = UDim2.new(0.5, 0, 0, -3)
-		topLbl.Size = UDim2.fromOffset(240, 16)
-		topLbl.Font = Enum.Font.GothamBold
+		topLbl.Position = UDim2.new(0.5, 0, 0, -4)
+		topLbl.Size = UDim2.fromOffset(250, 15)
+		topLbl.FontFace = FONT_BOLD
 		topLbl.TextSize = 12
-		topLbl.TextStrokeTransparency = 0.2
-		topLbl.TextColor3 = Color3.fromRGB(240, 244, 255)
+		topLbl.TextColor3 = PAL.Bone
 		topLbl.ZIndex = 7
 		topLbl.Parent = holder
+		addInkStroke(topLbl, 1.6, 0.08)
 
-		-- Bottom Weapon / Detail Label
+		-- Bottom Weapon / Sub-Readout Label (Sarpanch SemiBold)
 		local botLbl = Instance.new("TextLabel")
 		botLbl.BackgroundTransparency = 1
 		botLbl.AnchorPoint = Vector2.new(0.5, 0)
-		botLbl.Position = UDim2.new(0.5, 0, 1, 7)
-		botLbl.Size = UDim2.fromOffset(220, 14)
-		botLbl.Font = Enum.Font.GothamMedium
+		botLbl.Position = UDim2.new(0.5, 0, 1, 6)
+		botLbl.Size = UDim2.fromOffset(220, 13)
+		botLbl.FontFace = FONT_SEMI
 		botLbl.TextSize = 11
-		botLbl.TextStrokeTransparency = 0.25
-		botLbl.TextColor3 = Color3.fromRGB(190, 205, 228)
+		botLbl.TextColor3 = PAL.Dim
 		botLbl.ZIndex = 7
 		botLbl.Parent = holder
+		addInkStroke(botLbl, 1.4, 0.12)
 
 		slot = {
 			holder    = holder,
 			box       = box,
-			boxStroke = boxStroke,
+			corners   = corners,
+			pointTick = pointTick,
 			hpBg      = hpBg,
 			hpFill    = hpFill,
 			posBg     = posBg,
@@ -1030,10 +1287,10 @@ do
 	regCleanup(function()
 		hideAllQuestVisuals()
 		hideAllEspVisuals()
-		for _, g in ipairs({ hudGui, questGui, questWorldFolder, espGui }) do
+		for _, g in ipairs({ cursorGui, hudGui, questGui, questWorldFolder, espGui }) do
 			if g then pcall(function() g:Destroy() end) end
 		end
-		hudGui, questGui, questWorldFolder, espGui = nil, nil, nil, nil
+		cursorGui, hudGui, questGui, questWorldFolder, espGui = nil, nil, nil, nil, nil
 	end)
 
 	local function myMissionRunId()
@@ -1044,79 +1301,109 @@ do
 	local function scanEspWorld(myChar, myPos)
 		table.clear(trackedTargets)
 		local maxDist = tonumber(S.esp.maxDistance) or 650
+		local seenModels = {}
 
-		-- 1. Living Entities (Players, Bosses, Sorcerers, Curse Spirits)
+		local function considerModel(model)
+			if not model or model == myChar or seenModels[model] or not model:IsA("Model") then return end
+			seenModels[model] = true
+			local hrp = GameAdapter.getModelRoot(model)
+			local hum = model:FindFirstChildOfClass("Humanoid")
+			local maxHp = hum and hum.MaxHealth or tonumber(model:GetAttribute("MaxHealth"))
+			local curHp = hum and hum.Health or tonumber(model:GetAttribute("Health"))
+			if not hrp then return end
+			if hum and hum.Health <= 0 then return end
+			if not hum and (not curHp or curHp <= 0) and not CollectionService:HasTag(model, "Boss") then return end
+
+			local dist = (hrp.Position - myPos).Magnitude
+			if dist > maxDist then return end
+
+			local ownerId = model:GetAttribute("SummonOf") or model:GetAttribute("OwnerId") or model:GetAttribute("OwnerUserId")
+			if ownerId == LocalPlayer.UserId then return end
+
+			local plr = Players:GetPlayerFromCharacter(model)
+			local isBoss = (not plr) and (
+				CollectionService:HasTag(model, "Boss")
+				or model:GetAttribute("Boss") ~= nil
+				or model:GetAttribute("BossId") ~= nil
+				or model:GetAttribute("ChallengeBoss") ~= nil
+				or model:GetAttribute("Mammoth") ~= nil
+				or ((tonumber(model:GetAttribute("KaisenGrade")) or 99) <= 1)
+			)
+			local isCurse = (not plr) and (not isBoss) and (
+				model:GetAttribute("CursePersona") ~= nil
+				or model:GetAttribute("Curse") == true
+				or model.Name:find("Curse", 1, true) ~= nil
+				or (model.Parent and model.Parent.Name == "TenShadows")
+			)
+			local isFriendlyFolk = (not plr) and (not isBoss) and (not isCurse)
+				and (model:GetAttribute("KaisenFolk") == true)
+				and (tonumber(model:GetAttribute("KaisenAggro") or 0) == 0)
+
+			local category, allowed, rank = nil, false, 5
+			if plr then
+				category = "player"
+				allowed = (S.esp.showPlayers == true)
+				rank = 1
+			elseif isBoss then
+				category = "boss"
+				allowed = (S.esp.showBosses == true)
+				rank = 1
+			elseif isCurse then
+				category = "curse"
+				allowed = (S.esp.showCurses == true)
+				rank = 2
+			elseif not isFriendlyFolk then
+				category = "sorcerer"
+				allowed = (S.esp.showBosses == true)
+				rank = 3
+			end
+
+			if allowed then
+				local dispName = plr and plr.DisplayName
+					or tostring(model:GetAttribute("Boss") or model:GetAttribute("KaisenName") or model:GetAttribute("CursePersona") or model.Name)
+				if dispName:match("^%x+%-%x+%-%x+") then
+					dispName = isCurse and "Curse Spirit" or "Sorcerer"
+				end
+				local isStealth = (plr and plr:GetAttribute("Energy") == "none")
+					or (model:GetAttribute("GuardUnseen") == true)
+
+				trackedTargets[#trackedTargets + 1] = {
+					isChar   = true,
+					model    = model,
+					hrp      = hrp,
+					hum      = hum,
+					curHp    = curHp or 100,
+					maxHp    = maxHp or 100,
+					name     = dispName,
+					category = category,
+					color    = ESP_COLORS[category] or ESP_COLORS.sorcerer,
+					stealth  = isStealth,
+					isBoss   = isBoss,
+					dist     = dist,
+					rank     = rank,
+				}
+			end
+		end
+
+		-- 1. Living Entities (World.Entities + Boss-tagged + TenShadows)
 		local world = Workspace:FindFirstChild("World")
 		local entities = world and world:FindFirstChild("Entities")
 		if entities then
 			for _, model in ipairs(entities:GetChildren()) do
-				if model ~= myChar and model:IsA("Model") then
-					local hrp = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
-					local hum = model:FindFirstChildOfClass("Humanoid")
-					if hrp and hum and hum.Health > 0 then
-						local dist = (hrp.Position - myPos).Magnitude
-						if dist <= maxDist then
-							local plr = Players:GetPlayerFromCharacter(model)
-							local isCurse = (not plr) and (
-								model:GetAttribute("CursePersona") ~= nil
-								or model:GetAttribute("Curse") == true
-								or model.Name:find("Curse", 1, true) ~= nil
-							)
-							local isBoss = (not plr) and (
-								model:GetAttribute("Boss") ~= nil
-								or model:GetAttribute("BossId") ~= nil
-								or model:GetAttribute("Mammoth") ~= nil
-								or ((tonumber(model:GetAttribute("KaisenGrade")) or 99) <= 1)
-							)
-							local isFriendlyFolk = (not plr) and (not isBoss) and (not isCurse)
-								and (model:GetAttribute("KaisenFolk") == true)
-								and (tonumber(model:GetAttribute("KaisenAggro") or 0) == 0)
-
-							local category, allowed, rank = nil, false, 5
-							if plr then
-								category = "player"
-								allowed = (S.esp.showPlayers == true)
-								rank = 1
-							elseif isBoss then
-								category = "boss"
-								allowed = (S.esp.showBosses == true)
-								rank = 1
-							elseif isCurse then
-								category = "curse"
-								allowed = (S.esp.showCurses == true)
-								rank = 2
-							elseif not isFriendlyFolk then
-								category = "sorcerer"
-								allowed = (S.esp.showBosses == true)
-								rank = 3
-							end
-
-							if allowed then
-								local dispName = plr and plr.DisplayName
-									or tostring(model:GetAttribute("KaisenName") or model:GetAttribute("CursePersona") or model.Name)
-								if dispName:match("^%x+%-%x+%-%x+") then
-									dispName = isCurse and "Curse Spirit" or "Sorcerer"
-								end
-								local isStealth = (plr and plr:GetAttribute("Energy") == "none")
-									or (model:GetAttribute("GuardUnseen") == true)
-
-								trackedTargets[#trackedTargets + 1] = {
-									isChar   = true,
-									model    = model,
-									hrp      = hrp,
-									hum      = hum,
-									name     = dispName,
-									category = category,
-									color    = ESP_COLORS[category] or ESP_COLORS.sorcerer,
-									stealth  = isStealth,
-									isBoss   = isBoss,
-									dist     = dist,
-									rank     = rank,
-								}
-							end
-						end
-					end
-				end
+				considerModel(model)
+			end
+		end
+		for _, bossInst in ipairs(CollectionService:GetTagged("Boss")) do
+			if bossInst:IsA("Model") then
+				considerModel(bossInst)
+			elseif bossInst.Parent and bossInst.Parent:IsA("Model") then
+				considerModel(bossInst.Parent)
+			end
+		end
+		local tsFolder = Workspace:FindFirstChild("TenShadows")
+		if tsFolder then
+			for _, model in ipairs(tsFolder:GetChildren()) do
+				considerModel(model)
 			end
 		end
 
@@ -1222,23 +1509,26 @@ do
 		if (now - lastScanAt) < 0.22 then return end
 		lastScanAt = now
 
-		-- Status Pill
+		-- Status Card (Native CALAMITY Sarpanch style)
 		if S.parry.threatHud then
 			ensureStatusHud()
 			hudGui.Enabled = true
 			local st = ParryEngine.Telemetry.stats
 			local clashes = Minigames.stats.clashSolved + Minigames.stats.veilSolved + Minigames.stats.momentumSolved
 			if ClientCtx.StaffPaused then
-				hudTitle.Text = "Auto Parry · Paused (Staff)"
-				hudTitle.TextColor3 = Color3.fromRGB(255, 115, 100)
+				hudTitle.Text = "AUTO PARRY  //  PAUSED (STAFF)"
+				hudTitle.TextColor3 = PAL.Ember
+				if hudAccent then hudAccent.BackgroundColor3 = PAL.Ember end
 			elseif S.parry.enabled then
-				hudTitle.Text = ("Auto Parry · Active (%d%%)"):format(tonumber(S.parry.parryChance) or 100)
-				hudTitle.TextColor3 = Color3.fromRGB(135, 245, 175)
+				hudTitle.Text = ("AUTO PARRY  //  ACTIVE %d%%"):format(tonumber(S.parry.parryChance) or 100)
+				hudTitle.TextColor3 = PAL.Bone
+				if hudAccent then hudAccent.BackgroundColor3 = PAL.Gold end
 			else
-				hudTitle.Text = "Auto Parry · Off"
-				hudTitle.TextColor3 = Color3.fromRGB(185, 195, 215)
+				hudTitle.Text = "AUTO PARRY  //  STANDBY"
+				hudTitle.TextColor3 = PAL.Dim
+				if hudAccent then hudAccent.BackgroundColor3 = PAL.Dim end
 			end
-			hudStats.Text = ("Parries: %d · Dodges: %d · Clashes: %d"):format(
+			hudStats.Text = ("PARRY %d   DODGE %d   CLASH %d"):format(
 				st.parry + st.block, st.perfectDodge, clashes
 			)
 		elseif hudGui then
@@ -1280,6 +1570,26 @@ do
 
 	regConn(RunService.RenderStepped:Connect(function()
 		if not isAliveEpoch() then return end
+
+		-- 0. Render Custom UI Mouse Pointer & Modal Mouse-Unlock whenever Fluffy UI is visible
+		do
+			local lib = ClientCtx.Library
+			local mPos = UserInputService:GetMouseLocation()
+			local fullOpen = (lib ~= nil) and (lib.Toggled == true) and (lib.Minimized ~= true)
+			local pillHover = (lib ~= nil) and (lib.Minimized == true) and (S.ui.showIsland ~= false) and (mPos.Y <= 74)
+			if fullOpen or pillHover then
+				ensureCursorOverlay()
+				cursorGui.Enabled = true
+				cursorModalBtn.Visible = fullOpen
+				cursorRoot.Position = UDim2.fromOffset(mPos.X, mPos.Y)
+				cursorRoot.Visible = true
+			elseif cursorGui then
+				cursorModalBtn.Visible = false
+				cursorRoot.Visible = false
+				cursorGui.Enabled = false
+			end
+		end
+
 		local cam = Workspace.CurrentCamera
 		local myChar, myHrp = GameAdapter.getLocalCharacter()
 		if not cam or not myChar or not myHrp then
@@ -1292,24 +1602,24 @@ do
 		if vpSize.X < 20 or vpSize.Y < 20 then return end
 		local center = vpSize * 0.5
 		local myPos = myHrp.Position
+		local baseCF = myHrp.CFrame
 		local now = os.clock()
 
-		-- A. Render Quest Arrow, World Waypoint Pins & 3D Trail Path
+		-- A. Render Quest Arrow, Native MissionMarkers.Art World Pins & 3D Trail Rings
 		if S.quest.enabled and #activeQuestPins > 0 then
 			ensureQuestOverlay()
 			questGui.Enabled = true
-			local terrain = Workspace:FindFirstChildOfClass("Terrain") or Workspace
 
 			local primary = activeQuestPins[1]
 			local pPos = primary.pos
 			local dist = math.floor((pPos - myPos).Magnitude + 0.5)
 			local dy = pPos.Y - myPos.Y
-			local elevTag = (dy > 18 and " ▲ Above") or (dy < -18 and " ▼ Below") or ""
+			local elevTag = (dy > 18 and "  //  UP") or (dy < -18 and "  //  DOWN") or ""
 
-			local vp, onScreen = cam:WorldToViewportPoint(pPos + Vector3.new(0, 2.5, 0))
+			local vp, onScreen = cam:WorldToViewportPoint(pPos + Vector3.new(0, 2.6, 0))
 			local screenPt = Vector2.new(vp.X, vp.Y)
 			local delta2D = screenPt - center
-			local ringRadius = math.clamp(math.min(vpSize.X, vpSize.Y) * 0.22, 115, 175)
+			local ringRadius = math.clamp(math.min(vpSize.X, vpSize.Y) * 0.21, 110, 168)
 
 			local showCompassArrow = (vp.Z <= 0) or (not onScreen) or (delta2D.Magnitude > ringRadius * 0.85 and dist > 20)
 			if showCompassArrow then
@@ -1328,17 +1638,17 @@ do
 				arrowRoot.Rotation = deg
 				arrowChevronL.BackgroundColor3 = primary.color
 				arrowChevronR.BackgroundColor3 = primary.color
+				if arrowTail then arrowTail.BackgroundColor3 = PAL.Bone end
 				arrowRoot.Visible = true
 
-				local cardPos = arrowPos + Vector2.new(0, (dir2D.Y > 0.35) and -38 or 38)
+				local cardPos = arrowPos + Vector2.new(0, (dir2D.Y > 0.35) and -34 or 34)
 				cardPos = Vector2.new(
-					math.clamp(cardPos.X, 125, vpSize.X - 125),
-					math.clamp(cardPos.Y, 36, vpSize.Y - 36)
+					math.clamp(cardPos.X, 122, vpSize.X - 122),
+					math.clamp(cardPos.Y, 32, vpSize.Y - 32)
 				)
 				arrowCard.Position = UDim2.fromOffset(cardPos.X, cardPos.Y)
-				local st = arrowCard:FindFirstChild("AccentStroke")
-				if st then st.Color = primary.color end
-				arrowTitle.Text = ("%s · %dm%s"):format(primary.title, dist, elevTag)
+				if arrowRule then arrowRule.BackgroundColor3 = primary.color end
+				arrowTitle.Text = ("%s   %dM%s"):format(string.upper(primary.title), dist, elevTag)
 				arrowSub.Text = primary.sub
 				arrowCard.Visible = true
 			else
@@ -1346,7 +1656,7 @@ do
 				arrowCard.Visible = false
 			end
 
-			-- Render on-screen world diamond pins (primary + secondary quests)
+			-- Render on-screen native MissionMarkers.Art sprite pins
 			local pinUsed = 0
 			for i = 1, math.min(#activeQuestPins, 6) do
 				local qPin = activeQuestPins[i]
@@ -1355,10 +1665,21 @@ do
 					pinUsed = pinUsed + 1
 					local card = getQuestPinCard(pinUsed)
 					local qDist = math.floor((qPin.pos - myPos).Magnitude + 0.5)
+					local qDy = qPin.pos.Y - myPos.Y
 					card.root.Position = UDim2.fromOffset(qVp.X, qVp.Y)
-					card.diamond.BackgroundColor3 = qPin.color
-					card.title.Text = ("%s [%dm]"):format(qPin.title, qDist)
-					card.title.TextColor3 = qPin.color
+					applyMarkerRect(card.pinImg, qPin.isPrimary and "pin_lit" or "pin")
+					card.pinImg.ImageColor3 = qPin.color
+					applyMarkerRect(card.icoImg, KIND_TO_ICON[qPin.kind] or "ico_onward")
+					card.icoImg.ImageColor3 = PAL.Bone
+					if math.abs(qDy) > 18 then
+						applyMarkerRect(card.elevImg, qDy > 0 and "up" or "down")
+						card.elevImg.ImageColor3 = qPin.color
+						card.elevImg.Visible = true
+					else
+						card.elevImg.Visible = false
+					end
+					card.title.Text = ("%s   %dM"):format(string.upper(qPin.title), qDist)
+					card.title.TextColor3 = qPin.isPrimary and PAL.Bone or PAL.Soft
 					card.sub.Text = qPin.sub
 					card.root.Visible = true
 				end
@@ -1369,47 +1690,66 @@ do
 				end
 			end
 
-			-- 3D Destination Beacon Pillar
+			-- 3D Destination Hairline Beacon + Ground Ring (Adorneed to myHrp so it renders 100% reliably!)
 			if S.quest.showBeacon then
 				if not beaconAdorn or not beaconAdorn.Parent then
 					beaconAdorn = Instance.new("CylinderHandleAdornment")
 					beaconAdorn.Name = "QuestBeacon"
-					beaconAdorn.Adornee = terrain
 					beaconAdorn.AlwaysOnTop = true
-					beaconAdorn.Height = 28
-					beaconAdorn.Radius = 0.65
-					beaconAdorn.Transparency = 0.45
+					beaconAdorn.Height = 24
+					beaconAdorn.Radius = 0.16
+					beaconAdorn.Transparency = 0.42
 					beaconAdorn.ZIndex = 3
 					beaconAdorn.Parent = questWorldFolder
 				end
+				if not beaconRingAdorn or not beaconRingAdorn.Parent then
+					beaconRingAdorn = Instance.new("CylinderHandleAdornment")
+					beaconRingAdorn.Name = "QuestRing"
+					beaconRingAdorn.AlwaysOnTop = true
+					beaconRingAdorn.Height = 0.14
+					beaconRingAdorn.Radius = 2.2
+					beaconRingAdorn.InnerRadius = 1.85
+					beaconRingAdorn.Transparency = 0.28
+					beaconRingAdorn.ZIndex = 4
+					beaconRingAdorn.Parent = questWorldFolder
+				end
+				beaconAdorn.Adornee = myHrp
 				beaconAdorn.Color3 = primary.color
-				beaconAdorn.CFrame = CFrame.new(pPos + Vector3.new(0, 14, 0)) * CFrame.Angles(math.rad(90), 0, 0)
+				beaconAdorn.CFrame = baseCF:ToObjectSpace(CFrame.new(pPos + Vector3.new(0, 12, 0)) * CFrame.Angles(math.rad(90), 0, 0))
 				beaconAdorn.Visible = (dist >= 12)
-			elseif beaconAdorn then
-				beaconAdorn.Visible = false
+
+				beaconRingAdorn.Adornee = myHrp
+				beaconRingAdorn.Color3 = primary.color
+				beaconRingAdorn.CFrame = baseCF:ToObjectSpace(CFrame.new(pPos + Vector3.new(0, 0.2, 0)) * CFrame.Angles(math.rad(90), 0, 0))
+				beaconRingAdorn.Visible = (dist >= 6)
+			else
+				if beaconAdorn then beaconAdorn.Visible = false end
+				if beaconRingAdorn then beaconRingAdorn.Visible = false end
 			end
 
-			-- 3D glowing trail path orbs for residue quests
+			-- 3D Flat Tactical Ground Ring Steps for residue/clue trails (Adorneed to myHrp)
 			local trailUsed = 0
 			if S.quest.showTrail and #activeTrailNodes > 0 then
 				for i, pt in ipairs(activeTrailNodes) do
 					trailUsed = trailUsed + 1
-					local orb = trailAdorns[trailUsed]
-					if not orb or not orb.Parent then
-						orb = Instance.new("SphereHandleAdornment")
-						orb.Name = "TrailStep" .. trailUsed
-						orb.Adornee = terrain
-						orb.AlwaysOnTop = true
-						orb.ZIndex = 4
-						orb.Parent = questWorldFolder
-						trailAdorns[trailUsed] = orb
+					local ring = trailAdorns[trailUsed]
+					if not ring or not ring.Parent then
+						ring = Instance.new("CylinderHandleAdornment")
+						ring.Name = "TrailRing" .. trailUsed
+						ring.AlwaysOnTop = true
+						ring.Height = 0.12
+						ring.ZIndex = 4
+						ring.Parent = questWorldFolder
+						trailAdorns[trailUsed] = ring
 					end
 					local isGoal = (i == #activeTrailNodes)
-					orb.Radius = isGoal and 1.35 or 0.72
-					orb.Color3 = isGoal and Color3.fromRGB(255, 215, 95) or Color3.fromRGB(130, 245, 185)
-					orb.Transparency = isGoal and 0.20 or 0.35
-					orb.CFrame = CFrame.new(pt + Vector3.new(0, 1.4, 0))
-					orb.Visible = true
+					ring.Adornee = myHrp
+					ring.Radius = isGoal and 1.65 or 0.85
+					ring.InnerRadius = isGoal and 1.25 or 0.58
+					ring.Color3 = isGoal and PAL.Gold or PAL.Sage
+					ring.Transparency = isGoal and 0.20 or 0.35
+					ring.CFrame = baseCF:ToObjectSpace(CFrame.new(pt + Vector3.new(0, 0.25, 0)) * CFrame.Angles(math.rad(90), 0, 0))
+					ring.Visible = true
 				end
 			end
 			for j = trailUsed + 1, #trailAdorns do
@@ -1419,7 +1759,7 @@ do
 			hideAllQuestVisuals()
 		end
 
-		-- B. Render 2D Viewport + Chams ESP
+		-- B. Render Tactical CALAMITY L-Bracket + Chams ESP
 		if S.esp.enabled and #trackedTargets > 0 then
 			ensureEspOverlay()
 			espGui.Enabled = true
@@ -1432,17 +1772,21 @@ do
 				if t.isChar then
 					local hrp = t.hrp
 					local hum = t.hum
-					if hrp and hrp.Parent and hum and hum.Health > 0 then
+					local curHp = (hum and hum.Health) or t.curHp or 0
+					local maxHp = (hum and hum.MaxHealth) or t.maxHp or 100
+					if hrp and hrp.Parent and curHp > 0 then
 						local wPos = hrp.Position
 						local dist = math.floor((wPos - myPos).Magnitude + 0.5)
 
-						-- Optional Highlight Chams (nearest 16 characters)
+						-- Subtle muted character Highlight Chams (nearest 16 characters)
 						if S.esp.showChams and chamUsed < 16 and t.model and t.model.Parent then
 							chamUsed = chamUsed + 1
 							local hl = getChamSlot(chamUsed)
 							hl.Adornee = t.model
 							hl.FillColor = t.color
 							hl.OutlineColor = t.color
+							hl.FillTransparency = 0.82
+							hl.OutlineTransparency = 0.32
 							hl.Enabled = true
 						end
 
@@ -1455,47 +1799,58 @@ do
 							slotUsed = slotUsed + 1
 							local slot = getEspSlot(slotUsed)
 							local h = math.clamp(math.abs(botVp.Y - topVp.Y), 14, vpSize.Y * 0.75)
-							local w = math.clamp(h * 0.60, 10, vpSize.X * 0.45)
-							local x = (topVp.X + botVp.X) * 0.5 - w * 0.5
-							local y = topVp.Y
+							local w = math.clamp(h * 0.58, 10, vpSize.X * 0.45)
+							local x = math.floor((topVp.X + botVp.X) * 0.5 - w * 0.5 + 0.5)
+							local y = math.floor(topVp.Y + 0.5)
 
 							slot.holder.Position = UDim2.fromOffset(x, y)
 							slot.holder.Size = UDim2.fromOffset(w, h)
-
-							local showBoxNow = S.esp.showBoxes and (dist <= 340) and (h >= 18)
-							slot.box.Visible = showBoxNow
-							if showBoxNow then
-								slot.boxStroke.Color = t.color
-							end
+							slot.pointTick.Visible = false
 
 							local inCounter = S.esp.showAlerts and ParryEngine.isInCounterStance(t.model, now)
-							local badges = ""
-							if inCounter then
-								badges = " [COUNTER]"
-							elseif S.esp.showAlerts and t.stealth then
-								badges = " [STEALTH]"
-							elseif t.isBoss then
-								badges = " [BOSS]"
+							local frameColor = inCounter and PAL.Ember or t.color
+
+							local showBoxNow = S.esp.showBoxes and (dist <= 360) and (h >= 16)
+							slot.box.Visible = showBoxNow
+							if showBoxNow then
+								local arm = math.clamp(math.floor(math.min(w, h) * 0.25), 4, 12)
+								for _, c in ipairs(slot.corners) do
+									c.h.Size = UDim2.fromOffset(arm, 2)
+									c.v.Size = UDim2.fromOffset(2, arm)
+									c.h.BackgroundColor3 = frameColor
+									c.v.BackgroundColor3 = frameColor
+								end
 							end
 
-							slot.topLbl.Text = ("%s [%dm]%s"):format(t.name, dist, badges)
-							slot.topLbl.TextColor3 = inCounter and Color3.fromRGB(255, 85, 85)
-								or (t.stealth and S.esp.showAlerts and Color3.fromRGB(255, 220, 105))
+							local stateTag = ""
+							if inCounter then
+								stateTag = "  //  COUNTER"
+							elseif S.esp.showAlerts and t.stealth then
+								stateTag = "  //  UNSEEN"
+							elseif t.isBoss then
+								stateTag = "  //  BOSS"
+							end
+
+							slot.topLbl.Text = ("%s   %dM%s"):format(t.name, dist, stateTag)
+							slot.topLbl.TextColor3 = inCounter and PAL.Ember
+								or (t.stealth and S.esp.showAlerts and PAL.Gold)
 								or t.color
 
-							if S.esp.showBars and h >= 20 then
-								local hpRatio = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+							if S.esp.showBars and h >= 18 then
+								local hpRatio = math.clamp(curHp / math.max(maxHp, 1), 0, 1)
 								slot.hpBg.Visible = true
 								slot.hpFill.Size = UDim2.fromScale(1, hpRatio)
-								slot.hpFill.BackgroundColor3 = Color3.fromHSV(hpRatio * 0.33, 0.82, 0.96)
+								slot.hpFill.BackgroundColor3 = (hpRatio <= 0.28 and PAL.Ember)
+									or (hpRatio <= 0.58 and PAL.Gold)
+									or PAL.Bone
 
 								local posture = math.clamp((tonumber(t.model:GetAttribute("Posture")) or 0) / 100, 0, 1)
 								if posture > 0.02 then
 									slot.posBg.Visible = true
 									slot.posFill.Size = UDim2.fromScale(posture, 1)
-									slot.posFill.BackgroundColor3 = (posture >= 0.80 and Color3.fromRGB(255, 90, 85))
-										or (posture >= 0.55 and Color3.fromRGB(255, 195, 95))
-										or Color3.fromRGB(115, 210, 255)
+									slot.posFill.BackgroundColor3 = (posture >= 0.78 and PAL.Ember)
+										or (posture >= 0.52 and PAL.Gold)
+										or PAL.Slate
 								else
 									slot.posBg.Visible = false
 								end
@@ -1506,7 +1861,7 @@ do
 
 							if S.esp.showWeapon then
 								local wpn = formatWeapon(tostring(t.model:GetAttribute("Weapon") or "Fist"))
-								slot.botLbl.Text = wpn
+								slot.botLbl.Text = string.upper(wpn)
 								slot.botLbl.Visible = true
 							else
 								slot.botLbl.Visible = false
@@ -1516,20 +1871,21 @@ do
 						end
 					end
 				elseif t.pos then
-					-- World Item / Loot / Shrine Point Marker
-					local pVp = cam:WorldToViewportPoint(t.pos + Vector3.new(0, 1.6, 0))
+					-- World Item / Loot / Shrine Sharp Diamond Marker (zero emojis)
+					local pVp = cam:WorldToViewportPoint(t.pos + Vector3.new(0, 1.5, 0))
 					if pVp.Z > 0 and pVp.X >= -40 and pVp.X <= vpSize.X + 40 and pVp.Y >= -40 and pVp.Y <= vpSize.Y + 40 then
 						slotUsed = slotUsed + 1
 						local slot = getEspSlot(slotUsed)
 						local dist = math.floor((t.pos - myPos).Magnitude + 0.5)
 
-						slot.holder.Position = UDim2.fromOffset(pVp.X - 6, pVp.Y - 6)
+						slot.holder.Position = UDim2.fromOffset(math.floor(pVp.X - 6 + 0.5), math.floor(pVp.Y - 6 + 0.5))
 						slot.holder.Size = UDim2.fromOffset(12, 12)
-						slot.box.Visible = true
-						slot.boxStroke.Color = t.color
+						slot.box.Visible = false
+						slot.pointTick.BackgroundColor3 = t.color
+						slot.pointTick.Visible = true
 						slot.hpBg.Visible = false
 						slot.posBg.Visible = false
-						slot.topLbl.Text = ("◆ %s [%dm]"):format(t.name, dist)
+						slot.topLbl.Text = ("%s   %dM"):format(string.upper(t.name), dist)
 						slot.topLbl.TextColor3 = t.color
 						slot.botLbl.Visible = false
 						slot.holder.Visible = true

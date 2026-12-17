@@ -19,20 +19,67 @@ do
 		if not sub then return nil end
 		sub = sub:gsub("%.", "/")
 		sub = sub:gsub("/init$", "")
+		-- Normalize Roblox Instance folder spaces (e.g. "Ten Shadows" -> "Ten-Shadows",
+		-- "Blood Manipulation" -> "Blood-Manipulation") to match canonical SPECS keys.
+		if not ReplicatorCatalog.SPECS[sub] then
+			local hyph = sub:gsub("%s+", "-")
+			if ReplicatorCatalog.SPECS[hyph] then
+				sub = hyph
+			end
+		end
 		pathCache[visualModule] = sub
 		return sub
 	end
 
-	-- Extract attacker/caster Model from standardized Silhouette.ByRoles fields
+	-- Extract true attacker/caster Model from Silhouette.ByRoles fields.
+	-- IMPORTANT: Never treat Props.Victim / Props.Target / Props.Model as attacker when targeting us!
 	function ReplicatorCatalog.attackerOf(props)
 		if type(props) ~= "table" then return nil end
-		for _, k in ipairs({ "Character", "Caster", "Attacker", "By", "Model", "Spirit" }) do
+		for _, k in ipairs({ "Character", "Caster", "Attacker", "Owner" }) do
+			local v = props[k]
+			if typeof(v) == "Instance" and v:IsA("Model") then
+				return v
+			end
+		end
+		local by = props.By
+		if typeof(by) == "Instance" and by:IsA("Model") then
+			return by
+		elseif type(by) == "number" then
+			local plr = Players:GetPlayerByUserId(by)
+			if plr and plr.Character then
+				return plr.Character
+			end
+		end
+		-- Summon body fallback ONLY when no Victim/Target override collides with Body
+		local body = props.Body
+		if typeof(body) == "Instance" and body:IsA("Model") and body ~= props.Victim and body ~= props.Target then
+			return body
+		end
+		return nil
+	end
+
+	function ReplicatorCatalog.victimOf(props)
+		if type(props) ~= "table" then return nil end
+		for _, k in ipairs({ "Victim", "Target" }) do
 			local v = props[k]
 			if typeof(v) == "Instance" and v:IsA("Model") then
 				return v
 			end
 		end
 		return nil
+	end
+
+	function ReplicatorCatalog.isSelfAuthored(props, myChar, myUserId)
+		if type(props) ~= "table" then return false end
+		if type(props.By) == "number" and myUserId and props.By == myUserId then
+			return true
+		end
+		for _, k in ipairs({ "Character", "Caster", "Attacker", "Owner" }) do
+			if props[k] ~= nil and myChar and props[k] == myChar then
+				return true
+			end
+		end
+		return false
 	end
 
 	-- Universal cancel/fizzle/end check on Props
@@ -167,8 +214,8 @@ do
 		},
 		["Weapons/RunAttack"] = {
 			kind = "melee_tele", src = "Weapon:RunAttack",
-			windupIdx = { [1] = 0.24 }, strikeIdx = { [2] = 0.08 },
-			reach = 11.0, radius = 7.5, shape = "lane", resp = "parry",
+			windupIdx = { [1] = 0.22 }, endIdx = { [2] = true },
+			reach = 13.5, radius = 7.5, shape = "lane", resp = "parry",
 		},
 
 		-- Limitless
@@ -378,9 +425,11 @@ do
 			speed = 210, range = 155, radius = 9.0, resp = "dodge", unparryable = true, guardbreak = true, preferLateral = true,
 		},
 		["Abilities/Rika/Rika"] = {
-			kind = "aoe", src = "Rika:CrushAndStrike",
-			strikeIdx = { [3] = 0.22, [4] = 0.25, [10] = 0.26, [14] = 0.22 },
-			radius = 12.0, resp = "dodge", unparryable = true, blockBypass = true, isGrab = true,
+			kind = "aoe", src = "Rika:Strike",
+			strikeIdx = { [2] = 0.28, [3] = 0.42, [4] = 0.40, [10] = 0.54, [23] = 0.36, [24] = 0.36, [25] = 0.40, [26] = 0.42 },
+			unparryIdx = { [10] = true, [23] = true, [24] = true, [25] = true, [26] = true },
+			endIdx = { [0] = true, [15] = true },
+			radius = 15.0, resp = "dodge", unparryable = true, blockBypass = true, isGrab = true,
 		},
 		["Abilities/Rika/Rika/Tree1126"] = {
 			kind = "aoe", src = "Rika:ManifestArsenal",
@@ -406,10 +455,12 @@ do
 			speed = 70, range = 95, radius = 6.5, resp = "dodge", guardbreak = true, preferLateral = true,
 		},
 		["Abilities/Ten-Shadows/Nue"] = {
-			kind = "projectile", src = "TenShadows:Nue",
-			windupIdx = { Charge = 0.34 }, launchIdx = { Dive = true, Swoop = true, Bolt = true, Discharge = true },
-			endIdx = { Vanish = true, Land = true, Killed = true },
-			speed = 95, range = 85, radius = 9.0, resp = "parry",
+			kind = "aoe", src = "TenShadows:Nue",
+			windupIdx = { Out = 0.44, Charge = 0.68 },
+			strikeIdx = { Dive = 0.28, Swoop = 0.22, Gust = 0.16, Sky = 0.16 },
+			endIdx = { Vanish = true, Land = true, Killed = true, Release = true },
+			usePropsTime = true, usePropsToAsCenter = true,
+			radius = 16.5, resp = "parry",
 		},
 		["Abilities/Ten-Shadows/Toad"] = {
 			kind = "melee_tele", src = "TenShadows:ToadTongue",
@@ -570,8 +621,11 @@ do
 			reach = 15.0, radius = 9.0, shape = "circle", resp = "parry", blockBypass = true,
 		},
 		["Bosses/Mahoraga"] = {
-			kind = "aoe", src = "Boss_Mahoraga:Shockwave",
-			defaultStrike = 0.32, radius = 18.0, resp = "parry", guardbreak = true,
+			kind = "aoe", src = "Boss_Mahoraga:Strike",
+			windupIdx = { Raise = 0.40, Lunge = 0.34 },
+			strikeIdx = { Slash = 0.16, Wave = 0.22, Stamp = 0.18, Smash = 0.18 },
+			usePropsTime = true,
+			radius = 18.5, resp = "parry", guardbreak = true,
 		},
 		["Curses/Beasts"] = {
 			kind = "aoe", src = "Curse:BeastStrike",

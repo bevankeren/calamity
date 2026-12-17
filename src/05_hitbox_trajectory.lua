@@ -178,61 +178,117 @@ do
 
 	function HitboxMath.clearVisualizer()
 		for _, item in ipairs(vizPool) do
-			if item.adorn then item.adorn.Visible = false end
+			if item.box then item.box.Visible = false end
+			if item.cyl then item.cyl.Visible = false end
+			if item.line then item.line.Visible = false end
 		end
 	end
 
-	function HitboxMath.renderThreats(threats)
+	function HitboxMath.renderThreats(threats, anchorPart)
 		if not S.parry.showHitboxes or ClientCtx.Unloading or ClientCtx.Unloaded then
 			HitboxMath.clearVisualizer()
 			return
 		end
+		local myHrp = anchorPart
+		if not myHrp or not myHrp.Parent then
+			local ch = LocalPlayer.Character
+			myHrp = ch and (ch:FindFirstChild("HumanoidRootPart") or ch.PrimaryPart)
+		end
+		if not myHrp or not myHrp:IsA("BasePart") then
+			HitboxMath.clearVisualizer()
+			return
+		end
+
 		local folder = ensureVizFolder()
-		local terrain = Workspace:FindFirstChildOfClass("Terrain") or Workspace
+		local baseCF = myHrp.CFrame
 		local idx = 0
 
 		for _, th in ipairs(threats) do
-			if idx >= 10 then break end
-			idx = idx + 1
-			local slot = vizPool[idx]
-			if not slot or not slot.adorn or not slot.adorn.Parent then
-				local box = Instance.new("BoxHandleAdornment")
-				box.Name = "ThreatBox" .. idx
-				box.Adornee = terrain
-				box.AlwaysOnTop = true
-				box.ZIndex = 4
-				box.Transparency = 0.62
-				box.Parent = folder
-				slot = { adorn = box }
-				vizPool[idx] = slot
-			end
-
-			local box = slot.adorn
-			local reach = tonumber(th.reach) or 9
-			local width = tonumber(th.width) or 7
+			if idx >= 14 then break end
 			local origin = th.curPos or th.origin
-			local dir = th.dir or Vector3.new(0, 0, -1)
 			if origin then
-				if th.shape == "circle" then
-					box.Size = Vector3.new(reach * 2, 5, reach * 2)
-					box.CFrame = CFrame.new(origin)
+				idx = idx + 1
+				local slot = vizPool[idx]
+				if not slot or not slot.box or not slot.box.Parent then
+					local box = Instance.new("BoxHandleAdornment")
+					box.Name = "ThreatBox" .. idx
+					box.AlwaysOnTop = true
+					box.ZIndex = 4
+					box.Transparency = 0.62
+					box.Parent = folder
+
+					local cyl = Instance.new("CylinderHandleAdornment")
+					cyl.Name = "ThreatDisc" .. idx
+					cyl.AlwaysOnTop = true
+					cyl.ZIndex = 4
+					cyl.Transparency = 0.60
+					cyl.Height = 0.35
+					cyl.Parent = folder
+
+					local line = Instance.new("LineHandleAdornment")
+					line.Name = "ThreatAxis" .. idx
+					line.AlwaysOnTop = true
+					line.ZIndex = 5
+					line.Thickness = 3
+					line.Transparency = 0.15
+					line.Parent = folder
+
+					slot = { box = box, cyl = cyl, line = line }
+					vizPool[idx] = slot
+				end
+
+				local reach = math.clamp(tonumber(th.reach) or 9, 2, 110)
+				local width = math.clamp(tonumber(th.width) or 7, 2, 60)
+				local dir = th.dir or Vector3.new(0, 0, -1)
+				local col = th.idlePreview and Color3.fromRGB(176, 170, 160)
+					or (th.unparryable and Color3.fromRGB(226, 104, 86))
+					or (th.triggered and Color3.fromRGB(130, 228, 162))
+					or Color3.fromRGB(232, 200, 130)
+
+				slot.box.Adornee = myHrp
+				slot.cyl.Adornee = myHrp
+				slot.line.Adornee = myHrp
+
+				if th.shape == "circle" or th.shape == "lockon" then
+					local worldDiscCF = CFrame.new(origin - Vector3.new(0, 2.2, 0)) * CFrame.Angles(math.rad(90), 0, 0)
+					slot.cyl.Radius = reach
+					slot.cyl.Height = th.idlePreview and 0.18 or 0.45
+					slot.cyl.Color3 = col
+					slot.cyl.Transparency = th.idlePreview and 0.80 or 0.60
+					slot.cyl.CFrame = baseCF:ToObjectSpace(worldDiscCF)
+					slot.cyl.Visible = true
+					slot.box.Visible = false
+					slot.line.Visible = false
 				else
 					local flat = Vector3.new(dir.X, 0, dir.Z)
 					if flat.Magnitude < 0.01 then flat = Vector3.new(0, 0, -1) else flat = flat.Unit end
-					box.Size = Vector3.new(math.max(width, 2.5), 5.5, math.min(reach, 80))
-					box.CFrame = CFrame.lookAt(origin + flat * (math.min(reach, 80) * 0.5), origin + flat * (math.min(reach, 80) + 1))
+					local len = math.min(reach, 85)
+					local worldBoxCF = CFrame.lookAt(origin + flat * (len * 0.5), origin + flat * (len + 1))
+					local worldLineCF = CFrame.lookAt(origin, origin + flat * len)
+
+					slot.box.Size = Vector3.new(math.max(width, 2.4), th.idlePreview and 0.25 or 4.8, len)
+					slot.box.Color3 = col
+					slot.box.Transparency = th.idlePreview and 0.82 or 0.64
+					slot.box.CFrame = baseCF:ToObjectSpace(worldBoxCF)
+					slot.box.Visible = true
+
+					slot.line.Length = len
+					slot.line.Color3 = col
+					slot.line.Transparency = th.idlePreview and 0.55 or 0.15
+					slot.line.CFrame = baseCF:ToObjectSpace(worldLineCF)
+					slot.line.Visible = true
+
+					slot.cyl.Visible = false
 				end
-				box.Color3 = th.unparryable and Color3.fromRGB(255, 75, 75)
-					or (th.triggered and Color3.fromRGB(80, 255, 150) or Color3.fromRGB(255, 200, 70))
-				box.Visible = true
-			else
-				box.Visible = false
 			end
 		end
 
 		for j = idx + 1, #vizPool do
-			if vizPool[j] and vizPool[j].adorn then
-				vizPool[j].adorn.Visible = false
+			local s = vizPool[j]
+			if s then
+				if s.box then s.box.Visible = false end
+				if s.cyl then s.cyl.Visible = false end
+				if s.line then s.line.Visible = false end
 			end
 		end
 	end

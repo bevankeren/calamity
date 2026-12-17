@@ -111,18 +111,23 @@ def verify_anim_catalog() -> None:
             if resp != "dodge":
                 fail(f"Unparryable attack ID {aid} must default to resp='dodge', got '{resp}'")
 
-    # Cross-check against live DataModel dump (v1295_animations.json) if present
+        # Cross-check against live DataModel dump (v1295_animations.json) if present
     all_catalog_ids = counter_ids | attack_ids | non_threat_ids
+    attack_map = dict(attack_entries)
     anim_json_path = AUDITS / "v1295_animations.json"
     if anim_json_path.exists():
         raw_json = json.loads(anim_json_path.read_text(encoding="utf-8"))
         live_ids = set()
         if isinstance(raw_json, dict):
             for item in raw_json.get("animations", raw_json.get("items", [])):
-                m = re.search(r"(\d+)", str(item.get("id") or item.get("animId") or ""))
-                if m:
-                    live_ids.add(m.group(1))
-            for k in raw_json.get("weaponHitAt", {}).keys():
+                aid_m = re.search(r"(\d+)", str(item.get("id") or item.get("animId") or ""))
+                if aid_m:
+                    aid_s = aid_m.group(1)
+                    live_ids.add(aid_s)
+                    attrs = item.get("attrs") or {}
+                    if str(attrs.get("Loop", "")).lower() == "true" and aid_s in attack_ids:
+                        fail(f"Looped animation ID {aid_s} ({item.get('path')}) must not be in ATTACKS")
+            for k in raw_json.get("weaponStatsHitAt", raw_json.get("weaponHitAt", {})).keys():
                 m = re.search(r"(\d+)", str(k))
                 if m:
                     live_ids.add(m.group(1))
@@ -134,6 +139,33 @@ def verify_anim_catalog() -> None:
         missing = live_ids - all_catalog_ids
         if missing:
             fail(f"Live DataModel animation IDs missing from AnimCatalog: {sorted(missing)[:10]}")
+
+    # Verify critical authored boss/weapon/skill event timings (v1.3 audit)
+    expected_hit_at = {
+        "120213390088274": 1.25,   # TenShadows_Nue:Discharge
+        "122816426994403": 1.12,   # TenShadows_Nue:Dive
+        "85640313470286":  0.42,   # Rika:Bite
+        "86563523273790":  0.58,   # Rika:Crush
+        "85179806198173":  0.817,  # Axe:Critical
+        "115817949566917": 0.90,   # Kamutoke:Critical
+        "81177407930567":  0.90,   # PlayfulCloud:Critical
+        "136263104302095": 0.615,  # PlayfulCloud:Cloudburst
+        "122677797309770": 0.50,   # SplitSoul:Critical (+ DelayedHit 1.25)
+        "81118066680964":  0.383,  # ThousandMiles:Critical (+ Cut 0.817)
+        "140262195802098": 0.417,  # Katana:Critical_Classic
+        "95374094678404":  0.26,   # Katana:RunAttack
+        "91054245077721":  0.30,   # Tanto:RunAttack
+        "81091404480589":  0.145,  # BloodManipulation:BloodEdge
+        "93560530128633":  0.95,   # Curse_Centipede:Rear
+        "110801630580031": 0.78,   # Curse_Mantis:Reap
+    }
+    for req_id, exp_t in expected_hit_at.items():
+        if req_id not in attack_map:
+            fail(f"Expected attack ID {req_id} missing from AnimCatalog.ATTACKS")
+        mh = re.search(r"hitAt\s*=\s*([0-9.]+)", attack_map[req_id])
+        got_t = float(mh.group(1)) if mh else -1.0
+        if abs(got_t - exp_t) > 0.005:
+            fail(f"Attack ID {req_id} expected hitAt={exp_t}, got {got_t}")
 
     ok(
         f"AnimCatalog verified: {len(attack_ids)} ATTACKS ({multi_hit_count} multi-hit, "
@@ -206,7 +238,10 @@ def verify_replicator_catalog() -> None:
         if "unparryable = true" not in body or 'resp = "dodge"' not in body:
             fail(f"Unparryable replicator '{unp_key}' missing unparryable=true / resp='dodge'")
 
-    ok(f"ReplicatorCatalog verified: {len(found_map)} specs, all core combat/lockon/projectile/unparryable rules intact")
+    if 'sub:gsub("%s+", "-")' not in text or "function ReplicatorCatalog.isSelfAuthored" not in text:
+        fail("ReplicatorCatalog missing space-to-hyphen folder normalization or isSelfAuthored guard")
+
+    ok(f"ReplicatorCatalog verified: {len(found_map)} specs, space-folder normalization & all core rules intact")
 
 
 # ---------------------------------------------------------------------------
@@ -364,9 +399,21 @@ def verify_bundles() -> None:
         if term in ui_code:
             fail(f"Technical/internal term leaked in buyer UI (10_ui_builder.lua): {term}")
 
+    # Verify v1.3 UX & Visual contracts
+    if 'Version          = "1.3"' not in main_txt and 'Version = "1.3"' not in main_txt:
+        fail("Bundle missing Version = 1.3")
+    viz_code = strip_comments((SRC / "05_hitbox_trajectory.lua").read_text(encoding="utf-8"))
+    ov_code = strip_comments((SRC / "08_overlay_guards.lua").read_text(encoding="utf-8"))
+    if 'FindFirstChildOfClass("Terrain")' in viz_code or 'FindFirstChildOfClass("Terrain")' in ov_code:
+        fail("HandleAdornments must never use Workspace.Terrain as Adornee (use myHrp + ToObjectSpace)")
+    if "CalamityCursorOverlay" not in ov_code or "Sarpanch.json" not in ov_code or "93830898841247" not in ov_code:
+        fail("08_overlay_guards.lua missing CalamityCursorOverlay, Sarpanch font, or MissionMarkers.Art sprite sheet")
+    if "ParryShowHitboxes" not in ui_code or "Copy Telemetry JSON" not in ui_code:
+        fail("10_ui_builder.lua missing ParryShowHitboxes toggle or Telemetry export controls")
+
     ok(
         f"Bundles verified: main.lua ({len(main_txt):,} B) & main_free.lua ({len(free_txt):,} B) — "
-        "0 hooks, 0 unused-remote calls, 0 technical UI leaks"
+        "v1.3, 0 hooks, 0 Terrain adornees, Cursor+Sarpanch+Telemetry UI intact"
     )
 
 

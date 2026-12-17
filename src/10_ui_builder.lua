@@ -27,9 +27,9 @@ do (function()
 		S.parry.pingComp          = true
 		S.parry.pingWeight        = 0.92
 		S.parry.humanizerJitterMs = 10
-		S.parry.holdMs            = 165
+		S.parry.holdMs            = 195
 		S.parry.extraRange        = 2.5
-		S.parry.showHitboxes      = false
+		S.parry.showHitboxes      = S.parry.showHitboxes == true
 		S.qte.clashMinMs          = 145
 		S.qte.clashMaxMs          = 205
 		S.qte.veilMinMs           = 140
@@ -314,10 +314,22 @@ do (function()
 				{ "Projectiles & Skills", { "parryProjectiles", "parryAoE" } },
 			}, "Select which enemy types and attacks trigger automatic defense.")
 
+			gbParry:AddToggle("ParryShowHitboxes", {
+				Text    = "Hitbox Visualizer",
+				Default = S.parry.showHitboxes,
+				Tooltip = "Renders 3D attack lanes, AoE rings, and projectile trajectories in real time.",
+				Callback = function(v)
+					S.parry.showHitboxes = v
+					if not v and ClientCtx.HitboxMath then
+						ClientCtx.HitboxMath.clearVisualizer()
+					end
+				end,
+			})
+
 			gbParry:AddToggle("ParryThreatHud", {
 				Text    = "On-Screen Status Card",
 				Default = S.parry.threatHud,
-				Tooltip = "Displays a compact draggable status pill on screen.",
+				Tooltip = "Displays a compact draggable status bar on screen.",
 				Callback = function(v) S.parry.threatHud = v end,
 			})
 
@@ -367,8 +379,55 @@ do (function()
 				end,
 			})
 
-			gbQte:AddDivider("Session Summary")
-			ui.lblCombatStats = gbQte:AddLabel("Parries: 0 · Dodges: 0 · Clashes: 0", true)
+			local gbTelemetry = tabCombat:AddGroupbox({
+				Side        = "Right",
+				Name        = "Combat Telemetry & Logger",
+				IconName    = "activity",
+				Description = "Live defense metrics & forensic JSON log export",
+			})
+
+			ui.lblCombatStats = gbTelemetry:AddLabel("Parry: 0 · Dodge: 0 · Block: 0 · Hit: 0", true)
+			ui.lblLastEvent   = gbTelemetry:AddLabel("Last: Idle — Watching threats", true)
+
+			gbTelemetry:AddButton({
+				Text    = "Copy Telemetry JSON",
+				Tooltip = "Copies your session combat log JSON to clipboard.",
+				Func    = function()
+					local jsonStr, meta = ParryEngine.exportTelemetryJson(false)
+					if jsonStr and meta and meta.copied then
+						notify("Telemetry Copied", ("Copied %d combat log entries to clipboard."):format(meta.count or 0), 3)
+					elseif jsonStr then
+						notify("Clipboard Unavailable", "Executor does not expose setclipboard; use Save Telemetry File.", 3.5)
+					else
+						notify("Export Failed", "Could not encode telemetry JSON.", 3)
+					end
+				end,
+			})
+
+			gbTelemetry:AddButton({
+				Text    = "Save Telemetry File",
+				Tooltip = "Saves calamity_ap_telemetry.json into your executor workspace folder.",
+				Func    = function()
+					local jsonStr, meta = ParryEngine.exportTelemetryJson(true)
+					if jsonStr and meta and meta.savedFile then
+						notify("Telemetry Saved", ("Saved %d entries to calamity_ap_telemetry.json"):format(meta.count or 0), 3.5)
+					elseif jsonStr and meta and meta.copied then
+						notify("Telemetry Copied", "writefile unavailable — copied JSON to clipboard instead.", 3.5)
+					else
+						notify("Save Failed", "Could not write calamity_ap_telemetry.json.", 3)
+					end
+				end,
+			})
+
+			gbTelemetry:AddButton({
+				Text    = "Reset Session Log",
+				Tooltip = "Clears current session counters and retained telemetry entries.",
+				Func    = function()
+					ParryEngine.resetTelemetry()
+					ParryEngine.lastHudSummary = "Idle — Session log reset"
+					notify("Telemetry Reset", "Cleared combat counters and log buffer.", 2.5)
+				end,
+			})
 		end
 
 		-- ====================================================================
@@ -625,8 +684,12 @@ do (function()
 				if uiOpen then
 					local st = ParryEngine.Telemetry.stats
 					local qteTotal = Minigames.stats.clashSolved + Minigames.stats.veilSolved + Minigames.stats.momentumSolved
-					setLbl(ui.lblCombatStats, ("Parries: %d · Dodges: %d · Clashes: %d"):format(
-						st.parry + st.block, st.perfectDodge, qteTotal
+					setLbl(ui.lblCombatStats, ("Parry: %d · Dodge: %d · Block: %d · Hit: %d (Miss: %d) · QTE: %d"):format(
+						st.parry, st.perfectDodge, st.block, st.hit + st.guardbreak, st.unhandledHit or 0, qteTotal
+					))
+					setLbl(ui.lblLastEvent, ("Last: %s (%d logs)"):format(
+						tostring(ParryEngine.lastHudSummary or "Idle"),
+						#(ParryEngine.Telemetry.logs or {})
 					))
 
 					if S.quest.enabled then
