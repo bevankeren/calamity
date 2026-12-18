@@ -360,7 +360,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "1.7",
+	Version            = "1.8",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -11209,6 +11209,12 @@ do (function()
 		if shrineKneelOwned or (shrineBusy and LocalPlayer:GetAttribute("Kneeling") ~= nil) then
 			shrineKneelOwned = false
 			shrineBusy = false
+			local ps = LocalPlayer:FindFirstChild("PlayerScripts")
+			local cm = ps and ps:FindFirstChild("CursedMenu")
+			local shEv = cm and cm:FindFirstChild("Shrine")
+			if shEv and shEv:IsA("BindableEvent") then
+				pcall(function() shEv:Fire("close") end)
+			end
 			local shRem = getRemote("Shrine", "RemoteEvent")
 			if shRem then
 				pcall(function() shRem:FireServer("leave") end)
@@ -13266,6 +13272,12 @@ do (function()
 
 	-- Navigate to and activate a Mission Door / Freight Elevator when server Route.Via requires room transition
 	local function stepMissionRouteDoor(myChar, myHrp, dt, now)
+		-- Never abandon a live curse/boss on our current floor to ride a lift/door (prevents Main City/Undercity lift ping-pong)
+		local floorFoe, floorHrp = scanNearestEnemy(myChar, myHrp.Position, 180, false, now)
+		if floorFoe and floorHrp and math.abs(floorHrp.Position.Y - myHrp.Position.Y) <= 22 then
+			return false
+		end
+
 		local route = missionState.route
 		local viaFromMarkers = false
 		if (not route or not route.ok or not route.via or (now - (route.at or 0)) > 18.0)
@@ -13323,7 +13335,7 @@ do (function()
 		end
 		if pr then
 			if triggerPromptSafe(pr, now) then
-				missionState.doorUseCooldown[pr] = now + 6.0
+				missionState.doorUseCooldown[pr] = now + 18.0
 				missionState.route = nil
 			end
 			Automation.status = "Using lift / door to enter next room..."
@@ -13496,8 +13508,8 @@ do (function()
 		local targets = collectMissionTargets(myHrp.Position)
 		if #targets == 0 then
 			if not isInActiveMission() then return false end
-			-- 1. Fight any live hostile curse in the mission first
-			local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, 190, false, now)
+			-- 1. Fight any live hostile curse in the mission first (420st covers wide multi-floor dungeons like Main City/Undercity)
+			local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, 420, false, now)
 			if foe and fHrp then
 				Automation.activeTask = "Phone Jobs"
 				Automation.jobSummary = "Job: Clearing area curses"

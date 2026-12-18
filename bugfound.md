@@ -165,3 +165,27 @@ Catatan seluruh bug dan celah otomasi yang ditemukan secara langsung saat menjal
 
 ### Status Patch `v1.7`
 - **#14 (`MissionMarkers.Extra.invasion` roaming Curse User boss tracker di `stepActiveMission` sebelum fallback `bossRoomPos`)**: **FIXED di `v1.7`**.
+
+---
+
+## 15. `leaveShrineIfOwned()` Tidak Menutup Bindable `CursedMenu.Shrine:Fire("close")` Saat `ShrineOpen == true`
+- **Lokasi**: `src/09_automation_engine.lua` (`leaveShrineIfOwned` & `runShrineStatSession`).
+- **Gejala Live**: Setelah Auto-Stats menghabiskan sebagian poin di Shrine `shimonuma`, `Kneeling = "shimonuma"` dan `InMenu = true` bertahan hingga `PlayerScripts.CursedMenu.Shrine:Fire("close")` ikut ditembakkan bersama `Shrine:FireServer("leave")`. Begitu `Shrine:Fire("close")` dikirim, `InMenu` langsung `false` dan `kaerinark` langsung melesat ke `Mission: Main City (60m)`.
+- **Penyebab & Alasan**: Klien `Shrine/init.luau` membuka UI lewat `CursedMenu.Shrine:Fire("open")` yang menjaga `InMenu = true` & `ShrineOpen = true`; hanya mengirim `Shrine:FireServer("leave")` tanpa `CursedMenu.Shrine:Fire("close")` membuat UI Shrine tetap terbuka.
+- **Cara Penyelesaian**:
+  1. Di `leaveShrineIfOwned()`, tembakkan `LocalPlayer.PlayerScripts.CursedMenu.Shrine:Fire("close")` terlebih dahulu sebelum `Shrine:FireServer("leave")`.
+
+---
+
+## 16. Ping-Pong Lift / Pintu Multi-Lantai (`Main City` / `Undercity`) Karena Radius Scan Misi Terlalu Sempit (`190` Stud)
+- **Lokasi**: `src/09_automation_engine.lua` (`stepActiveMission` ~baris 2771 & `doorUseCooldown`).
+- **Gejala Live**: Di misi `Main City` (`Exorcise the strongest curse` + `Exorcise the curse in the guild room`), bot bolak-balik naik-turun lift (`Y = 63 -> 19 -> -54 -> 63`) selama `2` menit penuh (`0 EXP`) dengan status `"Heading to lift / door"`, padahal ada 5 curse misi hidup (`444 HP`, `240 HP`, `126 HP`, `92 HP`, `70 HP`) di lantai tersebut pada jarak `202..281` stud.
+- **Penyebab & Alasan**:
+  1. `scanNearestEnemy(..., 190)` di cabang `stepActiveMission` terlalu sempit untuk dungeon multi-lantai luas seperti `Main City`/`Undercity`, sehingga musuh `202..281` stud terlewat dan bot langsung jatuh ke cabang `findForwardMissionDoor` (lift).
+  2. `doorUseCooldown` hanya `6.0s`, sehingga begitu tiba di lantai lain dan musuh di lantai itu berada `> 190` stud, bot langsung naik lift balik ke lantai awal (ping-pong terus-menerus).
+- **Cara Penyelesaian**:
+  1. Perlebar radius `scanNearestEnemy` di `stepActiveMission` dari `190` menjadi `420` stud (prioritaskan musuh di lantai yang sama `|dy| <= 24` terlebih dahulu sebelum lintas lantai).
+  2. Naikkan `doorUseCooldown` untuk lift/pintu misi dari `6.0s` menjadi `20.0s` agar tidak bisa ping-pong bolak-balik naik-turun lift yang sama.
+
+### Status Patch `v1.8`
+- **#15 (`leaveShrineIfOwned` menutup `CursedMenu.Shrine:Fire("close")` sebelum `Shrine:FireServer("leave")`)** dan **#16 (cegah ping-pong lift/pintu `Main City`/`Undercity`: bunuh curse satu lantai `180st/|dy|<=22` dulu, `doorUseCooldown 18s`, scan misi `420st`)**: **FIXED di `v1.8`**.
