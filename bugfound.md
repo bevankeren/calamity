@@ -294,3 +294,38 @@ Catatan seluruh bug dan celah otomasi yang ditemukan secara langsung saat menjal
 
 ### Status Patch `v2.3`
 - **#29 (`instUid()` weak-key unique identity menghilangkan 100% tabrakan key `tostring(track)` / `tostring(attacker)` di 2v1, combo M1 cepat, dan server ramai)**: **FIXED di `v2.3`**.
+
+---
+
+## 30. Glock / DualPistols `Weapons/Glock/Target` Membeku di `skipPaused = true` Sampai `etaMs = -14ms` — **FIXED di `v2.4`**
+- **Lokasi**: `src/06_parry_engine.lua` (`spec.kind == "lockon"` & `stepEngine` `rawSpd < 0.05`).
+- **Gejala Live (`PlaceVersion 1310` Boss Fight Toji `seq 376–383`)**: Setiap kali Toji menembak `Glock:M1_2/3`, animasi pistol pause (`spd = 0`, `tPos = 0.30`) selama `~290–305ms` sambil mengirim `Weapons/Glock/Target`. Karena `lockon` menggabungkan threat ke `th.track` yang sedang pause, `if rawSpd < 0.05 then skipPaused = true` membekukan threat sampai peluru sudah ditembak (`etaMs = -11ms..-24ms`), membuat semua tembakan pistol tembus.
+- **Cara Penyelesaian (Diterapkan di `v2.4`)**: `Weapons/Glock/Target` & `Bow/Target` tidak lagi merge ke `th.track` yang pause—melainkan membatalkan/menekan `weapon_ranged` ANIM kompetitor dan membuat threat `LOCKON` mandiri (`lockedOnMe = true`, `defaultTime = 0.29`), plus `skipPaused` dilarang membekukan threat yang sudah `hitTimeLockedByRepl` / `lockedOnMe`.
+
+## 31. Animasi Server-Only Ganti Senjata Toji (`90971471295897`) Membuang Cooldown Parry & Dodge 7x — **FIXED di `v2.4`**
+- **Lokasi**: `src/03_anim_catalog.lua` (`NON_THREATS`), `src/04_replicator_catalog.lua` (`Bosses/Toji:Swap`), `src/06_parry_engine.lua` (`Dynamic Action Fallback`).
+- **Gejala Live (`seq 344, 356, 367, 383–385, 390, 408, 426`)**: `Bosses/Toji:Swap` (`ageMs = 0`) memutar animasi `90971471295897` (`Action3`, `len = 0.567s`) yang tidak ada di `ReplicatedStorage`. *Dynamic Action Fallback* mengiranya serangan (bahkan memakai `WEAPON_RANGE["Glock"] = 72` stud!) dan membuang cooldown Parry/Dodge 7 kali.
+- **Cara Penyelesaian (Diterapkan di `v2.4`)**: Masukkan `90971471295897` ke `AnimCatalog.NON_THREATS`, tambahkan guard `lastTojiSwap` (`0.30s`) pada `Bosses/Toji:Swap`, dan batasi *Dynamic Action Fallback* ke `WEAPON_REACH` melee saja (tidak pernah memakai `WEAPON_RANGE` senjata api).
+
+## 32. `Tanto:BladeFlurry` Toji Hit #1 Mendarat di `tPos = 0.083` (`Blink`), Bukan `0.30` — **FIXED di `v2.4`**
+- **Lokasi**: `src/03_anim_catalog.lua` (`72773342431545`) & `src/04_replicator_catalog.lua` (`Abilities/Tanto/BladeFlurry`).
+- **Gejala Live (`seq 347` & `seq 393–401`)**: Hit #1 `Tanto:BladeFlurry` langsung mendarat pada `tPos = 0.083` (`83ms` usai `Start`, persis di `Blink`), disusul `Cut` di `0.233, 0.350, 0.454, 0.583, 0.683`. Katalog lama (`0.30`) telat `217ms` sehingga korban selalu kena stunlock Hit #1.
+- **Cara Penyelesaian (Diterapkan di `v2.4`)**: Koreksi `hitAt = 0.083`, `multiHits = { 0.233, 0.35, 0.454, 0.583, 0.683, 0.797, 0.915, 1.031 }`, `Start delay = 0.085`, `Blink delay = 0.015`.
+
+## 33. `ThousandMiles:Critical` Charged Toji Kepagian `497ms` & Duplikat `PiercingOx:Lane` (`Len = 20`) — **FIXED di `v2.4`**
+- **Lokasi**: `src/04_replicator_catalog.lua` (`Weapons/ThousandMiles/Heavy`, `Abilities/Ten-Shadows/PiercingOx`) & `src/06_parry_engine.lua` (`thousand_miles_start`, `piercing_ox_lane`).
+- **Gejala Live (`seq 358–365, 386–388, 418–425`)**: `Weapons/ThousandMiles/Heavy:Start` mengunci `delay = 0.383s` padahal versi charged Toji menahan cambuk hingga `769–797ms` (`tPos = 0.49–0.51`, `Lash` baru keluar `~105ms` sebelum `Struck`). Selain itu Toji meminjam efek `PiercingOx:Lane` (`Len = 20`) di milidetik yang sama dengan `Start` -> melahirkan threat hantu kedua yang membakar Parry `12ms` setelah sukses parry (`seq 419 -> 420`).
+- **Cara Penyelesaian (Diterapkan di `v2.4`)**: `ThousandMiles/Heavy:Start` menjadi `ignore` + `thousand_miles_start` (tidak mengunci `0.383` dan membatalkan `PiercingOx:Lane` pendek `<= 30st` yang muncul bersamaan), `piercing_ox_lane` menekan strip pendek Toji, `ThousandMiles:Critical` dikalibrasi ke `hitAt = 0.44` + `Lash delay = 0.11`.
+
+## 34. Double-Feint `M2` Saat `swinging == true` karena `tapFeint()` Tidak Reset `lastM1FireAt` — **FIXED di `v2.4`**
+- **Lokasi**: `src/02_game_adapters.lua` (`getDefenseState`, `tapFeint`) & `src/06_parry_engine.lua` (`executeDefense`, `stepEngine`).
+- **Gejala Live (`seq 98, 133, 140, 149, 158, 165, 213, 235`)**: Usai Layer A pre-feint membatalkan M1, `now - lastM1FireAt < 0.24` tetap memaksa `swinging = true`, sehingga `pressBlock()` mengirim `M2` kedua tepat saat raise Block dan merusak pertahanan.
+- **Cara Penyelesaian (Diterapkan di `v2.4`)**: `tapFeint()` langsung me-reset `lastM1FireAt = 0` dan cooldown `0.24s`; prediksi `lastM1FireAt` hanya aktif jika `lastM1FireAt > lastFeintFireAt`.
+
+## 35. Toleransi Rotasi Close-Melee `lane` (`<= 5.8st`) & Filter DoT Bleed Toji (`5.4` HP) — **FIXED di `v2.4`**
+- **Lokasi**: `src/05_hitbox_trajectory.lua` (`evaluateMeleeOrBeam`) & `src/06_parry_engine.lua` (`hookLocalHealthDiagnostics`).
+- **Gejala Live (`seq 116–117`, `seq 267–268`, `seq 368/371/373/375/376`)**: Ayunan M1 jarak `5.0` stud sempat ditolak `Outside predicted hitbox` saat `LookVector` client telat berputar, dan tick Bleed Toji `-5.4` HP tiap `0.52s` lolos filter `<= 4.8` sebagai false `UNHANDLED_HIT`.
+- **Cara Penyelesaian (Diterapkan di `v2.4`)**: Untuk melee jarak dekat (`XZ <= 5.8st`), longgarkan batas sudut `lane` ke `130°` / `fwd >= -2.0` / `halfW + 1.35`, naikkan `Staff:M1` `reach = 8.5`, dan naikkan ambang filter DoT berkala `0.42..0.62s` menjadi `<= 7.5`.
+
+### Status Patch `v2.4`
+- **#30–#35 (Seluruh 6 temuan Boss Fight Toji `PlaceVersion 1310`: Glock pause-freeze, Toji Swap `90971471295897`, BladeFlurry `0.083s`, ThousandMiles + PiercingOx:Lane, Double-Feint `M2`, close-melee `lane` & Bleed DoT filter)**: **FIXED di `v2.4`**.

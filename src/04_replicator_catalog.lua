@@ -184,7 +184,7 @@ do
 			flightSpeed = 190,
 		},
 		["Weapons/Glock/Target"] = {
-			kind = "lockon", src = "Gun:AimLock", defaultTime = 0.25, range = 78, radius = 4.5, resp = "parry",
+			kind = "lockon", src = "Gun:AimLock", defaultTime = 0.29, range = 78, radius = 4.5, resp = "parry",
 		},
 		["Weapons/Glock/Shot"] = {
 			kind = "beam", src = "Glock:Shot", defaultStrike = 0.05, range = 72, width = 4.5, resp = "parry",
@@ -268,9 +268,11 @@ do
 		},
 		["Weapons/ThousandMiles/Heavy"] = {
 			kind = "melee_tele", src = "ThousandMiles:Heavy",
+			-- Do NOT hard-lock Start to 0.383s: Toji's charged whip holds ~770-797ms before Lash->Struck (~105ms),
+			-- and spawns a duplicate short PiercingOx:Lane strip (Len=20) at Start which thousand_miles_start suppresses!
 			branches = {
-				Start   = { kind = "melee_tele", delay = 0.383, reach = 21.5, width = 7.5, shape = "ray", resp = "parry", guardbreak = true },
-				Lash    = { kind = "melee_tele", delay = 0.12, timeField = "T", usePropsTime = true, reach = 21.5, width = 7.5, shape = "ray", resp = "parry", guardbreak = true },
+				Start   = { kind = "ignore", special = "thousand_miles_start" },
+				Lash    = { kind = "melee_tele", delay = 0.11, timeField = "T", usePropsTime = true, reach = 21.5, width = 7.5, shape = "ray", resp = "parry", guardbreak = true },
 				Caught  = { kind = "ignore" },
 				Cut     = { kind = "ignore" },
 				Struck  = { kind = "ignore" },
@@ -874,7 +876,7 @@ do
 			kind = "projectile", src = "TenShadows:PiercingOx",
 			branches = {
 				Paw    = { kind = "ignore" },
-				Lane   = { kind = "melee_tele", delay = 0.80, usePropsTime = true, reach = 90.0, width = 12.0, shape = "lane", resp = "dodge", guardbreak = true, preferLateral = true },
+				Lane   = { kind = "melee_tele", special = "piercing_ox_lane", delay = 0.80, usePropsTime = true, reach = 90.0, width = 12.0, shape = "lane", resp = "dodge", guardbreak = true, preferLateral = true },
 				Charge = { kind = "projectile", isLaunch = true, speed = 78, range = 90, radius = 6.5, accel = 0.25, accelStart = 0.35, resp = "dodge", guardbreak = true, preferLateral = true },
 				Hit    = { kind = "ignore" },
 				Wall   = { kind = "ignore" },
@@ -1211,9 +1213,10 @@ do
 		},
 		["Abilities/Tanto/BladeFlurry"] = {
 			kind = "melee_tele", src = "Tanto:BladeFlurry",
+			-- Verified live PlaceVersion 1310: Hit #1 lands at tPos=0.083 (~83ms after Start, right on Blink)
 			branches = {
-				Start = { kind = "melee_tele", delay = 0.28, reach = 10.5, width = 6.5, shape = "lane", resp = "parry" },
-				Blink = { kind = "melee_tele", delay = 0.14, reach = 10.5, width = 6.5, shape = "lane", resp = "parry" },
+				Start = { kind = "melee_tele", delay = 0.085, reach = 10.5, width = 6.5, shape = "lane", resp = "parry" },
+				Blink = { kind = "melee_tele", delay = 0.015, reach = 10.5, width = 6.5, shape = "lane", resp = "parry" },
 				Cut   = { kind = "ignore" },
 				Off   = { kind = "cancel" },
 			},
@@ -1535,7 +1538,7 @@ do
 			-- Swap is weapon-draw VFX, Stab is post-hit VFX, Phase is instant visual -> track Vanish arrival at To!
 			branches = {
 				Vanish = { kind = "melee_tele", delay = 0.12, usePropsToAsCenter = true, reach = 14.0, width = 14.0, shape = "circle", resp = "parry" },
-				Swap   = { kind = "ignore" },
+				Swap   = { kind = "ignore", special = "toji_swap" },
 				Phase  = { kind = "ignore" },
 				Stab   = { kind = "ignore" },
 			},

@@ -154,7 +154,8 @@ def verify_anim_catalog() -> None:
         "81177407930567":  0.90,   # PlayfulCloud:Critical
         "136263104302095": 0.615,  # PlayfulCloud:Cloudburst
         "122677797309770": 0.50,   # SplitSoul:Critical (+ DelayedHit 1.25)
-        "81118066680964":  0.383,  # ThousandMiles:Critical (+ Cut 0.817)
+        "81118066680964":  0.44,   # ThousandMiles:Critical (live Toji v1310: 0.435 normal, 0.491-0.513 charged + Lash)
+        "72773342431545":  0.083,  # Tanto:BladeFlurry (live Toji v1310: Hit #1 lands on Blink at tPos=0.083)
         "140262195802098": 0.417,  # Katana:Critical_Classic
         "95374094678404":  0.26,   # Katana:RunAttack
         "91054245077721":  0.30,   # Tanto:RunAttack
@@ -196,6 +197,7 @@ def verify_anim_catalog() -> None:
         "101501543709383",  # Rika:PureLoveIn
         "81693464884944",   # Tanto Idle.Moving
         "114828947784491",  # Bow Idle.Moving
+        "90971471295897",   # Toji Inventory Curse weapon swap (Bosses/Toji:Swap, Action3 0.567s)
     )
     for nt_id in must_be_non_threats:
         if nt_id in attack_ids or nt_id not in non_threat_ids:
@@ -456,8 +458,8 @@ def verify_geometry_and_timing() -> None:
         fail("03_anim_catalog.lua missing v1.2 Combat:AirKick deferFarProjectile=true & close reach=10.0")
     if "diveSpeed = 82" not in repl_src or "triggeredTracks" not in pe_src:
         fail("Missing v1.2 FistAerialDown diveSpeed=82 ETA or non-looped triggeredTracks re-ingest guard")
-    if "if facingDeg > 105 then" not in ht_src or "fwdPred >= -1.2" not in ht_src:
-        fail("05_hitbox_trajectory.lua missing v1.2 rear-facing (>105 deg / fwd >= -1.2) lane filter")
+    if "maxDeg = closeMelee and 130 or 105" not in ht_src or "minFwd = closeMelee and -2.0 or -1.2" not in ht_src:
+        fail("05_hitbox_trajectory.lua missing v2.4 closeMelee (130/-2.0) + rear-facing (>105 deg / fwd >= -1.2) lane filter")
     if "math.min(curDistXZ, distXZ) <= 2.6 + pad * 0.25" not in ht_src:
         fail("05_hitbox_trajectory.lua missing v2.0 horizontal XZ point-blank overlap for Stay Below / Hover Above")
     if "canBlock" not in ga_src or "canGuardBlock" not in pe_src or "preFeintLead" not in pe_src or "feint_wait" not in pe_src:
@@ -556,9 +558,9 @@ def verify_bundles() -> None:
         if term in ui_code:
             fail(f"Technical/robotic term leaked in buyer UI (11_ui_builder.lua): {term}")
 
-    # Verify v2.3 release, clean cursor, zero em-dashes, no autoload, all toggles default OFF
-    if not re.search(r'Version\s*=\s*"2\.3"', main_txt):
-        fail("Bundle missing Version = 2.3")
+    # Verify v2.4 release, clean cursor, zero em-dashes, no autoload, all toggles default OFF
+    if not re.search(r'Version\s*=\s*"2\.4"', main_txt):
+        fail("Bundle missing Version = 2.4")
     if "—" in ui_code or "–" in ui_code:
         fail("11_ui_builder.lua must not contain em-dashes or en-dashes in UI copy")
     if "LoadAutoloadConfig" in ui_code:
@@ -641,9 +643,18 @@ def verify_bundles() -> None:
     if "InstaKillEnabled" not in ui_code or "InstaKillThreshold" not in ui_code or "InstaKillRange" not in ui_code:
         fail("11_ui_builder.lua missing Insta Kill toggle, HP Threshold, or Kill Range controls")
 
+    if "lastLockonBy" not in pe_code or "thousand_miles_start" not in pe_code or "piercing_ox_lane" not in pe_code or "toji_swap" not in pe_code:
+        fail("06_parry_engine.lua missing v2.4 Toji/Glock lockon & PiercingOx:Lane dedup guards")
+    if "not th.hitTimeLockedByRepl" not in pe_code:
+        fail("06_parry_engine.lua must never freeze hitTimeLockedByRepl threats via skipPaused")
+    if "GameAdapter.lastM1FireAt = 0" not in ga_code:
+        fail("02_game_adapters.lua tapFeint must clear lastM1FireAt to prevent double-M2 Heavy bug")
+    if "closeMelee" not in viz_code:
+        fail("05_hitbox_trajectory.lua missing v2.4 closeMelee rotation-lag tolerance")
+
     ok(
         f"Bundles verified: unified main.lua ({len(main_txt):,} B) == main_free.lua — "
-        "v2.3 release, 0 hooks, ArrowFarCursor, 0 em-dashes, no autoload, all toggles OFF by default"
+        "v2.4 release, 0 hooks, ArrowFarCursor, 0 em-dashes, no autoload, all toggles OFF by default"
     )
 
 

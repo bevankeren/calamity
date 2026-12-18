@@ -216,8 +216,11 @@ do
 			return hit, curDist, facingDeg
 		else
 			-- Default "lane" (OBB forward box from attacker torso, checking both current & predicted lunge)
-			-- Reject attacks facing sharply away (> 105 deg) outside point-blank overlap (<= 2.6 + 0.25*pad)
-			if facingDeg > 105 then
+			-- Allow slight client-rotation lag at close melee range (<= 5.8st -> 130 deg / -2.0st fwd);
+			-- strictly reject attacks facing sharply away (> 105 deg) at longer ranges
+			local closeMelee = (math.min(curDistXZ, distXZ) <= 5.8)
+			local maxDeg = closeMelee and 130 or 105
+			if facingDeg > maxDeg then
 				return false, curDist, facingDeg
 			end
 			local curToMeXZ = flatVec(curDelta)
@@ -226,9 +229,10 @@ do
 			local rightXZ = Vector3.new(-lookXZ.Z, 0, lookXZ.X)
 			local latPred = math.abs(toMeXZ:Dot(rightXZ))
 			local latCur = math.abs(curToMeXZ:Dot(rightXZ))
-			local halfW = width * 0.5 + 0.9
-			local hitPred = (fwdPred >= -1.2) and (fwdPred <= reach) and (latPred <= halfW)
-			local hitCur  = (fwdCur >= -1.2) and (fwdCur <= reach) and (latCur <= halfW)
+			local halfW = width * 0.5 + (closeMelee and 1.35 or 0.9)
+			local minFwd = closeMelee and -2.0 or -1.2
+			local hitPred = (fwdPred >= minFwd) and (fwdPred <= reach) and (latPred <= halfW)
+			local hitCur  = (fwdCur >= minFwd) and (fwdCur <= reach) and (latCur <= halfW)
 			return (hitPred or hitCur), curDist, facingDeg
 		end
 	end

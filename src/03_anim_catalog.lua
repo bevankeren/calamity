@@ -1,7 +1,7 @@
 -- ============================================================================
 -- FLUFFY (CALAMITY) — 03 VERIFIED ANIMATION CATALOG (PlaceVersion 1305)
 -- Verified against live v1305 DataModel (721 instances / 631 unique IDs + WeaponStats.K.HitAt)
--- Coverage: 205 Attack IDs | 4 Counter Stances | 439 Non-Threat IDs (0 overlaps)
+-- Coverage: 205 Attack IDs | 4 Counter Stances | 440 Non-Threat IDs (0 overlaps)
 -- ============================================================================
 local AnimCatalog = {}
 ClientCtx.AnimCatalog = AnimCatalog
@@ -188,10 +188,10 @@ AnimCatalog.ATTACKS = {
 	["139313562097224"] = { src = "SplitSoul:M1_4", cat = "weapon_m1", hitAt = 0.3667, len = 0.5833, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
 	["73729788843634"] = { src = "Staff:Aerial", cat = "weapon_aerial", hitAt = 0.3373, len = 0.7667, reach = 9.5, width = 7.0, shape = "lane", resp = "parry" },
 	["139548950640534"] = { src = "Staff:Critical", cat = "weapon_heavy", hitAt = 0.529, len = 1.15, reach = 10.5, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
-	["115682836985352"] = { src = "Staff:M1_1", cat = "weapon_m1", hitAt = 0.3, len = 0.8333, reach = 8.0, width = 6.5, shape = "lane", resp = "parry" },
-	["76666617193590"] = { src = "Staff:M1_2", cat = "weapon_m1", hitAt = 0.3, len = 0.6667, reach = 8.0, width = 6.5, shape = "lane", resp = "parry" },
-	["113845492952241"] = { src = "Staff:M1_3", cat = "weapon_m1", hitAt = 0.3167, len = 0.6667, reach = 8.0, width = 6.5, shape = "lane", resp = "parry" },
-	["83079488772165"] = { src = "Staff:M1_4", cat = "weapon_m1", hitAt = 0.3667, len = 0.8333, reach = 8.0, width = 6.5, shape = "lane", resp = "parry" },
+	["115682836985352"] = { src = "Staff:M1_1", cat = "weapon_m1", hitAt = 0.3, len = 0.8333, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
+	["76666617193590"] = { src = "Staff:M1_2", cat = "weapon_m1", hitAt = 0.3, len = 0.6667, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
+	["113845492952241"] = { src = "Staff:M1_3", cat = "weapon_m1", hitAt = 0.3167, len = 0.6667, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
+	["83079488772165"] = { src = "Staff:M1_4", cat = "weapon_m1", hitAt = 0.3667, len = 0.8333, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["98239683829908"] = { src = "Strength:Aftershock", cat = "skill_aoe", hitAt = 0.42, len = 1.1, reach = 13.0, width = 13.0, shape = "circle", resp = "parry", blockBypass = true, guardbreak = true },
 	["76277202144858"] = { src = "Strength:AxeKick", cat = "skill_melee", hitAt = 0.44, len = 1.1833, reach = 10.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
 	["137317973840654"] = { src = "Strength:BarrageSlam_Ground", cat = "skill_melee", hitAt = 0.32, len = 1.3167, reach = 11.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true, multiHits = { 0.78 } },
@@ -209,7 +209,7 @@ AnimCatalog.ATTACKS = {
 	["129269403838253"] = { src = "Strength:TripleKick", cat = "skill_melee", hitAt = 0.45, len = 1.5833, reach = 11.0, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.7, 1.24 } },
 	["118770947216425"] = { src = "Strength:TurboCombo_Grab", cat = "skill_grab", hitAt = 0.34, len = 0.95, reach = 9.5, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["121027865171941"] = { src = "Tanto:Aerial", cat = "weapon_aerial", hitAt = 0.2493, len = 0.5667, reach = 8.5, width = 7.0, shape = "lane", resp = "parry" },
-	["72773342431545"] = { src = "Tanto:BladeFlurry", cat = "skill_melee", hitAt = 0.3, len = 1.4833, reach = 9.5, width = 6.5, shape = "lane", resp = "parry", multiHits = { 0.45, 0.566, 0.681, 0.797, 0.915, 1.031, 1.145, 1.26 } },
+	["72773342431545"] = { src = "Tanto:BladeFlurry", cat = "skill_melee", hitAt = 0.083, len = 1.4833, reach = 9.5, width = 6.5, shape = "lane", resp = "parry", multiHits = { 0.233, 0.35, 0.454, 0.583, 0.683, 0.797, 0.915, 1.031 } },
 	["85365041191524"] = { src = "Tanto:Critical", cat = "weapon_heavy", hitAt = 0.99, len = 1.3833, reach = 9.5, width = 6.5, shape = "lane", resp = "parry", guardbreak = true },
 	["88092119912221"] = { src = "Tanto:M1_1", cat = "weapon_m1", hitAt = 0.3333, len = 0.75, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
 	["97159266591450"] = { src = "Tanto:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
@@ -236,7 +236,7 @@ AnimCatalog.ATTACKS = {
 	["89780506142823"] = { src = "TenShadows_Toad:Grab", cat = "shikigami", hitAt = 0.48, len = 1.35, reach = 20.0, width = 6.5, shape = "ray", resp = "dodge", blockBypass = true, isGrab = true },
 	["92322175447312"] = { src = "TenShadows_Toad:Lash", cat = "shikigami", hitAt = 0.36, len = 1.05, reach = 20.0, width = 8.0, shape = "lane", resp = "parry" },
 	["77951591304368"] = { src = "TenShadows_Toad:Spit", cat = "shikigami", hitAt = 0.4, len = 1.15, reach = 22.0, width = 8.0, shape = "lane", resp = "parry" },
-	["81118066680964"] = { src = "ThousandMiles:Critical", cat = "weapon_heavy", hitAt = 0.383, len = 1.0833, reach = 21.0, width = 7.5, shape = "ray", resp = "parry", guardbreak = true, condFollowup = true, multiHits = { 0.817 } },
+	["81118066680964"] = { src = "ThousandMiles:Critical", cat = "weapon_heavy", hitAt = 0.44, len = 1.0833, reach = 21.0, width = 7.5, shape = "ray", resp = "parry", guardbreak = true, condFollowup = true, multiHits = { 0.817 } },
 	["91689246956989"] = { src = "ThousandMiles:M1_1", cat = "weapon_m1", hitAt = 0.3167, len = 0.5833, reach = 9.8, width = 6.5, shape = "lane", resp = "parry" },
 	["125533154447488"] = { src = "ThousandMiles:M1_2", cat = "weapon_m1", hitAt = 0.3, len = 0.5833, reach = 9.8, width = 6.5, shape = "lane", resp = "parry" },
 	["101881527397162"] = { src = "ThousandMiles:M1_3", cat = "weapon_m1", hitAt = 0.3167, len = 0.5833, reach = 9.8, width = 6.5, shape = "lane", resp = "parry" },
@@ -307,7 +307,7 @@ AnimCatalog.NON_THREATS = {
 	["87854309430673"] = true, ["87888222994154"] = true, ["87995152547345"] = true, ["88096542524116"] = true, ["88116609123540"] = true, ["88219957745868"] = true,
 	["88329405016931"] = true, ["88396214391803"] = true, ["88562662108424"] = true, ["88957272031510"] = true, ["89220896737959"] = true, ["89280642693589"] = true,
 	["89531245786112"] = true, ["89561803045470"] = true, ["89671969982463"] = true, ["89684382666790"] = true, ["89989105577386"] = true, ["89996450440907"] = true,
-	["90534581707621"] = true, ["90558356296323"] = true, ["90727788904801"] = true, ["90835234425225"] = true, ["90860672242410"] = true, ["91042732977904"] = true,
+	["90534581707621"] = true, ["90558356296323"] = true, ["90727788904801"] = true, ["90835234425225"] = true, ["90860672242410"] = true, ["90971471295897"] = true, ["91042732977904"] = true,
 	["91122606180297"] = true, ["91190600675220"] = true, ["91811454074427"] = true, ["91901887583151"] = true, ["92030556390567"] = true, ["92193341192402"] = true,
 	["92430818587899"] = true, ["92536123997056"] = true, ["92587040819267"] = true, ["92725747927087"] = true, ["93182199592574"] = true, ["93195892213126"] = true,
 	["93198963426429"] = true, ["93267439774789"] = true, ["93387942142722"] = true, ["93677277462544"] = true, ["94049653739502"] = true, ["94124478577365"] = true,

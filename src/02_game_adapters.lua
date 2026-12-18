@@ -295,8 +295,12 @@ do
 			blocking = true
 		end
 
-		-- Predict in-flight M1 swing during the 0..90ms RTT before server replicates Behavior("Swing")
-		if (not swinging) and (now - (GameAdapter.lastM1FireAt or 0)) < 0.24 then
+		-- Predict in-flight M1 swing during the 0..90ms RTT before server replicates Behavior("Swing"),
+		-- strictly ONLY for M1s pressed AFTER our last Feint (prevents double-M2 Heavy bug!)
+		if (not swinging)
+			and (GameAdapter.lastM1FireAt or 0) > (GameAdapter.lastFeintFireAt or 0)
+			and (now - (GameAdapter.lastM1FireAt or 0)) < 0.22
+		then
 			swinging = true
 		end
 
@@ -400,9 +404,10 @@ do
 	-- Feint own M1/Critical windup (M2) right before defensive action
 	function GameAdapter.tapFeint()
 		local now = os.clock()
-		if now - GameAdapter.lastFeintFireAt < 0.12 then return false end
+		if now - GameAdapter.lastFeintFireAt < 0.24 then return false end
 		if not allowPacketNow() then return false end
 		GameAdapter.lastFeintFireAt = now
+		GameAdapter.lastM1FireAt = 0
 		local vk = GameAdapter.VirtualKeys
 		if vk and type(vk.Tap) == "function" then
 			pcall(vk.Tap, "M2")

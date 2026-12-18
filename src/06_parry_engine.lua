@@ -63,6 +63,9 @@ do
 		triggeredTracks  = setmetatable({}, { __mode = "k" }),
 		lastTriggeredBy  = setmetatable({}, { __mode = "k" }),
 		instanceIds      = setmetatable({}, { __mode = "k" }),
+		lastTojiSwap     = setmetatable({}, { __mode = "k" }),
+		lastTmStart      = setmetatable({}, { __mode = "k" }),
+		lastLockonBy     = setmetatable({}, { __mode = "k" }),
 		nextInstId       = 0,
 		lastSerpentErupt = nil,
 	}
@@ -713,6 +716,11 @@ do
 		if not allowed then return end
 
 		if not spec then
+			-- Suppress unknown animations triggered right alongside Bosses/Toji:Swap weapon draws
+			local swapAt = engineState.lastTojiSwap[model]
+			if swapAt and (now - swapAt) <= 0.30 then
+				return
+			end
 			local prio = track.Priority
 			local isAction = (prio == Enum.AnimationPriority.Action)
 				or (prio == Enum.AnimationPriority.Action2)
@@ -723,7 +731,8 @@ do
 				return
 			end
 			local wName = tostring(model:GetAttribute("Weapon") or "Fist")
-			local wReach = AnimCatalog.WEAPON_REACH[wName] or AnimCatalog.WEAPON_RANGE[wName] or 8.0
+			-- Never pull 72-140st firearm range for unmapped animations (prevents weapon swaps triggering from 70st!)
+			local wReach = AnimCatalog.WEAPON_REACH[wName] or 8.5
 			spec = {
 				src    = ("Dynamic:%s(%s)"):format(wName, numId),
 				cat    = "dynamic_action",
@@ -748,9 +757,16 @@ do
 
 		local rawSpeed = math.abs(tonumber(track.Speed) or 1)
 		local tPos     = tonumber(track.TimePosition) or 0
-		-- Guard paused stance holds (e.g. NewShadow ShadowStance holding BattoDraw at tPos=0.7, Speed=0)
+		-- Guard paused stance holds (e.g. NewShadow ShadowStance, or Glock/DualPistols paused while aiming for Weapons/Glock/Target)
 		if rawSpeed < 0.05 then
-			if spec.ignorePaused or track.Priority == Enum.AnimationPriority.Movement then
+			if spec.ignorePaused or spec.cat == "weapon_ranged" or track.Priority == Enum.AnimationPriority.Movement then
+				return
+			end
+		end
+		-- If a live Weapons/Glock/Target or Bow/Target LOCKON already owns this attacker's shot, skip duplicate ranged ANIM
+		if spec.cat == "weapon_ranged" then
+			local lockAt = engineState.lastLockonBy[model]
+			if lockAt and (now - lockAt) <= 0.45 then
 				return
 			end
 		end
@@ -1968,6 +1984,46 @@ do
 				end
 			end
 			return true
+		elseif sp == "toji_swap" then
+			if attacker then engineState.lastTojiSwap[attacker] = now end
+			return true
+		elseif sp == "thousand_miles_start" then
+			local origin = extractOriginAndDir(props, attacker, bodyModel, myHrp.Position)
+			if attacker then
+				engineState.lastTmStart[attacker] = { at = now, pos = origin }
+			end
+			-- Cancel any duplicate short PiercingOx:Lane strip (Len<=30) emitted 0-150ms earlier by Toji's ThousandMiles:Heavy!
+			for tk, th in pairs(ParryEngine.activeThreats) do
+				if th.replKey == "Abilities/Ten-Shadows/PiercingOx"
+					and (th.reach or 90) <= 30
+					and (now - (th.bornAt or 0)) <= 0.18
+					and ((not origin) or (not th.origin) or (th.origin - origin).Magnitude <= 14)
+				then
+					th.canceled = true
+					ParryEngine.activeThreats[tk] = nil
+				end
+			end
+			return true
+		elseif sp == "piercing_ox_lane" then
+			-- Suppress Toji's short ThousandMiles:Heavy red floor strip (Len=20) reused from PiercingOx:Lane
+			local laneLen = tonumber(props.Len or props.Range) or 90
+			if laneLen <= 30 then
+				local fromPos = typeof(props.From) == "Vector3" and props.From or nil
+				for _, rec in pairs(engineState.lastTmStart) do
+					if (now - (rec.at or 0)) <= 0.30 and ((not fromPos) or (not rec.pos) or (rec.pos - fromPos).Magnitude <= 14) then
+						return true
+					end
+				end
+				for _, th in pairs(ParryEngine.activeThreats) do
+					if not th.canceled and th.animId == "81118066680964" then
+						local aRoot = th.attacker and GameAdapter.getModelRoot(th.attacker)
+						if (not fromPos) or (not aRoot) or (aRoot.Position - fromPos).Magnitude <= 14 then
+							return true
+						end
+					end
+				end
+			end
+			return false
 		elseif sp == "insects_step" then
 			-- Update live swarm positions from Props.Points if present
 			if type(props.Points) == "table" and #props.Points > 0 then
@@ -2166,14 +2222,23 @@ do
 					lockDelay = lockDelay + math.clamp(d / spec.flightSpeed, 0, 1.2)
 				end
 			end
-			-- Deduplicate against existing ranged ANIM threat from same attacker
-			local existing = findMatchingAnimThreat(attacker, nil, lockDelay, 0.85, now)
-			if existing and (existing.cat == "weapon_ranged" or existing.cat == "skill_ranged") then
-				existing.hitTime = now + lockDelay
-				existing.hitTimeLockedByRepl = true
-				existing.lockedOnMe = true
-				if props.Heavy == true or props.Power == true then existing.guardbreak = true end
-				return
+			-- NEVER merge Weapons/Glock/Target into a paused Glock ANIM track (spd=0 freezes skipPaused until eta=-14ms!).
+			-- Instead, cancel & suppress any competing ranged ANIM track for this attacker and own timing cleanly via LOCKON!
+			if attacker then
+				engineState.lastLockonBy[attacker] = now
+				for ak, ath in pairs(ParryEngine.activeThreats) do
+					if not ath.canceled and ath.attacker == attacker and ath.channel == "ANIM"
+						and (ath.cat == "weapon_ranged" or ath.cat == "skill_ranged" or (ath.src and (ath.src:find("Glock", 1, true) or ath.src:find("DualPistols", 1, true) or ath.src:find("Bow", 1, true))))
+					then
+						if ath.track and not ath.looped then
+							local tm = engineState.triggeredTracks[ath.track]
+							if not tm then tm = {}; engineState.triggeredTracks[ath.track] = tm end
+							tm[ath.hitIndex or 1] = true
+						end
+						ath.canceled = true
+						ParryEngine.activeThreats[ak] = nil
+					end
+				end
 			end
 
 			local tKey = ("LOCK:%s:%s"):format(instUid(attacker or key), key)
@@ -2188,6 +2253,7 @@ do
 				hitTime             = now + lockDelay,
 				bornAt              = now,
 				hitTimeLockedByRepl = true,
+				lockedOnMe          = true,
 				src                 = spec.src or key,
 				reach               = spec.range or 120,
 				width               = (spec.radius or 4.5) * 2,
@@ -2475,7 +2541,7 @@ do
 		end
 
 		local fired, status = false, nil
-		local needFeint = (defState.swinging == true) and ((now - (GameAdapter.lastFeintFireAt or 0)) >= 0.112)
+		local needFeint = (defState.swinging == true) and ((now - (GameAdapter.lastFeintFireAt or 0)) >= 0.24)
 		if action == "Parry" or action == "Block" then
 			local isGuardOnly = (action == "Block")
 			-- Hold guard across server-remaining ETA + HitLength (0.08s) + tick margin (avoid high-ping over-holding!)
@@ -2736,9 +2802,9 @@ do
 					else
 						local rawSpd = math.abs(tonumber(th.track.Speed) or 1)
 						local tPos = tonumber(th.track.TimePosition) or 0
-						if rawSpd < 0.05 then
+						if rawSpd < 0.05 and (not th.hitTimeLockedByRepl) and (not th.lockedOnMe) then
 							skipPaused = true
-						else
+						elseif rawSpd >= 0.05 then
 							-- Detect looped clip wrap so cycle 2+ re-arms cleanly
 							if (th.looped or th.track.Looped) and tPos < ((th.lastTrackPos or 0) - 0.12) then
 								th.triggered = false
@@ -2914,7 +2980,7 @@ do
 					local winSec = math.max(0.045, baseWin - t0Adj)
 					-- Layer A Proactive Pre-Feint: cancel own M1 swing ~115-210ms BEFORE trigger window so server clears Swing first!
 					if defState.swinging and S.parry.feintOwnSwing and bestCandidate.effEta <= (winSec + preFeintLead) and bestCandidate.eta >= -0.02 then
-						if (now - (GameAdapter.lastFeintFireAt or 0)) >= 0.16 then
+						if (now - (GameAdapter.lastFeintFireAt or 0)) >= 0.24 then
 							GameAdapter.tapFeint()
 						end
 					end
@@ -3016,7 +3082,7 @@ do
 					local now = os.clock()
 					local dtTick = now - lastTickAt
 					lastTickAt = now
-					if drop <= 4.8 and (hasActiveDotAttribute(char) or (dtTick >= 0.42 and dtTick <= 0.62)) then
+					if drop <= 7.5 and (hasActiveDotAttribute(char) or (dtTick >= 0.42 and dtTick <= 0.62)) then
 						return
 					end
 					task.delay(0.14, function()

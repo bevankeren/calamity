@@ -360,7 +360,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "2.3",
+	Version            = "2.4",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -1133,8 +1133,12 @@ do
 			blocking = true
 		end
 
-		-- Predict in-flight M1 swing during the 0..90ms RTT before server replicates Behavior("Swing")
-		if (not swinging) and (now - (GameAdapter.lastM1FireAt or 0)) < 0.24 then
+		-- Predict in-flight M1 swing during the 0..90ms RTT before server replicates Behavior("Swing"),
+		-- strictly ONLY for M1s pressed AFTER our last Feint (prevents double-M2 Heavy bug!)
+		if (not swinging)
+			and (GameAdapter.lastM1FireAt or 0) > (GameAdapter.lastFeintFireAt or 0)
+			and (now - (GameAdapter.lastM1FireAt or 0)) < 0.22
+		then
 			swinging = true
 		end
 
@@ -1238,9 +1242,10 @@ do
 	-- Feint own M1/Critical windup (M2) right before defensive action
 	function GameAdapter.tapFeint()
 		local now = os.clock()
-		if now - GameAdapter.lastFeintFireAt < 0.12 then return false end
+		if now - GameAdapter.lastFeintFireAt < 0.24 then return false end
 		if not allowPacketNow() then return false end
 		GameAdapter.lastFeintFireAt = now
+		GameAdapter.lastM1FireAt = 0
 		local vk = GameAdapter.VirtualKeys
 		if vk and type(vk.Tap) == "function" then
 			pcall(vk.Tap, "M2")
@@ -1726,7 +1731,7 @@ end
 -- ============================================================================
 -- FLUFFY (CALAMITY) — 03 VERIFIED ANIMATION CATALOG (PlaceVersion 1305)
 -- Verified against live v1305 DataModel (721 instances / 631 unique IDs + WeaponStats.K.HitAt)
--- Coverage: 205 Attack IDs | 4 Counter Stances | 439 Non-Threat IDs (0 overlaps)
+-- Coverage: 205 Attack IDs | 4 Counter Stances | 440 Non-Threat IDs (0 overlaps)
 -- ============================================================================
 local AnimCatalog = {}
 ClientCtx.AnimCatalog = AnimCatalog
@@ -1913,10 +1918,10 @@ AnimCatalog.ATTACKS = {
 	["139313562097224"] = { src = "SplitSoul:M1_4", cat = "weapon_m1", hitAt = 0.3667, len = 0.5833, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
 	["73729788843634"] = { src = "Staff:Aerial", cat = "weapon_aerial", hitAt = 0.3373, len = 0.7667, reach = 9.5, width = 7.0, shape = "lane", resp = "parry" },
 	["139548950640534"] = { src = "Staff:Critical", cat = "weapon_heavy", hitAt = 0.529, len = 1.15, reach = 10.5, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
-	["115682836985352"] = { src = "Staff:M1_1", cat = "weapon_m1", hitAt = 0.3, len = 0.8333, reach = 8.0, width = 6.5, shape = "lane", resp = "parry" },
-	["76666617193590"] = { src = "Staff:M1_2", cat = "weapon_m1", hitAt = 0.3, len = 0.6667, reach = 8.0, width = 6.5, shape = "lane", resp = "parry" },
-	["113845492952241"] = { src = "Staff:M1_3", cat = "weapon_m1", hitAt = 0.3167, len = 0.6667, reach = 8.0, width = 6.5, shape = "lane", resp = "parry" },
-	["83079488772165"] = { src = "Staff:M1_4", cat = "weapon_m1", hitAt = 0.3667, len = 0.8333, reach = 8.0, width = 6.5, shape = "lane", resp = "parry" },
+	["115682836985352"] = { src = "Staff:M1_1", cat = "weapon_m1", hitAt = 0.3, len = 0.8333, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
+	["76666617193590"] = { src = "Staff:M1_2", cat = "weapon_m1", hitAt = 0.3, len = 0.6667, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
+	["113845492952241"] = { src = "Staff:M1_3", cat = "weapon_m1", hitAt = 0.3167, len = 0.6667, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
+	["83079488772165"] = { src = "Staff:M1_4", cat = "weapon_m1", hitAt = 0.3667, len = 0.8333, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["98239683829908"] = { src = "Strength:Aftershock", cat = "skill_aoe", hitAt = 0.42, len = 1.1, reach = 13.0, width = 13.0, shape = "circle", resp = "parry", blockBypass = true, guardbreak = true },
 	["76277202144858"] = { src = "Strength:AxeKick", cat = "skill_melee", hitAt = 0.44, len = 1.1833, reach = 10.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
 	["137317973840654"] = { src = "Strength:BarrageSlam_Ground", cat = "skill_melee", hitAt = 0.32, len = 1.3167, reach = 11.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true, multiHits = { 0.78 } },
@@ -1934,7 +1939,7 @@ AnimCatalog.ATTACKS = {
 	["129269403838253"] = { src = "Strength:TripleKick", cat = "skill_melee", hitAt = 0.45, len = 1.5833, reach = 11.0, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.7, 1.24 } },
 	["118770947216425"] = { src = "Strength:TurboCombo_Grab", cat = "skill_grab", hitAt = 0.34, len = 0.95, reach = 9.5, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["121027865171941"] = { src = "Tanto:Aerial", cat = "weapon_aerial", hitAt = 0.2493, len = 0.5667, reach = 8.5, width = 7.0, shape = "lane", resp = "parry" },
-	["72773342431545"] = { src = "Tanto:BladeFlurry", cat = "skill_melee", hitAt = 0.3, len = 1.4833, reach = 9.5, width = 6.5, shape = "lane", resp = "parry", multiHits = { 0.45, 0.566, 0.681, 0.797, 0.915, 1.031, 1.145, 1.26 } },
+	["72773342431545"] = { src = "Tanto:BladeFlurry", cat = "skill_melee", hitAt = 0.083, len = 1.4833, reach = 9.5, width = 6.5, shape = "lane", resp = "parry", multiHits = { 0.233, 0.35, 0.454, 0.583, 0.683, 0.797, 0.915, 1.031 } },
 	["85365041191524"] = { src = "Tanto:Critical", cat = "weapon_heavy", hitAt = 0.99, len = 1.3833, reach = 9.5, width = 6.5, shape = "lane", resp = "parry", guardbreak = true },
 	["88092119912221"] = { src = "Tanto:M1_1", cat = "weapon_m1", hitAt = 0.3333, len = 0.75, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
 	["97159266591450"] = { src = "Tanto:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
@@ -1961,7 +1966,7 @@ AnimCatalog.ATTACKS = {
 	["89780506142823"] = { src = "TenShadows_Toad:Grab", cat = "shikigami", hitAt = 0.48, len = 1.35, reach = 20.0, width = 6.5, shape = "ray", resp = "dodge", blockBypass = true, isGrab = true },
 	["92322175447312"] = { src = "TenShadows_Toad:Lash", cat = "shikigami", hitAt = 0.36, len = 1.05, reach = 20.0, width = 8.0, shape = "lane", resp = "parry" },
 	["77951591304368"] = { src = "TenShadows_Toad:Spit", cat = "shikigami", hitAt = 0.4, len = 1.15, reach = 22.0, width = 8.0, shape = "lane", resp = "parry" },
-	["81118066680964"] = { src = "ThousandMiles:Critical", cat = "weapon_heavy", hitAt = 0.383, len = 1.0833, reach = 21.0, width = 7.5, shape = "ray", resp = "parry", guardbreak = true, condFollowup = true, multiHits = { 0.817 } },
+	["81118066680964"] = { src = "ThousandMiles:Critical", cat = "weapon_heavy", hitAt = 0.44, len = 1.0833, reach = 21.0, width = 7.5, shape = "ray", resp = "parry", guardbreak = true, condFollowup = true, multiHits = { 0.817 } },
 	["91689246956989"] = { src = "ThousandMiles:M1_1", cat = "weapon_m1", hitAt = 0.3167, len = 0.5833, reach = 9.8, width = 6.5, shape = "lane", resp = "parry" },
 	["125533154447488"] = { src = "ThousandMiles:M1_2", cat = "weapon_m1", hitAt = 0.3, len = 0.5833, reach = 9.8, width = 6.5, shape = "lane", resp = "parry" },
 	["101881527397162"] = { src = "ThousandMiles:M1_3", cat = "weapon_m1", hitAt = 0.3167, len = 0.5833, reach = 9.8, width = 6.5, shape = "lane", resp = "parry" },
@@ -2032,7 +2037,7 @@ AnimCatalog.NON_THREATS = {
 	["87854309430673"] = true, ["87888222994154"] = true, ["87995152547345"] = true, ["88096542524116"] = true, ["88116609123540"] = true, ["88219957745868"] = true,
 	["88329405016931"] = true, ["88396214391803"] = true, ["88562662108424"] = true, ["88957272031510"] = true, ["89220896737959"] = true, ["89280642693589"] = true,
 	["89531245786112"] = true, ["89561803045470"] = true, ["89671969982463"] = true, ["89684382666790"] = true, ["89989105577386"] = true, ["89996450440907"] = true,
-	["90534581707621"] = true, ["90558356296323"] = true, ["90727788904801"] = true, ["90835234425225"] = true, ["90860672242410"] = true, ["91042732977904"] = true,
+	["90534581707621"] = true, ["90558356296323"] = true, ["90727788904801"] = true, ["90835234425225"] = true, ["90860672242410"] = true, ["90971471295897"] = true, ["91042732977904"] = true,
 	["91122606180297"] = true, ["91190600675220"] = true, ["91811454074427"] = true, ["91901887583151"] = true, ["92030556390567"] = true, ["92193341192402"] = true,
 	["92430818587899"] = true, ["92536123997056"] = true, ["92587040819267"] = true, ["92725747927087"] = true, ["93182199592574"] = true, ["93195892213126"] = true,
 	["93198963426429"] = true, ["93267439774789"] = true, ["93387942142722"] = true, ["93677277462544"] = true, ["94049653739502"] = true, ["94124478577365"] = true,
@@ -2248,7 +2253,7 @@ do
 			flightSpeed = 190,
 		},
 		["Weapons/Glock/Target"] = {
-			kind = "lockon", src = "Gun:AimLock", defaultTime = 0.25, range = 78, radius = 4.5, resp = "parry",
+			kind = "lockon", src = "Gun:AimLock", defaultTime = 0.29, range = 78, radius = 4.5, resp = "parry",
 		},
 		["Weapons/Glock/Shot"] = {
 			kind = "beam", src = "Glock:Shot", defaultStrike = 0.05, range = 72, width = 4.5, resp = "parry",
@@ -2332,9 +2337,11 @@ do
 		},
 		["Weapons/ThousandMiles/Heavy"] = {
 			kind = "melee_tele", src = "ThousandMiles:Heavy",
+			-- Do NOT hard-lock Start to 0.383s: Toji's charged whip holds ~770-797ms before Lash->Struck (~105ms),
+			-- and spawns a duplicate short PiercingOx:Lane strip (Len=20) at Start which thousand_miles_start suppresses!
 			branches = {
-				Start   = { kind = "melee_tele", delay = 0.383, reach = 21.5, width = 7.5, shape = "ray", resp = "parry", guardbreak = true },
-				Lash    = { kind = "melee_tele", delay = 0.12, timeField = "T", usePropsTime = true, reach = 21.5, width = 7.5, shape = "ray", resp = "parry", guardbreak = true },
+				Start   = { kind = "ignore", special = "thousand_miles_start" },
+				Lash    = { kind = "melee_tele", delay = 0.11, timeField = "T", usePropsTime = true, reach = 21.5, width = 7.5, shape = "ray", resp = "parry", guardbreak = true },
 				Caught  = { kind = "ignore" },
 				Cut     = { kind = "ignore" },
 				Struck  = { kind = "ignore" },
@@ -2938,7 +2945,7 @@ do
 			kind = "projectile", src = "TenShadows:PiercingOx",
 			branches = {
 				Paw    = { kind = "ignore" },
-				Lane   = { kind = "melee_tele", delay = 0.80, usePropsTime = true, reach = 90.0, width = 12.0, shape = "lane", resp = "dodge", guardbreak = true, preferLateral = true },
+				Lane   = { kind = "melee_tele", special = "piercing_ox_lane", delay = 0.80, usePropsTime = true, reach = 90.0, width = 12.0, shape = "lane", resp = "dodge", guardbreak = true, preferLateral = true },
 				Charge = { kind = "projectile", isLaunch = true, speed = 78, range = 90, radius = 6.5, accel = 0.25, accelStart = 0.35, resp = "dodge", guardbreak = true, preferLateral = true },
 				Hit    = { kind = "ignore" },
 				Wall   = { kind = "ignore" },
@@ -3275,9 +3282,10 @@ do
 		},
 		["Abilities/Tanto/BladeFlurry"] = {
 			kind = "melee_tele", src = "Tanto:BladeFlurry",
+			-- Verified live PlaceVersion 1310: Hit #1 lands at tPos=0.083 (~83ms after Start, right on Blink)
 			branches = {
-				Start = { kind = "melee_tele", delay = 0.28, reach = 10.5, width = 6.5, shape = "lane", resp = "parry" },
-				Blink = { kind = "melee_tele", delay = 0.14, reach = 10.5, width = 6.5, shape = "lane", resp = "parry" },
+				Start = { kind = "melee_tele", delay = 0.085, reach = 10.5, width = 6.5, shape = "lane", resp = "parry" },
+				Blink = { kind = "melee_tele", delay = 0.015, reach = 10.5, width = 6.5, shape = "lane", resp = "parry" },
 				Cut   = { kind = "ignore" },
 				Off   = { kind = "cancel" },
 			},
@@ -3599,7 +3607,7 @@ do
 			-- Swap is weapon-draw VFX, Stab is post-hit VFX, Phase is instant visual -> track Vanish arrival at To!
 			branches = {
 				Vanish = { kind = "melee_tele", delay = 0.12, usePropsToAsCenter = true, reach = 14.0, width = 14.0, shape = "circle", resp = "parry" },
-				Swap   = { kind = "ignore" },
+				Swap   = { kind = "ignore", special = "toji_swap" },
 				Phase  = { kind = "ignore" },
 				Stab   = { kind = "ignore" },
 			},
@@ -3958,8 +3966,11 @@ do
 			return hit, curDist, facingDeg
 		else
 			-- Default "lane" (OBB forward box from attacker torso, checking both current & predicted lunge)
-			-- Reject attacks facing sharply away (> 105 deg) outside point-blank overlap (<= 2.6 + 0.25*pad)
-			if facingDeg > 105 then
+			-- Allow slight client-rotation lag at close melee range (<= 5.8st -> 130 deg / -2.0st fwd);
+			-- strictly reject attacks facing sharply away (> 105 deg) at longer ranges
+			local closeMelee = (math.min(curDistXZ, distXZ) <= 5.8)
+			local maxDeg = closeMelee and 130 or 105
+			if facingDeg > maxDeg then
 				return false, curDist, facingDeg
 			end
 			local curToMeXZ = flatVec(curDelta)
@@ -3968,9 +3979,10 @@ do
 			local rightXZ = Vector3.new(-lookXZ.Z, 0, lookXZ.X)
 			local latPred = math.abs(toMeXZ:Dot(rightXZ))
 			local latCur = math.abs(curToMeXZ:Dot(rightXZ))
-			local halfW = width * 0.5 + 0.9
-			local hitPred = (fwdPred >= -1.2) and (fwdPred <= reach) and (latPred <= halfW)
-			local hitCur  = (fwdCur >= -1.2) and (fwdCur <= reach) and (latCur <= halfW)
+			local halfW = width * 0.5 + (closeMelee and 1.35 or 0.9)
+			local minFwd = closeMelee and -2.0 or -1.2
+			local hitPred = (fwdPred >= minFwd) and (fwdPred <= reach) and (latPred <= halfW)
+			local hitCur  = (fwdCur >= minFwd) and (fwdCur <= reach) and (latCur <= halfW)
 			return (hitPred or hitCur), curDist, facingDeg
 		end
 	end
@@ -4191,6 +4203,9 @@ do
 		triggeredTracks  = setmetatable({}, { __mode = "k" }),
 		lastTriggeredBy  = setmetatable({}, { __mode = "k" }),
 		instanceIds      = setmetatable({}, { __mode = "k" }),
+		lastTojiSwap     = setmetatable({}, { __mode = "k" }),
+		lastTmStart      = setmetatable({}, { __mode = "k" }),
+		lastLockonBy     = setmetatable({}, { __mode = "k" }),
 		nextInstId       = 0,
 		lastSerpentErupt = nil,
 	}
@@ -4841,6 +4856,11 @@ do
 		if not allowed then return end
 
 		if not spec then
+			-- Suppress unknown animations triggered right alongside Bosses/Toji:Swap weapon draws
+			local swapAt = engineState.lastTojiSwap[model]
+			if swapAt and (now - swapAt) <= 0.30 then
+				return
+			end
 			local prio = track.Priority
 			local isAction = (prio == Enum.AnimationPriority.Action)
 				or (prio == Enum.AnimationPriority.Action2)
@@ -4851,7 +4871,8 @@ do
 				return
 			end
 			local wName = tostring(model:GetAttribute("Weapon") or "Fist")
-			local wReach = AnimCatalog.WEAPON_REACH[wName] or AnimCatalog.WEAPON_RANGE[wName] or 8.0
+			-- Never pull 72-140st firearm range for unmapped animations (prevents weapon swaps triggering from 70st!)
+			local wReach = AnimCatalog.WEAPON_REACH[wName] or 8.5
 			spec = {
 				src    = ("Dynamic:%s(%s)"):format(wName, numId),
 				cat    = "dynamic_action",
@@ -4876,9 +4897,16 @@ do
 
 		local rawSpeed = math.abs(tonumber(track.Speed) or 1)
 		local tPos     = tonumber(track.TimePosition) or 0
-		-- Guard paused stance holds (e.g. NewShadow ShadowStance holding BattoDraw at tPos=0.7, Speed=0)
+		-- Guard paused stance holds (e.g. NewShadow ShadowStance, or Glock/DualPistols paused while aiming for Weapons/Glock/Target)
 		if rawSpeed < 0.05 then
-			if spec.ignorePaused or track.Priority == Enum.AnimationPriority.Movement then
+			if spec.ignorePaused or spec.cat == "weapon_ranged" or track.Priority == Enum.AnimationPriority.Movement then
+				return
+			end
+		end
+		-- If a live Weapons/Glock/Target or Bow/Target LOCKON already owns this attacker's shot, skip duplicate ranged ANIM
+		if spec.cat == "weapon_ranged" then
+			local lockAt = engineState.lastLockonBy[model]
+			if lockAt and (now - lockAt) <= 0.45 then
 				return
 			end
 		end
@@ -6096,6 +6124,46 @@ do
 				end
 			end
 			return true
+		elseif sp == "toji_swap" then
+			if attacker then engineState.lastTojiSwap[attacker] = now end
+			return true
+		elseif sp == "thousand_miles_start" then
+			local origin = extractOriginAndDir(props, attacker, bodyModel, myHrp.Position)
+			if attacker then
+				engineState.lastTmStart[attacker] = { at = now, pos = origin }
+			end
+			-- Cancel any duplicate short PiercingOx:Lane strip (Len<=30) emitted 0-150ms earlier by Toji's ThousandMiles:Heavy!
+			for tk, th in pairs(ParryEngine.activeThreats) do
+				if th.replKey == "Abilities/Ten-Shadows/PiercingOx"
+					and (th.reach or 90) <= 30
+					and (now - (th.bornAt or 0)) <= 0.18
+					and ((not origin) or (not th.origin) or (th.origin - origin).Magnitude <= 14)
+				then
+					th.canceled = true
+					ParryEngine.activeThreats[tk] = nil
+				end
+			end
+			return true
+		elseif sp == "piercing_ox_lane" then
+			-- Suppress Toji's short ThousandMiles:Heavy red floor strip (Len=20) reused from PiercingOx:Lane
+			local laneLen = tonumber(props.Len or props.Range) or 90
+			if laneLen <= 30 then
+				local fromPos = typeof(props.From) == "Vector3" and props.From or nil
+				for _, rec in pairs(engineState.lastTmStart) do
+					if (now - (rec.at or 0)) <= 0.30 and ((not fromPos) or (not rec.pos) or (rec.pos - fromPos).Magnitude <= 14) then
+						return true
+					end
+				end
+				for _, th in pairs(ParryEngine.activeThreats) do
+					if not th.canceled and th.animId == "81118066680964" then
+						local aRoot = th.attacker and GameAdapter.getModelRoot(th.attacker)
+						if (not fromPos) or (not aRoot) or (aRoot.Position - fromPos).Magnitude <= 14 then
+							return true
+						end
+					end
+				end
+			end
+			return false
 		elseif sp == "insects_step" then
 			-- Update live swarm positions from Props.Points if present
 			if type(props.Points) == "table" and #props.Points > 0 then
@@ -6294,14 +6362,23 @@ do
 					lockDelay = lockDelay + math.clamp(d / spec.flightSpeed, 0, 1.2)
 				end
 			end
-			-- Deduplicate against existing ranged ANIM threat from same attacker
-			local existing = findMatchingAnimThreat(attacker, nil, lockDelay, 0.85, now)
-			if existing and (existing.cat == "weapon_ranged" or existing.cat == "skill_ranged") then
-				existing.hitTime = now + lockDelay
-				existing.hitTimeLockedByRepl = true
-				existing.lockedOnMe = true
-				if props.Heavy == true or props.Power == true then existing.guardbreak = true end
-				return
+			-- NEVER merge Weapons/Glock/Target into a paused Glock ANIM track (spd=0 freezes skipPaused until eta=-14ms!).
+			-- Instead, cancel & suppress any competing ranged ANIM track for this attacker and own timing cleanly via LOCKON!
+			if attacker then
+				engineState.lastLockonBy[attacker] = now
+				for ak, ath in pairs(ParryEngine.activeThreats) do
+					if not ath.canceled and ath.attacker == attacker and ath.channel == "ANIM"
+						and (ath.cat == "weapon_ranged" or ath.cat == "skill_ranged" or (ath.src and (ath.src:find("Glock", 1, true) or ath.src:find("DualPistols", 1, true) or ath.src:find("Bow", 1, true))))
+					then
+						if ath.track and not ath.looped then
+							local tm = engineState.triggeredTracks[ath.track]
+							if not tm then tm = {}; engineState.triggeredTracks[ath.track] = tm end
+							tm[ath.hitIndex or 1] = true
+						end
+						ath.canceled = true
+						ParryEngine.activeThreats[ak] = nil
+					end
+				end
 			end
 
 			local tKey = ("LOCK:%s:%s"):format(instUid(attacker or key), key)
@@ -6316,6 +6393,7 @@ do
 				hitTime             = now + lockDelay,
 				bornAt              = now,
 				hitTimeLockedByRepl = true,
+				lockedOnMe          = true,
 				src                 = spec.src or key,
 				reach               = spec.range or 120,
 				width               = (spec.radius or 4.5) * 2,
@@ -6603,7 +6681,7 @@ do
 		end
 
 		local fired, status = false, nil
-		local needFeint = (defState.swinging == true) and ((now - (GameAdapter.lastFeintFireAt or 0)) >= 0.112)
+		local needFeint = (defState.swinging == true) and ((now - (GameAdapter.lastFeintFireAt or 0)) >= 0.24)
 		if action == "Parry" or action == "Block" then
 			local isGuardOnly = (action == "Block")
 			-- Hold guard across server-remaining ETA + HitLength (0.08s) + tick margin (avoid high-ping over-holding!)
@@ -6864,9 +6942,9 @@ do
 					else
 						local rawSpd = math.abs(tonumber(th.track.Speed) or 1)
 						local tPos = tonumber(th.track.TimePosition) or 0
-						if rawSpd < 0.05 then
+						if rawSpd < 0.05 and (not th.hitTimeLockedByRepl) and (not th.lockedOnMe) then
 							skipPaused = true
-						else
+						elseif rawSpd >= 0.05 then
 							-- Detect looped clip wrap so cycle 2+ re-arms cleanly
 							if (th.looped or th.track.Looped) and tPos < ((th.lastTrackPos or 0) - 0.12) then
 								th.triggered = false
@@ -7042,7 +7120,7 @@ do
 					local winSec = math.max(0.045, baseWin - t0Adj)
 					-- Layer A Proactive Pre-Feint: cancel own M1 swing ~115-210ms BEFORE trigger window so server clears Swing first!
 					if defState.swinging and S.parry.feintOwnSwing and bestCandidate.effEta <= (winSec + preFeintLead) and bestCandidate.eta >= -0.02 then
-						if (now - (GameAdapter.lastFeintFireAt or 0)) >= 0.16 then
+						if (now - (GameAdapter.lastFeintFireAt or 0)) >= 0.24 then
 							GameAdapter.tapFeint()
 						end
 					end
@@ -7144,7 +7222,7 @@ do
 					local now = os.clock()
 					local dtTick = now - lastTickAt
 					lastTickAt = now
-					if drop <= 4.8 and (hasActiveDotAttribute(char) or (dtTick >= 0.42 and dtTick <= 0.62)) then
+					if drop <= 7.5 and (hasActiveDotAttribute(char) or (dtTick >= 0.42 and dtTick <= 0.62)) then
 						return
 					end
 					task.delay(0.14, function()
