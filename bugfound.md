@@ -189,3 +189,24 @@ Catatan seluruh bug dan celah otomasi yang ditemukan secara langsung saat menjal
 
 ### Status Patch `v1.8`
 - **#15 (`leaveShrineIfOwned` menutup `CursedMenu.Shrine:Fire("close")` sebelum `Shrine:FireServer("leave")`)** dan **#16 (cegah ping-pong lift/pintu `Main City`/`Undercity`: bunuh curse satu lantai `180st/|dy|<=22` dulu, `doorUseCooldown 18s`, scan misi `420st`)**: **FIXED di `v1.8`**.
+
+---
+
+## 17. `findMissionPromptNear` Radius `24` Stud Melewatkan Prompt `BodyLift` (`32` Stud dari Marker Zona)
+- **Lokasi**: `src/09_automation_engine.lua` (`stepActiveMission` ~baris 3043 & `3203`).
+- **Gejala Live**: Di misi `The south bank`, bot berhenti diam (`movedIn1_5s = 0`) di `5m` dari marker zona dengan status `"Completing objective: The south bank"`, padahal prompt misi aktif (`BodyLift`, `ActionText = "Lift"`, `HoldDuration = 1.2`) berada `32` stud jauhnya (`> 24` stud).
+- **Penyebab & Alasan**: `findMissionPromptNear(target.model, tPos, 24)` terlalu sempit untuk objektif zona luas (seperti `The south bank`) ketika posisi prompt `BodyLift` / `ItemPrompt` bergeser `25–50` stud dari titik tengah marker.
+- **Cara Penyelesaian**:
+  1. Perlebar radius `findMissionPromptNear` dari `24` menjadi `55` stud untuk objektif `search` / `body` / `item` / `help` ketika prompt tidak ditemukan di radius `24` stud.
+
+---
+
+## 18. Antar Body/Item ke Van (`carrying == true`, `kind == "exit"`) Merayap `8 st/s` Karena `lift = 0` Mentok Pohon & Tembok
+- **Lokasi**: `src/09_automation_engine.lua` (`stepActiveMission` ~baris 3190–3194).
+- **Gejala Live**: Saat membawa `Goda` menuju `The van (429m)`, kecepatan efektif jatuh ke `12` stud / `1.5s` (`~8 st/s`), memakan hampir 1 menit penuh hanya untuk perjalanan 429m.
+- **Penyebab & Alasan**: `Movement.stepTowardPoint(..., travelSpd, dt, 0)` memakai `lift = 0` di ketinggian permukaan (`Y + 2.0`), sehingga sepanjang perjalanan jarak jauh tubuh karakter terus membentur pohon, bukit, dan bangunan (`WallGuard` menarik balik tiap frame).
+- **Cara Penyelesaian**:
+  1. Ketika `carrying == true` dan `goalDist > 40`, pakai `lift = 18` (terbang mulus di atas pohon/bukit lalu turun halus mendekati van), bukan `lift = 0`.
+
+### Status Patch `v1.9`
+- **#17 (`findMissionPromptNear` fallback radius `55` stud untuk `BodyLift`/item jauh)** dan **#18 (`carrying` ke van memakai `lift = 24` saat `goalDist > 36` supaya tidak mentok tebing/pohon)**: **FIXED di `v1.9`**.

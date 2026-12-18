@@ -360,7 +360,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "1.8",
+	Version            = "1.9",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -13847,7 +13847,7 @@ do (function()
 		end
 
 		-- Resolve the actual prompt early so we know its exact HoldDuration AND exact world position!
-		local pr = findMissionPromptNear(target.model, tPos, 24)
+		local pr = findMissionPromptNear(target.model, tPos, 24) or findMissionPromptNear(target.model, tPos, 55)
 		local prPos = (pr and Movement.getModelPos(pr.Parent)) or tPos
 		local prHold = (pr and tonumber(pr.HoldDuration)) or 0
 
@@ -13997,7 +13997,8 @@ do (function()
 			Movement.setFarmDriving(true)
 			local travelSpd = (kind == "exit" and not carrying and escortAlly) and math.min(S.move.tweenSpeed, 34)
 				or ((kind == "exit" and not carrying) and math.min(S.move.tweenSpeed, 44) or S.move.tweenSpeed)
-			Movement.stepTowardPoint(myChar, myHrp, goalPos + Vector3.new(0, 2.0, 0), travelSpd, dt, 0)
+			local travelLift = (carrying and goalDist > 36) and 24 or 0
+			Movement.stepTowardPoint(myChar, myHrp, goalPos + Vector3.new(0, 2.0, 0), travelSpd, dt, travelLift)
 			Automation.status = ("Mission: %s (%dm)"):format(target.name, math.floor(goalDist + 0.5))
 			return true
 		end
@@ -14007,7 +14008,7 @@ do (function()
 			Movement.armSoftLanding(0.5)
 		end
 		if not pr then
-			pr = findMissionPromptNear(target.model, tPos, 24)
+			pr = findMissionPromptNear(target.model, tPos, 24) or findMissionPromptNear(target.model, tPos, 55)
 		end
 		if pr then
 			if triggerPromptSafe(pr, now) and pr.Name == "Door" then
