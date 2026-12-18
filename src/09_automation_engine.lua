@@ -3766,12 +3766,13 @@ do (function()
 			missionState.kneelSeenAt = 0
 		end
 
-		-- 1. Optional Low-HP Underground Breather (< 25% -> 60% HP) + Auto Bandage (S.farm.lowHpSafe)
-		--    Stays ~20 studs underground and ~14 studs offset (~24st total): unreachable by melee/AoE
-		--    while remaining WELL INSIDE boss aggro/leash radius so boss HP never resets!
+		-- 1. Optional Low-HP Underground Breather (< 35% -> 70% HP) + Auto Bandage (S.farm.lowHpSafe)
+		--    Stays ~14 studs underground and ~24 studs offset (~28st total): unreachable by melee/AoE/poison
+		--    while remaining WELL INSIDE boss aggro/leash radius so boss HP never resets, and holds still
+		--    at the pocket so Bandaging & natural HP regen are never interrupted!
 		local hpPct = (myHum.Health / math.max(myHum.MaxHealth, 1)) * 100
 		if farmOn and S.farm.lowHpSafe == true and myHum.Health > 0 then
-			if hpPct < 25 then
+			if hpPct < 35 then
 				if not lowHpRetreating then
 					lowHpRetreating = true
 					local tAnchor = nil
@@ -3780,7 +3781,7 @@ do (function()
 					end
 					missionState.retreatAnchor = tAnchor or myHrp.Position
 				end
-			elseif hpPct >= 60 then
+			elseif hpPct >= 70 then
 				lowHpRetreating = false
 				missionState.retreatAnchor = nil
 			end
@@ -3790,30 +3791,40 @@ do (function()
 				local anchor = missionState.retreatAnchor or myHrp.Position
 				if engagedTarget and engagedTarget.Parent then
 					local liveAnchor = Movement.getModelPos(engagedTarget)
-					if liveAnchor then anchor = liveAnchor end
+					if liveAnchor and (liveAnchor - anchor).Magnitude > 14 then
+						anchor = liveAnchor
+						missionState.retreatAnchor = liveAnchor
+					end
 				end
 				local away = Vector3.new(myHrp.Position.X - anchor.X, 0, myHrp.Position.Z - anchor.Z)
 				away = (away.Magnitude > 0.25) and away.Unit or Vector3.new(1, 0, 0)
 				local floorMin = (AC_LIMITS.automation.voidFloorY or -180) + 14
 				local raidBounds = RaidHelper.isActive() and RaidHelper.getArenaBounds(now) or nil
 				local safePos = Vector3.new(
-					anchor.X + away.X * 14,
-					math.max(anchor.Y - 20, floorMin),
-					anchor.Z + away.Z * 14
+					anchor.X + away.X * 24,
+					math.max(anchor.Y - 14, floorMin),
+					anchor.Z + away.Z * 24
 				)
 				if raidBounds then safePos = RaidHelper.clampPos(safePos, now) end
 				underneathActive = true
-				Movement.stepTowardPoint(myChar, myHrp, safePos, 48, dt, 0)
+				if (safePos - myHrp.Position).Magnitude > 2.5 then
+					Movement.stepTowardPoint(myChar, myHrp, safePos, 54, dt, 0)
+				else
+					myHrp.CFrame = myHrp.CFrame.Rotation + safePos
+				end
 				myHrp.AssemblyLinearVelocity = Vector3.zero
 				myHrp.AssemblyAngularVelocity = Vector3.zero
 				Movement.armSoftLanding(0.5)
 
-				if (now - lastBandageAt) >= 8.0 then
+				local knocked = (myChar:GetAttribute("KnockedDown") == true)
+				if not knocked and (now - lastBandageAt) >= 8.0 then
 					lastBandageAt = now
 					local bandRem = getRemote("Bandaging", "RemoteEvent")
 					if bandRem then pcall(function() bandRem:FireServer("start") end) end
 				end
-				Automation.status = ("Low HP (%d%%), healing underground"):format(math.floor(hpPct + 0.5))
+				Automation.status = knocked
+					and ("Knocked (%d%%), recovering underground"):format(math.floor(hpPct + 0.5))
+					or ("Low HP (%d%%), healing underground"):format(math.floor(hpPct + 0.5))
 				return
 			end
 		else

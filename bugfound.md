@@ -136,3 +136,19 @@ Catatan seluruh bug dan celah otomasi yang ditemukan secara langsung saat menjal
 
 ### Status Patch `v1.5`
 - **#10 (`Charging Cursed Energy` anti-stall timeout + 22s backoff)**, **#11 (`stepBossFarm` filter koordinat origin `Magnitude < 25`)**, dan **#12 (`stepCursedGrounds` rotasi hotspot kosong 90s + scan curse terdekat 220 stud)**: **FIXED di `v1.5`**.
+
+---
+
+## 13. Underground Low-HP Retreat (`< 25%`, offset `14` stud) Terlalu Telat Saat Kena Poison/Burst & Terkena `Unstuck` ke Permukaan
+- **Lokasi**: `src/09_automation_engine.lua` (blok `lowHpRetreating` ~baris 3720–3765).
+- **Gejala Live**: Di misi Phone Job, `kaerinark` sempat masuk `Low HP (0%), healing underground` di `Y = -15`, lalu `Unstuck` mendorong karakter naik ke `Y = -5` (`d = 14` stud dari musuh `Y = 6`), dan karena threshold `< 25%` terlalu tipis terhadap `St_Poisoned` + burst, karakter keburu `KnockedDown = true` (`hp = 0.19`) sehingga tidak bisa bandage.
+- **Penyebab & Alasan**:
+  1. Threshold retreat `< 25%` HP terlalu mepet untuk serangan DoT (`St_Poisoned`) atau burst NPC misi.
+  2. Offset horizontal `14` stud terlalu dekat (`d = 14` saat `Unstuck` naik ke `Y = -5`), sehingga musuh masih bisa mengenai AoE/poison.
+- **Cara Penyelesaian**:
+  1. Naikkan threshold retreat menjadi `< 35%` HP (pulih ke `>= 70%`) agar tidak keburu `KnockedDown` oleh poison/burst.
+  2. Perlebar offset horizontal underground menjadi `24` stud dengan kedalaman `anchorY - 14` (~`28` stud total: masih di dalam leash boss agar HP boss tidak reset, tetapi jauh di luar jarak pukulan/poison meskipun `Unstuck` mendorong sedikit ke atas).
+  3. Tahan posisi diam (zero jitter) begitu tiba di pocket (`<= 2.5` stud) dan hanya geser anchor jika musuh berpindah `> 14` stud agar Bandaging & regen HP tidak terinterupsi, serta jangan spam Bandaging saat `KnockedDown == true`.
+
+### Status Patch `v1.6`
+- **#13 (Underground Low-HP Retreat `< 35% -> 70%`, offset `24` stud, `anchorY - 14`, anti-jitter hold & `KnockedDown` guard)**: **FIXED di `v1.6`**.
