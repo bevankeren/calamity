@@ -560,7 +560,7 @@ def _():
 def _():
     c09 = CODE["09_automation_engine.lua"]
     assert "(now - engagedLastDropAt) >= lim.stuckTimeoutSec" in c09
-    assert "targetBlacklist[targetModel] = now + lim.blacklistDurationSec" in c09
+    assert "targetBlacklist[targetModel] = now + math.min(lim.blacklistDurationSec, 8.0)" in c09
 
 
 @case("EC-040", "Hover Above & Stay Below clamp vertical offsets and aim camera cleanly with safe surface dismount")

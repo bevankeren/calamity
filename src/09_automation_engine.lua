@@ -431,6 +431,9 @@ do (function()
 		promoFetching    = false,
 		vouchTried       = {},
 		vouchBusy        = false,
+		phoneState       = nil,
+		phoneNote        = nil,
+		retreatAnchor    = nil,
 	}
 
 	local function releaseActivePromptHold()
@@ -620,6 +623,23 @@ do (function()
 				postKillLootUntil = math.max(postKillLootUntil, os.clock() + AC_LIMITS.automation.postKillLootHoldSec)
 				local title = (type(payload) == "table" and tostring(payload.Title or payload.Name or "Job Completed")) or "Job Completed"
 				ClientCtx.sendWebhook("Job Completed", ("Finished **%s** (Session total: %d)."):format(title, Automation.stats.missions), 0xA4D2B0)
+			end))
+		end
+
+		local phoneListen = getRemote("Phone", "RemoteEvent")
+		if phoneListen then
+			regConn(phoneListen.OnClientEvent:Connect(function(kind, payload)
+				if not isAliveEpoch() then return end
+				if kind == "State" and type(payload) == "table" then
+					if type(payload.State) == "string" then
+						missionState.phoneState = payload.State
+					end
+					if type(payload.Note) == "string" and payload.Note ~= "" then
+						missionState.phoneNote = payload.Note
+					elseif payload.State == "waiting" then
+						missionState.phoneNote = nil
+					end
+				end
 			end))
 		end
 
@@ -1708,8 +1728,11 @@ do (function()
 		elseif curHp < engagedBestHp - 0.5 then
 			engagedBestHp = curHp
 			engagedLastDropAt = now
+		elseif (now - engagedLastDropAt) >= (lim.stuckTimeoutSec * 0.5) and (now - lastUnsheatheAt) >= 4.0 and (targetHrp.Position - myHrp.Position).Magnitude <= 18 then
+			lastUnsheatheAt = now
+			GameAdapter.tapAction("Weapon")
 		elseif (now - engagedLastDropAt) >= lim.stuckTimeoutSec and (targetHrp.Position - myHrp.Position).Magnitude <= 18 then
-			targetBlacklist[targetModel] = now + lim.blacklistDurationSec
+			targetBlacklist[targetModel] = now + math.min(lim.blacklistDurationSec, 8.0)
 			engagedTarget = nil
 			return false
 		end
@@ -3242,14 +3265,22 @@ do (function()
 		end
 
 		-- 4. Clock in on Jujutsu Tech phone app so Ijichi dispatches a job (Phone.luau)
-		if (now - lastMissionDoneAt) >= 1.8 and (now - lastPhoneClockAt) >= 8.5 then
+		local realPhoneState = tostring(LocalPlayer:GetAttribute("PhoneState") or missionState.phoneState or "off")
+		local phoneNote = tostring(missionState.phoneNote or "")
+		if realPhoneState == "off" and phoneNote:lower():find("vouch", 1, true) then
+			Automation.jobSummary = "Phone blocked: needs Grade vouch"
+			return false, "Grade vouch required before Phone Jobs"
+		end
+
+		if realPhoneState ~= "waiting" and (now - lastMissionDoneAt) >= 1.8 and (now - lastPhoneClockAt) >= 8.5 then
 			lastPhoneClockAt = now
 			local phoneRem = getRemote("Phone", "RemoteEvent")
 			if phoneRem then
 				pcall(function() phoneRem:FireServer("In") end)
 			end
 		end
-		Automation.jobSummary = "Clocked in, waiting for call"
+		Automation.jobSummary = (realPhoneState == "waiting") and "Clocked in, waiting for call"
+			or ((phoneNote ~= "") and ("Phone: " .. phoneNote:sub(1, 44)) or "Clocking in on phone...")
 
 		if not allowWaitingFallback then
 			return false, "Waiting for phone call"
@@ -3716,23 +3747,44 @@ do (function()
 			missionState.kneelSeenAt = 0
 		end
 
-		-- 1. Optional Low-HP Aerial Breather (< 25% -> 55% HP) + Auto Bandage (S.farm.lowHpSafe, OFF by default)
+		-- 1. Optional Low-HP Underground Breather (< 25% -> 60% HP) + Auto Bandage (S.farm.lowHpSafe)
+		--    Stays ~20 studs underground and ~14 studs offset (~24st total): unreachable by melee/AoE
+		--    while remaining WELL INSIDE boss aggro/leash radius so boss HP never resets!
 		local hpPct = (myHum.Health / math.max(myHum.MaxHealth, 1)) * 100
-		if farmOn and S.farm.lowHpSafe == true then
+		if farmOn and S.farm.lowHpSafe == true and myHum.Health > 0 then
 			if hpPct < 25 then
-				lowHpRetreating = true
-			elseif hpPct >= 55 then
+				if not lowHpRetreating then
+					lowHpRetreating = true
+					local tAnchor = nil
+					if engagedTarget and engagedTarget.Parent then
+						tAnchor = Movement.getModelPos(engagedTarget)
+					end
+					missionState.retreatAnchor = tAnchor or myHrp.Position
+				end
+			elseif hpPct >= 60 then
 				lowHpRetreating = false
+				missionState.retreatAnchor = nil
 			end
 			if lowHpRetreating then
 				stopChargingCe()
-				dismountUnderneathIfNeeded(myChar, myHrp)
 				Movement.setFarmDriving(true)
+				local anchor = missionState.retreatAnchor or myHrp.Position
+				if engagedTarget and engagedTarget.Parent then
+					local liveAnchor = Movement.getModelPos(engagedTarget)
+					if liveAnchor then anchor = liveAnchor end
+				end
+				local away = Vector3.new(myHrp.Position.X - anchor.X, 0, myHrp.Position.Z - anchor.Z)
+				away = (away.Magnitude > 0.25) and away.Unit or Vector3.new(1, 0, 0)
+				local floorMin = (AC_LIMITS.automation.voidFloorY or -180) + 14
 				local raidBounds = RaidHelper.isActive() and RaidHelper.getArenaBounds(now) or nil
-				local maxSafeY = raidBounds and raidBounds.maxY or math.max(320, myHrp.Position.Y + 45)
-				local safePos = Vector3.new(myHrp.Position.X, math.min(myHrp.Position.Y + 30 * math.min(dt, 0.05), maxSafeY), myHrp.Position.Z)
+				local safePos = Vector3.new(
+					anchor.X + away.X * 14,
+					math.max(anchor.Y - 20, floorMin),
+					anchor.Z + away.Z * 14
+				)
 				if raidBounds then safePos = RaidHelper.clampPos(safePos, now) end
-				myHrp.CFrame = myHrp.CFrame.Rotation + safePos
+				underneathActive = true
+				Movement.stepTowardPoint(myChar, myHrp, safePos, 48, dt, 0)
 				myHrp.AssemblyLinearVelocity = Vector3.zero
 				myHrp.AssemblyAngularVelocity = Vector3.zero
 				Movement.armSoftLanding(0.5)
@@ -3742,11 +3794,12 @@ do (function()
 					local bandRem = getRemote("Bandaging", "RemoteEvent")
 					if bandRem then pcall(function() bandRem:FireServer("start") end) end
 				end
-				Automation.status = ("Low HP (%d%%), recovering"):format(math.floor(hpPct + 0.5))
+				Automation.status = ("Low HP (%d%%), healing underground"):format(math.floor(hpPct + 0.5))
 				return
 			end
 		else
 			lowHpRetreating = false
+			missionState.retreatAnchor = nil
 		end
 
 		-- 2. Post-Kill / Nearby Loot, Cursed Orb & Yen Sweep (skipped if carrying mission item/body!)
@@ -3786,10 +3839,15 @@ do (function()
 		end
 
 		-- 3B. Auto-Vouch for School-Route Grade Promotion when GradeExp is 100% full
-		if farmOn and not RaidHelper.isActive() and not isInActiveMission() and getActivePickupCar() == nil and not Movement.isLocalInCombat(myChar) then
+		--     Uses GuideNext JSON pin first (works even when the marked Kaisen NPC is streamed out!),
+		--     falling back to live Workspace.World.Entities scan.
+		local phoneVouchBlocked = tostring(missionState.phoneNote or ""):lower():find("vouch", 1, true) ~= nil
+		if farmOn and not RaidHelper.isActive() and not isInActiveMission() and getActivePickupCar() == nil
+			and (phoneVouchBlocked or not Movement.isLocalInCombat(myChar))
+		then
 			local gExp = tonumber(LocalPlayer:GetAttribute("GradeExp")) or 0
 			local gNext = tonumber(LocalPlayer:GetAttribute("GradeExpNext")) or 0
-			if gNext > 0 and gExp >= gNext then
+			if (gNext > 0 and gExp >= gNext) or phoneVouchBlocked then
 				if (not missionState.promoFetching) and ((now - missionState.promoCheckedAt) >= 25.0 or not missionState.promoCache) then
 					missionState.promoFetching = true
 					missionState.promoCheckedAt = now
@@ -3805,12 +3863,41 @@ do (function()
 					end))
 				end
 				local prm = missionState.promoCache
-				if type(prm) == "table" and prm.Route == "school" and prm.Full and (not prm.Ready) and (not prm.Assessing)
+				local needVouch = phoneVouchBlocked or (
+					type(prm) == "table" and prm.Route == "school" and prm.Full and (not prm.Ready) and (not prm.Assessing)
 					and (tonumber(prm.Have) or 0) < (tonumber(prm.Count) or 1)
-				then
+				)
+				if needVouch then
+					local bestId, bestPos, bestD, bestLabel = nil, nil, math.huge, "Sorcerer"
+					-- Priority 1: GuideNext JSON pin (exact world Vector3 + kaisenId even when streamed out!)
+					local rawGuide = LocalPlayer:GetAttribute("GuideNext")
+					if type(rawGuide) == "string" and rawGuide ~= "" then
+						local okG, decG = pcall(HttpService.JSONDecode, HttpService, rawGuide)
+						if okG and type(decG) == "table" then
+							for _, entry in ipairs(decG) do
+								if type(entry) == "table" then
+									local txt = (tostring(entry.Text or "") .. " " .. tostring(entry.Sub or "") .. " " .. tostring(entry.Id or "")):lower()
+									local pm = tostring(entry.PinModel or "")
+									if txt:find("vouch", 1, true) and type(entry.Pin) == "table" and #entry.Pin == 3 then
+										local kId = (pm:sub(1, 7) == "kaisen:") and pm:sub(8) or nil
+										local triedExp = kId and missionState.vouchTried[kId]
+										if not triedExp or now >= triedExp then
+											local p = Vector3.new(tonumber(entry.Pin[1]) or 0, tonumber(entry.Pin[2]) or 0, tonumber(entry.Pin[3]) or 0)
+											bestId = kId
+											bestPos = p
+											bestD = (p - myHrp.Position).Magnitude
+											bestLabel = tostring(entry.PinName or entry.Text or "Grade Vouch NPC")
+											break
+										end
+									end
+								end
+							end
+						end
+					end
+
+					-- Priority 2: Streamed-in Kaisen NPC in Workspace.World.Entities
 					local gradeNumMap = { ["Grade 4"] = 1, ["Grade 3"] = 2, ["Grade 2"] = 3, ["Semi-Grade 1"] = 4, ["Grade 1"] = 5, ["Special Grade"] = 6 }
-					local minG = gradeNumMap[tostring(prm.Min or "")] or 4
-					local bestK, bestId, bestPos, bestD = nil, nil, nil, math.huge
+					local minG = gradeNumMap[tostring(type(prm) == "table" and prm.Min or "")] or 4
 					local world = Workspace:FindFirstChild("World")
 					local ents = world and world:FindFirstChild("Entities")
 					if ents then
@@ -3820,26 +3907,28 @@ do (function()
 								local g = tonumber(m:GetAttribute("KaisenGrade")) or 0
 								local st = tostring(m:GetAttribute("KaisenState") or "")
 								local triedExp = missionState.vouchTried[kId]
-								if g >= minG and st ~= "dead" and st ~= "fight" and (not triedExp or now >= triedExp) then
+								if (bestId and kId == bestId) or (not bestPos and g >= minG and st ~= "dead" and st ~= "fight" and (not triedExp or now >= triedExp)) then
 									local p = Movement.getModelPos(m)
 									if p then
 										local d = (p - myHrp.Position).Magnitude
-										if d < bestD then
-											bestK, bestId, bestPos, bestD = m, kId, p, d
+										if (bestId and kId == bestId) or d < bestD then
+											bestId, bestPos, bestD = kId, p, d
+											bestLabel = tostring(m:GetAttribute("KaisenName") or bestLabel)
 										end
 									end
 								end
 							end
 						end
 					end
-					if bestK and bestId and bestPos then
+
+					if bestPos then
 						dismountUnderneathIfNeeded(myChar, myHrp)
-						if bestD > 8.5 then
+						if bestD > 9.5 then
 							Movement.setFarmDriving(true)
-							Movement.stepTowardPoint(myChar, myHrp, bestPos + Vector3.new(0, 2.0, 0), S.move.tweenSpeed, dt, 12)
-							Automation.status = ("Seeking Grade vouch: %s (%dm)"):format(tostring(bestK:GetAttribute("KaisenName") or "Sorcerer"), math.floor(bestD + 0.5))
+							Movement.stepTowardPoint(myChar, myHrp, bestPos + Vector3.new(0, 2.0, 0), S.move.tweenSpeed, dt, 16)
+							Automation.status = ("Seeking Grade vouch: %s (%dm)"):format(bestLabel, math.floor(bestD + 0.5))
 							return
-						elseif not missionState.vouchBusy then
+						elseif bestId and not missionState.vouchBusy then
 							Movement.setFarmDriving(false)
 							missionState.vouchBusy = true
 							missionState.vouchTried[bestId] = now + 300
@@ -3853,6 +3942,7 @@ do (function()
 											if type(ch) == "table" and ch.Option == "vouch" then
 												pcall(function() kt:InvokeServer("option", bestId, "vouch") end)
 												missionState.promoCheckedAt = 0
+												missionState.phoneNote = nil
 												break
 											end
 										end

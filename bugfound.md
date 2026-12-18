@@ -71,3 +71,36 @@ Catatan seluruh bug dan celah otomasi yang ditemukan secara langsung saat menjal
 ### Status Patch `v1.3`
 - **#1 (Shrine AutoStats watchdog)**, **#2 (Quest Kneel auto-leave)**, **#3 (Auto-Vouch Promosi Grade)**, **#5 (`triggerPromptSafe` non-canceling hold + `fireproximityprompt` fast-path)**, dan **#6 (Rescue/Escort `PathfindingService` overhaul)**: **FIXED di `v1.3`**.
 - **#4 (`ParryEngine` saat `AutoFarm` aktif)**: Masih terbuka untuk audit telemetry lanjutan.
+
+---
+
+## 7. Target Blacklist Deadlock pada Quest Boss Tunggal (`The Homeroom Teacher`) — **FIXED di `v1.4`**
+- **Lokasi**: `src/09_automation_engine.lua` (`engageEnemy` ~baris 1711).
+- **Gejala Live**: Saat melawan `The Homeroom Teacher` di `Class Dismissed`, jika HP boss tidak turun selama `12s`, boss langsung masuk `targetBlacklist` selama `20s`, sementara bot berdiri diam dengan status `"Waiting for quest enemies: Class Dismissed"` padahal boss berdiri 3 stud di depannya.
+- **Penyebab & Alasan**: `stuckTimeoutSec = 12s` mem-blacklist satu-satunya target tanpa mencoba re-unsheathe weapon lebih dulu, dan durasi blacklist `20s` terlalu panjang untuk quest boss tunggal.
+- **Cara Penyelesaian (Diterapkan di `v1.4`)**:
+  1. Pada setengah timeout (`6s` tanpa HP turun), kirim `GameAdapter.tapAction("Weapon")` untuk memastikan stance/senjata tidak tersarung.
+  2. Batasi blacklist target dekat menjadi maksimal `8s`.
+
+---
+
+## 8. `PhoneState == "off"` Ditutupi Label `"Clocked in, waiting for call"` & Auto-Vouch Gagal Saat NPC Streamed-Out — **FIXED di `v1.4`**
+- **Lokasi**: `src/09_automation_engine.lua` (`stepPhoneJobs` & blok `3B` Auto-Vouch).
+- **Gejala Live**: Bot terus menampilkan `jobSummary = "Clocked in, waiting for call"` selama >3 menit tanpa panggilan Ijichi padahal `LocalPlayer:GetAttribute("PhoneState") == "off"`. Probe `Phone.OnClientEvent` membuktikan server menolak `Phone:FireServer("In")` dengan pesan: `"Vouch first: 1 more vouch for Grade 1. Ask Kenji Ikeda - they're marked on your screen, top left. No jobs until then."` Sementara Auto-Vouch `v1.3` hanya men-scan `Workspace.World.Entities` yang kosong karena NPC Kaisen sedang streamed-out (`StreamingEnabled`).
+- **Penyebab & Alasan**: `stepPhoneJobs` tidak mendengarkan `Phone.OnClientEvent("State")` atau mengecek atribut `PhoneState`, dan Auto-Vouch tidak membaca pin koordinat `LocalPlayer:GetAttribute("GuideNext")` (JSON) yang dikirim server untuk NPC vouch yang sedang jauh.
+- **Cara Penyelesaian (Diterapkan di `v1.4`)**:
+  1. Pasang listener `Phone.OnClientEvent("State")` untuk menyimpan `phoneState` dan `phoneNote`. Jika `phoneNote` berisi `"vouch"`, tandai `"Phone blocked: needs Grade vouch"` dan yield agar Auto-Vouch langsung mengambil alih (bahkan saat `InCombat`).
+  2. Upgrade Auto-Vouch agar membaca `LocalPlayer:GetAttribute("GuideNext")` JSON terlebih dahulu (`Pin = {x, y, z}` + `PinModel = "kaisen:<id>"`) sehingga bot bisa langsung terbang ke NPC Grade 1+/Special Grade yang ditandai server walau sedang streamed-out.
+
+---
+
+## 9. Low-HP Safe Retreat Terbang ke Langit (`Y = 320`) Mereset HP Boss ke 100% & Mengangkat Karakter Mati — **FIXED di `v1.4`**
+- **Lokasi**: `src/09_automation_engine.lua` (blok `lowHpRetreating` ~baris 3719–3750).
+- **Gejala Live**: Setiap kali HP turun `< 25%`, karakter melayang lurus ke langit (`Y = 86` -> `189` -> `320`), membuat `The Homeroom Teacher` kehilangan aggro dan **mereset HP kembali ke 100%**. Bahkan saat `hp = 0` (mati), karakter masih ikut terangkat ke `Y = 189`.
+- **Penyebab & Alasan**: Logika lama menaikkan `Y` terus-menerus hingga `maxSafeY = 320` (jauh di luar radius leash/aggro boss) dan tidak mengecek `myHum.Health > 0`.
+- **Cara Penyelesaian (Diterapkan di `v1.4`)**:
+  1. Ganti arah retreat menjadi **underground pocket** di `Y = anchorY - 20` (dijaga di atas `voidFloorY + 14` dan di dalam `RaidArena` bila di raid) dengan offset horizontal `14` stud menjauh dari musuh (~`24` stud total: aman dari hitbox melee/AoE tetapi tetap di dalam radius aggro/leash agar **HP boss tidak pernah reset**).
+  2. Wajibkan `myHum.Health > 0` agar karakter yang mati tidak pernah ikut terangkat, dan pulihkan hingga `>= 60%` HP sambil auto-bandage.
+
+### Status Patch `v1.4`
+- **#7 (Blacklist deadlock)**, **#8 (`PhoneState`/Vouch gate + `GuideNext` JSON Auto-Vouch)**, dan **#9 (Underground Low-HP Retreat anti-boss-reset)**: **FIXED di `v1.4`**.
