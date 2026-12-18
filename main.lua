@@ -360,7 +360,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "1.4",
+	Version            = "1.5",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -11163,6 +11163,10 @@ do (function()
 		phoneState       = nil,
 		phoneNote        = nil,
 		retreatAnchor    = nil,
+		chargeStartedAt  = 0,
+		chargeStartCe    = 0,
+		chargeBackoffTo  = 0,
+		emptyGrounds     = {},
 	}
 
 	local function releaseActivePromptHold()
@@ -12912,7 +12916,7 @@ do (function()
 			if isBossTargetEnabled(b.name) or isBossTargetEnabled(b.key) then
 				anySelected = true
 				local rewardOk = (not skipRewardCd) or b.fullReward
-				if b.isUp and rewardOk and typeof(b.pos) == "Vector3" then
+				if b.isUp and rewardOk and typeof(b.pos) == "Vector3" and b.pos.Magnitude >= 25 then
 					local d = (b.pos - myHrp.Position).Magnitude
 					if d < bestDist then
 						bestDist = d
@@ -14073,22 +14077,34 @@ do (function()
 	end
 
 	local function stepCursedGrounds(myChar, myHrp, dt, now)
+		-- Kill any live curse already close to us before flying across the map
+		local nearFoe, nHrp, nHp, nMax = scanNearestEnemy(myChar, myHrp.Position, 220, false, now)
+		if nearFoe and nHrp then
+			Automation.activeTask = "Cursed Grounds"
+			return engageEnemy(myChar, myHrp, nearFoe, nHrp, nHp, nMax, dt, now)
+		end
+
 		local titan = ReplicatedStorage:FindFirstChild("Titan")
 		local negFolder = titan and titan:FindFirstChild("NegativityState")
 		if not negFolder then return false, "No cursed grounds" end
 
-		local bestAnchor, bestScore = nil, 0.25
+		local bestAnchor, bestName, bestScore = nil, nil, 0.25
 		for _, place in ipairs(negFolder:GetChildren()) do
-			local anc = place:GetAttribute("Anchor")
-			local lvl = tonumber(place:GetAttribute("Negativity") or place:GetAttribute("Level") or place:GetAttribute("Heat")) or 0
-			if typeof(anc) == "Vector3"
-				and math.abs(anc.X) < 9000
-				and math.abs(anc.Z) < 9000
-				and anc.Y < 1500
-				and lvl > bestScore
-			then
-				bestScore = lvl
-				bestAnchor = anc
+			local cd = missionState.emptyGrounds[place.Name]
+			if not cd or now >= cd then
+				local anc = place:GetAttribute("Anchor")
+				local lvl = tonumber(place:GetAttribute("Negativity") or place:GetAttribute("Level") or place:GetAttribute("Heat")) or 0
+				if typeof(anc) == "Vector3"
+					and anc.Magnitude >= 25
+					and math.abs(anc.X) < 9000
+					and math.abs(anc.Z) < 9000
+					and anc.Y < 1500
+					and lvl > bestScore
+				then
+					bestScore = lvl
+					bestAnchor = anc
+					bestName = place.Name
+				end
 			end
 		end
 		if not bestAnchor then return false, "No high-heat cursed ground" end
@@ -14106,6 +14122,9 @@ do (function()
 			Movement.stepTowardPoint(myChar, myHrp, bestAnchor + Vector3.new(0, 3.0, 0), S.move.tweenSpeed, dt, 24)
 			Automation.status = ("Heading to Cursed Ground (%dm)"):format(math.floor(d + 0.5))
 			return true
+		end
+		if bestName then
+			missionState.emptyGrounds[bestName] = now + 90.0
 		end
 		return false, "Cursed ground cleared"
 	end
@@ -14699,7 +14718,7 @@ do (function()
 			return
 		end
 
-		-- 4. Out-of-combat Sustain: Auto Charge CE & Auto Eat
+		-- 4. Out-of-combat Sustain: Auto Charge CE (with anti-stall timeout) & Auto Eat
 		local noCe = (LocalPlayer:GetAttribute("Energy") == "none")
 		if not noCe and getActivePickupCar() == nil then
 			local curCe = tonumber(myChar:GetAttribute("CursedEnergy") or LocalPlayer:GetAttribute("CursedEnergy")) or 100
@@ -14708,13 +14727,30 @@ do (function()
 			local yieldNow = Automation.shouldYieldToDefense(now)
 			if yieldNow or ceRatio >= 0.78 then
 				stopChargingCe()
-			elseif ceRatio < 0.22 and not Movement.isLocalInCombat(myChar) then
-				chargingCeNow = true
-				dismountUnderneathIfNeeded(myChar, myHrp)
-				Movement.setFarmDriving(false)
-				GameAdapter.setHoldAction("Charge", true)
-				Automation.status = ("Charging Cursed Energy (%d%%)..."):format(math.floor(ceRatio * 100))
-				return
+				missionState.chargeStartedAt = 0
+			elseif ceRatio < 0.22 and not Movement.isLocalInCombat(myChar) and now >= (missionState.chargeBackoffTo or 0) then
+				if not chargingCeNow or (missionState.chargeStartedAt or 0) == 0 then
+					missionState.chargeStartedAt = now
+					missionState.chargeStartCe = curCe
+				end
+				local elapsed = now - missionState.chargeStartedAt
+				if (elapsed >= 3.5 and curCe <= (missionState.chargeStartCe or 0) + 2) or elapsed >= 7.0 then
+					stopChargingCe()
+					missionState.chargeStartedAt = 0
+					missionState.chargeBackoffTo = now + 22.0
+				else
+					chargingCeNow = true
+					dismountUnderneathIfNeeded(myChar, myHrp)
+					Movement.setFarmDriving(false)
+					GameAdapter.setHoldAction("Charge", true)
+					Automation.status = ("Charging Cursed Energy (%d%%)..."):format(math.floor(ceRatio * 100))
+					return
+				end
+			else
+				if chargingCeNow then
+					stopChargingCe()
+					missionState.chargeStartedAt = 0
+				end
 			end
 		end
 

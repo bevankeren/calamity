@@ -104,3 +104,35 @@ Catatan seluruh bug dan celah otomasi yang ditemukan secara langsung saat menjal
 
 ### Status Patch `v1.4`
 - **#7 (Blacklist deadlock)**, **#8 (`PhoneState`/Vouch gate + `GuideNext` JSON Auto-Vouch)**, dan **#9 (Underground Low-HP Retreat anti-boss-reset)**: **FIXED di `v1.4`**.
+
+---
+
+## 10. `Charging Cursed Energy` Macet Tanpa Batas Waktu Saat `CursedCharging == false`
+- **Lokasi**: `src/09_automation_engine.lua` (blok `4. Out-of-combat Sustain` ~baris 3973–3990).
+- **Gejala Live**: Karakter berhenti total selama `> 60` detik dengan status `"Charging Cursed Energy (21%)..."` pada `CursedEnergy = 47.6 / 207`, sementara atribut server `LocalPlayer:GetAttribute("CursedCharging")` tetap `false` (tidak benar-benar nge-charge), sehingga EXP/menit jatuh ke `0`.
+- **Penyebab & Alasan**: Ketika `ceRatio < 0.22` dan `not InCombat`, loop langsung `GameAdapter.setHoldAction("Charge", true)` lalu `return` setiap frame tanpa batas waktu (timeout) dan tanpa memeriksa apakah `CursedEnergy` benar-benar naik atau `CursedCharging == true`.
+- **Cara Penyelesaian**:
+  1. Catat `chargeStartedAt` dan `chargeStartCe`; jika dalam `3.5s` `CursedEnergy` tidak naik (atau `CursedCharging == false`) atau total durasi charge melewati `7.0s`, panggil `stopChargingCe()` dan pasang backoff `chargeBackoffUntil = now + 20.0` agar farm langsung lanjut bertarung/misi.
+
+---
+
+## 11. `stepBossFarm` Terbang ke Koordinat Kosong `{0, 8, -1}` (`Vector3.zero` Fallback) Saat Gate Boss Streamed-Out
+- **Lokasi**: `src/09_automation_engine.lua` (`stepBossFarm` ~baris 2178–2206) & `Movement.getBossStatuses`.
+- **Gejala Live**: `activeTask = "Boss Farm"` menampilkan `"Heading to Choso (10m)"` pada posisi `{0, 8, -1}` di tengah kosong tanpa ada musuh/gate di sekitarnya, lalu jatuh ke `Raids` / idle di `{0, 7, -1}`.
+- **Penyebab & Alasan**: `b.pos` yang berasal dari `BossStatuses` / gate yang belum ter-stream menghasilkan vektor dekat origin (`(0, 0, 0)`), dan `stepBossFarm` tidak memvalidasi bahwa koordinat boss bukan titik kosong dekat origin (`Vector3.zero`) atau mem-verifikasi keberadaan prompt gate setelah tiba.
+- **Cara Penyelesaian**:
+  1. Filter entry boss dengan `b.pos.Magnitude < 25` (koordinat fallback dekat origin `0,0,0`) di `stepBossFarm`.
+  2. Jika sudah tiba di `bestEntry.pos` (`bestDist <= 9.5`) selama `> 4.0s` tanpa menemukan boss hidup maupun prompt gate aktif, tandai boss tersebut cooldown sementara (`60s`) lalu yield `false` ke task prioritas berikutnya.
+
+---
+
+## 12. `stepCursedGrounds` Terjebak Mengulang Hotspot Kosong #1 Tanpa Blacklist & `Clan & Quests` Stuck `"Going to raise Veil (19m)"`
+- **Lokasi**: `src/09_automation_engine.lua` (`stepCursedGrounds` ~baris 3315–3350 & `stepClanAndQuests` Veil handler).
+- **Gejala Live**: `The Abandoned High School` memiliki `Negativity = 0.921` tertinggi tetapi `0` musuh hidup di radius `130` stud. `stepCursedGrounds` terbang ke sana, mengembalikan `"Cursed ground cleared"`, lalu di frame berikutnya kembali memilih `The Abandoned High School` lagi tanpa berpindah ke hotspot #2/#3 yang punya curse hidup — sementara `Clan & Quests` macet di `"Going to raise Veil (19m)"` di `{1014, 15, -62}` tanpa prompt Veil di sekitarnya.
+- **Penyebab & Alasan**: `stepCursedGrounds` tidak menyimpan cooldown/blacklist untuk anchor Cursed Ground yang sudah dicek kosong (`emptyGroundCooldown[placeName] = now + 90`), sehingga selalu menempel pada hotspot tertinggi walau kosong.
+- **Cara Penyelesaian**:
+  1. Tambahkan `emptyGroundCooldown[place.Name] = now + 90` ketika tiba di `bestAnchor` (`d <= 14`) dan `scanNearestEnemy(..., 130)` kosong, agar `stepCursedGrounds` langsung rotasi ke hotspot #2, #3, dst. yang benar-benar ada curse hidup.
+  2. Sebelum terbang jauh ke anchor `NegativityState`, cek apakah sudah ada curse hidup di `Workspace.World.Entities` dalam radius lebih luas agar tidak melewatkan curse yang sudah spawn di depan mata.
+
+### Status Patch `v1.5`
+- **#10 (`Charging Cursed Energy` anti-stall timeout + 22s backoff)**, **#11 (`stepBossFarm` filter koordinat origin `Magnitude < 25`)**, dan **#12 (`stepCursedGrounds` rotasi hotspot kosong 90s + scan curse terdekat 220 stud)**: **FIXED di `v1.5`**.
