@@ -708,9 +708,9 @@ def _():
     c09 = CODE["09_automation_engine.lua"]
     assert 'if carrying and kind == "exit" then' in c09
     assert "if not carrying and kind ~=" in c09
-    assert "local allyScanR = allyNeedsUp and 28 or 75" in c09
+    assert "local allyScanR = allyNeedsUp and 26 or 32" in c09
     assert 'faction == "Ally"' in c09 and 'MissionEscort' in c09 and 'Assessor' in c09
-    assert "Leading ally to exit" in c09
+    assert "Escorting ally to exit" in c09 and "PathfindingService" in c09
 
 
 @case("EC-059", "Co-op MissionWith attribute supported via myMissionRunId()")
@@ -849,7 +849,9 @@ def _():
 
 @case("EC-079", "Attacked while kneeling at Shrine immediately stands up so Auto Parry can defend")
 def _():
-    assert 'if LocalPlayer:GetAttribute("Kneeling") ~= nil and Movement.isLocalInCombat(myChar) then' in CODE["09_automation_engine.lua"]
+    c09 = CODE["09_automation_engine.lua"]
+    assert 'if LocalPlayer:GetAttribute("Kneeling") ~= nil then' in c09
+    assert 'if Movement.isLocalInCombat(myChar) then' in c09 and "kneelSeenAt" in c09
 
 
 @case("EC-080", "Heavenly Restriction (Energy == 'none') skips locked Intelligence & Barrier stats & CE charge")

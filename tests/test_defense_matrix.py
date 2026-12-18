@@ -544,9 +544,9 @@ def verify_bundles() -> None:
         if term in ui_code:
             fail(f"Technical/robotic term leaked in buyer UI (11_ui_builder.lua): {term}")
 
-    # Verify v1.2 release, clean cursor, zero em-dashes, no autoload, all toggles default OFF
-    if not re.search(r'Version\s*=\s*"1\.2"', main_txt):
-        fail("Bundle missing Version = 1.2")
+    # Verify v1.3 release, clean cursor, zero em-dashes, no autoload, all toggles default OFF
+    if not re.search(r'Version\s*=\s*"1\.3"', main_txt):
+        fail("Bundle missing Version = 1.3")
     if "—" in ui_code or "–" in ui_code:
         fail("11_ui_builder.lua must not contain em-dashes or en-dashes in UI copy")
     if "LoadAutoloadConfig" in ui_code:
@@ -581,6 +581,7 @@ def verify_bundles() -> None:
         "CalamityInstaKillChams", "IK_COL_OWNED", "IK_COL_UNOWNED", "stepMissionRouteDoor", "BossSpots", "S.farm.lowHpSafe",
         "reconcileMissionTransitState", "releaseActivePromptHold", "escortAlly", "StoryAct", "findNearestGatherNode",
         "MissionEscort", "EscortUp", "Assessor", "RaidHelper", "scanRaidEnemy", "RaidFoe", "stepAutoSkip",
+        "PathfindingService", "escortPath", "kneelSeenAt", "vouchTried",
     ):
         if req_v23_auto not in auto_code and req_v23_auto not in ov_code:
             fail(f"Missing v2.1-v2.3 feature symbol: {req_v23_auto}")
@@ -630,7 +631,7 @@ def verify_bundles() -> None:
 
     ok(
         f"Bundles verified: unified main.lua ({len(main_txt):,} B) == main_free.lua — "
-        "v1.2 release, 0 hooks, ArrowFarCursor, 0 em-dashes, no autoload, all toggles OFF by default"
+        "v1.3 release, 0 hooks, ArrowFarCursor, 0 em-dashes, no autoload, all toggles OFF by default"
     )
 
 

@@ -424,6 +424,13 @@ do (function()
 		activeHoldKey    = nil,
 		lastStoryDiagAt  = 0,
 		lastVeilCastAt   = 0,
+		escortPath       = { wps = nil, idx = 1, goal = nil, at = 0, computing = false, noPath = false },
+		kneelSeenAt      = 0,
+		promoCache       = nil,
+		promoCheckedAt   = 0,
+		promoFetching    = false,
+		vouchTried       = {},
+		vouchBusy        = false,
 	}
 
 	local function releaseActivePromptHold()
@@ -978,6 +985,10 @@ do (function()
 		if not prompt or not prompt.Parent or not prompt:IsA("ProximityPrompt") or not prompt.Enabled then
 			return false
 		end
+		-- Never cancel or restart our own in-progress hold prompt!
+		if missionState.activeHoldPrompt == prompt and now < activePromptHoldTo then
+			return true
+		end
 		local exp = promptBlacklist[prompt]
 		if exp and now < exp then return false end
 		if (now - lastPromptAt) < AC_LIMITS.automation.promptCooldownSec then
@@ -989,6 +1000,7 @@ do (function()
 			or (prompt.Name == "Door")
 			or (prompt.Name == "ItemPrompt")
 			or (prompt.Name == "Gather")
+			or (prompt.Name == "EscortUp")
 
 		local tries = (promptAttempts[prompt] or 0) + 1
 		promptAttempts[prompt] = tries
@@ -1006,14 +1018,20 @@ do (function()
 		lastPromptAt = now
 		local holdDur = math.clamp(tonumber(prompt.HoldDuration) or 0, 0, 6.0)
 
-		-- Instant prompts (HoldDuration <= 0.15): fireproximityprompt works reliably
-		if holdDur <= 0.15 and firePromptFn then
+		-- Fast-path: try fireproximityprompt on attempt 1 (works instantly even for HoldDuration=1.0 ItemPrompt!)
+		if firePromptFn and (holdDur <= 0.15 or tries == 1) then
 			local ok = pcall(firePromptFn, prompt)
-			if ok then return true end
+			if ok then
+				if holdDur > 0.15 then
+					activePromptHoldTo = now + 0.22
+					missionState.activeHoldPrompt = prompt
+				end
+				return true
+			end
 		end
 
-		-- Hold prompts (e.g. Lacquered box Seal it = 3.0s, Gather = 0.4..1.6s, Revive):
-		-- Perform an authentic InputHoldBegin + VIM key hold so the server accepts the full hold!
+		-- Fallback / real hold prompts (e.g. Lacquered box Seal it = 3.0s, Gather = 0.4..1.6s, Revive):
+		-- Perform an authentic locked InputHoldBegin + VIM key hold so the server accepts the full hold!
 		if holdDur > 0.05 then
 			releaseActivePromptHold()
 			activePromptHoldTo = now + holdDur + 0.30
@@ -2983,16 +3001,22 @@ do (function()
 		end
 
 		if not carrying and escortAlly then
-			-- Kill ANY real hostile monster chasing or attacking the escorted NPC (75st around NPC, 55st around us)!
-			-- If ally needs help getting up, clear enemies within 28st of ally first so hold-E isn't interrupted!
+			-- Kill ONLY enemies genuinely threatening the ally or blocking our floor (32st around ally, 24st around us, |dy| <= 14)!
+			-- Previous 75st/55st sphere pulled us through walls/floors and made Rescue missions take 5+ minutes.
 			local allyNeedsUp = (kind == "help" or escortUpPrompt ~= nil)
-			local allyScanR = allyNeedsUp and 28 or 75
+			local allyScanR = allyNeedsUp and 26 or 32
 			local allyFoe, afHrp, afHp, afMax = scanNearestEnemy(myChar, escortAlly.pos, allyScanR, false, now)
+			if allyFoe and afHrp and math.abs(afHrp.Position.Y - escortAlly.pos.Y) > 14 then
+				allyFoe = nil
+			end
 			if not allyFoe and not allyNeedsUp then
-				allyFoe, afHrp, afHp, afMax = scanNearestEnemy(myChar, myHrp.Position, 55, false, now)
+				allyFoe, afHrp, afHp, afMax = scanNearestEnemy(myChar, myHrp.Position, 24, false, now)
+				if allyFoe and afHrp and math.abs(afHrp.Position.Y - myHrp.Position.Y) > 14 then
+					allyFoe = nil
+				end
 			end
 			if allyFoe and afHrp then
-				Automation.jobSummary = "Escort: clearing curses near ally"
+				Automation.jobSummary = "Escort: clearing nearby threat"
 				return engageEnemy(myChar, myHrp, allyFoe, afHrp, afHp, afMax, dt, now)
 			end
 
@@ -3030,33 +3054,125 @@ do (function()
 			end
 		end
 
-		-- 3. Smooth Escort Guidance (Escort.luau: RunMost=46, Lost=60, Out=10):
-		--    - If ally > 44st away -> regroup back to ally so they never hit Lost=60
-		--    - If ally is 26..44st behind -> PAUSE on the floor so ally sprints forward to catch up (no ping-pong!)
-		--    - If ally <= 26st -> advance steadily toward `exit` at 28 st/s hugging ground, then wait inside Out=10!
+		-- 3. Smooth Ground Pathfinding Escort Guidance (Escort.luau: RunMost=46, Lost=60, Out=10):
+		--    Follows real walkable corridors/stairs via PathfindingService (Humanoid:MoveTo) instead of
+		--    noclip-flying through walls, with adaptive speed so the ally sprints smoothly non-stop!
 		if kind == "exit" and not carrying and escortAlly then
 			dismountUnderneathIfNeeded(myChar, myHrp)
-			if escortAlly.dist > 44 then
+			local myHum = myChar:FindFirstChildOfClass("Humanoid")
+			local allyDy = math.abs(escortAlly.pos.Y - myHrp.Position.Y)
+			if escortAlly.dist > 46 or allyDy > 14 then
+				missionState.escortPath.wps = nil
 				Movement.setFarmDriving(true)
 				Movement.stepTowardPoint(myChar, myHrp, escortAlly.pos + Vector3.new(0, 2.2, 0), S.move.tweenSpeed, dt, 0)
 				Automation.status = ("Regrouping with ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
 				Automation.jobSummary = ("Escort: regrouping with ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
 				return true
-			elseif escortAlly.dist > 26 and dist > 10 then
-				Movement.setFarmDriving(false)
-				Movement.armSoftLanding(0.5)
-				Automation.status = ("Waiting for ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
-				Automation.jobSummary = ("Escort: waiting for ally (%dm to exit)"):format(math.floor(dist + 0.5))
-				return true
 			elseif dist <= 9.5 then
 				Movement.setFarmDriving(false)
 				Movement.armSoftLanding(0.5)
+				if myHum then myHum:MoveTo(myHrp.Position) end
 				Automation.status = ("At exit, waiting for ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
 				Automation.jobSummary = "Escort: waiting at exit"
 				return true
 			else
+				local ep = missionState.escortPath
+				local needRecompute = (not ep.computing) and (
+					(not ep.wps)
+					or (not ep.goal)
+					or ((ep.goal - tPos).Magnitude > 12)
+					or ((now - ep.at) >= 1.6)
+					or (ep.idx > #(ep.wps or {}))
+				)
+				if needRecompute then
+					ep.computing = true
+					ep.at = now
+					ep.goal = tPos
+					local startP = myHrp.Position
+					local endP = tPos
+					regTask(task.spawn(function()
+						local pfs = game:GetService("PathfindingService")
+						local path = pfs:CreatePath({
+							AgentRadius = 2.5,
+							AgentHeight = 5.0,
+							AgentCanJump = true,
+							WaypointSpacing = 12,
+						})
+						local okP = pcall(function() path:ComputeAsync(startP, endP) end)
+						if okP and path.Status == Enum.PathStatus.Success then
+							local wps = path:GetWaypoints()
+							if #wps >= 2 then
+								ep.wps = wps
+								ep.idx = 2
+								ep.noPath = false
+							else
+								ep.wps = nil
+								ep.noPath = true
+							end
+						else
+							ep.wps = nil
+							ep.noPath = true
+						end
+						ep.computing = false
+					end))
+				end
+
+				-- Adaptive ground speed: full sprint (38) when ally is close, smooth pace (26->14) when ally lags
+				local adaptiveSpd = (escortAlly.dist <= 26) and 38
+					or ((escortAlly.dist <= 36) and 26 or 14)
+
+				if ep.wps and ep.idx <= #ep.wps and myHum then
+					-- Advance past reached waypoints
+					while ep.idx <= #ep.wps do
+						local wp = ep.wps[ep.idx]
+						local dWp = Vector3.new(wp.Position.X - myHrp.Position.X, 0, wp.Position.Z - myHrp.Position.Z).Magnitude
+						if dWp <= 4.5 and math.abs(wp.Position.Y - myHrp.Position.Y) <= 6.0 then
+							ep.idx = ep.idx + 1
+						else
+							break
+						end
+					end
+					local curWp = ep.wps[ep.idx]
+					if curWp then
+						Movement.setFarmDriving(false)
+						if myHum.WalkSpeed < adaptiveSpd then
+							pcall(function() myHum.WalkSpeed = adaptiveSpd end)
+						end
+						if curWp.Action == Enum.PathWaypointAction.Jump then
+							pcall(function() myHum.Jump = true end)
+						end
+						pcall(function() myHum:MoveTo(curWp.Position) end)
+						Automation.status = ("Escorting ally to exit (%dm)"):format(math.floor(dist + 0.5))
+						Automation.jobSummary = ("Escort: running route (%dm, ally %dm)"):format(math.floor(dist + 0.5), math.floor(escortAlly.dist + 0.5))
+						return true
+					end
+				end
+
+				-- No walkable path (closed Door/Lift or gap): try forward mission door first before gentle ground glide
+				if ep.noPath then
+					local kit, placeFolder = resolveActiveMissionKit()
+					local doorPr, doorPos = findForwardMissionDoor(kit, placeFolder, myHrp.Position, nil)
+					if doorPr and doorPos then
+						local dDoor = (doorPos - myHrp.Position).Magnitude
+						if dDoor <= 6.5 then
+							Movement.setFarmDriving(false)
+							if triggerPromptSafe(doorPr, now) then
+								missionState.doorUseCooldown[doorPr] = now + 6.0
+							end
+							Automation.status = "Opening mission door for ally..."
+							return true
+						elseif dDoor < dist then
+							Movement.setFarmDriving(true)
+							Movement.stepTowardPoint(myChar, myHrp, doorPos + Vector3.new(0, 1.5, 0), adaptiveSpd, dt, 0)
+							Automation.status = ("Leading ally to door (%dm)"):format(math.floor(dDoor + 0.5))
+							return true
+						end
+					end
+				end
+
+				-- Fallback: smooth ground-level glide matching adaptiveSpd
 				Movement.setFarmDriving(true)
-				Movement.stepTowardPoint(myChar, myHrp, tPos + Vector3.new(0, 2.0, 0), math.min(S.move.tweenSpeed, 28), dt, 0)
+				Movement.stepTowardPoint(myChar, myHrp, tPos + Vector3.new(0, 1.5, 0), math.min(S.move.tweenSpeed, adaptiveSpd), dt, 0)
 				Automation.status = ("Leading ally to exit (%dm)"):format(math.floor(dist + 0.5))
 				Automation.jobSummary = ("Escort: leading ally to exit (%dm)"):format(math.floor(dist + 0.5))
 				return true
@@ -3575,9 +3691,29 @@ do (function()
 			return
 		end
 
-		-- If attacked while kneeling at a Shrine, stand up immediately so Auto Parry can defend (EC-079)
-		if LocalPlayer:GetAttribute("Kneeling") ~= nil and Movement.isLocalInCombat(myChar) then
-			leaveShrineIfOwned()
+		-- If attacked while kneeling at a Shrine, stand up immediately so Auto Parry can defend (EC-079).
+		-- Also auto-exit Shrine if stuck kneeling after a "Kneel at a shrine" quest or stalled AutoStats session!
+		if LocalPlayer:GetAttribute("Kneeling") ~= nil then
+			if missionState.kneelSeenAt == 0 then
+				missionState.kneelSeenAt = now
+			end
+			if Movement.isLocalInCombat(myChar) then
+				leaveShrineIfOwned()
+				local shRem = getRemote("Shrine", "RemoteEvent")
+				if shRem then pcall(function() shRem:FireServer("leave") end) end
+				missionState.kneelSeenAt = 0
+			elseif not shrineBusy then
+				local maxWait = S.farm.autoStats and 7.5 or 1.6
+				if (now - missionState.kneelSeenAt) >= maxWait then
+					leaveShrineIfOwned()
+					local shRem = getRemote("Shrine", "RemoteEvent")
+					if shRem then pcall(function() shRem:FireServer("leave") end) end
+					if S.farm.autoStats then shrineBackoffTo = now + 12.0 end
+					missionState.kneelSeenAt = 0
+				end
+			end
+		else
+			missionState.kneelSeenAt = 0
 		end
 
 		-- 1. Optional Low-HP Aerial Breather (< 25% -> 55% HP) + Auto Bandage (S.farm.lowHpSafe, OFF by default)
@@ -3646,6 +3782,91 @@ do (function()
 			if runShrineStatSession(myChar, myHrp, dt, now) then
 				stopChargingCe()
 				return
+			end
+		end
+
+		-- 3B. Auto-Vouch for School-Route Grade Promotion when GradeExp is 100% full
+		if farmOn and not RaidHelper.isActive() and not isInActiveMission() and getActivePickupCar() == nil and not Movement.isLocalInCombat(myChar) then
+			local gExp = tonumber(LocalPlayer:GetAttribute("GradeExp")) or 0
+			local gNext = tonumber(LocalPlayer:GetAttribute("GradeExpNext")) or 0
+			if gNext > 0 and gExp >= gNext then
+				if (not missionState.promoFetching) and ((now - missionState.promoCheckedAt) >= 25.0 or not missionState.promoCache) then
+					missionState.promoFetching = true
+					missionState.promoCheckedAt = now
+					regTask(task.spawn(function()
+						local jRem = getRemote("Job", "RemoteFunction")
+						if jRem then
+							local okJ, resJ = pcall(function() return jRem:InvokeServer("Info") end)
+							if okJ and type(resJ) == "table" then
+								missionState.promoCache = resJ.Promo
+							end
+						end
+						missionState.promoFetching = false
+					end))
+				end
+				local prm = missionState.promoCache
+				if type(prm) == "table" and prm.Route == "school" and prm.Full and (not prm.Ready) and (not prm.Assessing)
+					and (tonumber(prm.Have) or 0) < (tonumber(prm.Count) or 1)
+				then
+					local gradeNumMap = { ["Grade 4"] = 1, ["Grade 3"] = 2, ["Grade 2"] = 3, ["Semi-Grade 1"] = 4, ["Grade 1"] = 5, ["Special Grade"] = 6 }
+					local minG = gradeNumMap[tostring(prm.Min or "")] or 4
+					local bestK, bestId, bestPos, bestD = nil, nil, nil, math.huge
+					local world = Workspace:FindFirstChild("World")
+					local ents = world and world:FindFirstChild("Entities")
+					if ents then
+						for _, m in ipairs(ents:GetChildren()) do
+							if m:IsA("Model") and m:GetAttribute("Kaisen") ~= nil then
+								local kId = tostring(m:GetAttribute("Kaisen"))
+								local g = tonumber(m:GetAttribute("KaisenGrade")) or 0
+								local st = tostring(m:GetAttribute("KaisenState") or "")
+								local triedExp = missionState.vouchTried[kId]
+								if g >= minG and st ~= "dead" and st ~= "fight" and (not triedExp or now >= triedExp) then
+									local p = Movement.getModelPos(m)
+									if p then
+										local d = (p - myHrp.Position).Magnitude
+										if d < bestD then
+											bestK, bestId, bestPos, bestD = m, kId, p, d
+										end
+									end
+								end
+							end
+						end
+					end
+					if bestK and bestId and bestPos then
+						dismountUnderneathIfNeeded(myChar, myHrp)
+						if bestD > 8.5 then
+							Movement.setFarmDriving(true)
+							Movement.stepTowardPoint(myChar, myHrp, bestPos + Vector3.new(0, 2.0, 0), S.move.tweenSpeed, dt, 12)
+							Automation.status = ("Seeking Grade vouch: %s (%dm)"):format(tostring(bestK:GetAttribute("KaisenName") or "Sorcerer"), math.floor(bestD + 0.5))
+							return
+						elseif not missionState.vouchBusy then
+							Movement.setFarmDriving(false)
+							missionState.vouchBusy = true
+							missionState.vouchTried[bestId] = now + 300
+							Automation.status = "Requesting Grade vouch..."
+							regTask(task.spawn(function()
+								local kt = getRemote("KaisenTalk", "RemoteFunction")
+								if kt then
+									local okG, gr = pcall(function() return kt:InvokeServer("greet", bestId) end)
+									if okG and type(gr) == "table" and type(gr.choices) == "table" then
+										for _, ch in ipairs(gr.choices) do
+											if type(ch) == "table" and ch.Option == "vouch" then
+												pcall(function() kt:InvokeServer("option", bestId, "vouch") end)
+												missionState.promoCheckedAt = 0
+												break
+											end
+										end
+									end
+								end
+								task.wait(0.4)
+								missionState.vouchBusy = false
+							end))
+							return
+						end
+					end
+				end
+			else
+				missionState.promoCache = nil
 			end
 		end
 
