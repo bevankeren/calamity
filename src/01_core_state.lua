@@ -154,7 +154,7 @@ end
 -- Provenance: CALAMITY Universe 10771959469 (2026-12-17, Live MCP Verified v1305)
 -- ============================================================================
 local SUPPORTED_PLACES = {
-	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, minVersion = 1295, version = 1305, role = "gameplay" },
+	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, minVersion = 1295, version = 1310, role = "gameplay" },
 	[106602008843053] = { name = "CALAMITY (Ranked)", gameId = 10771959469, version = nil,  role = "ranked" },
 	[113191753203169] = { name = "CALAMITY (Menu)",   gameId = 10771959469, version = 2404, role = "menu" },
 }
@@ -194,7 +194,7 @@ end
 local AC_LIMITS = {
 	gameId = 10771959469,
 	gameplayPlaceId = 92364864530407,
-	verifiedPlaceVersion = 1305,
+	verifiedPlaceVersion = 1310,
 	networker = {
 		maxFrameVirtualBytes = 8000,
 		minCallVirtualBytes  = 800, -- >10 raw FireServer calls/frame triggers "Flood"
@@ -202,7 +202,7 @@ local AC_LIMITS = {
 		minToggleGapSec      = 0.025,
 	},
 	guard = {
-		baseParryWindowSec    = 0.30,  -- Base raise-guard parry window
+		baseParryWindowSec    = 0.25,  -- Verified live PlaceVersion 1308 BehaviorAdded Parry.LifeTime = 0.25s
 		perfectParryWindowSec = 0.10,  -- Guard.Knobs.PerfectWindow (first 100ms = guardbreak)
 		defReadScale          = 1.40,  -- SkillTree def_read (+40% parry window)
 		heavenlyParryBonus    = 0.25,  -- Config.Heavenly.Passives.Parry (+25% when Energy == "none")
@@ -360,7 +360,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "1.9",
+	Version            = "2.3",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",

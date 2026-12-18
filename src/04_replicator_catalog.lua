@@ -382,8 +382,8 @@ do
 			kind = "projectile", src = "World:TreeThrow",
 			branches = {
 				Hold           = { kind = "ignore" },
-				Throw          = { kind = "projectile", speed = 120, range = 140, radius = 6.5, gravity = 55, resp = "parry" },
-				Fling          = { kind = "projectile", speed = 120, range = 160, radius = 6.5, gravity = 62, resp = "parry" },
+				Throw          = { kind = "projectile", isLaunch = true, speed = 120, range = 140, radius = 6.5, gravity = 55, resp = "parry" },
+				Fling          = { kind = "projectile", isLaunch = true, speed = 120, range = 160, radius = 6.5, gravity = 62, resp = "parry" },
 				Hit            = { kind = "ignore" },
 				Fall           = { kind = "ignore" },
 				Break          = { kind = "ignore" },
@@ -1240,7 +1240,7 @@ do
 			},
 		},
 		["Abilities/Strength/Repress"] = {
-			kind = "melee_tele", src = "Strength:Repress",
+			kind = "ignore", src = "Strength:Repress",
 			branches = {
 				[1]  = { kind = "cancel" }, -- post-grab catch
 				[-1] = { kind = "ignore" },

@@ -955,7 +955,7 @@ do (function()
 		if (now - (GameAdapter.lastDashFireAt or 0)) < lim.dodgeYieldSec then
 			return true, "rolling"
 		end
-		local pingExtra = (ClientCtx.getPingMs() * 0.00055)
+		local pingExtra = (ClientCtx.getPingMs() * 0.001) + 0.12
 		local yieldWindow = lim.parryYieldEtaSec + pingExtra
 		for _, th in pairs(ParryEngine.activeThreats or {}) do
 			if type(th) == "table" and not th.triggered and type(th.hitTime) == "number" then

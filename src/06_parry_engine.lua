@@ -53,6 +53,7 @@ do
 		lastOutcomeClock = 0,
 		lastTrackSweepAt = 0,
 		lastStepClock    = os.clock(),
+		lagDt            = 0.016,
 		candidates       = {},
 		bloodPackPos     = {}, -- [id] = Vector3
 		mahoRitualPos    = {}, -- [id] = { pos = Vector3, radius = number }
@@ -61,8 +62,26 @@ do
 		didLoopTracks    = setmetatable({}, { __mode = "k" }),
 		triggeredTracks  = setmetatable({}, { __mode = "k" }),
 		lastTriggeredBy  = setmetatable({}, { __mode = "k" }),
+		instanceIds      = setmetatable({}, { __mode = "k" }),
+		nextInstId       = 0,
 		lastSerpentErupt = nil,
 	}
+
+	-- Roblox tostring(Instance) returns Instance.Name (e.g. "Animation" for EVERY AnimationTrack!),
+	-- causing catastrophic key collisions in 2v1s, fast M1 chains, and same-name mobs. Use weak-key UIDs!
+	local function instUid(obj)
+		if obj == nil then return "nil" end
+		if typeof(obj) == "Instance" then
+			local uid = engineState.instanceIds[obj]
+			if not uid then
+				engineState.nextInstId = engineState.nextInstId + 1
+				uid = "I" .. tostring(engineState.nextInstId)
+				engineState.instanceIds[obj] = uid
+			end
+			return uid
+		end
+		return tostring(obj)
+	end
 
 	local FRIENDLY_TAGS = { "WeaponShop_Keeper", "FoodShop_Keeper", "Tailor_Keeper", "BM_Vendor" }
 	local WATCH_TAGS    = { "Boss", "Entity", "Beast", "MahoragaBoss", "OgiBoss" }
@@ -398,17 +417,19 @@ do
 	-- ========================================================================
 	-- PURE TIMING & DECISION FUNCTIONS (DIRECTLY UNIT-TESTABLE)
 	-- ========================================================================
-	function ParryEngine.computeTriggerWindows(effParryWin, pingMs, cfg, hasPerfectParry)
+	function ParryEngine.computeTriggerWindows(effParryWin, pingMs, cfg, hasPerfectParry, lagDt)
 		cfg = cfg or S.parry
 		local pWin = tonumber(effParryWin) or AC_LIMITS.guard.baseParryWindowSec
 		local pingSec = (math.clamp(tonumber(pingMs) or 55, 0, 650)) / 1000
 		local pingCompSec = (cfg.pingComp ~= false) and (pingSec * (tonumber(cfg.pingWeight) or 0.92)) or 0
 		local leadSec = (tonumber(cfg.leadMs) or 18) / 1000
+		-- Zero extra pad at 45-60+ FPS; smooth EMA absorbs up to +45ms sustained low-FPS without GC-spike feint baits!
+		local dtPad = math.clamp(math.max(0, (tonumber(lagDt) or 0) - 0.022) * 0.90, 0, 0.045)
 
 		-- Perfect Parry is first 0.100s (Guard.Knobs.PerfectWindow) ONLY when player owns `def_perfect`.
 		-- Target 0.068s so core(68ms) + lead(18ms) - avgFlush(8ms) lands cleanly at ~78ms inside 100ms!
 		-- Without `def_perfect`, target 0.085s (not 0.165s!) so 350ms M1 feints abort BEFORE we raise Block
-		-- while Block still lands ~95ms before server impact inside the 300ms base Parry window.
+		-- while Block still lands ~95ms before server impact inside the 250ms base Parry window.
 		local coreParrySec
 		if (cfg.aimPerfectParry ~= false) and (hasPerfectParry ~= false) then
 			coreParrySec = math.min(0.068, pWin * 0.68)
@@ -418,8 +439,8 @@ do
 		-- Perfect Dodge is first 0.14s of dash on server; total dodge i-frames = 0.40s.
 		local coreDodgeSec = 0.108
 
-		local parryTriggerSec = math.clamp(coreParrySec + leadSec + pingCompSec, 0.050, 0.52)
-		local dodgeTriggerSec = math.clamp(coreDodgeSec + leadSec + pingCompSec, 0.075, 0.55)
+		local parryTriggerSec = math.clamp(coreParrySec + leadSec + pingCompSec + dtPad, 0.050, 0.52)
+		local dodgeTriggerSec = math.clamp(coreDodgeSec + leadSec + pingCompSec + dtPad, 0.075, 0.55)
 		return parryTriggerSec, dodgeTriggerSec, pingCompSec
 	end
 
@@ -437,6 +458,13 @@ do
 			or (threat.isGrab == true)
 			or (threat.resp == "dodge")
 
+		local canGuardBlock = (defState.canBlock == true)
+			and (not threat.unparryable)
+			and (not threat.isGrab)
+			and (not threat.blockBypass)
+			and (not threat.guardbreak)
+			and ((tonumber(defState.posture) or 0) < 82)
+
 		if mode == "Dodge Only" then
 			if defState.canDodge then
 				return "Dodge", "Dodge Only mode"
@@ -448,6 +476,8 @@ do
 			end
 			if defState.canParry then
 				return "Parry", nil
+			elseif canGuardBlock then
+				return "Block", "Parry CD guard fallback"
 			end
 			return nil, "Parry unavailable"
 		else
@@ -468,6 +498,9 @@ do
 					if (heldAge + hitEta) < (effWin - 0.045) then
 						return "Parry", "held_cover"
 					end
+					if (not defState.canParry) and (not defState.canDodge) and canGuardBlock then
+						return "Block", "guard_hold_extend"
+					end
 					if (not defState.canParry) and (not threat.guardbreak) and heldAge < effWin then
 						return nil, "already_blocking"
 					end
@@ -476,6 +509,8 @@ do
 					return "Parry", nil
 				elseif defState.canDodge then
 					return "Dodge", "Block unavailable"
+				elseif canGuardBlock then
+					return "Block", "Parry+Dodge CD guard fallback"
 				end
 				return nil, "All defenses on cooldown"
 			end
@@ -785,8 +820,9 @@ do
 		end
 
 		local trigMap = (not isLooped) and engineState.triggeredTracks[track] or nil
+		local trackUid = instUid(track)
 		for hitIdx, hitAtPos in ipairs(hitTimes) do
-			local key = tostring(track) .. "#" .. tostring(hitIdx)
+			local key = "ANIM:" .. trackUid .. "#" .. tostring(hitIdx)
 			if (not forceReingest) and trigMap and trigMap[hitIdx] then
 				-- Never re-spawn an already-triggered non-looped track hit during 30ms track sweeps (fixes AirKick double-trigger!)
 			elseif forceReingest or not ParryEngine.activeThreats[key] then
@@ -837,19 +873,40 @@ do
 	-- ========================================================================
 	-- ENTITY WATCHER (World.Entities + Missions + TenShadows + Workspace + Tags)
 	-- ========================================================================
-	local function findAnimatorInModel(model)
-		local hum = model:FindFirstChildOfClass("Humanoid")
-		local ac  = model:FindFirstChildOfClass("AnimationController")
-		local animObj = (hum and hum:FindFirstChildOfClass("Animator"))
-			or (ac and ac:FindFirstChildOfClass("Animator"))
-		if animObj then return animObj end
+	local function findAnimatorsInModel(model)
+		local found = {}
+		local seen = {}
+		local function add(a)
+			if a and a:IsA("Animator") and not seen[a] then
+				seen[a] = true
+				found[#found + 1] = a
+			end
+		end
+		-- Prioritize nested Beast rig first (FlyHead/Spider/Mantis/Centipede/Serpent play attacks here, NOT on root Humanoid!)
 		local beastChild = model:FindFirstChild("Beast")
 		if beastChild then
-			local bAc = beastChild:FindFirstChildOfClass("AnimationController") or beastChild:FindFirstChildOfClass("Humanoid")
-			local bAnim = bAc and bAc:FindFirstChildOfClass("Animator")
-			if bAnim then return bAnim end
+			local bAc = beastChild:FindFirstChildOfClass("AnimationController")
+			local bHum = beastChild:FindFirstChildOfClass("Humanoid")
+			if bAc then add(bAc:FindFirstChildOfClass("Animator")) end
+			if bHum then add(bHum:FindFirstChildOfClass("Animator")) end
+			add(beastChild:FindFirstChildOfClass("Animator"))
 		end
-		return model:FindFirstChildWhichIsA("Animator", true)
+		local hum = model:FindFirstChildOfClass("Humanoid")
+		local ac  = model:FindFirstChildOfClass("AnimationController")
+		if hum then add(hum:FindFirstChildOfClass("Animator")) end
+		if ac then add(ac:FindFirstChildOfClass("Animator")) end
+		add(model:FindFirstChildOfClass("Animator"))
+		-- Check any other direct child Model with an AnimationController (e.g. Encounters / Shikigami / Rika)
+		for _, ch in ipairs(model:GetChildren()) do
+			if ch:IsA("Model") and ch ~= beastChild then
+				local cAc = ch:FindFirstChildOfClass("AnimationController")
+				if cAc then add(cAc:FindFirstChildOfClass("Animator")) end
+			end
+		end
+		if #found == 0 then
+			add(model:FindFirstChildWhichIsA("Animator", true))
+		end
+		return found
 	end
 
 	local detachEntity
@@ -859,11 +916,12 @@ do
 		if model == LocalPlayer.Character then return end
 		if model.Name == "MammothCopy" or model.Name == "MammothFlight" then return end
 
-		local rec = { conns = {}, animator = nil, soloModel = nil }
+		local rec = { conns = {}, animator = nil, animators = {}, watchedContainers = {}, soloModel = nil }
 		ParryEngine.watchedEntities[model] = rec
 
 		local function bindAnimator(animator)
-			if not animator or rec.animator == animator then return end
+			if not animator or rec.animators[animator] then return end
+			rec.animators[animator] = true
 			rec.animator = animator
 			local c = animator.AnimationPlayed:Connect(function(track)
 				if not isAliveEpoch() or (not S.parry.enabled and not S.parry.showHitboxes) then return end
@@ -875,18 +933,17 @@ do
 		end
 
 		local function watchAnimatorContainer(container)
-			if not container then return end
+			if not container or rec.watchedContainers[container] then return end
+			rec.watchedContainers[container] = true
 			local existing = container:FindFirstChildOfClass("Animator")
 			if existing then
 				bindAnimator(existing)
-				return
 			end
 			local acConn
 			acConn = container.ChildAdded:Connect(function(ch)
 				if not isAliveEpoch() then return end
 				if ch:IsA("Animator") then
 					bindAnimator(ch)
-					if acConn then pcall(function() acConn:Disconnect() end) end
 				end
 			end)
 			rec.conns[#rec.conns + 1] = acConn
@@ -894,11 +951,14 @@ do
 		end
 
 		local function watchNestedBeast(subModel)
-			if not subModel or not subModel:IsA("Model") then return end
-			local subAc = subModel:FindFirstChildOfClass("AnimationController") or subModel:FindFirstChildOfClass("Humanoid")
-			if subAc then
-				watchAnimatorContainer(subAc)
-			end
+			if not subModel or not subModel:IsA("Model") or rec.watchedContainers[subModel] then return end
+			rec.watchedContainers[subModel] = true
+			local subAc = subModel:FindFirstChildOfClass("AnimationController")
+			local subHum = subModel:FindFirstChildOfClass("Humanoid")
+			local directAnim = subModel:FindFirstChildOfClass("Animator")
+			if subAc then watchAnimatorContainer(subAc) end
+			if subHum then watchAnimatorContainer(subHum) end
+			if directAnim then bindAnimator(directAnim) end
 			local subConn = subModel.ChildAdded:Connect(function(ch)
 				if not isAliveEpoch() then return end
 				if ch:IsA("Animator") then
@@ -930,33 +990,30 @@ do
 			regConn(vc)
 		end
 
-		local animObj = findAnimatorInModel(model)
-		if animObj then
-			bindAnimator(animObj)
-		else
-			local hum = model:FindFirstChildOfClass("Humanoid")
-			local ac  = model:FindFirstChildOfClass("AnimationController")
-			if hum then watchAnimatorContainer(hum) end
-			if ac then watchAnimatorContainer(ac) end
-			local beastChild = model:FindFirstChild("Beast")
-			if beastChild and beastChild:IsA("Model") then
-				watchNestedBeast(beastChild)
-			end
+		-- Bind ALL existing Animators (root Humanoid + nested Beast/AnimationController) — NEVER stop at empty root Humanoid!
+		for _, a in ipairs(findAnimatorsInModel(model)) do
+			bindAnimator(a)
+		end
+		local hum = model:FindFirstChildOfClass("Humanoid")
+		local ac  = model:FindFirstChildOfClass("AnimationController")
+		if hum then watchAnimatorContainer(hum) end
+		if ac then watchAnimatorContainer(ac) end
+		local beastChild = model:FindFirstChild("Beast")
+		if beastChild and beastChild:IsA("Model") then
+			watchNestedBeast(beastChild)
 		end
 
 		watchSoloBody(model:FindFirstChild("RikaSoloBody"))
 
-		-- 1-level ChildAdded only (strictly avoids heavy model.DescendantAdded while catching async Beast models)
+		-- Unconditionally catch late-attached Beast rigs, AnimationControllers, and Animators (even when root Humanoid exists!)
 		local childConn = model.ChildAdded:Connect(function(ch)
 			if not isAliveEpoch() then return end
-			if not rec.animator or not rec.animator.Parent then
-				if ch:IsA("Animator") then
-					bindAnimator(ch)
-				elseif ch:IsA("Humanoid") or ch:IsA("AnimationController") then
-					watchAnimatorContainer(ch)
-				elseif ch:IsA("Model") and ch.Name == "Beast" then
-					watchNestedBeast(ch)
-				end
+			if ch:IsA("Animator") then
+				bindAnimator(ch)
+			elseif ch:IsA("Humanoid") or ch:IsA("AnimationController") then
+				watchAnimatorContainer(ch)
+			elseif ch:IsA("Model") and (ch.Name == "Beast" or ch:FindFirstChildOfClass("AnimationController") ~= nil) then
+				watchNestedBeast(ch)
 			end
 			if ch.Name == "RikaSoloBody" and ch:IsA("ObjectValue") then
 				watchSoloBody(ch)
@@ -965,6 +1022,7 @@ do
 		rec.conns[#rec.conns + 1] = childConn
 		regConn(childConn)
 		rec.bindAnimator = bindAnimator
+		rec.watchNestedBeast = watchNestedBeast
 	end
 
 	detachEntity = function(model)
@@ -1244,33 +1302,38 @@ do
 		local snap = { nearbyAnims = {}, recentPackets = {} }
 		if myPos then
 			for model, rec in pairs(ParryEngine.watchedEntities) do
-				if model and model.Parent and rec.animator then
+				if model and model.Parent and rec.animators then
 					local root = GameAdapter.getModelRoot(model)
 					local d = root and (root.Position - myPos).Magnitude or 999
 					if d <= 58 then
-						local okT, tracks = pcall(rec.animator.GetPlayingAnimationTracks, rec.animator)
-						if okT and type(tracks) == "table" then
-							for _, tr in ipairs(tracks) do
-								local aid = AnimCatalog.extractId(tr.Animation and tr.Animation.AnimationId)
-								if aid and not AnimCatalog.isNonThreat(aid) then
-									local sp = AnimCatalog.getAttack(aid)
-									local pName = tostring(tr.Priority and tr.Priority.Name or "")
-									local isAmbient = (sp == nil) and (pName == "Idle" or pName == "Core" or pName == "Movement")
-									if not isAmbient then
-										snap.nearbyAnims[#snap.nearbyAnims + 1] = {
-											att  = model.Name,
-											dist = round1(d),
-											id   = aid,
-											src  = sp and sp.src or "unknown",
-											tPos = math.floor((tonumber(tr.TimePosition) or 0) * 1000 + 0.5) / 1000,
-											len  = math.floor((tonumber(tr.Length) or 0) * 1000 + 0.5) / 1000,
-											spd  = round1(tonumber(tr.Speed) or 1),
-											prio = pName,
-										}
-										if #snap.nearbyAnims >= 8 then break end
+						for animator in pairs(rec.animators) do
+							if animator and animator.Parent then
+								local okT, tracks = pcall(animator.GetPlayingAnimationTracks, animator)
+								if okT and type(tracks) == "table" then
+									for _, tr in ipairs(tracks) do
+										local aid = AnimCatalog.extractId(tr.Animation and tr.Animation.AnimationId)
+										if aid and not AnimCatalog.isNonThreat(aid) then
+											local sp = AnimCatalog.getAttack(aid)
+											local pName = tostring(tr.Priority and tr.Priority.Name or "")
+											local isAmbient = (sp == nil) and (pName == "Idle" or pName == "Core" or pName == "Movement")
+											if not isAmbient then
+												snap.nearbyAnims[#snap.nearbyAnims + 1] = {
+													att  = model.Name,
+													dist = round1(d),
+													id   = aid,
+													src  = sp and sp.src or "unknown",
+													tPos = math.floor((tonumber(tr.TimePosition) or 0) * 1000 + 0.5) / 1000,
+													len  = math.floor((tonumber(tr.Length) or 0) * 1000 + 0.5) / 1000,
+													spd  = round1(tonumber(tr.Speed) or 1),
+													prio = pName,
+												}
+												if #snap.nearbyAnims >= 8 then break end
+											end
+										end
 									end
 								end
 							end
+							if #snap.nearbyAnims >= 8 then break end
 						end
 					end
 				end
@@ -1437,7 +1500,7 @@ do
 		local replId = props.Id or props.Bud
 		local idPart = (replId ~= nil) and (":" .. tostring(replId)) or ""
 		local subStr = tostring(subKey or props.Index or "0")
-		local tKey = ("REPL:%s:%s:%s%s"):format(tostring(attacker or origin or key), key, subStr, idPart)
+		local tKey = ("REPL:%s:%s:%s%s"):format(instUid(attacker or origin or key), key, subStr, idPart)
 		local adjDelay = math.max(0.01, (tonumber(delaySec) or 0.15) - preElapsed)
 		local newHitTime = now + adjDelay
 
@@ -2069,12 +2132,12 @@ do
 		if spec.onlyIfVictim and ReplicatorCatalog.victimOf(props) ~= myChar then return end
 		if spec.ignoreWallHit and props.Normal ~= nil and props.Body == nil and props.Victim ~= myChar then
 			if spec.snapLockon and attacker then
-				ParryEngine.activeThreats[("LOCK:%s:%s"):format(tostring(attacker), spec.snapLockon)] = nil
+				ParryEngine.activeThreats[("LOCK:%s:%s"):format(instUid(attacker), spec.snapLockon)] = nil
 			end
 			return
 		end
 		if spec.snapLockon and attacker then
-			ParryEngine.activeThreats[("LOCK:%s:%s"):format(tostring(attacker), spec.snapLockon)] = nil
+			ParryEngine.activeThreats[("LOCK:%s:%s"):format(instUid(attacker), spec.snapLockon)] = nil
 		end
 
 		-- Special multi-object / custom prop dispatch
@@ -2113,7 +2176,7 @@ do
 				return
 			end
 
-			local tKey = ("LOCK:%s:%s"):format(tostring(attacker or key), key)
+			local tKey = ("LOCK:%s:%s"):format(instUid(attacker or key), key)
 			ParryEngine.activeThreats[tKey] = {
 				id                  = newThreatId(),
 				key                 = tKey,
@@ -2167,7 +2230,7 @@ do
 				if distNow <= wReach then
 					local flightAdd = (distNow > 6) and (distNow / math.max(tonumber(spec.speed) or 165, 60)) or 0
 					local wDelay = math.clamp(baseWindup + flightAdd - preElapsed, 0.05, 2.2)
-					local tKey = ("PWIND:%s:%s"):format(tostring(attacker or origin), key)
+					local tKey = ("PWIND:%s:%s"):format(instUid(attacker or origin), key)
 					ParryEngine.activeThreats[tKey] = {
 						id                  = newThreatId(),
 						key                 = tKey,
@@ -2228,7 +2291,7 @@ do
 
 			if (isLaunch or isSteer) and dir then
 				if attacker then
-					ParryEngine.activeThreats[("PWIND:%s:%s"):format(tostring(attacker), key)] = nil
+					ParryEngine.activeThreats[("PWIND:%s:%s"):format(instUid(attacker), key)] = nil
 				end
 				local speed = tonumber(props.Speed) or velSpeed or spec.speed or 145
 				local maxRange = tonumber(props.Range or props.Out or props.Distance or props.Len or props.Deep)
@@ -2278,7 +2341,7 @@ do
 			end
 			local delaySec = isCrit and (spec.critDelay or 0.36) or (spec.normalDelay or 0.27)
 			local reach = isCrit and (spec.critReach or 12.0) or (spec.normalReach or 9.0)
-			local tKey = ("IND:%s"):format(tostring(attacker))
+			local tKey = ("IND:%s"):format(instUid(attacker))
 			ParryEngine.activeThreats[tKey] = {
 				id          = newThreatId(),
 				key         = tKey,
@@ -2412,15 +2475,19 @@ do
 		end
 
 		local fired, status = false, nil
-		if action == "Parry" then
+		local needFeint = (defState.swinging == true) and ((now - (GameAdapter.lastFeintFireAt or 0)) >= 0.112)
+		if action == "Parry" or action == "Block" then
+			local isGuardOnly = (action == "Block")
 			-- Hold guard across server-remaining ETA + HitLength (0.08s) + tick margin (avoid high-ping over-holding!)
 			local adjPing = math.max(0, (pingCompSec or 0) - math.min(ref.t0CompSec or 0, (pingCompSec or 0) * 0.55))
 			local serverRem = math.max(0, (tonumber(candidate.eta) or 0) - adjPing * 0.5)
-			local dynHold = serverRem + 0.135
-			local maxCap = math.clamp((effParryWin or 0.30) + 0.05, 0.34, 0.46)
+			local dynHold = serverRem + (isGuardOnly and 0.185 or 0.160)
+			local maxCap = isGuardOnly and 0.50 or math.clamp((effParryWin or 0.25) + 0.09, 0.34, 0.46)
 			local holdSec = math.clamp(math.max(dynHold, (tonumber(S.parry.holdMs) or 195) / 1000), 0.16, maxCap)
-			fired, status = GameAdapter.pressBlock(holdSec, defState.swinging, {
+			fired, status = GameAdapter.pressBlock(holdSec, needFeint, {
 				blockBypass = ref.blockBypass == true,
+				guardOnly   = isGuardOnly,
+				wasSwinging = defState.swinging == true,
 				hitEta      = candidate.eta,
 				effParryWin = effParryWin,
 			})
@@ -2488,7 +2555,7 @@ do
 		elseif action == "Dodge" then
 			local rollDirArg = (ref.shape == "circle") and nil or candidate.dir
 			local dirKey = GameAdapter.solveRollDirection(candidate.origin, rollDirArg, ref.preferLateral)
-			fired, status = GameAdapter.fireDodge(dirKey, defState.swinging, { hitEta = candidate.eta })
+			fired, status = GameAdapter.fireDodge(dirKey, needFeint, { hitEta = candidate.eta, wasSwinging = defState.swinging == true })
 			if fired then
 				ref.triggered = true
 				ref.triggeredAt = now
@@ -2560,8 +2627,10 @@ do
 
 	local function stepEngine()
 		local now = os.clock()
-		local frameDt = math.clamp(now - engineState.lastStepClock, 0.001, 0.05)
+		local rawDt = math.clamp(now - engineState.lastStepClock, 0.001, 0.25)
+		local frameDt = math.min(rawDt, 0.05)
 		engineState.lastStepClock = now
+		engineState.lagDt = (engineState.lagDt or 0.016) * 0.78 + math.min(rawDt, 0.085) * 0.22
 
 		local effParryWin, _, hasPerfectParry = GameAdapter.getEffectiveParryWindows()
 
@@ -2603,25 +2672,33 @@ do
 
 		local scanRadius = math.max((tonumber(S.parry.range) or 52) + 35, 95)
 
-		-- Periodic track sweep (30ms) + lazy Animator rebind for late Beast children or replaced Animators
+		-- Periodic track sweep (30ms) + lazy multi-Animator rebind for late Beast children or replaced Animators
 		if (now - engineState.lastTrackSweepAt) >= 0.030 then
 			engineState.lastTrackSweepAt = now
 			for model, rec in pairs(ParryEngine.watchedEntities) do
 				if not model.Parent or model == myChar then
 					detachEntity(model)
 				else
+					local beastChild = model:FindFirstChild("Beast")
+					if beastChild and beastChild:IsA("Model") and rec.watchNestedBeast and not rec.watchedContainers[beastChild] then
+						rec.watchNestedBeast(beastChild)
+					end
 					if (not rec.animator or not rec.animator.Parent) and rec.bindAnimator then
-						local found = findAnimatorInModel(model)
-						if found then rec.bindAnimator(found) end
+						for _, found in ipairs(findAnimatorsInModel(model)) do
+							rec.bindAnimator(found)
+						end
 					end
 					local hrp = GameAdapter.getModelRoot(model)
 					if hrp and (hrp.Position - myPos).Magnitude <= scanRadius and not isAttackerIncapacitated(model) then
-						local animator = rec.animator
-						if animator then
-							local okT, tracks = pcall(animator.GetPlayingAnimationTracks, animator)
-							if okT and type(tracks) == "table" then
-								for _, tr in ipairs(tracks) do
-									ingestAnimationTrack(model, tr, now, false)
+						for animator in pairs(rec.animators) do
+							if not animator or not animator.Parent then
+								rec.animators[animator] = nil
+							else
+								local okT, tracks = pcall(animator.GetPlayingAnimationTracks, animator)
+								if okT and type(tracks) == "table" then
+									for _, tr in ipairs(tracks) do
+										ingestAnimationTrack(model, tr, now, false)
+									end
 								end
 							end
 						end
@@ -2631,7 +2708,7 @@ do
 		end
 
 		local pingMs = ClientCtx.getPingMs()
-		local parryTrigSec, dodgeTrigSec, pingCompSec = ParryEngine.computeTriggerWindows(effParryWin, pingMs, S.parry, hasPerfectParry)
+		local parryTrigSec, dodgeTrigSec, pingCompSec = ParryEngine.computeTriggerWindows(effParryWin, pingMs, S.parry, hasPerfectParry, engineState.lagDt)
 		local extraPad = tonumber(S.parry.extraRange) or 2.2
 
 		table.clear(ParryEngine.visualThreats)
@@ -2824,16 +2901,29 @@ do
 
 		if S.parry.enabled and #candidates > 0 then
 			local defState = GameAdapter.getDefenseState()
+			local preFeintLead = math.clamp((pingMs / 1000) + 0.055, 0.115, 0.21)
+			local feintWaitFloor = math.max(0.055, pingCompSec * 0.78)
 			for i = 1, #candidates do
 				local bestCandidate = candidates[i]
 				local ref = bestCandidate.ref
 				local action, fallbackNote = ParryEngine.chooseAction(ref, defState, S.parry, bestCandidate.eta, effParryWin)
 				if action then
-					local baseWin = (action == "Dodge") and dodgeTrigSec or parryTrigSec
+					local baseWin = (action == "Dodge") and dodgeTrigSec or ((action == "Block") and (parryTrigSec + 0.045) or parryTrigSec)
 					-- Subtract already-applied T0 downlink compensation so T0 threats never double-compensate!
 					local t0Adj = math.min(ref.t0CompSec or 0, pingCompSec * 0.55)
 					local winSec = math.max(0.045, baseWin - t0Adj)
+					-- Layer A Proactive Pre-Feint: cancel own M1 swing ~115-210ms BEFORE trigger window so server clears Swing first!
+					if defState.swinging and S.parry.feintOwnSwing and bestCandidate.effEta <= (winSec + preFeintLead) and bestCandidate.eta >= -0.02 then
+						if (now - (GameAdapter.lastFeintFireAt or 0)) >= 0.16 then
+							GameAdapter.tapFeint()
+						end
+					end
 					if bestCandidate.effEta <= winSec and bestCandidate.eta >= -0.042 then
+						-- Wait briefly for in-flight Feint to replicate Swing=nil instead of burning a 0ms server-dropped Block/Dash
+						if defState.swinging and S.parry.feintOwnSwing and (now - (GameAdapter.lastFeintFireAt or 0)) < 0.112 and bestCandidate.eta > feintWaitFloor then
+							ref.lastGateReason = "feint_wait"
+							break
+						end
 						local fired, reason = executeDefense(action, bestCandidate, defState, fallbackNote, pingCompSec, winSec, effParryWin, now)
 						if fired then
 							break
@@ -2848,6 +2938,15 @@ do
 					end
 				elseif ref then
 					ref.lastGateReason = fallbackNote or (defState and defState.reason) or "gated"
+					-- Anti-Guardbreak: never sit holding a stale static Block into an imminent guardbreak when Parry is on CD!
+					if GameAdapter.ourBlockHeld and (ref.guardbreak or ref.unparryable or ref.isGrab)
+						and (not defState.canParry) and bestCandidate.eta <= (parryTrigSec + 0.04) and bestCandidate.eta >= -0.02
+					then
+						local heldAge = now - GameAdapter.ourBlockDownAt
+						if heldAge >= (effParryWin - 0.045) then
+							GameAdapter.releaseBlock("avoid_guardbreak")
+						end
+					end
 				end
 			end
 		elseif (not S.parry.enabled) and #candidates > 0 then

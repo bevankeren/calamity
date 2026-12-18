@@ -188,19 +188,20 @@ do
 
 		local toMeXZ = flatVec(predDelta)
 		local distXZ = toMeXZ.Magnitude
+		local curDistXZ = flatVec(curDelta).Magnitude
 		local facingDeg = 0
 		if distXZ > 0.05 then
 			local dot = math.clamp(lookXZ:Dot(toMeXZ / distXZ), -1, 1)
 			facingDeg = math.deg(math.acos(dot))
 		end
 
-		-- Point-blank overlap (tightened to 2.6 + 0.25*pad) catches true PvP cross-ups without back-parrying
-		if math.min(curDist, predDist) <= 2.6 + pad * 0.25 and dy <= 7.5 then
+		-- Point-blank horizontal overlap (XZ <= 2.6 + 0.25*pad, dy <= 7.5) catches PvP cross-ups,
+		-- Stay Below (dy ~4.5st), and Hover Above without back-parrying ranged swings behind us
+		if math.min(curDistXZ, distXZ) <= 2.6 + pad * 0.25 and dy <= 7.5 then
 			return true, curDist, facingDeg
 		end
 
 		if shape == "circle" then
-			local curDistXZ = flatVec(curDelta).Magnitude
 			local hit = (math.min(curDistXZ, distXZ) <= reach)
 			return hit, curDist, facingDeg
 		elseif shape == "cone" then

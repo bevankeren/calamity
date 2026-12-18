@@ -22,6 +22,7 @@ local GameAdapter = {
 	lastBlockFireAt = 0,
 	lastDashFireAt = 0,
 	lastFeintFireAt = 0,
+	lastM1FireAt = 0,
 	lastPerfectParryAt = 0,
 	lastPerfectParryConsumed = true,
 	lastHitOutcomeAt = 0,
@@ -68,6 +69,14 @@ do
 	end
 
 	GameAdapter.init()
+
+	-- Track player manual M1 presses so getDefenseState() knows Swing is in-flight during the 0..90ms RTT blind spot
+	regConn(UserInputService.InputBegan:Connect(function(inp, gpe)
+		if gpe or not isAliveEpoch() then return end
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 then
+			GameAdapter.lastM1FireAt = os.clock()
+		end
+	end))
 
 	-- Clean release of any held virtual block / charge / actions on script unload
 	regCleanup(function()
@@ -286,14 +295,20 @@ do
 			blocking = true
 		end
 
-		local canParry = (not stunned) and (not guardbroken) and (not dashing) and (not blockCd) and (not parryCd)
-			and (now >= GameAdapter.serverParryReadyAt)
+		-- Predict in-flight M1 swing during the 0..90ms RTT before server replicates Behavior("Swing")
+		if (not swinging) and (now - (GameAdapter.lastM1FireAt or 0)) < 0.24 then
+			swinging = true
+		end
+
+		local canBlock = (not stunned) and (not guardbroken) and (not dashing) and (not blockCd)
+		local canParry = canBlock and (not parryCd) and (now >= GameAdapter.serverParryReadyAt)
 		local canDodge = (not stunned) and (not guardbroken) and (not dashing) and (not exhausted) and (not dashCd)
 			and (now >= GameAdapter.serverDodgeReadyAt)
 
 		return {
 			ok          = (not stunned) and (not guardbroken),
 			canParry    = canParry,
+			canBlock    = canBlock,
 			canDodge    = canDodge,
 			blocking    = blocking,
 			ourBlockHeld = GameAdapter.ourBlockHeld,
@@ -414,15 +429,17 @@ do
 		local maxHoldCap = math.clamp(effWin + 0.08, 0.34, 0.52)
 		local targetHold = math.clamp(tonumber(holdSec) or 0.20, 0.14, maxHoldCap)
 		local isBlockBypass = (type(opts) == "table" and opts.blockBypass == true)
-		local nextHitEta = (type(opts) == "table" and tonumber(opts.hitEta)) or 0.08
+		local isGuardOnly   = (type(opts) == "table" and opts.guardOnly == true)
+		local wasSwinging   = (type(opts) == "table" and opts.wasSwinging == true)
+		local nextHitEta    = (type(opts) == "table" and tonumber(opts.hitEta)) or 0.08
 
 		-- If our own block is still active and next hit lands strictly INSIDE our existing parry window
-		-- (and threat is NOT blockBypass), extend smoothly without burning another packet!
+		-- (or we are holding a static guard fallback), extend smoothly without burning another packet!
 		if GameAdapter.ourBlockHeld then
 			local heldAge = now - GameAdapter.ourBlockDownAt
-			if (not isBlockBypass) and (heldAge + math.max(nextHitEta, 0)) < (effWin - 0.045) then
+			if (not isBlockBypass) and (isGuardOnly or (heldAge + math.max(nextHitEta, 0)) < (effWin - 0.045)) then
 				GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, now + targetHold)
-				return true, "extended_fresh"
+				return true, isGuardOnly and "guard_extended" or "extended_fresh"
 			end
 			-- Drop stale guard first; if we have > 25ms margin, let the next frame raise Block(true)
 			-- in a distinct Networker flush so server clearly sees the falling + rising edge!
@@ -461,7 +478,35 @@ do
 			GameAdapter.ourBlockHeld = false
 			return false, "no_adapter"
 		end
-		return true, "raised"
+
+		-- Server drops 0ms Feint+Block pulses while Swing is canceling (~100ms RTT); confirm & re-pulse once if dropped
+		if (needFeintFirst or wasSwinging) and S.parry.feintOwnSwing then
+			local myBlockAt = GameAdapter.ourBlockDownAt
+			task.delay(0.105, function()
+				if not isAliveEpoch() then return end
+				if (not GameAdapter.ourBlockHeld) or GameAdapter.ourBlockDownAt ~= myBlockAt then return end
+				local behNow = GameAdapter.getLocalBehavior()
+				if behNow and behNow:GetBehavior("Parry") == nil and behNow:GetBehavior("Blocking") == nil and behNow:GetBehavior("Block") == nil then
+					if behNow:HasTag("Stun") or behNow:HasTag("TrueStun") or behNow:HasTag("Ragdoll") or behNow:GetBehavior("Guardbreak") ~= nil then
+						return
+					end
+					if not allowPacketNow() then return end
+					local now2 = os.clock()
+					GameAdapter.ourBlockDownAt = now2
+					GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, now2 + 0.18)
+					if vk and type(vk.Press) == "function" then
+						pcall(vk.Press, "Block", false)
+						pcall(vk.Press, "Block", true)
+					elseif GameAdapter.EntityPacket and GameAdapter.EntityPacket.Input then
+						pcall(function()
+							GameAdapter.EntityPacket.Input:Fire("Block", false, {})
+							GameAdapter.EntityPacket.Input:Fire("Block", true, {})
+						end)
+					end
+				end
+			end)
+		end
+		return true, isGuardOnly and "guard_raised" or "raised"
 	end
 
 	function GameAdapter.releaseBlock(reason)
@@ -592,6 +637,7 @@ do
 				return false, "dodge_drop_block"
 			end
 		end
+		local wasSwinging = (type(opts) == "table" and opts.wasSwinging == true)
 		if needFeintFirst and S.parry.feintOwnSwing then
 			GameAdapter.tapFeint()
 		end
@@ -613,6 +659,25 @@ do
 					end
 				end)
 			end)
+			if (needFeintFirst or wasSwinging) and S.parry.feintOwnSwing then
+				local myDashAt = GameAdapter.lastDashFireAt
+				task.delay(0.105, function()
+					if not isAliveEpoch() or GameAdapter.lastDashFireAt ~= myDashAt then return end
+					local behNow = GameAdapter.getLocalBehavior()
+					if behNow and behNow:GetBehavior("Dashing") == nil and behNow:GetBehavior("PerfectDodge") == nil then
+						if behNow:HasTag("Stun") or behNow:HasTag("TrueStun") or behNow:HasTag("Ragdoll") or behNow:GetBehavior("Guardbreak") ~= nil then
+							return
+						end
+						if not allowPacketNow() then return end
+						pcall(function()
+							ep.Input:Fire("Dash", true, dirKey)
+							task.delay(0.06, function()
+								if isAliveEpoch() then pcall(function() ep.Input:Fire("Dash", false, dirKey) end) end
+							end)
+						end)
+					end
+				end)
+			end
 			return true, dirKey or "neutral"
 		elseif GameAdapter.VirtualKeys then
 			pcall(GameAdapter.VirtualKeys.Tap, "Dash")
@@ -774,6 +839,9 @@ do
 		GameAdapter.init()
 		if type(actionName) ~= "string" or actionName == "" then return false end
 		if not allowPacketNow() then return false end
+		if actionName == "M1" or actionName == "Critical" then
+			GameAdapter.lastM1FireAt = os.clock()
+		end
 		local vk = GameAdapter.VirtualKeys
 		if vk and type(vk.Tap) == "function" then
 			local ok = pcall(vk.Tap, actionName)

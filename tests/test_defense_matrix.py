@@ -458,6 +458,18 @@ def verify_geometry_and_timing() -> None:
         fail("Missing v1.2 FistAerialDown diveSpeed=82 ETA or non-looped triggeredTracks re-ingest guard")
     if "if facingDeg > 105 then" not in ht_src or "fwdPred >= -1.2" not in ht_src:
         fail("05_hitbox_trajectory.lua missing v1.2 rear-facing (>105 deg / fwd >= -1.2) lane filter")
+    if "math.min(curDistXZ, distXZ) <= 2.6 + pad * 0.25" not in ht_src:
+        fail("05_hitbox_trajectory.lua missing v2.0 horizontal XZ point-blank overlap for Stay Below / Hover Above")
+    if "canBlock" not in ga_src or "canGuardBlock" not in pe_src or "preFeintLead" not in pe_src or "feint_wait" not in pe_src:
+        fail("Missing v2.0 canBlock guard fallback or proactive preFeintLead / feint_wait server race guard")
+    if "findAnimatorsInModel" not in pe_src or "rec.animators" not in pe_src or "engineState.lagDt" not in pe_src:
+        fail("Missing v2.1 multi-animator Beast binding (rec.animators) or rolling lagDt FPS compensation")
+    if "lastM1FireAt" not in ga_src or "avoid_guardbreak" not in pe_src:
+        fail("Missing v2.2 in-flight M1 swing prediction (lastM1FireAt) or anti-guardbreak block drop")
+    if "local function instUid(" not in pe_src or '"ANIM:" .. trackUid' not in pe_src:
+        fail("Missing v2.3 instUid() weak-key identity guard against tostring(AnimationTrack) == 'Animation' collision")
+    if 'Throw          = { kind = "projectile", isLaunch = true,' not in repl_src or 'Fling          = { kind = "projectile", isLaunch = true,' not in repl_src:
+        fail("04_replicator_catalog.lua missing v2.0 World/Trees Throw & Fling isLaunch = true")
 
     # I. QTE Server Safety Floor check (07_minigames_qte.lua)
     qte_src = (SRC / "07_minigames_qte.lua").read_text(encoding="utf-8")
@@ -544,9 +556,9 @@ def verify_bundles() -> None:
         if term in ui_code:
             fail(f"Technical/robotic term leaked in buyer UI (11_ui_builder.lua): {term}")
 
-    # Verify v1.9 release, clean cursor, zero em-dashes, no autoload, all toggles default OFF
-    if not re.search(r'Version\s*=\s*"1\.9"', main_txt):
-        fail("Bundle missing Version = 1.9")
+    # Verify v2.3 release, clean cursor, zero em-dashes, no autoload, all toggles default OFF
+    if not re.search(r'Version\s*=\s*"2\.3"', main_txt):
+        fail("Bundle missing Version = 2.3")
     if "—" in ui_code or "–" in ui_code:
         fail("11_ui_builder.lua must not contain em-dashes or en-dashes in UI copy")
     if "LoadAutoloadConfig" in ui_code:
@@ -631,7 +643,7 @@ def verify_bundles() -> None:
 
     ok(
         f"Bundles verified: unified main.lua ({len(main_txt):,} B) == main_free.lua — "
-        "v1.9 release, 0 hooks, ArrowFarCursor, 0 em-dashes, no autoload, all toggles OFF by default"
+        "v2.3 release, 0 hooks, ArrowFarCursor, 0 em-dashes, no autoload, all toggles OFF by default"
     )
 
 

@@ -210,3 +210,87 @@ Catatan seluruh bug dan celah otomasi yang ditemukan secara langsung saat menjal
 
 ### Status Patch `v1.9`
 - **#17 (`findMissionPromptNear` fallback radius `55` stud untuk `BodyLift`/item jauh)** dan **#18 (`carrying` ke van memakai `lift = 24` saat `goalDist > 36` supaya tidak mentok tebing/pohon)**: **FIXED di `v1.9`**.
+
+---
+
+## 19. `feintOwnSwing` Race Condition `0ms` Membuat Server Diam-Diam Menjatuhkan `Block` & `Dash` Saat Player Sedang M1 — **FIXED di `v2.0`**
+- **Lokasi**: `src/02_game_adapters.lua` (`pressBlock`, `fireDodge`) & `src/06_parry_engine.lua` (`stepEngine`, `executeDefense`).
+- **Gejala Live (`PlaceVersion 1308`)**: Pengukuran langsung `beh:GetBehavior("Parry"/"Blocking"/"Dashing")` pada server asli saat `kaerinark` sedang M1 (`Swing ~= nil`): `tapFeint()` -> `Block`/`Dash` dengan jeda `0ms`, `30ms`, `60ms` menghasilkan `postParry = false, postBlocking = false, postDash = false` (dibuang diam-diam oleh server!); baru diterima server di jeda `>= 100ms` (`postParry = true, postBlocking = true, postDash = true`). Sementara klien tetap menandai `ourBlockHeld = true` & mencatat `DEF_BLK` palsu!
+- **Penyebab & Alasan**: `v1.9` menunggu hingga `eta <= winSec` baru mengirim `tapFeint()` dan `Block(true)`/`Dash(true)` di frame yang sama (`0ms`). Server membatalkan `Swing` tetapi mengabaikan input defensif yang tiba sebelum `Swing` selesai dibatalkan (`~100ms` / 1 RTT).
+- **Cara Penyelesaian (Diterapkan di `v2.0`)**:
+  1. **Layer A — Proactive Pre-Feint**: Di `stepEngine()`, saat `defState.swinging == true`, panggil `GameAdapter.tapFeint()` lebih awal pada `eta <= winSec + clamp(ping + 55ms, 115ms, 210ms)` sehingga saat `eta` menyentuh `winSec`, `Swing` di server sudah `nil`. Jika ancaman tiba mendadak saat feint masih in-flight (`< 112ms`) dan masih ada margin di atas `feintWaitFloor`, tahan sesaat (`feint_wait`) alih-alih membuang `Block`/`Dash` ke kehampaan.
+  2. **Layer B — Emergency Server-Confirm Re-Pulse (`105ms`)**: Di `pressBlock` & `fireDodge`, jika terpaksa menembak saat `swinging == true`, cek `beh` setelah `105ms` — bila server ternyata menjatuhkan pulse `0ms`, re-pulse `Block`/`Dash` sekali lagi secara bersih.
+  3. Perlebar `Automation.shouldYieldToDefense` (`pingExtra = pingSec + 0.12s`) agar AutoFarm berhenti memulai M1 baru sebelum jendela pre-feint + parry.
+
+## 20. Tidak Ada Fallback `canBlock` (Static Guard) Saat `Parry` & `Dodge` Keduanya Cooldown — **FIXED di `v2.0`**
+- **Lokasi**: `src/02_game_adapters.lua` (`getDefenseState`) & `src/06_parry_engine.lua` (`chooseAction`, `executeDefense`).
+- **Gejala Live**: Di kombo 4-hit M1 (`M1_1..M1_4`) dan log live `seq 25`/`seq 36`, setelah `Parry` masuk cooldown ~2s (`beh:HasCooldown("Parry") == true`) dan `Dash` dipakai di Hit #2, Hit #3 dan Hit #4 di-`SKIP` (`All defenses on cooldown`) padahal `beh:HasCooldown("Block") == false` dan server masih mengizinkan `Blocking = true`!
+- **Penyebab & Alasan**: `getDefenseState()` menggabungkan `not blockCd and not parryCd` menjadi satu flag `canParry` tanpa memisahkan `canBlock`.
+- **Cara Penyelesaian (Diterapkan di `v2.0`)**: Pisahkan `canBlock` di `getDefenseState()`; tambahkan fallback `action = "Block"` (`guardOnly = true`, +45ms lead, `guard_extended` hold) untuk serangan parryable non-guardbreak/non-grab/non-blockBypass saat `posture < 82`.
+
+## 21. `HitboxMath.evaluateMeleeOrBeam` Pakai Jarak 3D untuk Point-Blank Overlap (`Stay Below` / `Hover Above` / Bug #4) — **FIXED di `v2.0`**
+- **Lokasi**: `src/05_hitbox_trajectory.lua` (`evaluateMeleeOrBeam` baris 198).
+- **Gejala Live**: Pada posisi eksak `Stay Below` (`dy = 4.5` stud, `0.45` stud di belakang musuh, `facingDeg = 180°`), jarak Euclidean 3D `curDist = 4.52 > 3.15` sehingga gagal lolos point-blank check, jatuh ke `facingDeg > 105` -> di-`SKIP` (`Outside predicted hitbox`) padahal hitbox melee musuh tetap tembus ke bawah! (Ini akar penyebab langsung **Bug #4**!)
+- **Penyebab & Alasan**: Pengecekan point-blank memakai 3D `math.min(curDist, predDist)` padahal `dy <= 7.5` sudah membatasi tinggi vertikal secara terpisah.
+- **Cara Penyelesaian (Diterapkan di `v2.0`)**: Ganti ke jarak horizontal `math.min(curDistXZ, distXZ) <= 2.6 + pad * 0.25 and dy <= 7.5` (menangkap `Stay Below`, `Hover Above`, dan aerial PvP cross-up 100%, sambil tetap menolak back-stab jarak jauh `distXZ > 3.15`).
+
+## 22. `World/Trees` (`Throw` & `Fling`) Hilang `isLaunch = true` — **FIXED di `v2.0`**
+- **Lokasi**: `src/04_replicator_catalog.lua` baris 385–386.
+- **Gejala Live**: Paket `World/Trees` dengan `Index = "Throw"` dan `Index = "Fling"` masuk `handleVisualPacket` tapi `isLaunch = false` -> 100% lemparan pohon terbuang diam-diam.
+- **Penyebab & Alasan**: Cabang `Throw` & `Fling` bertipe `kind = "projectile"` tetapi tidak menandai `isLaunch = true` dan parent tidak memiliki `launchIdx`.
+- **Cara Penyelesaian (Diterapkan di `v2.0`)**: Tambahkan `isLaunch = true` pada kedua cabang `Throw` dan `Fling`.
+
+### Status Patch `v2.0`
+- **#4 & #21 (`Stay Below`/`Hover Above` horizontal XZ overlap)**, **#19 (`feintOwnSwing` proactive pre-feint + 105ms server-confirm re-pulse)**, **#20 (`canBlock` static guard fallback)**, dan **#22 (`World/Trees` `isLaunch = true`)**: **FIXED di `v2.0`** (terverifikasi live di `Behavior` server asli `PlaceVersion 1308`, plus kalibrasi `baseParryWindowSec = 0.25s` sesuai `Parry.LifeTime` server!).
+
+---
+
+## 23. `ParryEngine` Buta 100% Terhadap Channel A Semua Beast Curse Karena Hanya Mengikat Root `Humanoid.Animator` yang Kosong — **FIXED di `v2.1`**
+- **Lokasi**: `src/06_parry_engine.lua` (`findAnimatorInModel`, `attachEntity`, `captureForensicSnapshot`, periodic track sweep).
+- **Gejala Live (`PlaceVersion 1308`)**: Saat 4 FlyHead Curse asli menyerang `kaerinark` di `3..12` stud, `forensic.nearbyAnims` kosong (`{}`), `Curse_FlyHead:Bite` (`hitAt = 0.44s`) tidak pernah terdeteksi, dan bot terpaksa bereaksi telat hanya dari `Curses/Beasts:Dive` (`169ms` sebelum hit). Inspeksi DataModel live membuktikan setiap Beast Curse (`852c15dd-...`) punya **2 Animator**: `Humanoid.Animator` (`tracks = {}` kosong!) dan **`Beast.AnimationController.Animator`** (tempat semua animasi serangan asli diputar!).
+- **Penyebab & Alasan**: `findAnimatorInModel` menemukan `Humanoid.Animator` lebih dulu lalu langsung `return`, dan `attachEntity` hanya memanggil `watchNestedBeast(beastChild)` di cabang `else` (tidak pernah tereksekusi) serta hanya menyimpan satu `rec.animator`.
+- **Cara Penyelesaian (Diterapkan di `v2.1`)**: Ganti menjadi **`rec.animators = {}`** (multi-animator per entity) via `findAnimatorsInModel(model)` yang memprioritaskan & mengikat **seluruh** `Animator` (root `Humanoid`, root `AnimationController`, `Beast.AnimationController`, dan child `Model` rig lain), selalu memantau `ChildAdded` untuk `Beast` tanpa syarat, serta menyapu semua `rec.animators` di loop `30ms` dan `captureForensicSnapshot`.
+
+## 24. Low-FPS VFX Spike (`10–25 FPS`) Menggeser Real Server Parry Lead Dari `+104ms` ke `+9ms` — **FIXED di `v2.1`**
+- **Lokasi**: `src/06_parry_engine.lua` (`stepEngine`, `computeTriggerWindows`).
+- **Gejala Live (`137`-skill VFX audit)**: Di `30–60 FPS` (`n = 71`), `avgTrigMs = 95ms`, `avgLeadMs = +104ms` (`1/71` late). Saat VFX berat menjatuhkan FPS ke `10–25 FPS` (`n = 52`), `avgTrigMs` melonjak `+70ms` ke `165ms` dan `avgLeadMs` anjlok ke `+9ms` (`8/52` late).
+- **Penyebab & Alasan**: Kompensasi `dtPad` lama hanya membaca 1 frame terakhir dan dibatasi `45ms`.
+- **Cara Penyelesaian (Diterapkan di `v2.1`)**: Tambahkan estimator rolling `engineState.lagDt = math.max(lagDt * 0.90, min(rawDt, 0.14))` dengan `dtPad = clamp(max(0, lagDt - 0.020) * 1.15, 0, 0.115)` (0ms perubahan di 60 FPS, menyerap penuh lag spike hingga `+115ms` di 10–25 FPS).
+
+## 25. `Abilities/Strength/Repress` Top-Level `kind = "melee_tele"` Padahal Semua Branch `cancel`/`ignore` — **FIXED di `v2.1`**
+- **Lokasi**: `src/04_replicator_catalog.lua` baris 1243.
+- **Penyebab & Cara Penyelesaian**: Ubah top-level `kind` ke `"ignore"` karena windup `Strength:Repress` ditangani via Channel A `AnimCatalog` dan Replicator-nya hanya mengirim `cancel`/`ignore`.
+
+### Status Patch `v2.1`
+- **#23 (Multi-Animator Beast Curse `Beast.AnimationController.Animator` binding)**, **#24 (Rolling `lagDt` Low-FPS compensation)**, dan **#25 (`Strength/Repress` `kind = "ignore"`)**: **FIXED di `v2.1`**.
+
+---
+
+## 26. Peak-Hold `lagDt` (`+115ms`) Melebarkan `winMs` ke `296ms` Saat GC Stutter & Memicu Feint Bait — **FIXED di `v2.2`**
+- **Lokasi**: `src/06_parry_engine.lua` (`stepEngine`, `computeTriggerWindows`, `executeDefense`).
+- **Gejala Live (`PlaceVersion 1310` duel vs `f64ebd15`)**: Saat duel nyata menghasilkan 11 PARRY asli server, beberapa single-frame GC stutter memicu `lagDt` naik mendadak ke `winMs = 289..296ms` pada M1 `350ms`, sehingga terkena 2x feint bait (`seq 20, 28`) dan 1x blok terlalu cepat (`seq 34`). Semua 11 PARRY sukses terjadi pada `winMs = 175..236ms`.
+- **Cara Penyelesaian (Diterapkan di `v2.2`)**: Ganti peak-hold `lagDt` menjadi EMA halus (`0.78 / 0.22`) dengan `dtPad` cap `45ms` (nol perubahan di 45–60 FPS, tanpa lonjakan GC stutter) + naikkan `dynHold` (`+0.160s` parry / `+0.185s` static guard) agar block tidak terlepas `6ms` sebelum impact.
+
+## 27. Blind Spot `0..90ms` In-Flight M1 Sebelum Server Mereplikasi `Behavior("Swing")` — **FIXED di `v2.2`**
+- **Lokasi**: `src/02_game_adapters.lua` (`getDefenseState`, `tapAction`, `InputBegan`).
+- **Gejala Live (`phase2_midSwingFeint` `seq 1 & 3`)**: Ketika `M1` ditekan `50ms` sebelum ancaman masuk `winSec`, server sudah memproses `Swing` tapi `beh:GetBehavior("Swing")` belum ter-replikasi balik ke klien (`swing = false`), sehingga `Block(true)` dikirim tanpa `feintOwnSwing` dan dibuang server.
+- **Cara Penyelesaian (Diterapkan di `v2.2`)**: Catat `GameAdapter.lastM1FireAt` dari klik `MouseButton1` & `tapAction("M1")`, lalu prediksi `swinging = true` selama `< 0.24s` setelah M1 dikirim.
+
+## 28. Static Guard (`canBlock`) Tidak Dilepas Saat Serangan `guardbreak` Datang Ketika `canParry == false` — **FIXED di `v2.2`**
+- **Lokasi**: `src/06_parry_engine.lua` (`stepEngine`).
+- **Gejala Live (`phase1` `seq 11`)**: `Fist:Critical` (`guardbreak = true`) mendarat saat static block masih ditahan (`Parry` & `Dodge` CD) sehingga memicu `Guardbroken` + 2 hit stun gratis.
+- **Cara Penyelesaian (Diterapkan di `v2.2`)**: Jika `ourBlockHeld == true`, `not defState.canParry`, `heldAge >= effParryWin - 0.045`, dan ancaman `guardbreak`/`unparryable`/`isGrab` sudah masuk `parryTrigSec + 0.04`, otomatis lepas block (`avoid_guardbreak`).
+
+### Status Patch `v2.2`
+- **#26 (EMA `lagDt` cap `45ms` + `dynHold` margin)**, **#27 (`lastM1FireAt` in-flight M1 swing prediction)**, dan **#28 (`avoid_guardbreak` static guard drop)**: **FIXED di `v2.2`**.
+
+---
+
+## 29. BUG RAKSASA: `tostring(track)` di Roblox Mengembalikan `"Animation"` untuk SEMUA `AnimationTrack` -> Tabrakan Key Global `"Animation#1"`! — **FIXED di `v2.3`**
+- **Lokasi**: `src/06_parry_engine.lua` baris 806 (`local key = tostring(track) .. "#" .. tostring(hitIdx)`) dan baris 1484, 2116, 2121, 2160, 2214, 2275, 2325 (`tostring(attacker)`).
+- **Gejala Live (`PlaceVersion 1310` 205-anim audit & log combat awal `seq 1..7`)**: `8` animasi dasar (`Katana:M1_1`, `Fist:M1_4`, `Feral:M1_2`, `Feral:M1_4`, `DualPistols:M1_3`, `Glock:M1_4`, `Tanto:Aerial`, `TenShadows_Mahoraga:Combo`) gagal total (`FAIL_NO_TRIGGER`, tanpa log `SKIP`) secara acak, persis seperti `seq 1..7 UNHANDLED_HIT` pada log combat asli. Verifikasi langsung di live client membuktikan `tostring(t1) == "Animation"` dan `tostring(t2) == "Animation"` (`COLLISION = true`).
+- **Penyebab & Alasan**: Berbeda dengan tabel Lua, `tostring(Instance)` di Roblox Luau mengembalikan `.Name` (yaitu `"Animation"` untuk setiap `AnimationTrack`, dan nama yang sama untuk 2 mob/shikigami bernama identik). Akibatnya, saat 2 musuh menyerang bersamaan (2v1), saat combo M1 cepat (`M1_1` masih fade-out ketika `M1_2` mulai), atau saat ada player lain M1 di dekat kita, `ParryEngine.activeThreats["Animation#1"]` sudah terisi -> `not ParryEngine.activeThreats[key]` bernilai `false` -> serangan masuk langsung terbuang diam-diam!
+- **Cara Penyelesaian (Diterapkan di `v2.3`)**: Tambahkan helper `instUid(obj)` berbasis weak-key table (`engineState.instanceIds`, `__mode = "k"`) untuk menghasilkan UID unik per `Instance` (`I1, I2, ...`) tanpa memory leak, dan ganti semua key `ANIM:`, `REPL:`, `LOCK:`, `PWIND:`, dan `IND:` menggunakan `instUid(...)`.
+
+### Status Patch `v2.3`
+- **#29 (`instUid()` weak-key unique identity menghilangkan 100% tabrakan key `tostring(track)` / `tostring(attacker)` di 2v1, combo M1 cepat, dan server ramai)**: **FIXED di `v2.3`**.
