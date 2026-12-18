@@ -152,3 +152,16 @@ Catatan seluruh bug dan celah otomasi yang ditemukan secara langsung saat menjal
 
 ### Status Patch `v1.6`
 - **#13 (Underground Low-HP Retreat `< 35% -> 70%`, offset `24` stud, `anchorY - 14`, anti-jitter hold & `KnockedDown` guard)**: **FIXED di `v1.6`**.
+
+---
+
+## 14. `"Triggering final boss"` Berdiri Diam di `bossRoomPos` Lama & Mengabaikan `MissionMarkers.Extra.invasion`
+- **Lokasi**: `src/09_automation_engine.lua` (`stepActiveMission` ~baris 2800–2824 & pembacaan target misi).
+- **Gejala Live**: Di misi Phone Job, bot berdiri diam (`movedIn1_5s = 0`) selama `> 60` detik di `{6300, 399, 152}` dengan status `"Triggering final boss"`, sementara boss asli misi (`Natsu Ogura`, `102/328 HP`) berada `326` stud jauhnya di `MissionMarkers.Extra.invasion.anchor = {6113, 401, -116}`. Begitu karakter dipindahkan ke `invasion.anchor`, bot langsung bertarung melawan `Natsu Ogura (31% HP)`.
+- **Penyebab & Alasan**: Ketika daftar target misi kosong, cabang fallback `bossRoomPos` langsung berdiri diam di ruang boss statis tanpa pernah memeriksa `MissionMarkers.Extra` (seperti key `invasion` dengan `kind == "boss"` / `"curse"`).
+- **Cara Penyelesaian**:
+  1. Masukkan entri `MissionMarkers.Extra` yang berjenis `"boss"` / `"curse"` (khususnya `invasion`) ke dalam kandidat target `stepActiveMission` sebelum jatuh ke fallback statis `bossRoomPos`.
+  2. Tambahkan timeout pada `"Triggering final boss"` (`> 8s` tanpa musuh spawn di `bossRoomPos`) untuk langsung meng-scan ulang `MissionMarkers.Extra` dan `Workspace.World.Entities` radius luas.
+
+### Status Patch `v1.7`
+- **#14 (`MissionMarkers.Extra.invasion` roaming Curse User boss tracker di `stepActiveMission` sebelum fallback `bossRoomPos`)**: **FIXED di `v1.7`**.

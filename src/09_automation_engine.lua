@@ -2775,6 +2775,45 @@ do (function()
 				return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
 			end
 
+			-- 1B. Track roaming Curse User / Invasion boss pins in MissionMarkers.Extra (e.g. Natsu Ogura)
+			--     BEFORE falling back to static BossSpots! Roaming bosses teleport across the camp and
+			--     update MissionMarkers.Extra.invasion.anchor while BossSpots stays empty forever.
+			if not missionState.mmMod then
+				local ut = ReplicatedStorage:FindFirstChild("Utilities")
+				local vs = ut and ut:FindFirstChild("Visuals")
+				local mmScript = vs and vs:FindFirstChild("MissionMarkers")
+				if mmScript then
+					local okMm, modMm = pcall(require, mmScript)
+					if okMm and type(modMm) == "table" then missionState.mmMod = modMm end
+				end
+			end
+			if missionState.mmMod and type(missionState.mmMod.Extra) == "table" then
+				local invPin, invPos, invName = nil, nil, nil
+				for kEx, vEx in pairs(missionState.mmMod.Extra) do
+					if kEx ~= "story_quest" and type(vEx) == "table"
+						and (kEx == "invasion" or vEx.kind == "boss")
+						and typeof(vEx.anchor) == "Vector3" and vEx.anchor.Magnitude >= 25
+					then
+						invPin = vEx
+						invPos = vEx.anchor
+						invName = tostring(vEx.name or "Mission Boss")
+						break
+					end
+				end
+				if invPin and invPos then
+					local dInv = (invPos - myHrp.Position).Magnitude
+					dismountUnderneathIfNeeded(myChar, myHrp)
+					if dInv > 8.0 then
+						Movement.setFarmDriving(true)
+						Movement.stepTowardPoint(myChar, myHrp, invPos + Vector3.new(0, 2.5, 0), S.move.tweenSpeed, dt, 16)
+						Automation.activeTask = "Phone Jobs"
+						Automation.status = ("Chasing %s (%dm)"):format(invName, math.floor(dInv + 0.5))
+						Automation.jobSummary = ("Job: Chasing %s (%dm)"):format(invName, math.floor(dInv + 0.5))
+						return true
+					end
+				end
+			end
+
 			-- 2. No visible targets & no live enemies -> check MissionKit forward Door/Lift OR enter BossSpots room to wake the Final Boss!
 			local kit, placeFolder = resolveActiveMissionKit()
 			local bossRoomPos = findMissionBossRoomPos(kit)
