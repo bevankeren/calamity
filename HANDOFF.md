@@ -1,12 +1,12 @@
 # CALAMITY — Project Handoff (`HANDOFF.md`)
 
 ## 1. Scope & Current Status
-- **Status Saat Ini (`Live Build PlaceVersion = 1295`)**:
+- **Status Saat Ini (`Live Build PlaceVersion = 1321`)**:
   - Folder project berada di `C:\Users\bevan\Documents\BeverlyHub\calamity` (`audits/`, `src/`, `tests/`, `build.ps1`, `AGENTS.md`, `.gitignore`).
   - **Pre-Release Reference (`EA PlaceVersion = 12`)**: 35 script dari lobby `CALAMITY EA` (`PlaceId = 86116326628319`, `GameId = 10787103821`) tersimpan di `audits/ea_v12_dump/` dan dirangkum di `audits/PRE_RELEASE_COMBAT_AUDIT.md`.
-  - **Live Release Reference (`PlaceVersion = 1295`)**: Dump penuh `100%` **Composite** (`2,140` script `.luau`, `0` Fission, `0` gagal decompile, `30,508,374` bytes) dari `StandardServer` `Game` (`PlaceId = 92364864530407`, `GameId = 10771959469`, `JobId = fe4a975e-1864-493f-8534-a56038e6e6fa`) tersimpan di `C:\Users\bevan\Downloads\calamity\scripts-Game-kaerinark-20261216T232804Z`.
-  - Audit arsitektur lengkap live build (`PlaceVersion = 1295`) telah didokumentasikan dan disinkronkan nomor barisnya terhadap dump Composite terbaru di `audits/LIVE_V1295_ARCHITECTURE_AUDIT.md`.
-  - **Implementasi `Fluffy Calamity v1.4` (`src/01..10`, `main.lua`, `main_free.lua`, `loader.lua`, `loader_free.lua`, `tests/test_defense_matrix.py`)**: Selesai dibangun (`7,148` baris, `293.1 KB`, `Block check: OK`) dan terverifikasi live pada `PlaceId = 92364864530407` (`PlaceVersion = 1297`): memperbaiki crash `lacking capability Plugin` pada callback `Heartbeat`/`RenderStepped` (`identity 2 -> identity 8` `elevateThread()` + `CoreGui` `get3dOverlayParent()` untuk seluruh 3D `HandleAdornment`/`Highlight`), memisahkan `executeDefense` di atas renderer visual, menghapus `[0]` dari `UNIVERSAL_CANCEL_IDX`, serta mengkalibrasi presisi live `TripleKick`, `BulletBarrage` (5-hit), `Upkick`, `CrossesOfLight` (`T0` + `tallCylinder`), `Dismantle` (`Speed = 900` windup), `FireBlast` (`Index = 1` `0.84s` windup -> `Index = 2` launch), `StoneThrow`, jangkauan lunge M1, dan filter DoT Burn/Bleed pada telemetry.
+  - **Live Release Reference (`PlaceVersion = 1321`)**: Dump Composite terbaru `C:\Users\bevan\Downloads\scripts-Game-kaerinark-20261219T191409Z` (`2,161` script `.luau`) dari `Game` (`PlaceId = 92364864530407`, `GameId = 10771959469`); baseline lama `PlaceVersion = 1295` (`2,140` script, `30,508,374` bytes) tetap tersimpan di `C:\Users\bevan\Downloads\calamity\scripts-Game-kaerinark-20261216T232804Z`.
+  - Audit arsitektur lengkap live build (`PlaceVersion = 1295`) terdokumentasi di `audits/LIVE_V1295_ARCHITECTURE_AUDIT.md`, dan baseline animasi v1321 tersimpan di `audits/v1321_animations.json`.
+  - **Implementasi `Fluffy Calamity v2.5` (`src/01..11`, `main.lua`, `main_free.lua`, `loader.lua`, `loader_free.lua`, `tests/test_defense_matrix.py`)**: Selesai dibangun (`16,732` baris, `670.6 KB`, `Block check: OK`) dan disinkronkan terhadap live `PlaceId = 92364864530407` (`PlaceVersion = 1321`): katalog animasi direkonsiliasi penuh (`653` live ID + `57` `WeaponStats.K.HitAt` = `657` unique, `208` `ATTACKS` / `4` `COUNTER_STANCES` / `445` `NON_THREATS`), rotasi ID `Mantis`, curse `Rat` baru, `RedLock` `Limitless`, ambient `CarPark`, plus `145` spec replicator (`Crows`, `Curses/Rat`, `Combat/DummyHit`) dan skala parry `Shaken` (`0.6`).
 
 ## 2. Measured Facts vs Missing Live Inputs
 

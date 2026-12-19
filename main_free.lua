@@ -1,6 +1,6 @@
 -- ============================================================================
 -- FLUFFY (CALAMITY) — 01 CORE STATE, VERSION GUARD, LIMITS & LIFECYCLE
--- Verified live on GameId = 10771959469, PlaceId = 92364864530407 (PlaceVersion 1305)
+-- Verified live on GameId = 10771959469, PlaceId = 92364864530407 (PlaceVersion 1321)
 -- ============================================================================
 if not game:IsLoaded() then
 	pcall(function() game.Loaded:Wait() end)
@@ -150,11 +150,11 @@ do
 end
 
 -- ============================================================================
--- VERSION & UNIVERSE GUARD (VERIFIED BUILD PlaceVersion 1305)
--- Provenance: CALAMITY Universe 10771959469 (2026-12-17, Live MCP Verified v1305)
+-- VERSION & UNIVERSE GUARD (VERIFIED BUILD PlaceVersion 1321)
+-- Provenance: CALAMITY Universe 10771959469 (2026-12-20, Live MCP Verified v1321)
 -- ============================================================================
 local SUPPORTED_PLACES = {
-	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, minVersion = 1295, version = 1310, role = "gameplay" },
+	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, minVersion = 1295, version = 1321, role = "gameplay" },
 	[106602008843053] = { name = "CALAMITY (Ranked)", gameId = 10771959469, version = nil,  role = "ranked" },
 	[113191753203169] = { name = "CALAMITY (Menu)",   gameId = 10771959469, version = 2404, role = "menu" },
 }
@@ -184,7 +184,7 @@ do
 end
 
 -- ============================================================================
--- VERIFIED SERVER LIMITS & STAFF METADATA (PlaceVersion 1295)
+-- VERIFIED SERVER LIMITS & STAFF METADATA (PlaceVersion 1321)
 -- Provenance:
 --   ReplicatedStorage.Networking.Networker (init.luau:408-441)
 --   ReplicatedStorage.Titan.Config (SwordClash:1226-1264, Veil:463-472, Cooldowns:2153-2177)
@@ -194,7 +194,7 @@ end
 local AC_LIMITS = {
 	gameId = 10771959469,
 	gameplayPlaceId = 92364864530407,
-	verifiedPlaceVersion = 1310,
+	verifiedPlaceVersion = 1321,
 	networker = {
 		maxFrameVirtualBytes = 8000,
 		minCallVirtualBytes  = 800, -- >10 raw FireServer calls/frame triggers "Flood"
@@ -210,6 +210,7 @@ local AC_LIMITS = {
 		riposteMissScale      = 1.50,  -- Keystones ks_counter (50% longer miss lockout)
 		parryMissCooldownSec  = 0.55,  -- Conservative post-drop/miss guard cooldown estimate
 		minHoldSec            = 0.14,  -- Minimum block hold to cover server tick + HitLength (0.08s)
+		shakenParryScale      = 0.60,  -- BlackFlashTree.K.Shaken.Parry (-40% parry window for 3s), PvP 0.75
 	},
 	dodge = {
 		perfectWindowSec = 0.14, -- PerfectDodge.Window
@@ -360,7 +361,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "2.4",
+	Version            = "2.5",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -1198,6 +1199,11 @@ do
 		if LocalPlayer:GetAttribute("FlowClarity") == true then
 			baseWin = baseWin * 2.0
 		end
+		-- Shaken (BlackFlashTree.K.Shaken.Parry = 0.6, 3s after a Black Flash lands on us):
+		-- SkillTree bf_shaken text: "parry window is 40% shorter and guard wears down 30% faster".
+		if LocalPlayer:GetAttribute("St_Shaken") == true then
+			baseWin = baseWin * (AC_LIMITS.guard.shakenParryScale or 0.6)
+		end
 		return baseWin, perfWin, hasPerfectParry
 	end
 
@@ -1729,9 +1735,9 @@ do
 end
 
 -- ============================================================================
--- FLUFFY (CALAMITY) — 03 VERIFIED ANIMATION CATALOG (PlaceVersion 1305)
--- Verified against live v1305 DataModel (721 instances / 631 unique IDs + WeaponStats.K.HitAt)
--- Coverage: 205 Attack IDs | 4 Counter Stances | 440 Non-Threat IDs (0 overlaps)
+-- FLUFFY (CALAMITY) — 03 VERIFIED ANIMATION CATALOG (PlaceVersion 1321)
+-- Verified against live v1321 DataModel (892 instances / 653 unique IDs) + Titan.WeaponStats.K.HitAt
+-- Coverage: 208 Attack IDs | 4 Counter Stances | 445 Non-Threat IDs (0 overlaps, 657 unique)
 -- ============================================================================
 local AnimCatalog = {}
 ClientCtx.AnimCatalog = AnimCatalog
@@ -1760,7 +1766,7 @@ AnimCatalog.WEAPON_RANGE = {
 
 AnimCatalog.COUNTER_STANCES = {
 	["113368956609338"] = { src = "Strength:CounterKick_Stance", duration = 1.05 },
-	["125443144372937"] = { src = "Mantis:Guard_Stance", duration = 1.60 },
+	["97402316773511"] = { src = "Mantis:Guard_Stance", duration = 1.60 }, -- Config.Mantis.Guard.For = 1.6
 	["138275599181329"] = { src = "Mahoraga:Brace_Stance", duration = 0.5833 },
 	["73194086690704"] = { src = "Katana:MoonGuard_Pose", duration = 0.85 },
 }
@@ -1785,11 +1791,19 @@ AnimCatalog.ATTACKS = {
 	["93560530128633"] = { src = "Curse_Centipede:Rear", cat = "curse", hitAt = 0.95, len = 1.55, reach = 8.5, width = 8.5, shape = "circle", resp = "parry", guardbreak = true },
 	["131402032639334"] = { src = "Curse_Centipede:Thrash", cat = "curse", hitAt = 0.36, len = 1.4, reach = 8.0, width = 8.0, shape = "circle", resp = "parry", multiHits = { 0.7, 1.04 } },
 	["135198146086115"] = { src = "Curse_FlyHead:Bite", cat = "curse", hitAt = 0.44, len = 1, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
-	["97236356899841"] = { src = "Curse_Mantis:Combo", cat = "curse", hitAt = 0.36, len = 1.7, reach = 11.5, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.76, 1.18 } },
-	["104715325565871"] = { src = "Curse_Mantis:Hurl", cat = "curse", hitAt = 0.4, len = 2.2, reach = 14.0, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
-	["95708904260365"] = { src = "Curse_Mantis:Lunge", cat = "curse", hitAt = 0.72, len = 1.35, reach = 21.0, width = 7.5, shape = "lane", resp = "parry" },
-	["110801630580031"] = { src = "Curse_Mantis:Reap", cat = "curse", hitAt = 0.78, len = 1.7, reach = 18.0, width = 14.0, shape = "cone", resp = "parry", guardbreak = true },
-	["105010360915094"] = { src = "Curse_Mantis:Slash", cat = "curse", hitAt = 0.5, len = 1.1, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
+	["111670069922598"] = { src = "Curse_Mantis:Combo", cat = "curse", hitAt = 0.36, len = 1.7, reach = 11.5, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.76, 1.18 } },
+	["80170951145591"] = { src = "Curse_Mantis:Hurl", cat = "curse", hitAt = 0.4, len = 2.2, reach = 14.0, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+	["119988279398477"] = { src = "Curse_Mantis:Lunge", cat = "curse", hitAt = 0.72, len = 1.35, reach = 21.0, width = 7.5, shape = "lane", resp = "parry" },
+	["136115627456617"] = { src = "Curse_Mantis:Reap", cat = "curse", hitAt = 0.78, len = 1.7, reach = 18.0, width = 14.0, shape = "cone", resp = "parry", guardbreak = true },
+	["117130273344805"] = { src = "Curse_Mantis:Slash", cat = "curse", hitAt = 0.5, len = 1.1, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
+	-- Rat (Config.Rat): the client dump has no server hit timing for these, so hitAt is DERIVED, not verified.
+	-- Bite/Pounce/Frenzy use the engine's own dynamic-fallback ratio (clipLen * 0.42, clamped 0.22..0.54).
+	-- Breath uses the replicator's own mist window (Rat.luau: Time default 0.85, first damage tick Every = 0.2).
+	-- Reach/shape come from Config.Rat (Bite.Reach 1.8 / Max 4.5, Pounce.Radius 4.5, Frenzy.Max 4, Breath.Reach 11 / Angle 38).
+	["80059071345192"] = { src = "Curse_Rat:Bite", cat = "curse", hitAt = 0.48, len = 1.15, reach = 4.5, width = 6.0, shape = "lane", resp = "parry" },
+	["136151473774924"] = { src = "Curse_Rat:Pounce", cat = "curse", hitAt = 0.54, len = 1.5, reach = 4.5, width = 4.5, shape = "circle", resp = "parry" },
+	["118324493442726"] = { src = "Curse_Rat:Breath", cat = "curse", hitAt = 0.20, len = 2.0, reach = 11.0, width = 11.172, shape = "cone", resp = "parry" },
+	["122106435046245"] = { src = "Curse_Rat:Frenzy", cat = "curse", hitAt = 0.54, len = 1.8, reach = 4.0, width = 4.0, shape = "circle", resp = "parry" },
 	["76088161360647"] = { src = "Curse_Serpent:Bite", cat = "curse", hitAt = 0.49, len = 1.15, reach = 15.0, width = 7.5, shape = "lane", resp = "parry" },
 	["72335489310804"] = { src = "Curse_Serpent:Coil", cat = "curse", hitAt = 0.36, len = 2.24, reach = 11.5, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["121866472311028"] = { src = "Curse_Serpent:Spit", cat = "skill_ranged", hitAt = 0.5, len = 1.1, reach = 26.0, width = 6.0, shape = "ray", resp = "parry", deferProjectile = true },
@@ -1828,6 +1842,8 @@ AnimCatalog.ATTACKS = {
 	["99091954901506"] = { src = "Glock:M1_2", cat = "weapon_ranged", hitAt = 0.3167, len = 0.5, reach = 72.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
 	["72353314044400"] = { src = "Glock:M1_3", cat = "weapon_ranged", hitAt = 0.2167, len = 0.4667, reach = 72.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
 	["113098899713813"] = { src = "Glock:M1_4", cat = "weapon_ranged", hitAt = 0.35, len = 1.3167, reach = 72.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
+	-- InvertedSpear swings no longer exist as live Animation instances (the weapon now plays Tanto
+	-- clips), but these four IDs remain in Titan.WeaponStats.K.HitAt, so they stay cataloged.
 	["120771316739288"] = { src = "InvertedSpear:M1_1", cat = "weapon_m1", hitAt = 0.4, len = 0.7, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
 	["135179130211230"] = { src = "InvertedSpear:M1_2", cat = "weapon_m1", hitAt = 0.4, len = 0.7, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
 	["86316413570798"] = { src = "InvertedSpear:M1_3", cat = "weapon_m1", hitAt = 0.4167, len = 0.7, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
@@ -1839,7 +1855,6 @@ AnimCatalog.ATTACKS = {
 	["87054292547448"] = { src = "Kamutoke:M1_4", cat = "weapon_m1", hitAt = 0.3167, len = 0.6667, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["81261803191208"] = { src = "Katana/Fist/Feral:Aerial", cat = "weapon_aerial", hitAt = 0.42, len = 1.2333, reach = 9.5, width = 7.0, shape = "lane", resp = "parry", aerialDive = true },
 	["127944602337005"] = { src = "Katana:BattoDraw", cat = "skill_melee", hitAt = 0.34, len = 1.3, reach = 18.0, width = 8.0, shape = "lane", resp = "parry", ignorePaused = true, multiHits = { 0.68 } },
-	["140262195802098"] = { src = "Katana:Critical_Classic", cat = "weapon_heavy", hitAt = 0.417, len = 0.9, reach = 11.5, width = 11.0, shape = "lane", resp = "parry", guardbreak = true, slowFrom = 0.1, slowTo = 0.317, slowRate = 0.7 },
 	["123960549713219"] = { src = "Katana:Critical_Iai", cat = "weapon_heavy", hitAt = 0.617, len = 0.9333, reach = 13.0, width = 13.0, shape = "lane", resp = "parry", guardbreak = true },
 	["120284508523689"] = { src = "Katana:EveningMoon", cat = "skill_ranged", hitAt = 0.32, len = 0.7667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry", deferProjectile = true },
 	["97698435476800"] = { src = "Katana:FullMoon", cat = "skill_melee", hitAt = 0.4, len = 2.7833, reach = 12.0, width = 9.0, shape = "cone", resp = "parry", multiHits = { 0.78, 1.15, 1.52, 1.88, 2.22, 2.52, 2.74 } },
@@ -1974,80 +1989,82 @@ AnimCatalog.ATTACKS = {
 }
 
 AnimCatalog.NON_THREATS = {
-	["100269004539194"] = true, ["100530369380229"] = true, ["100545601744408"] = true, ["100612258077180"] = true, ["100717120906707"] = true, ["101033327997463"] = true,
-	["101243434433511"] = true, ["101431236295481"] = true, ["101444907136166"] = true, ["101501543709383"] = true, ["101569656826584"] = true, ["101663743397002"] = true,
-	["101693337994491"] = true, ["102010880857797"] = true, ["102119050246024"] = true, ["102153179924415"] = true, ["102381642349287"] = true, ["102486710112035"] = true,
-	["102761340251984"] = true, ["102858563366739"] = true, ["102885835145242"] = true, ["103074731014569"] = true, ["103143836644784"] = true, ["103285661828663"] = true,
-	["103469325590665"] = true, ["103982517703822"] = true, ["104004929153300"] = true, ["104728673857087"] = true, ["104825492151517"] = true, ["104827472901816"] = true,
-	["104974811399101"] = true, ["105356269938209"] = true, ["105672449793024"] = true, ["105686687194041"] = true, ["105813829547459"] = true, ["105813934856903"] = true,
-	["106471716716626"] = true, ["106479636881492"] = true, ["106487120876757"] = true, ["107106125342968"] = true, ["107191670783845"] = true, ["107478671298702"] = true,
-	["107501987671688"] = true, ["107530416764102"] = true, ["107673700241387"] = true, ["107705219331338"] = true, ["107896533100855"] = true, ["107903817321448"] = true,
-	["107981609647343"] = true, ["108484082608609"] = true, ["108530289106945"] = true, ["109331073666215"] = true, ["109615688372875"] = true, ["109761146920747"] = true,
+	["125750702"] = true, ["178130996"] = true, ["180435571"] = true, ["180435792"] = true, ["180436334"] = true, ["182393478"] = true,
+	["70407922858251"] = true, ["70410213927914"] = true, ["70426971874495"] = true, ["70757391216916"] = true, ["71471008090973"] = true, ["71597558449829"] = true,
+	["71658344728201"] = true, ["71920311799966"] = true, ["72127080749532"] = true, ["72130815124433"] = true, ["72414414771613"] = true, ["72451567385152"] = true,
+	["72567858413968"] = true, ["72658989817106"] = true, ["72679704918800"] = true, ["72884106332819"] = true, ["73327517881347"] = true, ["73391271493495"] = true,
+	["73408097308194"] = true, ["73528631045107"] = true, ["73556261803582"] = true, ["73723561001670"] = true, ["73801069401066"] = true, ["73850143904115"] = true,
+	["73907750769680"] = true, ["74219597315786"] = true, ["74746847024017"] = true, ["74766512385588"] = true, ["74835347633773"] = true, ["75225935296436"] = true,
+	["75243844544764"] = true, ["75274311223418"] = true, ["75331713361605"] = true, ["75876393616546"] = true, ["75888844346788"] = true, ["76143040746420"] = true,
+	["76237752167611"] = true, ["76486070865896"] = true, ["76522996093114"] = true, ["77166948730993"] = true, ["77199095980086"] = true, ["77247280381848"] = true,
+	["77311107577518"] = true, ["77396126484638"] = true, ["77732522953273"] = true, ["77752578653392"] = true, ["78060339431733"] = true, ["78077552217835"] = true,
+	["78143091779610"] = true, ["78321845578481"] = true, ["78438174384512"] = true, ["78500234289424"] = true, ["78542892554104"] = true, ["78545768859673"] = true,
+	["78559498552337"] = true, ["78658936538268"] = true, ["78779296338944"] = true, ["78789755698468"] = true, ["78808100073041"] = true, ["78992265832806"] = true,
+	["79047253754946"] = true, ["79247633024566"] = true, ["79256709188535"] = true, ["79635741886060"] = true, ["79697924337517"] = true, ["79812812099470"] = true,
+	["80022839770862"] = true, ["80038282231457"] = true, ["80094788158867"] = true, ["80452368756792"] = true, ["80567499086562"] = true, ["80711178094164"] = true,
+	["80837918324341"] = true, ["80867825335132"] = true, ["81500908540160"] = true, ["81577373761077"] = true, ["81613384119927"] = true, ["81923692725296"] = true,
+	["82051671325992"] = true, ["82258550948777"] = true, ["82294863521911"] = true, ["82316516945211"] = true, ["82320347569738"] = true, ["82320422270247"] = true,
+	["82415332624459"] = true, ["82416919218535"] = true, ["82954847495000"] = true, ["82976539199649"] = true, ["83056247231203"] = true, ["83209451666259"] = true,
+	["83231657657097"] = true, ["83345429457978"] = true, ["83353006459813"] = true, ["83357116295868"] = true, ["83405281911211"] = true, ["83504401287283"] = true,
+	["83608383353481"] = true, ["83636799883997"] = true, ["84018839832389"] = true, ["84021366917658"] = true, ["84057834271944"] = true, ["84560647004307"] = true,
+	["84670561623019"] = true, ["84795287566677"] = true, ["84915786353783"] = true, ["85370473295003"] = true, ["85392798504124"] = true, ["85465448669222"] = true,
+	["85508361090568"] = true, ["85645665047200"] = true, ["85788109353002"] = true, ["85848388989248"] = true, ["86128271270418"] = true, ["86167128700257"] = true,
+	["86658178559568"] = true, ["86768044063096"] = true, ["87018022141338"] = true, ["87038462737423"] = true, ["87181873073057"] = true, ["87207182509972"] = true,
+	["87259159251266"] = true, ["87445390975509"] = true, ["87509608990378"] = true, ["87520473906888"] = true, ["87530198701970"] = true, ["87663477397524"] = true,
+	["87805866001437"] = true, ["87854309430673"] = true, ["87888222994154"] = true, ["87995152547345"] = true, ["88096542524116"] = true, ["88116609123540"] = true,
+	["88219957745868"] = true, ["88329405016931"] = true, ["88396214391803"] = true, ["88562662108424"] = true, ["88870234530372"] = true, ["88957272031510"] = true,
+	["89220896737959"] = true, ["89280642693589"] = true, ["89531245786112"] = true, ["89561803045470"] = true, ["89671969982463"] = true, ["89684382666790"] = true,
+	["89989105577386"] = true, ["89996450440907"] = true, ["90534581707621"] = true, ["90558356296323"] = true, ["90727788904801"] = true, ["90738854069202"] = true,
+	["90835234425225"] = true, ["90860672242410"] = true, ["91042732977904"] = true, ["91122606180297"] = true, ["91190600675220"] = true, ["91811454074427"] = true,
+	["91901887583151"] = true, ["92030556390567"] = true, ["92193341192402"] = true, ["92430818587899"] = true, ["92536123997056"] = true, ["92587040819267"] = true,
+	["92725747927087"] = true, ["93182199592574"] = true, ["93195892213126"] = true, ["93198963426429"] = true, ["93267439774789"] = true, ["93387942142722"] = true,
+	["93677277462544"] = true, ["94049653739502"] = true, ["94124478577365"] = true, ["94152850543407"] = true, ["94493950038319"] = true, ["94714333204722"] = true,
+	["94728672887478"] = true, ["94878328909543"] = true, ["95145679768681"] = true, ["95533173964177"] = true, ["95808532067360"] = true, ["95812051825153"] = true,
+	["96224085020011"] = true, ["96370851696401"] = true, ["96517919829074"] = true, ["96633256762545"] = true, ["97024067286271"] = true, ["97067259303164"] = true,
+	["97142409473056"] = true, ["97210036475701"] = true, ["97412861307652"] = true, ["97735399890563"] = true, ["97798826567533"] = true,
+	["97915014095554"] = true, ["97945566647681"] = true, ["98121277123313"] = true, ["98148120499526"] = true, ["98331428617514"] = true, ["98489548837779"] = true,
+	["98544795997236"] = true, ["98561405445607"] = true, ["98708007021294"] = true, ["98834975462297"] = true, ["98854823656789"] = true, ["99250154253323"] = true,
+	["99338593010325"] = true, ["99457644625425"] = true, ["99512108767369"] = true, ["99740522706102"] = true, ["100269004539194"] = true, ["100530369380229"] = true,
+	["100545601744408"] = true, ["100612258077180"] = true, ["100717120906707"] = true, ["100741727713421"] = true, ["101033327997463"] = true, ["101431236295481"] = true,
+	["101444907136166"] = true, ["101501543709383"] = true, ["101569656826584"] = true, ["101663743397002"] = true, ["101693337994491"] = true, ["102010880857797"] = true,
+	["102119050246024"] = true, ["102153179924415"] = true, ["102381642349287"] = true, ["102486710112035"] = true, ["102761340251984"] = true, ["102858563366739"] = true,
+	["102885835145242"] = true, ["103074731014569"] = true, ["103105073684347"] = true, ["103143836644784"] = true, ["103285661828663"] = true, ["103469325590665"] = true,
+	["103982517703822"] = true, ["104004929153300"] = true, ["104452043726989"] = true, ["104723255450851"] = true, ["104728673857087"] = true, ["104825492151517"] = true,
+	["104827472901816"] = true, ["104974811399101"] = true, ["105356269938209"] = true, ["105672449793024"] = true, ["105686687194041"] = true, ["105813829547459"] = true,
+	["105813934856903"] = true, ["105925196919825"] = true, ["106471716716626"] = true, ["106479636881492"] = true, ["106487120876757"] = true, ["107106125342968"] = true,
+	["107191670783845"] = true, ["107478671298702"] = true, ["107501987671688"] = true, ["107530416764102"] = true, ["107673700241387"] = true, ["107705219331338"] = true,
+	["107896533100855"] = true, ["107903817321448"] = true, ["107981609647343"] = true, ["108484082608609"] = true, ["108530289106945"] = true, ["109331073666215"] = true,
 	["109926577898680"] = true, ["109986516526267"] = true, ["110089357436898"] = true, ["110216964535412"] = true, ["110713960309043"] = true, ["110752709489911"] = true,
 	["111026474913779"] = true, ["111413179977913"] = true, ["111465124584626"] = true, ["112136198938450"] = true, ["112266621778968"] = true, ["112304446454886"] = true,
-	["112407883408215"] = true, ["112485258107228"] = true, ["112962909160983"] = true, ["112973293622044"] = true, ["113097940919176"] = true, ["113345083247298"] = true,
-	["113500459167898"] = true, ["113596712607663"] = true, ["113710741620518"] = true, ["114112922531206"] = true, ["114324525096011"] = true, ["114325805006744"] = true,
-	["114336529450363"] = true, ["114658676516813"] = true, ["114703275072884"] = true, ["114777601636615"] = true, ["114828947784491"] = true, ["114890595019337"] = true,
-	["115222539355944"] = true, ["115249161379118"] = true, ["115405946141092"] = true, ["115571350561409"] = true, ["116041758743250"] = true, ["116169272159352"] = true,
-	["116292581611588"] = true, ["116370420502282"] = true, ["116503661136017"] = true, ["116606079459552"] = true, ["117192478466832"] = true, ["117337659451272"] = true,
-	["117344502741754"] = true, ["117417354064594"] = true, ["117455428109461"] = true, ["117653543856042"] = true, ["118028966790288"] = true, ["118711501248639"] = true,
+	["112485258107228"] = true, ["112962909160983"] = true, ["112973293622044"] = true, ["113097940919176"] = true, ["113345083247298"] = true, ["113500459167898"] = true,
+	["113596712607663"] = true, ["113710741620518"] = true, ["114112922531206"] = true, ["114324525096011"] = true, ["114325805006744"] = true, ["114336529450363"] = true,
+	["114616953127710"] = true, ["114658676516813"] = true, ["114703275072884"] = true, ["114777601636615"] = true, ["114890595019337"] = true, ["115222539355944"] = true,
+	["115249161379118"] = true, ["115405946141092"] = true, ["115571350561409"] = true, ["116041758743250"] = true, ["116169272159352"] = true, ["116292581611588"] = true,
+	["116370420502282"] = true, ["116503661136017"] = true, ["116606079459552"] = true, ["117192478466832"] = true, ["117337659451272"] = true, ["117344502741754"] = true,
+	["117417354064594"] = true, ["117455428109461"] = true, ["117653543856042"] = true, ["118028966790288"] = true, ["118602772186579"] = true, ["118711501248639"] = true,
 	["118791030740049"] = true, ["118829269047388"] = true, ["118867591671225"] = true, ["119105382919692"] = true, ["119122498149106"] = true, ["119220356228137"] = true,
 	["119258021549712"] = true, ["119348422363657"] = true, ["119663791507656"] = true, ["119912045619505"] = true, ["120071070452239"] = true, ["120241677694880"] = true,
-	["120525568312195"] = true, ["120671512402143"] = true, ["120926619536009"] = true, ["121259932574169"] = true, ["121457605202280"] = true, ["122077815750244"] = true,
-	["122246199639572"] = true, ["122318016378103"] = true, ["122383869873409"] = true, ["122429883811000"] = true, ["122953822358350"] = true, ["123137085530179"] = true,
-	["123234862157544"] = true, ["123508955708537"] = true, ["123670188744693"] = true, ["123771255221900"] = true, ["123794488233872"] = true, ["123955995385106"] = true,
-	["124153387411425"] = true, ["124238685578112"] = true, ["124238820736527"] = true, ["124671988741370"] = true, ["124859002196023"] = true, ["124924534617148"] = true,
-	["125188794974665"] = true, ["125285908187042"] = true, ["125373647306263"] = true, ["125448510015738"] = true, ["125558079661990"] = true, ["125750702"] = true,
-	["126433267428965"] = true, ["126531895016242"] = true, ["126676868661234"] = true, ["126683632716299"] = true, ["126929719970131"] = true, ["126939571479375"] = true,
-	["127168349488891"] = true, ["127182424544565"] = true, ["127237560761562"] = true, ["127511284728416"] = true, ["127608154735511"] = true, ["127667565817701"] = true,
-	["128008968483950"] = true, ["128335826941842"] = true, ["128446270571514"] = true, ["128468810193450"] = true, ["128651791660563"] = true, ["128735067433307"] = true,
+	["120525568312195"] = true, ["120656823606496"] = true, ["120671512402143"] = true, ["120926619536009"] = true, ["121259932574169"] = true, ["121457605202280"] = true,
+	["122077815750244"] = true, ["122175515064103"] = true, ["122246199639572"] = true, ["122318016378103"] = true, ["122383869873409"] = true, ["122429883811000"] = true,
+	["122953822358350"] = true, ["123137085530179"] = true, ["123234862157544"] = true, ["123508955708537"] = true, ["123670188744693"] = true, ["123771255221900"] = true,
+	["123794488233872"] = true, ["123955995385106"] = true, ["124153387411425"] = true, ["124238685578112"] = true, ["124238820736527"] = true, ["124671988741370"] = true,
+	["124859002196023"] = true, ["125188794974665"] = true, ["125285908187042"] = true, ["125347999417010"] = true, ["125373647306263"] = true, ["125448510015738"] = true,
+	["125558079661990"] = true, ["126433267428965"] = true, ["126676868661234"] = true, ["126683632716299"] = true, ["126929719970131"] = true, ["126939571479375"] = true,
+	["127071821314105"] = true, ["127168349488891"] = true, ["127182424544565"] = true, ["127237560761562"] = true, ["127511284728416"] = true, ["127608154735511"] = true,
+	["127667565817701"] = true, ["128335826941842"] = true, ["128446270571514"] = true, ["128468810193450"] = true, ["128651791660563"] = true, ["128735067433307"] = true,
 	["128761621812687"] = true, ["128837933928838"] = true, ["128863971810497"] = true, ["128951628905364"] = true, ["129000457197925"] = true, ["129342698787460"] = true,
 	["129688440262110"] = true, ["129835446332642"] = true, ["130008976858836"] = true, ["130370472974966"] = true, ["130385706162698"] = true, ["130436045740704"] = true,
 	["130554425206747"] = true, ["130740901213258"] = true, ["131352859485424"] = true, ["131633233316490"] = true, ["131695487651885"] = true, ["131719995866421"] = true,
 	["131763981073730"] = true, ["131830779061263"] = true, ["132002833779057"] = true, ["132104409803780"] = true, ["132374813082023"] = true, ["132410199485006"] = true,
-	["133187200749674"] = true, ["133479605733989"] = true, ["133812012308513"] = true, ["134348674008087"] = true, ["134424916727567"] = true, ["134799690411107"] = true,
-	["134920144347293"] = true, ["135232962322373"] = true, ["135375169525786"] = true, ["135499808834326"] = true, ["135544960723629"] = true, ["135679017108326"] = true,
-	["135732303674929"] = true, ["136054454188333"] = true, ["136237015170785"] = true, ["136439712286133"] = true, ["136447817346949"] = true, ["136675542359254"] = true,
-	["136965506967755"] = true, ["137063077112136"] = true, ["137549113244819"] = true, ["137559699371065"] = true, ["137618445661686"] = true, ["137788053448623"] = true,
-	["137906063282057"] = true, ["137921134947301"] = true, ["138100703653625"] = true, ["138118622688747"] = true, ["138454587869751"] = true, ["138638362222561"] = true,
-	["138692959809212"] = true, ["138794555133769"] = true, ["138958340369198"] = true, ["139272583632242"] = true, ["139503710086460"] = true, ["139532254568755"] = true,
-	["139700320235631"] = true, ["140082182252230"] = true, ["140243150264077"] = true, ["140292877905561"] = true, ["140419329377074"] = true, ["140613693876129"] = true,
-	["178130996"] = true, ["180435571"] = true, ["180435792"] = true, ["180436334"] = true, ["182393478"] = true, ["70407922858251"] = true,
-	["70410213927914"] = true, ["70426971874495"] = true, ["70757391216916"] = true, ["71253351202388"] = true, ["71471008090973"] = true, ["71597558449829"] = true,
-	["71658344728201"] = true, ["71920311799966"] = true, ["72127080749532"] = true, ["72130815124433"] = true, ["72414414771613"] = true, ["72451567385152"] = true,
-	["72567858413968"] = true, ["72652054530555"] = true, ["72658989817106"] = true, ["72679704918800"] = true, ["72884106332819"] = true, ["73327517881347"] = true,
-	["73391271493495"] = true, ["73408097308194"] = true, ["73556261803582"] = true, ["73723561001670"] = true, ["73801069401066"] = true, ["73850143904115"] = true,
-	["73907750769680"] = true, ["74219597315786"] = true, ["74746847024017"] = true, ["74766512385588"] = true, ["75216135481712"] = true, ["75225935296436"] = true,
-	["75243844544764"] = true, ["75274311223418"] = true, ["75331713361605"] = true, ["75876393616546"] = true, ["76143040746420"] = true, ["76237752167611"] = true,
-	["76486070865896"] = true, ["76522996093114"] = true, ["77166948730993"] = true, ["77199095980086"] = true, ["77247280381848"] = true, ["77311107577518"] = true,
-	["77396126484638"] = true, ["77752578653392"] = true, ["78060339431733"] = true, ["78077552217835"] = true, ["78143091779610"] = true, ["78321845578481"] = true,
-	["78438174384512"] = true, ["78500234289424"] = true, ["78542892554104"] = true, ["78545768859673"] = true, ["78658936538268"] = true, ["78779296338944"] = true,
-	["78789755698468"] = true, ["78808100073041"] = true, ["78992265832806"] = true, ["79047253754946"] = true, ["79247633024566"] = true, ["79256709188535"] = true,
-	["79614112750589"] = true, ["79635741886060"] = true, ["79697924337517"] = true, ["79812812099470"] = true, ["80022839770862"] = true, ["80038282231457"] = true,
-	["80094788158867"] = true, ["80452368756792"] = true, ["80567499086562"] = true, ["80711178094164"] = true, ["80837918324341"] = true, ["80867825335132"] = true,
-	["81577373761077"] = true, ["81693464884944"] = true, ["81923692725296"] = true, ["82051671325992"] = true, ["82234268300392"] = true, ["82258550948777"] = true,
-	["82294863521911"] = true, ["82316516945211"] = true, ["82320347569738"] = true, ["82320422270247"] = true, ["82415332624459"] = true, ["82416919218535"] = true,
-	["82954847495000"] = true, ["82976539199649"] = true, ["83056247231203"] = true, ["83209451666259"] = true, ["83231657657097"] = true, ["83345429457978"] = true,
-	["83353006459813"] = true, ["83357116295868"] = true, ["83405281911211"] = true, ["83504401287283"] = true, ["83608383353481"] = true, ["83636799883997"] = true,
-	["84018839832389"] = true, ["84021366917658"] = true, ["84057834271944"] = true, ["84560647004307"] = true, ["84670561623019"] = true, ["84795287566677"] = true,
-	["84915786353783"] = true, ["85370473295003"] = true, ["85392798504124"] = true, ["85428185901097"] = true, ["85465448669222"] = true, ["85508361090568"] = true,
-	["85645665047200"] = true, ["85788109353002"] = true, ["85848388989248"] = true, ["86128271270418"] = true, ["86167128700257"] = true, ["86658178559568"] = true,
-	["86768044063096"] = true, ["87018022141338"] = true, ["87038462737423"] = true, ["87181873073057"] = true, ["87207182509972"] = true, ["87259159251266"] = true,
-	["87445390975509"] = true, ["87509608990378"] = true, ["87520473906888"] = true, ["87530198701970"] = true, ["87663477397524"] = true, ["87805866001437"] = true,
-	["87854309430673"] = true, ["87888222994154"] = true, ["87995152547345"] = true, ["88096542524116"] = true, ["88116609123540"] = true, ["88219957745868"] = true,
-	["88329405016931"] = true, ["88396214391803"] = true, ["88562662108424"] = true, ["88957272031510"] = true, ["89220896737959"] = true, ["89280642693589"] = true,
-	["89531245786112"] = true, ["89561803045470"] = true, ["89671969982463"] = true, ["89684382666790"] = true, ["89989105577386"] = true, ["89996450440907"] = true,
-	["90534581707621"] = true, ["90558356296323"] = true, ["90727788904801"] = true, ["90835234425225"] = true, ["90860672242410"] = true, ["90971471295897"] = true, ["91042732977904"] = true,
-	["91122606180297"] = true, ["91190600675220"] = true, ["91811454074427"] = true, ["91901887583151"] = true, ["92030556390567"] = true, ["92193341192402"] = true,
-	["92430818587899"] = true, ["92536123997056"] = true, ["92587040819267"] = true, ["92725747927087"] = true, ["93182199592574"] = true, ["93195892213126"] = true,
-	["93198963426429"] = true, ["93267439774789"] = true, ["93387942142722"] = true, ["93677277462544"] = true, ["94049653739502"] = true, ["94124478577365"] = true,
-	["94142665155859"] = true, ["94152850543407"] = true, ["94493950038319"] = true, ["94714333204722"] = true, ["94728672887478"] = true, ["94878328909543"] = true,
-	["95145679768681"] = true, ["95533173964177"] = true, ["95808532067360"] = true, ["95812051825153"] = true, ["96224085020011"] = true, ["96327272806796"] = true,
-	["96370851696401"] = true, ["96633256762545"] = true, ["97024067286271"] = true, ["97067259303164"] = true, ["97142409473056"] = true, ["97210036475701"] = true,
-	["97412861307652"] = true, ["97735399890563"] = true, ["97798826567533"] = true, ["97915014095554"] = true, ["97945566647681"] = true, ["98121277123313"] = true,
-	["98148120499526"] = true, ["98331428617514"] = true, ["98489548837779"] = true, ["98544795997236"] = true, ["98561405445607"] = true, ["98708007021294"] = true,
-	["98834975462297"] = true, ["98854823656789"] = true, ["99250154253323"] = true, ["99338593010325"] = true, ["99457644625425"] = true, ["99512108767369"] = true,
-	["99740522706102"] = true,
+	["132644771560628"] = true, ["132802777969228"] = true, ["133187200749674"] = true, ["133479605733989"] = true, ["133812012308513"] = true, ["134348674008087"] = true,
+	["134424916727567"] = true, ["134799690411107"] = true, ["134920144347293"] = true, ["135232962322373"] = true, ["135375169525786"] = true, ["135499808834326"] = true,
+	["135544960723629"] = true, ["135679017108326"] = true, ["135732303674929"] = true, ["136054454188333"] = true, ["136237015170785"] = true, ["136439712286133"] = true,
+	["136447817346949"] = true, ["136675542359254"] = true, ["136965506967755"] = true, ["137063077112136"] = true, ["137549113244819"] = true, ["137618445661686"] = true,
+	["137788053448623"] = true, ["137859586778281"] = true, ["137906063282057"] = true, ["137921134947301"] = true, ["138100703653625"] = true, ["138118622688747"] = true,
+	["138454587869751"] = true, ["138638362222561"] = true, ["138794555133769"] = true, ["138958340369198"] = true, ["139094537790782"] = true, ["139272583632242"] = true,
+	["139503710086460"] = true, ["139532254568755"] = true, ["139700320235631"] = true, ["140082182252230"] = true, ["140243150264077"] = true, ["140419329377074"] = true,
+	["140613693876129"] = true,
+	["138784663964585"] = true,
 }
 
 function AnimCatalog.extractId(animIdStr)
@@ -2068,7 +2085,7 @@ function AnimCatalog.isNonThreat(numId)
 end
 
 -- ============================================================================
--- FLUFFY (CALAMITY) — 04 VISUALPACKET REPLICATOR & PROJECTILE CATALOG (v1305)
+-- FLUFFY (CALAMITY) — 04 VISUALPACKET REPLICATOR & PROJECTILE CATALOG (v1321)
 -- Maps ReplicatedStorage.Utilities.Visuals.Replicator.* modules & Props phases
 -- to deterministic windups, 3D projectile trajectories, AoEs, counters & cancels.
 -- Supports per-Index `branches` & `byKind` dispatch so multi-mechanic modules
@@ -2208,7 +2225,7 @@ do
 		return false
 	end
 
-	-- Verified Replicator Specifications (100% audited against PlaceVersion 1295/1305)
+	-- Verified Replicator Specifications (100% audited against PlaceVersion 1321)
 	ReplicatorCatalog.SPECS = {
 		-- ====================================================================
 		-- CORE COMBAT SIGNALS & OUTCOMES
@@ -3579,6 +3596,7 @@ do
 		-- ====================================================================
 		-- BOSSES, CURSES & MAMMOTH ENCOUNTERS
 		-- ====================================================================
+		["Combat/DummyHit"] = { kind = "ignore" }, -- TrainingDummy.Bounce(Prop, Dir, Power, Kind): pure feedback, no hit
 		["Bosses/Ogi"] = {
 			kind = "melee_tele", src = "Boss_Ogi",
 			branches = {
@@ -3629,6 +3647,36 @@ do
 				Fall    = { kind = "ignore" },
 				Skid    = { kind = "ignore" },
 				Pursue  = { kind = "ignore" },
+			},
+		},
+		["Abilities/Bird-Manipulation/Crows"] = {
+			kind = "aoe", src = "BirdManipulation:Crows",
+			-- Dispatcher (init.luau:1525): Preload/Perch/Strike/Burst/Cancel/Swarm/Watch/Rustle/Scatter/Murder/Dive/MurderEnd
+			-- Only Strike, Swarm and Dive carry a damaging tell; the rest is ambient, utility or post-hit VFX.
+			branches = {
+				Strike = { kind = "projectile", isLaunch = true, special = "from_to_proj", speed = 170, range = 60, radius = 2.0, resp = "parry" },
+				Swarm  = { kind = "aoe", delay = 1.0, timeField = "Tell", usePropsTime = true, usePropsToAsCenter = true, radius = 9.0, resp = "parry" },
+				Dive   = { kind = "aoe", delay = 0.9, timeField = "Tell", usePropsTime = true, usePropsToAsCenter = true, radius = 6.0, resp = "parry" },
+				Preload    = { kind = "ignore" },
+				Perch      = { kind = "ignore" },
+				Burst      = { kind = "ignore" }, -- impact VFX for a strike/dive that already resolved
+				Cancel     = { kind = "cancel" },
+				Watch      = { kind = "ignore" },
+				Rustle     = { kind = "ignore" },
+				Scatter    = { kind = "ignore" },
+				Murder     = { kind = "ignore" }, -- orbiting flock around the caster, no direct hit
+				MurderEnd  = { kind = "cancel" },
+			},
+		},
+		["Curses/Rat"] = {
+			kind = "aoe", src = "Curse:Rat",
+			-- Rat.luau dispatcher exposes ONLY Breath, a cone of toxic mist (Config.Rat.Breath:
+			-- Reach 11, Angle 38, Time 0.85, Tick 1.5, Ticks 4, Every 0.2). Bite/Pounce/Frenzy
+			-- have no replicator branch, their damage comes from the server AI, not this module.
+			-- Delay is the first damage tick (Every = 0.2), NOT the full mist length (Time = 0.85):
+			-- the mist keeps ticking after we parry, so anchoring to the end would parry too late.
+			branches = {
+				Breath = { kind = "aoe", delay = 0.20, reach = 11.0, width = 11.172, shape = "cone", resp = "parry" },
 			},
 		},
 		["Curses/Beasts"] = {

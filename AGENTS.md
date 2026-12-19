@@ -22,24 +22,24 @@ Follow these rules for every code or feature change in this repository (`C:\User
 - Centralize all build-dependent values (`PlaceId`, `PlaceVersion`, remote paths, animation IDs, timing windows, anti-cheat bounds, staff IDs) in one named config block with verified build provenance.
 - Never invent remotes, animation IDs, offsets, or anti-cheat thresholds. Keep unmeasured values explicitly marked unknown until verified on the live client via MCP.
 
-## 3. Verified Live Release & Pre-Release Ground Truth (`PlaceVersion 1295`)
+## 3. Verified Live Release & Pre-Release Ground Truth (`PlaceVersion 1321`)
 
 - **Live Universe (`GameId = 10771959469`)**:
   - `CALAMITY` Menu: `PlaceId = 113191753203169` (`PlaceVersion = 2404`)
-  - `Game` (Main Gameplay): `PlaceId = 92364864530407` (`PlaceVersion = 1295`)
+  - `Game` (Main Gameplay): `PlaceId = 92364864530407` (`PlaceVersion = 1321`)
   - `Ranked`: `PlaceId = 106602008843053`
   - Staging Dev Places: `97723354464307` (`MENU [DEV]`), `103153163704735` (`RANKED [DEV]`), `106990542441360` (`CALAMITY [DEV]`).
-- **Live Pure Composite Dump (`PlaceVersion = 1295`)**: `C:\Users\bevan\Downloads\calamity\scripts-Game-kaerinark-20261216T232804Z` (`2,140` `.luau` scripts, `30,508,374` bytes) & documented in `audits/LIVE_V1295_ARCHITECTURE_AUDIT.md`.
+- **Live Pure Composite Dump (`PlaceVersion = 1321`)**: `C:\Users\bevan\Downloads\scripts-Game-kaerinark-20261219T191409Z` (`2,161` `.luau` scripts). Baseline `PlaceVersion = 1295` (`2,140` scripts, `30,508,374` bytes) tetap di `C:\Users\bevan\Downloads\calamity\scripts-Game-kaerinark-20261216T232804Z` & documented in `audits/LIVE_V1295_ARCHITECTURE_AUDIT.md`; baseline animasi v1321 di `audits/v1321_animations.json`.
 - **Pre-Release EA Lobby (`PlaceVersion = 12`)**: `GameId = 10787103821`, `PlaceId = 86116326628319` (`audits/ea_v12_dump/`, 35 scripts).
 - **Group & Staff Guard (`Sushi Deluxe Studios`, `CreatorId = 819859458`)**:
   - Group staff rank threshold: `Rank >= 100` (`Tester = 100`, `Staff = 199`, `Asset Dev = 249`, `Calamity = 249`, `TC Developer = 250`, `Admin = 254`, `Co-Owner = 254`, `Owner = 255`).
   - Core dev `UserId`s (`ReplicatedStorage.EarlyAccess.Team`):
     `1931322923` (`celestialclozy`), `1738633046` (`Imnotgonnalikethis`), `955206640` (`dragonmaster3906ALT`), `1043063009` (`DonHydraPlayz`), `1782643` (`irix`), `3207108852` (`kixanimates`), `2679510600` (`AM9FT`), `3251335368` (`Javnaww`), `1509653611` (`Kckylan`), `93430296` (`jittabug`).
 
-## 4. Verified `PlaceVersion 1295` Networking, Physics & QTE Guardrails
+## 4. Verified `PlaceVersion 1321` Networking, Physics & QTE Guardrails
 
 1. **Version Guard**:
-   - Validate `game.GameId == 10771959469` (and verify `game.PlaceVersion` against `1295` on `PlaceId = 92364864530407`) before activating live hooks/automation.
+   - Validate `game.GameId == 10771959469` (and verify `game.PlaceVersion` against `1321` on `PlaceId = 92364864530407`) before activating live hooks/automation.
 2. **`Networker` Binary Packet Screening (`ReplicatedStorage.Networking.Networker`)**:
    - Server `Networker.SetScreen` flags `"Malformed"`, `"Unknown"` (`PacketId` outside `0..7`), and **`"Flood"`** (`> 8,000` virtual bytes/frame, where each raw `FireServer` call counts as `math.max(buffer.len(buf), 800)` bytes -> max `10` raw `FireServer` calls/frame). Always dispatch actions through the live `EntityPacket.Input` / `VirtualKeys` batcher (`1/60s` flush) instead of spamming raw `RemoteEvent:FireServer`.
    - Remember `Block` is **edge-triggered** (`Input:Fire("Block", true/false, {})`); only `M1` and `M2` run `0.1s` hold-refresh on `PreRender`.

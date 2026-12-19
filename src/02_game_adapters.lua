@@ -360,6 +360,11 @@ do
 		if LocalPlayer:GetAttribute("FlowClarity") == true then
 			baseWin = baseWin * 2.0
 		end
+		-- Shaken (BlackFlashTree.K.Shaken.Parry = 0.6, 3s after a Black Flash lands on us):
+		-- SkillTree bf_shaken text: "parry window is 40% shorter and guard wears down 30% faster".
+		if LocalPlayer:GetAttribute("St_Shaken") == true then
+			baseWin = baseWin * (AC_LIMITS.guard.shakenParryScale or 0.6)
+		end
 		return baseWin, perfWin, hasPerfectParry
 	end
 

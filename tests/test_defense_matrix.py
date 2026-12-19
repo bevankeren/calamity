@@ -1,8 +1,8 @@
 """
-Comprehensive Isolated Verification Suite for Fluffy Calamity (PlaceVersion 1295).
+Comprehensive Isolated Verification Suite for Fluffy Calamity (PlaceVersion 1321).
 Verifies:
-  1. 100% Animation Catalog integrity (258 ATTACKS, 4 COUNTER_STANCES, 373 NON_THREATS,
-     zero set overlap, 100% coverage of all 612 live DataModel IDs + 57 WeaponStats.K.HitAt IDs).
+  1. 100% Animation Catalog integrity (208 ATTACKS, 4 COUNTER_STANCES, 445 NON_THREATS,
+     zero set overlap, 100% coverage of all 653 live DataModel IDs + 57 WeaponStats.K.HitAt IDs).
   2. 100% Replicator Catalog integrity (all phase schemas, projectile speeds/radii, cancel indices).
   3. Pure 3D Hitbox & Swept Projectile Trajectory Math (exact port & cross-check of 05_hitbox_trajectory.lua):
      - Point-blank, midrange (40 st), long-range (110 st) hits
@@ -44,7 +44,7 @@ def ok(msg: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 1. Parse & Verify 03_anim_catalog.lua against v1295_animations.json
+# 1. Parse & Verify 03_anim_catalog.lua against v1321_animations.json
 # ---------------------------------------------------------------------------
 def verify_anim_catalog() -> None:
     text = (SRC / "03_anim_catalog.lua").read_text(encoding="utf-8")
@@ -111,10 +111,10 @@ def verify_anim_catalog() -> None:
             if resp != "dodge":
                 fail(f"Unparryable attack ID {aid} must default to resp='dodge', got '{resp}'")
 
-        # Cross-check against live DataModel dump (v1295_animations.json) if present
+        # Cross-check against live DataModel dump (v1321_animations.json) if present
     all_catalog_ids = counter_ids | attack_ids | non_threat_ids
     attack_map = dict(attack_entries)
-    anim_json_path = AUDITS / "v1295_animations.json"
+    anim_json_path = AUDITS / "v1321_animations.json"
     if anim_json_path.exists():
         raw_json = json.loads(anim_json_path.read_text(encoding="utf-8"))
         live_ids = set()
@@ -156,12 +156,12 @@ def verify_anim_catalog() -> None:
         "122677797309770": 0.50,   # SplitSoul:Critical (+ DelayedHit 1.25)
         "81118066680964":  0.44,   # ThousandMiles:Critical (live Toji v1310: 0.435 normal, 0.491-0.513 charged + Lash)
         "72773342431545":  0.083,  # Tanto:BladeFlurry (live Toji v1310: Hit #1 lands on Blink at tPos=0.083)
-        "140262195802098": 0.417,  # Katana:Critical_Classic
         "95374094678404":  0.26,   # Katana:RunAttack
         "91054245077721":  0.30,   # Tanto:RunAttack
         "81091404480589":  0.145,  # BloodManipulation:BloodEdge
         "93560530128633":  0.95,   # Curse_Centipede:Rear
-        "110801630580031": 0.78,   # Curse_Mantis:Reap
+        "111670069922598": 0.36,   # Curse_Mantis:Combo (rotated v1321 ID)
+        "136115627456617": 0.78,   # Curse_Mantis:Reap (rotated v1321 ID)
         "106802717844798": 0.86,   # Curse_Spider:Pounce (Land=0.86, not Leap=0.42)
         "89780506142823":  0.48,   # TenShadows_Toad:Grab (Catch=0.48)
         "74491875660286":  0.80,   # TenShadows_GreatSerpent:Grab (Bite=0.80)
@@ -182,7 +182,6 @@ def verify_anim_catalog() -> None:
     must_be_non_threats = (
         "87445390975509",   # BoogieWoogie:Slap
         "75243844544764",   # Extinguishment:Break (Unseal)
-        "109615688372875",  # JudgementThrow Sound ID
         "97798826567533",   # Trumpet hold
         "81577373761077",   # Shrine:Fuga 10.58s draw
         "95145679768681",   # MeteorCharge
@@ -195,9 +194,7 @@ def verify_anim_catalog() -> None:
         "97024067286271",   # Rika:Catch
         "78808100073041",   # Rika:Deflect
         "101501543709383",  # Rika:PureLoveIn
-        "81693464884944",   # Tanto Idle.Moving
-        "114828947784491",  # Bow Idle.Moving
-        "90971471295897",   # Toji Inventory Curse weapon swap (Bosses/Toji:Swap, Action3 0.567s)
+        "138784663964585",  # Curse_Rat:Die
     )
     for nt_id in must_be_non_threats:
         if nt_id in attack_ids or nt_id not in non_threat_ids:
@@ -558,9 +555,9 @@ def verify_bundles() -> None:
         if term in ui_code:
             fail(f"Technical/robotic term leaked in buyer UI (11_ui_builder.lua): {term}")
 
-    # Verify v2.4 release, clean cursor, zero em-dashes, no autoload, all toggles default OFF
-    if not re.search(r'Version\s*=\s*"2\.4"', main_txt):
-        fail("Bundle missing Version = 2.4")
+    # Verify v2.5 release, clean cursor, zero em-dashes, no autoload, all toggles default OFF
+    if not re.search(r'Version\s*=\s*"2\.5"', main_txt):
+        fail("Bundle missing Version = 2.5")
     if "—" in ui_code or "–" in ui_code:
         fail("11_ui_builder.lua must not contain em-dashes or en-dashes in UI copy")
     if "LoadAutoloadConfig" in ui_code:
@@ -654,7 +651,7 @@ def verify_bundles() -> None:
 
     ok(
         f"Bundles verified: unified main.lua ({len(main_txt):,} B) == main_free.lua — "
-        "v2.4 release, 0 hooks, ArrowFarCursor, 0 em-dashes, no autoload, all toggles OFF by default"
+        "v2.5 release, 0 hooks, ArrowFarCursor, 0 em-dashes, no autoload, all toggles OFF by default"
     )
 
 

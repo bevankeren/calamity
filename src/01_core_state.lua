@@ -1,6 +1,6 @@
 -- ============================================================================
 -- FLUFFY (CALAMITY) — 01 CORE STATE, VERSION GUARD, LIMITS & LIFECYCLE
--- Verified live on GameId = 10771959469, PlaceId = 92364864530407 (PlaceVersion 1305)
+-- Verified live on GameId = 10771959469, PlaceId = 92364864530407 (PlaceVersion 1321)
 -- ============================================================================
 if not game:IsLoaded() then
 	pcall(function() game.Loaded:Wait() end)
@@ -150,11 +150,11 @@ do
 end
 
 -- ============================================================================
--- VERSION & UNIVERSE GUARD (VERIFIED BUILD PlaceVersion 1305)
--- Provenance: CALAMITY Universe 10771959469 (2026-12-17, Live MCP Verified v1305)
+-- VERSION & UNIVERSE GUARD (VERIFIED BUILD PlaceVersion 1321)
+-- Provenance: CALAMITY Universe 10771959469 (2026-12-20, Live MCP Verified v1321)
 -- ============================================================================
 local SUPPORTED_PLACES = {
-	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, minVersion = 1295, version = 1310, role = "gameplay" },
+	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, minVersion = 1295, version = 1321, role = "gameplay" },
 	[106602008843053] = { name = "CALAMITY (Ranked)", gameId = 10771959469, version = nil,  role = "ranked" },
 	[113191753203169] = { name = "CALAMITY (Menu)",   gameId = 10771959469, version = 2404, role = "menu" },
 }
@@ -184,7 +184,7 @@ do
 end
 
 -- ============================================================================
--- VERIFIED SERVER LIMITS & STAFF METADATA (PlaceVersion 1295)
+-- VERIFIED SERVER LIMITS & STAFF METADATA (PlaceVersion 1321)
 -- Provenance:
 --   ReplicatedStorage.Networking.Networker (init.luau:408-441)
 --   ReplicatedStorage.Titan.Config (SwordClash:1226-1264, Veil:463-472, Cooldowns:2153-2177)
@@ -194,7 +194,7 @@ end
 local AC_LIMITS = {
 	gameId = 10771959469,
 	gameplayPlaceId = 92364864530407,
-	verifiedPlaceVersion = 1310,
+	verifiedPlaceVersion = 1321,
 	networker = {
 		maxFrameVirtualBytes = 8000,
 		minCallVirtualBytes  = 800, -- >10 raw FireServer calls/frame triggers "Flood"
@@ -210,6 +210,7 @@ local AC_LIMITS = {
 		riposteMissScale      = 1.50,  -- Keystones ks_counter (50% longer miss lockout)
 		parryMissCooldownSec  = 0.55,  -- Conservative post-drop/miss guard cooldown estimate
 		minHoldSec            = 0.14,  -- Minimum block hold to cover server tick + HitLength (0.08s)
+		shakenParryScale      = 0.60,  -- BlackFlashTree.K.Shaken.Parry (-40% parry window for 3s), PvP 0.75
 	},
 	dodge = {
 		perfectWindowSec = 0.14, -- PerfectDodge.Window
@@ -360,7 +361,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "2.4",
+	Version            = "2.5",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",

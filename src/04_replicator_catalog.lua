@@ -1,5 +1,5 @@
 -- ============================================================================
--- FLUFFY (CALAMITY) — 04 VISUALPACKET REPLICATOR & PROJECTILE CATALOG (v1305)
+-- FLUFFY (CALAMITY) — 04 VISUALPACKET REPLICATOR & PROJECTILE CATALOG (v1321)
 -- Maps ReplicatedStorage.Utilities.Visuals.Replicator.* modules & Props phases
 -- to deterministic windups, 3D projectile trajectories, AoEs, counters & cancels.
 -- Supports per-Index `branches` & `byKind` dispatch so multi-mechanic modules
@@ -139,7 +139,7 @@ do
 		return false
 	end
 
-	-- Verified Replicator Specifications (100% audited against PlaceVersion 1295/1305)
+	-- Verified Replicator Specifications (100% audited against PlaceVersion 1321)
 	ReplicatorCatalog.SPECS = {
 		-- ====================================================================
 		-- CORE COMBAT SIGNALS & OUTCOMES
@@ -1510,6 +1510,7 @@ do
 		-- ====================================================================
 		-- BOSSES, CURSES & MAMMOTH ENCOUNTERS
 		-- ====================================================================
+		["Combat/DummyHit"] = { kind = "ignore" }, -- TrainingDummy.Bounce(Prop, Dir, Power, Kind): pure feedback, no hit
 		["Bosses/Ogi"] = {
 			kind = "melee_tele", src = "Boss_Ogi",
 			branches = {
@@ -1560,6 +1561,36 @@ do
 				Fall    = { kind = "ignore" },
 				Skid    = { kind = "ignore" },
 				Pursue  = { kind = "ignore" },
+			},
+		},
+		["Abilities/Bird-Manipulation/Crows"] = {
+			kind = "aoe", src = "BirdManipulation:Crows",
+			-- Dispatcher (init.luau:1525): Preload/Perch/Strike/Burst/Cancel/Swarm/Watch/Rustle/Scatter/Murder/Dive/MurderEnd
+			-- Only Strike, Swarm and Dive carry a damaging tell; the rest is ambient, utility or post-hit VFX.
+			branches = {
+				Strike = { kind = "projectile", isLaunch = true, special = "from_to_proj", speed = 170, range = 60, radius = 2.0, resp = "parry" },
+				Swarm  = { kind = "aoe", delay = 1.0, timeField = "Tell", usePropsTime = true, usePropsToAsCenter = true, radius = 9.0, resp = "parry" },
+				Dive   = { kind = "aoe", delay = 0.9, timeField = "Tell", usePropsTime = true, usePropsToAsCenter = true, radius = 6.0, resp = "parry" },
+				Preload    = { kind = "ignore" },
+				Perch      = { kind = "ignore" },
+				Burst      = { kind = "ignore" }, -- impact VFX for a strike/dive that already resolved
+				Cancel     = { kind = "cancel" },
+				Watch      = { kind = "ignore" },
+				Rustle     = { kind = "ignore" },
+				Scatter    = { kind = "ignore" },
+				Murder     = { kind = "ignore" }, -- orbiting flock around the caster, no direct hit
+				MurderEnd  = { kind = "cancel" },
+			},
+		},
+		["Curses/Rat"] = {
+			kind = "aoe", src = "Curse:Rat",
+			-- Rat.luau dispatcher exposes ONLY Breath, a cone of toxic mist (Config.Rat.Breath:
+			-- Reach 11, Angle 38, Time 0.85, Tick 1.5, Ticks 4, Every 0.2). Bite/Pounce/Frenzy
+			-- have no replicator branch, their damage comes from the server AI, not this module.
+			-- Delay is the first damage tick (Every = 0.2), NOT the full mist length (Time = 0.85):
+			-- the mist keeps ticking after we parry, so anchoring to the end would parry too late.
+			branches = {
+				Breath = { kind = "aoe", delay = 0.20, reach = 11.0, width = 11.172, shape = "cone", resp = "parry" },
 			},
 		},
 		["Curses/Beasts"] = {
