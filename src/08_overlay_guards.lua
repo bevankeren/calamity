@@ -1753,12 +1753,14 @@ do (function()
 		local rp = RaycastParams.new()
 		rp.FilterType = Enum.RaycastFilterType.Exclude
 		rp.FilterDescendantsInstances = { ch }
+		rp.RespectCanCollide = true
 		local cur = hrp.Position
-		local probeTop = cur + Vector3.new(0, math.max(tonumber(liftStuds) or 10, 8) + 4, 0)
-		local res = Workspace:Raycast(probeTop, Vector3.new(0, -(math.max(tonumber(liftStuds) or 10, 8) + 10), 0), rp)
-		local safeY = (res and (res.Position.Y + 3.4)) or (cur.Y + (tonumber(liftStuds) or 7))
-		if safeY > cur.Y then
-			hrp.CFrame = CFrame.new(cur.X, safeY, cur.Z) * (hrp.CFrame - hrp.CFrame.Position)
+		local lift = math.max(tonumber(liftStuds) or 10, 8)
+		local probeTop = cur + Vector3.new(0, lift + 4, 0)
+		local res = Workspace:Raycast(probeTop, Vector3.new(0, -(lift + 10), 0), rp)
+		-- Only snap upward when a solid floor/ceiling is actually above/around the player; never float upward in open air
+		if res and (res.Position.Y + 3.4) > cur.Y then
+			hrp.CFrame = CFrame.new(cur.X, res.Position.Y + 3.4, cur.Z) * (hrp.CFrame - hrp.CFrame.Position)
 			hrp.AssemblyLinearVelocity = Vector3.zero
 			hrp.AssemblyAngularVelocity = Vector3.zero
 		end

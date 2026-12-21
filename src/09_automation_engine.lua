@@ -1779,7 +1779,7 @@ do (function()
 				math.max(tPos.Y - yOff, floorMin),
 				tPos.Z - backFlat.Z * 0.45
 			)
-			underneathActive = true
+			underneathActive = ((tPos - myHrp.Position).Magnitude <= distSetting + 10)
 		elseif style == "Hover Above" then
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			desiredPos = tPos + Vector3.new(0, math.clamp(distSetting, 5.0, 7.5), 0) -- EC-040
