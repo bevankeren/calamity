@@ -361,7 +361,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "3.0",
+	Version            = "3.1",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -11457,22 +11457,40 @@ do (function()
 		lastTalkAdvance  = 0,
 		activeHoldPrompt = nil,
 		activeHoldKey    = nil,
-		lastStoryDiagAt  = 0,
-		lastVeilCastAt   = 0,
 		escortPath       = { wps = nil, idx = 1, goal = nil, at = 0, computing = false, noPath = false },
-		kneelSeenAt      = 0,
-		promoCache       = nil,
-		promoCheckedAt   = 0,
-		promoFetching    = false,
-		vouchTried       = {},
-		vouchBusy        = false,
 		phoneState       = nil,
 		phoneNote        = nil,
-		retreatAnchor    = nil,
-		chargeStartedAt  = 0,
-		chargeStartCe    = 0,
-		chargeBackoffTo  = 0,
-		emptyGrounds     = {},
+		rbTrack          = nil,
+		fsm              = {
+			state        = "IDLE",
+			objKind      = nil,
+			objKey       = nil,
+			since        = 0,
+			lastProgress = 0,
+			bestDist     = math.huge,
+			stuckStage   = 0,
+		},
+	}
+	Automation.missionFsm = missionState.fsm
+
+	local sustainState = {
+		kneelSeenAt     = 0,
+		retreatAnchor   = nil,
+		chargeStartedAt = 0,
+		chargeStartCe   = 0,
+		chargeBackoffTo = 0,
+		emptyGrounds    = {},
+		skillCursor     = 0,
+		lastStoryDiagAt = 0,
+		lastVeilCastAt  = 0,
+	}
+
+	local vouchState = {
+		promoCache     = nil,
+		promoCheckedAt = 0,
+		promoFetching  = false,
+		vouchTried     = {},
+		vouchBusy      = false,
 	}
 
 	local function releaseActivePromptHold()
@@ -11896,6 +11914,11 @@ do (function()
 					missionState.pendingTalk = nil
 					table.clear(missionState.askedTalks)
 					table.clear(missionState.doorUseCooldown)
+					missionState.fsm.state = "OBJECTIVE"
+					missionState.fsm.objKind = nil
+					missionState.fsm.objKey = nil
+					missionState.fsm.stuckStage = 0
+					missionState.fsm.bestDist = math.huge
 					rebuildMissionFriendlies(missionState.rawPins)
 				elseif kind == "Objectives" then
 					missionState.active = true
@@ -11950,6 +11973,11 @@ do (function()
 					table.clear(missionState.friendlyModels)
 					table.clear(missionState.askedTalks)
 					table.clear(missionState.doorUseCooldown)
+					missionState.fsm.state = "IDLE"
+					missionState.fsm.objKind = nil
+					missionState.fsm.objKey = nil
+					missionState.fsm.stuckStage = 0
+					missionState.fsm.bestDist = math.huge
 				end
 			end))
 		end
@@ -12956,14 +12984,14 @@ do (function()
 
 		-- Optimized round-robin Hotbar Skill Rotation (Slot 1..Slot 8, real CD/CE check & target Aim lock) (EC-038)
 		if type(S.farm.skills) == "table" and not defState.inAction and (now - lastSkillAt) >= lim.skillGapSec then
-			local startIdx = ((missionState.skillCursor or 0) % 8) + 1
+			local startIdx = ((sustainState.skillCursor or 0) % 8) + 1
 			for offset = 0, 7 do
 				local slotIdx = ((startIdx + offset - 1) % 8) + 1
 				if S.farm.skills["Slot " .. slotIdx] == true and now >= (slotCooldownUntil[slotIdx] or 0) then
 					local fired = GameAdapter.fireHotbarSlot(slotIdx, tPos)
 					if fired then
 						slotCooldownUntil[slotIdx] = now + 0.85
-						missionState.skillCursor = slotIdx
+						sustainState.skillCursor = slotIdx
 						lastSkillAt = now
 						return true
 					end
@@ -13632,17 +13660,127 @@ do (function()
 		return bestPr, bestPos
 	end
 
+	-- ========================================================================
+	-- UNIFIED MISSION NAVIGATOR, FSM & OBJECTIVE HANDLERS (v3.1 Rework)
+	-- Single door cooldown (18s), unified carry safe-lift, explicit FSM states,
+	-- and centralized objective progress watchdog.
+	-- ========================================================================
+	local MISSION_CFG = {
+		DOOR_COOLDOWN_SEC   = 18.0,
+		ROUTE_MAX_AGE_SEC   = 18.0,
+		FLOOR_DY_MAX        = 22.0,
+		CARRY_SAFE_LIFT     = 24.0,
+		CARRY_LIFT_MIN_DIST = 36.0,
+		STUCK_STAGE1_SEC    = 5.5,
+		STUCK_STAGE2_SEC    = 10.5,
+		PROGRESS_DIST_DELTA = 2.5,
+	}
+
+	local MissionNav = {}
+
+	function MissionNav.resetFsm(stateName, now)
+		local f = missionState.fsm
+		f.state = stateName or "IDLE"
+		f.objKind = nil
+		f.objKey = nil
+		f.since = now or os.clock()
+		f.lastProgress = f.since
+		f.bestDist = math.huge
+		f.stuckStage = 0
+	end
+
+	function MissionNav.trackFsm(stateName, objKind, objKey, dist, now)
+		local f = missionState.fsm
+		local keyChanged = (f.state ~= stateName) or (f.objKind ~= objKind) or (f.objKey ~= objKey)
+		if keyChanged then
+			f.state = stateName
+			f.objKind = objKind
+			f.objKey = objKey
+			f.since = now
+			f.lastProgress = now
+			f.bestDist = dist or math.huge
+			f.stuckStage = 0
+			return 0
+		end
+		if dist and dist + MISSION_CFG.PROGRESS_DIST_DELTA < (f.bestDist or math.huge) then
+			f.bestDist = dist
+			f.lastProgress = now
+			f.stuckStage = 0
+			return 0
+		end
+		local stalled = now - (f.lastProgress or now)
+		if stalled >= MISSION_CFG.STUCK_STAGE2_SEC then
+			f.stuckStage = 2
+		elseif stalled >= MISSION_CFG.STUCK_STAGE1_SEC then
+			f.stuckStage = 1
+		end
+		return f.stuckStage
+	end
+
+	function MissionNav.travelTo(myChar, myHrp, destPos, dt, opts)
+		dismountUnderneathIfNeeded(myChar, myHrp)
+		Movement.setFarmDriving(true)
+		local spd = (opts and opts.speed) or S.move.tweenSpeed
+		local lift = (opts and opts.lift) or 0
+		local yOff = (opts and opts.yOffset) or 2.0
+		Movement.stepTowardPoint(myChar, myHrp, destPos + Vector3.new(0, yOff, 0), spd, dt, lift)
+	end
+
+	function MissionNav.stopAndLand(myChar, myHrp, softLand)
+		dismountUnderneathIfNeeded(myChar, myHrp)
+		Movement.setFarmDriving(false)
+		if softLand then
+			Movement.armSoftLanding(0.5)
+		end
+	end
+
+	function MissionNav.activateDoor(myChar, myHrp, doorPr, doorPos, dt, now, statusPrefix, speedOverride)
+		if not doorPr or not doorPos then return false end
+		local dDoor = (doorPos - myHrp.Position).Magnitude
+		if dDoor > 6.0 then
+			MissionNav.travelTo(myChar, myHrp, doorPos, dt, {
+				speed = speedOverride or S.move.tweenSpeed,
+				lift = 0,
+				yOffset = 2.0,
+			})
+			Automation.status = ("%s (%dm)"):format(statusPrefix or "Heading to lift / door", math.floor(dDoor + 0.5))
+			Automation.jobSummary = ("Job: Taking door/lift (%dm)"):format(math.floor(dDoor + 0.5))
+			return true
+		end
+		MissionNav.stopAndLand(myChar, myHrp, false)
+		if triggerPromptSafe(doorPr, now) then
+			missionState.doorUseCooldown[doorPr] = now + MISSION_CFG.DOOR_COOLDOWN_SEC
+			missionState.route = nil
+		end
+		Automation.status = "Using lift / door to enter next room..."
+		Automation.jobSummary = "Job: Riding lift / entering room..."
+		return true
+	end
+
+	function MissionNav.findInvasionBossPin()
+		if not MissionMarkers or type(MissionMarkers.Extra) ~= "table" then return nil, nil end
+		for kEx, vEx in pairs(MissionMarkers.Extra) do
+			if kEx ~= "story_quest" and type(vEx) == "table"
+				and (kEx == "invasion" or vEx.kind == "boss")
+				and typeof(vEx.anchor) == "Vector3" and vEx.anchor.Magnitude >= 25
+			then
+				return vEx.anchor, tostring(vEx.name or "Mission Boss")
+			end
+		end
+		return nil, nil
+	end
+
 	-- Navigate to and activate a Mission Door / Freight Elevator when server Route.Via requires room transition
 	local function stepMissionRouteDoor(myChar, myHrp, dt, now)
 		-- Never abandon a live curse/boss on our current floor to ride a lift/door (prevents Main City/Undercity lift ping-pong)
 		local floorFoe, floorHrp = scanNearestEnemy(myChar, myHrp.Position, 180, false, now)
-		if floorFoe and floorHrp and math.abs(floorHrp.Position.Y - myHrp.Position.Y) <= 22 then
+		if floorFoe and floorHrp and math.abs(floorHrp.Position.Y - myHrp.Position.Y) <= MISSION_CFG.FLOOR_DY_MAX then
 			return false
 		end
 
 		local route = missionState.route
 		local viaFromMarkers = false
-		if (not route or not route.ok or not route.via or (now - (route.at or 0)) > 18.0)
+		if (not route or not route.ok or not route.via or (now - (route.at or 0)) > MISSION_CFG.ROUTE_MAX_AGE_SEC)
 			and MissionMarkers and type(MissionMarkers.State) == "function"
 		then
 			local okS, st = pcall(MissionMarkers.State)
@@ -13652,7 +13790,7 @@ do (function()
 			end
 		end
 		if not route or not route.ok or not route.via then return false end
-		if not viaFromMarkers and (now - (route.at or 0)) > 18.0 then return false end
+		if not viaFromMarkers and (now - (route.at or 0)) > MISSION_CFG.ROUTE_MAX_AGE_SEC then return false end
 
 		local doorPos = nil
 		if typeof(route.via) == "Vector3" then
@@ -13680,29 +13818,20 @@ do (function()
 		if not doorPos then return false end
 
 		local dist = (doorPos - myHrp.Position).Magnitude
-		dismountUnderneathIfNeeded(myChar, myHrp)
 		if dist > 6.0 then
-			Movement.setFarmDriving(true)
-			Movement.stepTowardPoint(myChar, myHrp, doorPos + Vector3.new(0, 2.0, 0), S.move.tweenSpeed, dt, 0)
+			MissionNav.travelTo(myChar, myHrp, doorPos, dt, { lift = 0, yOffset = 2.0 })
 			Automation.status = ("Heading to lift / door (%dm)"):format(math.floor(dist + 0.5))
 			Automation.jobSummary = ("Job: Taking door/lift (%dm)"):format(math.floor(dist + 0.5))
 			return true
 		end
 
-		Movement.setFarmDriving(false)
 		local pr = findMissionPromptNear(nil, doorPos, 20)
 		if not pr then
 			local kit, placeFolder = resolveActiveMissionKit()
 			pr = findForwardMissionDoor(kit, placeFolder, myHrp.Position, doorPos)
 		end
 		if pr then
-			if triggerPromptSafe(pr, now) then
-				missionState.doorUseCooldown[pr] = now + 18.0
-				missionState.route = nil
-			end
-			Automation.status = "Using lift / door to enter next room..."
-			Automation.jobSummary = "Job: Riding lift / entering room..."
-			return true
+			return MissionNav.activateDoor(myChar, myHrp, pr, doorPos, dt, now, "Heading to lift / door")
 		end
 		return false
 	end
@@ -13815,336 +13944,214 @@ do (function()
 		return true
 	end
 
-	local function stepActiveMission(myChar, myHrp, dt, now)
-		reconcileMissionTransitState(now)
+	-- Handler 0: No visible pins while inside an active mission -> floor combat -> roaming boss -> door/lift -> boss room -> sense
+	local function handleMissionScanFallback(myChar, myHrp, dt, now)
+		MissionNav.trackFsm("SCAN_FALLBACK", "NONE", "scan", nil, now)
 
-		if LocalPlayer:GetAttribute("MissionCover") == true or missionState.traveling then
-			releaseActivePromptHold()
-			dismountUnderneathIfNeeded(myChar, myHrp)
-			Movement.setFarmDriving(false)
+		-- 1. Prioritize same-floor curse first (260st, |dy| <= 22), then wide Veil-filtered mission scan (1000st)
+		local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, 260, false, now)
+		if foe and fHrp and math.abs(fHrp.Position.Y - myHrp.Position.Y) > MISSION_CFG.FLOOR_DY_MAX then
+			foe = nil
+		end
+		if not foe then
+			foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, 1000, false, now)
+		end
+		if foe and fHrp then
 			Automation.activeTask = "Phone Jobs"
-			Automation.status = missionState.returning and "Returning from mission..." or "Riding to mission site..."
-			Automation.jobSummary = missionState.returning and "In transit back to town..." or "In transit to mission..."
-			return true
+			Automation.jobSummary = "Job: Clearing area curses"
+			return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
 		end
 
-		if missionState.completePending then
-			releaseActivePromptHold()
-			dismountUnderneathIfNeeded(myChar, myHrp)
-			Movement.setFarmDriving(false)
-			Automation.activeTask = "Phone Jobs"
-			Automation.status = "Job complete, riding back"
-			Automation.jobSummary = "Job complete, returning"
-			return true
-		end
-
-		if now < (missionState.doorFadeUntil or 0) then
-			releaseActivePromptHold()
-			dismountUnderneathIfNeeded(myChar, myHrp)
-			Movement.setFarmDriving(false)
-			Automation.activeTask = "Phone Jobs"
-			Automation.status = "Using lift / door transition..."
-			Automation.jobSummary = "Job: Entering next area..."
-			return true
-		end
-
-		if now < activePromptHoldTo then
-			local hpPr = missionState.activeHoldPrompt
-			local yieldNow = Automation.shouldYieldToDefense(now)
-			if yieldNow or (hpPr and (not hpPr.Parent or not hpPr.Enabled)) then
-				releaseActivePromptHold()
-			else
-				Movement.setFarmDriving(false)
+		-- 2. Track roaming Curse User / Invasion boss pins in MissionMarkers.Extra (e.g. Natsu Ogura)
+		local invPos, invName = MissionNav.findInvasionBossPin()
+		if invPos then
+			local dInv = (invPos - myHrp.Position).Magnitude
+			if dInv > 8.0 then
+				MissionNav.travelTo(myChar, myHrp, invPos, dt, { lift = 16, yOffset = 2.5 })
 				Automation.activeTask = "Phone Jobs"
-				Automation.status = "Holding mission interaction..."
+				Automation.status = ("Chasing %s (%dm)"):format(invName, math.floor(dInv + 0.5))
+				Automation.jobSummary = ("Job: Chasing %s (%dm)"):format(invName, math.floor(dInv + 0.5))
 				return true
 			end
 		end
 
-		-- If the server's active pathfinding route goes through a Door or Freight Elevator (route.via), take it FIRST!
-		if stepMissionRouteDoor(myChar, myHrp, dt, now) then
+		-- 3. Forward MissionKit Door/Lift OR enter BossSpots room to wake the Final Boss
+		local kit, placeFolder = resolveActiveMissionKit()
+		local bossRoomPos = findMissionBossRoomPos(kit)
+		local doorPr, doorPos = findForwardMissionDoor(kit, placeFolder, myHrp.Position, nil)
+		if doorPr and doorPos and (not bossRoomPos or (bossRoomPos - myHrp.Position).Magnitude > 55) then
 			Automation.activeTask = "Phone Jobs"
-			return true
+			return MissionNav.activateDoor(myChar, myHrp, doorPr, doorPos, dt, now, "Heading to lift / boss door")
 		end
 
-		local targets = collectMissionTargets(myHrp.Position)
-		if #targets == 0 then
-			if not isInActiveMission() then return false end
-			-- 1. Fight any live hostile curse in the mission first (1000st covers wide Veil arenas like Forest)
-			local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, 1000, false, now)
-			if foe and fHrp then
+		if bossRoomPos then
+			local dBoss = (bossRoomPos - myHrp.Position).Magnitude
+			if dBoss > 5.0 then
+				MissionNav.travelTo(myChar, myHrp, bossRoomPos, dt, { lift = 0, yOffset = 1.8 })
 				Automation.activeTask = "Phone Jobs"
-				Automation.jobSummary = "Job: Clearing area curses"
-				return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
-			end
-
-			-- 1B. Track roaming Curse User / Invasion boss pins in MissionMarkers.Extra (e.g. Natsu Ogura)
-			--     BEFORE falling back to static BossSpots! Roaming bosses teleport across the camp and
-			--     update MissionMarkers.Extra.invasion.anchor while BossSpots stays empty forever.
-			if not missionState.mmMod then
-				local ut = ReplicatedStorage:FindFirstChild("Utilities")
-				local vs = ut and ut:FindFirstChild("Visuals")
-				local mmScript = vs and vs:FindFirstChild("MissionMarkers")
-				if mmScript then
-					local okMm, modMm = pcall(require, mmScript)
-					if okMm and type(modMm) == "table" then missionState.mmMod = modMm end
-				end
-			end
-			if missionState.mmMod and type(missionState.mmMod.Extra) == "table" then
-				local invPin, invPos, invName = nil, nil, nil
-				for kEx, vEx in pairs(missionState.mmMod.Extra) do
-					if kEx ~= "story_quest" and type(vEx) == "table"
-						and (kEx == "invasion" or vEx.kind == "boss")
-						and typeof(vEx.anchor) == "Vector3" and vEx.anchor.Magnitude >= 25
-					then
-						invPin = vEx
-						invPos = vEx.anchor
-						invName = tostring(vEx.name or "Mission Boss")
-						break
-					end
-				end
-				if invPin and invPos then
-					local dInv = (invPos - myHrp.Position).Magnitude
-					dismountUnderneathIfNeeded(myChar, myHrp)
-					if dInv > 8.0 then
-						Movement.setFarmDriving(true)
-						Movement.stepTowardPoint(myChar, myHrp, invPos + Vector3.new(0, 2.5, 0), S.move.tweenSpeed, dt, 16)
-						Automation.activeTask = "Phone Jobs"
-						Automation.status = ("Chasing %s (%dm)"):format(invName, math.floor(dInv + 0.5))
-						Automation.jobSummary = ("Job: Chasing %s (%dm)"):format(invName, math.floor(dInv + 0.5))
-						return true
-					end
-				end
-			end
-
-			-- 2. No visible targets & no live enemies -> check MissionKit forward Door/Lift OR enter BossSpots room to wake the Final Boss!
-			local kit, placeFolder = resolveActiveMissionKit()
-			local bossRoomPos = findMissionBossRoomPos(kit)
-			local doorPr, doorPos = findForwardMissionDoor(kit, placeFolder, myHrp.Position, nil)
-			if doorPr and doorPos and (not bossRoomPos or (bossRoomPos - myHrp.Position).Magnitude > 55) then
-				dismountUnderneathIfNeeded(myChar, myHrp)
-				local dDoor = (doorPos - myHrp.Position).Magnitude
-				if dDoor > 6.0 then
-					Movement.setFarmDriving(true)
-					Movement.stepTowardPoint(myChar, myHrp, doorPos + Vector3.new(0, 2.0, 0), S.move.tweenSpeed, dt, 0)
-					Automation.activeTask = "Phone Jobs"
-					Automation.status = ("Heading to lift / boss door (%dm)"):format(math.floor(dDoor + 0.5))
-					Automation.jobSummary = "Job: Taking lift/door to next room"
-					return true
-				end
-				Movement.setFarmDriving(false)
-				if triggerPromptSafe(doorPr, now) then
-					missionState.doorUseCooldown[doorPr] = now + 6.0
-				end
-				Automation.activeTask = "Phone Jobs"
-				Automation.status = "Activating lift / boss room door..."
+				Automation.status = ("Entering final boss room (%dm)"):format(math.floor(dBoss + 0.5))
+				Automation.jobSummary = ("Job: Entering boss room (%dm)"):format(math.floor(dBoss + 0.5))
 				return true
 			end
-
-			if bossRoomPos then
-				dismountUnderneathIfNeeded(myChar, myHrp)
-				local dBoss = (bossRoomPos - myHrp.Position).Magnitude
-				if dBoss > 5.0 then
-					Movement.setFarmDriving(true)
-					Movement.stepTowardPoint(myChar, myHrp, bossRoomPos + Vector3.new(0, 1.8, 0), S.move.tweenSpeed, dt, 0)
-					Automation.activeTask = "Phone Jobs"
-					Automation.status = ("Entering final boss room (%dm)"):format(math.floor(dBoss + 0.5))
-					Automation.jobSummary = ("Job: Entering boss room (%dm)"):format(math.floor(dBoss + 0.5))
-					return true
-				end
-				-- Land on the Boss Room floor so server proximity (BossFound 40..60st) wakes & spawns the Final Boss!
-				Movement.setFarmDriving(false)
-				Movement.armSoftLanding(0.5)
-				if (now - lastSenseAt) >= 3.5 then
-					lastSenseAt = now
-					GameAdapter.tapAction("CursedSense")
-				end
-				Automation.activeTask = "Phone Jobs"
-				Automation.status = "Triggering final boss"
-				Automation.jobSummary = "Triggering final boss"
-				return true
-			end
-
-			if (now - lastSenseAt) >= 5.0 then
+			MissionNav.stopAndLand(myChar, myHrp, true)
+			if (now - lastSenseAt) >= 3.5 then
 				lastSenseAt = now
 				GameAdapter.tapAction("CursedSense")
 			end
-			Movement.setFarmDriving(false)
 			Automation.activeTask = "Phone Jobs"
-			Automation.status = "Scanning mission area (Cursed Sense)..."
-			Automation.jobSummary = "Job: Scanning area for objective..."
+			Automation.status = "Triggering final boss"
+			Automation.jobSummary = "Triggering final boss"
 			return true
 		end
 
+		if (now - lastSenseAt) >= 4.0 then
+			lastSenseAt = now
+			GameAdapter.tapAction("CursedSense")
+		end
+		MissionNav.stopAndLand(myChar, myHrp, false)
 		Automation.activeTask = "Phone Jobs"
-		local carrying = (myChar:GetAttribute("CarryBox") ~= nil)
-			or (myChar:GetAttribute("MissionItem") ~= nil)
-			or (myChar:GetAttribute("Carrying") ~= nil)
+		Automation.status = "Scanning mission area (Cursed Sense)..."
+		Automation.jobSummary = "Job: Scanning area for objective..."
+		return true
+	end
 
-		-- Pick highest-priority mission objective (carrying -> exit FIRST, else help -> presence -> interactables -> combat)
-		table.sort(targets, function(a, b)
-			local pa = MISSION_KIND_PRIORITY[a.kind] or 10
-			local pb = MISSION_KIND_PRIORITY[b.kind] or 10
-			if carrying then
-				if a.kind == "exit" then pa = 0 end
-				if b.kind == "exit" then pb = 0 end
-			end
-			if pa ~= pb then return pa < pb end
-			if a.tracked ~= b.tracked then return a.tracked end
-			return a.dist < b.dist
-		end)
+	-- Handler A: Carrying item/body -> fly cleanly over obstacles (lift=24 when >36st) straight to exit van
+	local function handleMissionCarryExtract(myChar, myHrp, target, dist, dt, now)
+		MissionNav.trackFsm("OBJECTIVE", "CARRY_EXTRACT", "exit:" .. target.name, dist, now)
+		if dist > 5.2 then
+			local lift = (dist > MISSION_CFG.CARRY_LIFT_MIN_DIST) and MISSION_CFG.CARRY_SAFE_LIFT or 0
+			MissionNav.travelTo(myChar, myHrp, target.pos, dt, { lift = lift, yOffset = 2.2 })
+			Automation.status = ("Delivering to van/exit (%dm)"):format(math.floor(dist + 0.5))
+			return true
+		end
+		MissionNav.stopAndLand(myChar, myHrp, true)
+		local pr = findMissionPromptNear(target.model, target.pos, 14) or findMissionPromptNear(target.model, target.pos, 32)
+		if pr then triggerPromptSafe(pr, now) end
+		Automation.status = "Delivering objective at exit..."
+		return true
+	end
 
-		local target = targets[1]
+	-- Handler B: Hidden / Masked / Presence target -> approach & tap CursedSense (J)
+	local function handleMissionSenseHidden(myChar, myHrp, target, dist, dt, now)
+		MissionNav.trackFsm("OBJECTIVE", "SENSE_HIDDEN", target.kind .. ":" .. target.name, dist, now)
+		if dist > 14.0 then
+			MissionNav.travelTo(myChar, myHrp, target.pos, dt, { lift = 0, yOffset = 2.4 })
+			Automation.status = ("Approaching signal: %s (%dm)"):format(target.name, math.floor(dist + 0.5))
+			return true
+		end
+		MissionNav.stopAndLand(myChar, myHrp, false)
+		if LocalPlayer:GetAttribute("CursedSensing") ~= true and (now - lastSenseAt) >= 2.2 then
+			lastSenseAt = now
+			GameAdapter.tapAction("CursedSense")
+		end
+		local pr = findMissionPromptNear(target.model, target.pos, 16)
+		if pr then triggerPromptSafe(pr, now) end
+		Automation.status = "Sensing hidden target: " .. target.name
+		return true
+	end
+
+	-- Handler C: Combat & Boss Wake objectives (`boss`, `curse`, `vengeful`, `seen`)
+	local function handleMissionCombatObjective(myChar, myHrp, target, dist, dt, now)
 		local kind = target.kind
 		local tPos = target.pos
-		local dist = (tPos - myHrp.Position).Magnitude
-		Automation.jobSummary = ("%s (%dm)"):format(target.name, math.floor(dist + 0.5))
-
-		-- A. Carrying item/body -> go straight to exit drop-off van (NEVER stop to fight while carrying!)
-		if carrying and kind == "exit" then
-			dismountUnderneathIfNeeded(myChar, myHrp)
-			if dist > 5.2 then
-				Movement.setFarmDriving(true)
-				Movement.stepTowardPoint(myChar, myHrp, tPos + Vector3.new(0, 2.2, 0), S.move.tweenSpeed, dt, 0)
-				Automation.status = ("Delivering to van/exit (%dm)"):format(math.floor(dist + 0.5))
-				return true
-			end
-			Movement.setFarmDriving(false)
-			local pr = findMissionPromptNear(target.model, tPos, 14)
-			if pr then triggerPromptSafe(pr, now) end
-			Automation.status = "Delivering objective at exit..."
-			return true
-		end
-
-		-- B. Hidden / Masked target (`presence`, `pin.Sense == true`, or `Disguised` curse user) -> approach & tap J!
-		if kind == "presence" or target.sense then
-			dismountUnderneathIfNeeded(myChar, myHrp)
-			if dist > 14.0 then
-				Movement.setFarmDriving(true)
-				Movement.stepTowardPoint(myChar, myHrp, tPos + Vector3.new(0, 2.4, 0), S.move.tweenSpeed, dt, 0)
-				Automation.status = ("Approaching signal: %s (%dm)"):format(target.name, math.floor(dist + 0.5))
-				return true
-			end
-			Movement.setFarmDriving(false)
-			if LocalPlayer:GetAttribute("CursedSensing") ~= true and (now - lastSenseAt) >= 2.2 then
-				lastSenseAt = now
-				GameAdapter.tapAction("CursedSense")
-			end
-			local pr = findMissionPromptNear(target.model, tPos, 12)
-			if pr then triggerPromptSafe(pr, now) end
-			Automation.status = "Sensing hidden target: " .. target.name
-			return true
-		end
-
-		-- C. Combat objectives (`boss`, `curse`, `vengeful`, `seen`)
-		if kind == "boss" or kind == "curse" or kind == "vengeful" or kind == "seen" then
-			if target.model and target.model.Parent then
-				local okT, tHrp, tHp, tMax = isHostilePvETarget(target.model, myChar, false, now)
-				if okT and tHrp then
-					missionState.bossSpotArrived = 0
-					return engageEnemy(myChar, myHrp, target.model, tHrp, tHp, tMax, dt, now)
-				end
-			end
-			local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, tPos, 110, false, now)
-			if foe and fHrp then
+		if target.model and target.model.Parent then
+			local okT, tHrp, tHp, tMax = isHostilePvETarget(target.model, myChar, false, now)
+			if okT and tHrp then
 				missionState.bossSpotArrived = 0
-				return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
+				MissionNav.trackFsm("OBJECTIVE", "COMBAT", kind .. ":" .. target.name, (tHrp.Position - myHrp.Position).Magnitude, now)
+				return engageEnemy(myChar, myHrp, target.model, tHrp, tHp, tMax, dt, now)
 			end
+		end
+		local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, tPos, 110, false, now)
+		if foe and fHrp then
+			missionState.bossSpotArrived = 0
+			MissionNav.trackFsm("OBJECTIVE", "COMBAT", kind .. ":" .. target.name, (fHrp.Position - myHrp.Position).Magnitude, now)
+			return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
+		end
 
-			-- Boss/curse not spawned or woken yet -> walk ALL the way onto the room floor (<= 4.5st)
-			-- and check for any Lift / Door prompt to enter the sealed Boss Room!
-			dismountUnderneathIfNeeded(myChar, myHrp)
-			if kind == "boss" then
+		local stuckStage = MissionNav.trackFsm("OBJECTIVE", "BOSS_WAKE", kind .. ":" .. target.name, dist, now)
+		if kind == "boss" then
+			-- If stalled waking a boss, check roaming invasion pin before staying glued to static pin
+			if stuckStage >= 1 then
+				local invPos, invName = MissionNav.findInvasionBossPin()
+				if invPos and (invPos - myHrp.Position).Magnitude > 10.0 then
+					MissionNav.travelTo(myChar, myHrp, invPos, dt, { lift = 16, yOffset = 2.5 })
+					Automation.status = ("Chasing %s (%dm)"):format(invName, math.floor((invPos - myHrp.Position).Magnitude + 0.5))
+					return true
+				end
+			end
+			if dist > 40.0 or stuckStage >= 1 then
 				local kit, placeFolder = resolveActiveMissionKit()
-				if dist > 40.0 then
-					local doorPr, doorPos = findForwardMissionDoor(kit, placeFolder, myHrp.Position, nil)
-					if doorPr and doorPos and (doorPos - myHrp.Position).Magnitude < dist then
-						local dDoor = (doorPos - myHrp.Position).Magnitude
-						if dDoor > 6.0 then
-							Movement.setFarmDriving(true)
-							Movement.stepTowardPoint(myChar, myHrp, doorPos + Vector3.new(0, 2.0, 0), S.move.tweenSpeed, dt, 0)
-							Automation.status = ("Taking lift / door to boss (%dm)"):format(math.floor(dDoor + 0.5))
-							return true
-						end
-						Movement.setFarmDriving(false)
-						if triggerPromptSafe(doorPr, now) then
-							missionState.doorUseCooldown[doorPr] = now + 6.0
-						end
-						Automation.status = "Using lift / door into boss room..."
-						return true
-					end
+				local doorPr, doorPos = findForwardMissionDoor(kit, placeFolder, myHrp.Position, nil)
+				if doorPr and doorPos and ((doorPos - myHrp.Position).Magnitude < dist or stuckStage >= 1) then
+					return MissionNav.activateDoor(myChar, myHrp, doorPr, doorPos, dt, now, "Taking lift / door to boss")
 				end
 			end
+		end
 
-			local enterDist = (kind == "boss") and 4.5 or 7.5
-			if dist > enterDist then
-				Movement.setFarmDriving(true)
-				Movement.stepTowardPoint(myChar, myHrp, tPos + Vector3.new(0, 1.8, 0), S.move.tweenSpeed, dt, 0)
-				Automation.status = (kind == "boss")
-					and ("Entering boss room (%dm)"):format(math.floor(dist + 0.5))
-					or ("Hunting %s (%dm)"):format(target.name, math.floor(dist + 0.5))
-				return true
-			end
-
-			-- Touch down on the Boss/Room floor so server room-entry trigger activates the Boss!
-			Movement.setFarmDriving(false)
-			Movement.armSoftLanding(0.5)
-			local nearDoor = findMissionPromptNear(target.model, tPos, 18)
-			if nearDoor then
-				if triggerPromptSafe(nearDoor, now) and nearDoor.Name == "Door" then
-					missionState.doorUseCooldown[nearDoor] = now + 6.0
-				end
-			end
-			if (now - lastSenseAt) >= 3.0 then
-				lastSenseAt = now
-				GameAdapter.tapAction("CursedSense")
-			end
-			-- If boss still hasn't spawned after 2.8s at pin, probe MissionKit.BossSpots center directly!
-			if kind == "boss" then
-				if missionState.bossSpotArrived == 0 then
-					missionState.bossSpotArrived = now
-				elseif (now - missionState.bossSpotArrived) >= 2.8 then
-					local kit = resolveActiveMissionKit()
-					local spotPos = findMissionBossRoomPos(kit)
-					if spotPos and (spotPos - myHrp.Position).Magnitude > 6.0 then
-						Movement.setFarmDriving(true)
-						Movement.stepTowardPoint(myChar, myHrp, spotPos + Vector3.new(0, 1.8, 0), S.move.tweenSpeed, dt, 0)
-						Automation.status = "Stepping into boss arena center..."
-						return true
-					end
-				end
-			end
+		local enterDist = (kind == "boss") and 4.5 or 7.5
+		if dist > enterDist then
+			MissionNav.travelTo(myChar, myHrp, tPos, dt, { lift = 0, yOffset = 1.8 })
 			Automation.status = (kind == "boss")
-				and "Triggering final boss..."
-				or ("Searching for " .. target.name .. "...")
+				and ("Entering boss room (%dm)"):format(math.floor(dist + 0.5))
+				or ("Hunting %s (%dm)"):format(target.name, math.floor(dist + 0.5))
 			return true
 		end
 
-		-- D. Non-combat interactive & escort objectives (`help`, `body`, `item`, `ally`, `clue`, `search`, `talk`, `onward`, `exit`)
-		-- 1. Detect active Escort Ally (from targets OR live World.Entities via Faction=="Ally"/MissionEscort/EscortKind)
-		local escortAlly = nil
-		local escortModel = nil
+		-- Touch down on the Boss/Room floor so server room-entry trigger activates the Boss
+		MissionNav.stopAndLand(myChar, myHrp, true)
+		local nearDoor = findMissionPromptNear(target.model, tPos, 18)
+		if nearDoor then
+			if triggerPromptSafe(nearDoor, now) and nearDoor.Name == "Door" then
+				missionState.doorUseCooldown[nearDoor] = now + MISSION_CFG.DOOR_COOLDOWN_SEC
+				missionState.route = nil
+			end
+		end
+		if (now - lastSenseAt) >= 3.0 then
+			lastSenseAt = now
+			GameAdapter.tapAction("CursedSense")
+		end
+		if kind == "boss" then
+			if missionState.bossSpotArrived == 0 then
+				missionState.bossSpotArrived = now
+			elseif (now - missionState.bossSpotArrived) >= 2.8 then
+				local kit = resolveActiveMissionKit()
+				local spotPos = findMissionBossRoomPos(kit)
+				if spotPos and (spotPos - myHrp.Position).Magnitude > 6.0 then
+					MissionNav.travelTo(myChar, myHrp, spotPos, dt, { lift = 0, yOffset = 1.8 })
+					Automation.status = "Stepping into boss arena center..."
+					return true
+				end
+			end
+		end
+		Automation.status = (kind == "boss")
+			and "Triggering final boss..."
+			or ("Searching for " .. target.name .. "...")
+		return true
+	end
+
+	-- Handler D1: Escort Ally detection, protection, revive (`EscortUp`), and PathfindingService guidance
+	local function detectMissionEscort(myHrp, targets)
+		local escortAlly, escortModel = nil, nil
 		local myRun = myMissionRunId()
-		do
-			local world = Workspace:FindFirstChild("World")
-			local ents = world and world:FindFirstChild("Entities")
-			if ents then
-				for _, m in ipairs(ents:GetChildren()) do
-					if m:IsA("Model") and (
-						m:GetAttribute("MissionEscort") == myRun
-						or m:GetAttribute("Faction") == "Ally"
-						or m:GetAttribute("EscortKind") ~= nil
-						or m:GetAttribute("Ally") == true
-						or m:GetAttribute("Escort") == true
-						or m:GetAttribute("EscortOf") == myRun
-					) then
-						escortModel = m
-						local p = Movement.getModelPos(m)
-						if p then
-							escortAlly = { kind = "ally", pos = p, model = m, dist = (p - myHrp.Position).Magnitude }
-						end
-						break
+		local world = Workspace:FindFirstChild("World")
+		local ents = world and world:FindFirstChild("Entities")
+		if ents then
+			for _, m in ipairs(ents:GetChildren()) do
+				if m:IsA("Model") and (
+					m:GetAttribute("MissionEscort") == myRun
+					or m:GetAttribute("Faction") == "Ally"
+					or m:GetAttribute("EscortKind") ~= nil
+					or m:GetAttribute("Ally") == true
+					or m:GetAttribute("Escort") == true
+					or m:GetAttribute("EscortOf") == myRun
+				) then
+					escortModel = m
+					local p = Movement.getModelPos(m)
+					if p then
+						escortAlly = { kind = "ally", pos = p, model = m, dist = (p - myHrp.Position).Magnitude }
 					end
+					break
 				end
 			end
 		end
@@ -14157,8 +14164,6 @@ do (function()
 				end
 			end
 		end
-
-		-- Check if the escorted ally currently has an enabled EscortUp / Help prompt (downed or waiting to get up!)
 		local escortUpPrompt = nil
 		if escortModel and escortModel.Parent then
 			for _, d in ipairs(escortModel:GetDescendants()) do
@@ -14168,52 +14173,166 @@ do (function()
 				end
 			end
 		end
+		return escortAlly, escortUpPrompt
+	end
 
-		if not carrying and escortAlly then
-			-- Kill ONLY enemies genuinely threatening the ally or blocking our floor (32st around ally, 24st around us, |dy| <= 14)!
-			-- Previous 75st/55st sphere pulled us through walls/floors and made Rescue missions take 5+ minutes.
-			local allyNeedsUp = (kind == "help" or escortUpPrompt ~= nil)
-			local allyScanR = allyNeedsUp and 26 or 32
-			local allyFoe, afHrp, afHp, afMax = scanNearestEnemy(myChar, escortAlly.pos, allyScanR, false, now)
-			if allyFoe and afHrp and math.abs(afHrp.Position.Y - escortAlly.pos.Y) > 14 then
+	local function handleMissionEscort(myChar, myHrp, target, dist, escortAlly, escortUpPrompt, dt, now)
+		local kind = target.kind
+		local tPos = target.pos
+		MissionNav.trackFsm("OBJECTIVE", "ESCORT_ALLY", kind .. ":" .. target.name, dist, now)
+
+		-- 1. Clear only enemies genuinely threatening the ally or blocking our floor (|dy| <= 14)
+		local allyNeedsUp = (kind == "help" or escortUpPrompt ~= nil)
+		local allyScanR = allyNeedsUp and 26 or 32
+		local allyFoe, afHrp, afHp, afMax = scanNearestEnemy(myChar, escortAlly.pos, allyScanR, false, now)
+		if allyFoe and afHrp and math.abs(afHrp.Position.Y - escortAlly.pos.Y) > 14 then
+			allyFoe = nil
+		end
+		if not allyFoe and not allyNeedsUp then
+			allyFoe, afHrp, afHp, afMax = scanNearestEnemy(myChar, myHrp.Position, 24, false, now)
+			if allyFoe and afHrp and math.abs(afHrp.Position.Y - myHrp.Position.Y) > 14 then
 				allyFoe = nil
 			end
-			if not allyFoe and not allyNeedsUp then
-				allyFoe, afHrp, afHp, afMax = scanNearestEnemy(myChar, myHrp.Position, 24, false, now)
-				if allyFoe and afHrp and math.abs(afHrp.Position.Y - myHrp.Position.Y) > 14 then
-					allyFoe = nil
-				end
-			end
-			if allyFoe and afHrp then
-				Automation.jobSummary = "Escort: clearing nearby threat"
-				return engageEnemy(myChar, myHrp, allyFoe, afHrp, afHp, afMax, dt, now)
-			end
+		end
+		if allyFoe and afHrp then
+			Automation.jobSummary = "Escort: clearing nearby threat"
+			return true, engageEnemy(myChar, myHrp, allyFoe, afHrp, afHp, afMax, dt, now)
+		end
 
-			-- If ally is downed or needs "Get up" (`EscortUp` Hold 1.5s / `HelpHold` 2.5s), go straight to ally and hold E!
-			if escortUpPrompt then
-				local upPos = Movement.getModelPos(escortUpPrompt.Parent) or escortAlly.pos
-				local upDist = (upPos - myHrp.Position).Magnitude
-				dismountUnderneathIfNeeded(myChar, myHrp)
-				if upDist > 4.2 then
-					Movement.setFarmDriving(true)
-					Movement.stepTowardPoint(myChar, myHrp, upPos + Vector3.new(0, 2.0, 0), S.move.tweenSpeed, dt, 0)
-					Automation.status = ("Helping ally get up (%dm)"):format(math.floor(upDist + 0.5))
-					return true
+		-- 2. Revive / get ally up (`EscortUp` / `HelpHold`)
+		if escortUpPrompt then
+			local upPos = Movement.getModelPos(escortUpPrompt.Parent) or escortAlly.pos
+			local upDist = (upPos - myHrp.Position).Magnitude
+			if upDist > 4.2 then
+				MissionNav.travelTo(myChar, myHrp, upPos, dt, { lift = 0, yOffset = 2.0 })
+				Automation.status = ("Helping ally get up (%dm)"):format(math.floor(upDist + 0.5))
+				return true, true
+			end
+			MissionNav.stopAndLand(myChar, myHrp, true)
+			triggerPromptSafe(escortUpPrompt, now)
+			Automation.status = "Getting ally back up..."
+			return true, true
+		end
+
+		-- 3. Smooth Ground Pathfinding Escort Guidance when leading ally to exit
+		if kind ~= "exit" then
+			return false, false
+		end
+
+		dismountUnderneathIfNeeded(myChar, myHrp)
+		local myHum = myChar:FindFirstChildOfClass("Humanoid")
+		local allyDy = math.abs(escortAlly.pos.Y - myHrp.Position.Y)
+		if escortAlly.dist > 46 or allyDy > 14 then
+			missionState.escortPath.wps = nil
+			MissionNav.travelTo(myChar, myHrp, escortAlly.pos, dt, { lift = 0, yOffset = 2.2 })
+			Automation.status = ("Regrouping with ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
+			Automation.jobSummary = ("Escort: regrouping with ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
+			return true, true
+		elseif dist <= 9.5 then
+			MissionNav.stopAndLand(myChar, myHrp, true)
+			if myHum then myHum:MoveTo(myHrp.Position) end
+			Automation.status = ("At exit, waiting for ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
+			Automation.jobSummary = "Escort: waiting at exit"
+			return true, true
+		end
+
+		local ep = missionState.escortPath
+		local needRecompute = (not ep.computing) and (
+			(not ep.wps)
+			or (not ep.goal)
+			or ((ep.goal - tPos).Magnitude > 12)
+			or ((now - ep.at) >= 1.6)
+			or (ep.idx > #(ep.wps or {}))
+		)
+		if needRecompute then
+			ep.computing = true
+			ep.at = now
+			ep.goal = tPos
+			local startP = myHrp.Position
+			local endP = tPos
+			regTask(task.spawn(function()
+				local pfs = game:GetService("PathfindingService")
+				local path = pfs:CreatePath({
+					AgentRadius = 2.5,
+					AgentHeight = 5.0,
+					AgentCanJump = true,
+					WaypointSpacing = 12,
+				})
+				local okP = pcall(function() path:ComputeAsync(startP, endP) end)
+				if okP and path.Status == Enum.PathStatus.Success then
+					local wps = path:GetWaypoints()
+					if #wps >= 2 then
+						ep.wps = wps
+						ep.idx = 2
+						ep.noPath = false
+					else
+						ep.wps = nil
+						ep.noPath = true
+					end
+				else
+					ep.wps = nil
+					ep.noPath = true
 				end
+				ep.computing = false
+			end))
+		end
+
+		local adaptiveSpd = (escortAlly.dist <= 26) and 38
+			or ((escortAlly.dist <= 36) and 26 or 14)
+
+		if ep.wps and ep.idx <= #ep.wps and myHum then
+			while ep.idx <= #ep.wps do
+				local wp = ep.wps[ep.idx]
+				local dWp = Vector3.new(wp.Position.X - myHrp.Position.X, 0, wp.Position.Z - myHrp.Position.Z).Magnitude
+				if dWp <= 4.5 and math.abs(wp.Position.Y - myHrp.Position.Y) <= 6.0 then
+					ep.idx = ep.idx + 1
+				else
+					break
+				end
+			end
+			local curWp = ep.wps[ep.idx]
+			if curWp then
 				Movement.setFarmDriving(false)
-				Movement.armSoftLanding(0.5)
-				triggerPromptSafe(escortUpPrompt, now)
-				Automation.status = "Getting ally back up..."
-				return true
+				if myHum.WalkSpeed < adaptiveSpd then
+					pcall(function() myHum.WalkSpeed = adaptiveSpd end)
+				end
+				if curWp.Action == Enum.PathWaypointAction.Jump then
+					pcall(function() myHum.Jump = true end)
+				end
+				pcall(function() myHum:MoveTo(curWp.Position) end)
+				Automation.status = ("Escorting ally to exit (%dm)"):format(math.floor(dist + 0.5))
+				Automation.jobSummary = ("Escort: running route (%dm, ally %dm)"):format(math.floor(dist + 0.5), math.floor(escortAlly.dist + 0.5))
+				return true, true
 			end
 		end
 
-		-- Resolve the actual prompt early so we know its exact HoldDuration AND exact world position!
+		if ep.noPath then
+			local kit, placeFolder = resolveActiveMissionKit()
+			local doorPr, doorPos = findForwardMissionDoor(kit, placeFolder, myHrp.Position, nil)
+			if doorPr and doorPos and (doorPos - myHrp.Position).Magnitude < dist then
+				return true, MissionNav.activateDoor(myChar, myHrp, doorPr, doorPos, dt, now, "Leading ally to door", adaptiveSpd)
+			end
+		end
+
+		MissionNav.travelTo(myChar, myHrp, tPos, dt, {
+			speed = math.min(S.move.tweenSpeed, adaptiveSpd),
+			lift = 0,
+			yOffset = 1.5,
+		})
+		Automation.status = ("Leading ally to exit (%dm)"):format(math.floor(dist + 0.5))
+		Automation.jobSummary = ("Escort: leading ally to exit (%dm)"):format(math.floor(dist + 0.5))
+		return true, true
+	end
+
+	-- Handler D2: Generic interactive objectives (`help`, `body`, `item`, `ally`, `clue`, `search`, `talk`, `onward`, `exit`)
+	local function handleMissionInteract(myChar, myHrp, target, carrying, dt, now)
+		local kind = target.kind
+		local tPos = target.pos
 		local pr = findMissionPromptNear(target.model, tPos, 24) or findMissionPromptNear(target.model, tPos, 55)
 		local prPos = (pr and Movement.getModelPos(pr.Parent)) or tPos
 		local prHold = (pr and tonumber(pr.HoldDuration)) or 0
 
-		-- 2. If not carrying & not reviving: clear close attackers (52st before Hold-E interactions like "Seal it", else 22st!)
+		-- Clear close attackers before Hold-E interactions (`Seal it`, `BodyLift`, `ItemPrompt`)
 		if not carrying and kind ~= "help" then
 			local clearRadius = (prHold > 0.15 or kind == "item" or kind == "body") and 52 or 22
 			local clearAnchor = (prHold > 0.15) and prPos or myHrp.Position
@@ -14223,158 +14342,45 @@ do (function()
 			end
 		end
 
-		-- 3. Smooth Ground Pathfinding Escort Guidance (Escort.luau: RunMost=46, Lost=60, Out=10):
-		--    Follows real walkable corridors/stairs via PathfindingService (Humanoid:MoveTo) instead of
-		--    noclip-flying through walls, with adaptive speed so the ally sprints smoothly non-stop!
-		if kind == "exit" and not carrying and escortAlly then
-			dismountUnderneathIfNeeded(myChar, myHrp)
-			local myHum = myChar:FindFirstChildOfClass("Humanoid")
-			local allyDy = math.abs(escortAlly.pos.Y - myHrp.Position.Y)
-			if escortAlly.dist > 46 or allyDy > 14 then
-				missionState.escortPath.wps = nil
-				Movement.setFarmDriving(true)
-				Movement.stepTowardPoint(myChar, myHrp, escortAlly.pos + Vector3.new(0, 2.2, 0), S.move.tweenSpeed, dt, 0)
-				Automation.status = ("Regrouping with ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
-				Automation.jobSummary = ("Escort: regrouping with ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
-				return true
-			elseif dist <= 9.5 then
-				Movement.setFarmDriving(false)
-				Movement.armSoftLanding(0.5)
-				if myHum then myHum:MoveTo(myHrp.Position) end
-				Automation.status = ("At exit, waiting for ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
-				Automation.jobSummary = "Escort: waiting at exit"
-				return true
-			else
-				local ep = missionState.escortPath
-				local needRecompute = (not ep.computing) and (
-					(not ep.wps)
-					or (not ep.goal)
-					or ((ep.goal - tPos).Magnitude > 12)
-					or ((now - ep.at) >= 1.6)
-					or (ep.idx > #(ep.wps or {}))
-				)
-				if needRecompute then
-					ep.computing = true
-					ep.at = now
-					ep.goal = tPos
-					local startP = myHrp.Position
-					local endP = tPos
-					regTask(task.spawn(function()
-						local pfs = game:GetService("PathfindingService")
-						local path = pfs:CreatePath({
-							AgentRadius = 2.5,
-							AgentHeight = 5.0,
-							AgentCanJump = true,
-							WaypointSpacing = 12,
-						})
-						local okP = pcall(function() path:ComputeAsync(startP, endP) end)
-						if okP and path.Status == Enum.PathStatus.Success then
-							local wps = path:GetWaypoints()
-							if #wps >= 2 then
-								ep.wps = wps
-								ep.idx = 2
-								ep.noPath = false
-							else
-								ep.wps = nil
-								ep.noPath = true
-							end
-						else
-							ep.wps = nil
-							ep.noPath = true
-						end
-						ep.computing = false
-					end))
+		local goalPos = (pr and prPos) or tPos
+		local goalDist = (goalPos - myHrp.Position).Magnitude
+		local stuckStage = MissionNav.trackFsm("OBJECTIVE", "INTERACT", kind .. ":" .. target.name, goalDist, now)
+
+		-- Stuck watchdog escalation: if no prompt & stalled >= 5.5s, re-sense & check forward door/lift
+		if not pr and stuckStage >= 1 then
+			if (now - lastSenseAt) >= 3.0 then
+				lastSenseAt = now
+				GameAdapter.tapAction("CursedSense")
+			end
+			if stuckStage >= 2 then
+				local kit, placeFolder = resolveActiveMissionKit()
+				local doorPr, doorPos = findForwardMissionDoor(kit, placeFolder, myHrp.Position, nil)
+				if doorPr and doorPos then
+					return MissionNav.activateDoor(myChar, myHrp, doorPr, doorPos, dt, now, "Stuck recovery: taking door")
 				end
-
-				-- Adaptive ground speed: full sprint (38) when ally is close, smooth pace (26->14) when ally lags
-				local adaptiveSpd = (escortAlly.dist <= 26) and 38
-					or ((escortAlly.dist <= 36) and 26 or 14)
-
-				if ep.wps and ep.idx <= #ep.wps and myHum then
-					-- Advance past reached waypoints
-					while ep.idx <= #ep.wps do
-						local wp = ep.wps[ep.idx]
-						local dWp = Vector3.new(wp.Position.X - myHrp.Position.X, 0, wp.Position.Z - myHrp.Position.Z).Magnitude
-						if dWp <= 4.5 and math.abs(wp.Position.Y - myHrp.Position.Y) <= 6.0 then
-							ep.idx = ep.idx + 1
-						else
-							break
-						end
-					end
-					local curWp = ep.wps[ep.idx]
-					if curWp then
-						Movement.setFarmDriving(false)
-						if myHum.WalkSpeed < adaptiveSpd then
-							pcall(function() myHum.WalkSpeed = adaptiveSpd end)
-						end
-						if curWp.Action == Enum.PathWaypointAction.Jump then
-							pcall(function() myHum.Jump = true end)
-						end
-						pcall(function() myHum:MoveTo(curWp.Position) end)
-						Automation.status = ("Escorting ally to exit (%dm)"):format(math.floor(dist + 0.5))
-						Automation.jobSummary = ("Escort: running route (%dm, ally %dm)"):format(math.floor(dist + 0.5), math.floor(escortAlly.dist + 0.5))
-						return true
-					end
-				end
-
-				-- No walkable path (closed Door/Lift or gap): try forward mission door first before gentle ground glide
-				if ep.noPath then
-					local kit, placeFolder = resolveActiveMissionKit()
-					local doorPr, doorPos = findForwardMissionDoor(kit, placeFolder, myHrp.Position, nil)
-					if doorPr and doorPos then
-						local dDoor = (doorPos - myHrp.Position).Magnitude
-						if dDoor <= 6.5 then
-							Movement.setFarmDriving(false)
-							if triggerPromptSafe(doorPr, now) then
-								missionState.doorUseCooldown[doorPr] = now + 6.0
-							end
-							Automation.status = "Opening mission door for ally..."
-							return true
-						elseif dDoor < dist then
-							Movement.setFarmDriving(true)
-							Movement.stepTowardPoint(myChar, myHrp, doorPos + Vector3.new(0, 1.5, 0), adaptiveSpd, dt, 0)
-							Automation.status = ("Leading ally to door (%dm)"):format(math.floor(dDoor + 0.5))
-							return true
-						end
-					end
-				end
-
-				-- Fallback: smooth ground-level glide matching adaptiveSpd
-				Movement.setFarmDriving(true)
-				Movement.stepTowardPoint(myChar, myHrp, tPos + Vector3.new(0, 1.5, 0), math.min(S.move.tweenSpeed, adaptiveSpd), dt, 0)
-				Automation.status = ("Leading ally to exit (%dm)"):format(math.floor(dist + 0.5))
-				Automation.jobSummary = ("Escort: leading ally to exit (%dm)"):format(math.floor(dist + 0.5))
-				return true
 			end
 		end
 
-		dismountUnderneathIfNeeded(myChar, myHrp)
-		local goalPos = (pr and prPos) or tPos
-		local goalDist = (goalPos - myHrp.Position).Magnitude
 		local maxReach = pr and math.min((tonumber(pr.MaxActivationDistance) or 8) - 2.0, 4.2)
 			or ((kind == "onward" or kind == "exit") and 4.5 or 5.5)
 		local arriveDist = math.max(maxReach, 3.2)
 
 		if goalDist > arriveDist then
-			Movement.setFarmDriving(true)
-			local travelSpd = (kind == "exit" and not carrying and escortAlly) and math.min(S.move.tweenSpeed, 34)
-				or ((kind == "exit" and not carrying) and math.min(S.move.tweenSpeed, 44) or S.move.tweenSpeed)
-			local travelLift = (carrying and goalDist > 36) and 24 or 0
-			Movement.stepTowardPoint(myChar, myHrp, goalPos + Vector3.new(0, 2.0, 0), travelSpd, dt, travelLift)
+			local travelSpd = (kind == "exit" and not carrying) and math.min(S.move.tweenSpeed, 44) or S.move.tweenSpeed
+			local travelLift = (carrying and goalDist > MISSION_CFG.CARRY_LIFT_MIN_DIST) and MISSION_CFG.CARRY_SAFE_LIFT or 0
+			MissionNav.travelTo(myChar, myHrp, goalPos, dt, { speed = travelSpd, lift = travelLift, yOffset = 2.0 })
 			Automation.status = ("Mission: %s (%dm)"):format(target.name, math.floor(goalDist + 0.5))
 			return true
 		end
 
-		Movement.setFarmDriving(false)
-		if kind == "onward" or kind == "exit" or prHold > 0.15 then
-			Movement.armSoftLanding(0.5)
-		end
+		MissionNav.stopAndLand(myChar, myHrp, kind == "onward" or kind == "exit" or prHold > 0.15)
 		if not pr then
 			pr = findMissionPromptNear(target.model, tPos, 24) or findMissionPromptNear(target.model, tPos, 55)
 		end
 		if pr then
 			if triggerPromptSafe(pr, now) and pr.Name == "Door" then
-				missionState.doorUseCooldown[pr] = now + 6.0
+				missionState.doorUseCooldown[pr] = now + MISSION_CFG.DOOR_COOLDOWN_SEC
+				missionState.route = nil
 			end
 			Automation.status = (prHold > 0.15)
 				and ("Holding %s (%ds)..."):format(tostring(pr.ActionText or target.name), math.ceil(prHold))
@@ -14389,9 +14395,121 @@ do (function()
 		return true
 	end
 
+	-- Explicit FSM Dispatcher for Active Phone Missions
+	local function stepActiveMission(myChar, myHrp, dt, now)
+		reconcileMissionTransitState(now)
+
+		-- Gate 1: Transit / MissionCover
+		if LocalPlayer:GetAttribute("MissionCover") == true or missionState.traveling then
+			MissionNav.trackFsm("TRANSIT", nil, missionState.returning and "return" or "depart", nil, now)
+			releaseActivePromptHold()
+			MissionNav.stopAndLand(myChar, myHrp, false)
+			Automation.activeTask = "Phone Jobs"
+			Automation.status = missionState.returning and "Returning from mission..." or "Riding to mission site..."
+			Automation.jobSummary = missionState.returning and "In transit back to town..." or "In transit to mission..."
+			return true
+		end
+
+		-- Gate 2: Job Complete Pending Return
+		if missionState.completePending then
+			MissionNav.trackFsm("COMPLETE", nil, "complete", nil, now)
+			releaseActivePromptHold()
+			MissionNav.stopAndLand(myChar, myHrp, false)
+			Automation.activeTask = "Phone Jobs"
+			Automation.status = "Job complete, riding back"
+			Automation.jobSummary = "Job complete, returning"
+			return true
+		end
+
+		-- Gate 3: Door / Elevator Fade Transition
+		if now < (missionState.doorFadeUntil or 0) then
+			MissionNav.trackFsm("DOOR_FADE", nil, "door_fade", nil, now)
+			releaseActivePromptHold()
+			MissionNav.stopAndLand(myChar, myHrp, false)
+			Automation.activeTask = "Phone Jobs"
+			Automation.status = "Using lift / door transition..."
+			Automation.jobSummary = "Job: Entering next area..."
+			return true
+		end
+
+		-- Gate 4: Active Hold-E Prompt Lock
+		if now < activePromptHoldTo then
+			local hpPr = missionState.activeHoldPrompt
+			if Automation.shouldYieldToDefense(now) or (hpPr and (not hpPr.Parent or not hpPr.Enabled)) then
+				releaseActivePromptHold()
+			else
+				MissionNav.trackFsm("HOLD_PROMPT", nil, "hold", nil, now)
+				Movement.setFarmDriving(false)
+				Automation.activeTask = "Phone Jobs"
+				Automation.status = "Holding mission interaction..."
+				return true
+			end
+		end
+
+		-- Gate 5: Server Route.Via Door / Freight Elevator
+		if stepMissionRouteDoor(myChar, myHrp, dt, now) then
+			MissionNav.trackFsm("ROUTE_DOOR", nil, "route_via", nil, now)
+			Automation.activeTask = "Phone Jobs"
+			return true
+		end
+
+		-- Gate 6: Collect & Prioritize Authoritative Mission Targets
+		local targets = collectMissionTargets(myHrp.Position)
+		if #targets == 0 then
+			if not isInActiveMission() then
+				MissionNav.resetFsm("IDLE", now)
+				return false
+			end
+			return handleMissionScanFallback(myChar, myHrp, dt, now)
+		end
+
+		Automation.activeTask = "Phone Jobs"
+		local carrying = (myChar:GetAttribute("CarryBox") ~= nil)
+			or (myChar:GetAttribute("MissionItem") ~= nil)
+			or (myChar:GetAttribute("Carrying") ~= nil)
+
+		table.sort(targets, function(a, b)
+			local pa = MISSION_KIND_PRIORITY[a.kind] or 10
+			local pb = MISSION_KIND_PRIORITY[b.kind] or 10
+			if carrying then
+				if a.kind == "exit" then pa = 0 end
+				if b.kind == "exit" then pb = 0 end
+			end
+			if pa ~= pb then return pa < pb end
+			if a.tracked ~= b.tracked then return a.tracked end
+			return a.dist < b.dist
+		end)
+
+		local target = targets[1]
+		local kind = target.kind
+		local dist = (target.pos - myHrp.Position).Magnitude
+		Automation.jobSummary = ("%s (%dm)"):format(target.name, math.floor(dist + 0.5))
+
+		if carrying and kind == "exit" then
+			return handleMissionCarryExtract(myChar, myHrp, target, dist, dt, now)
+		end
+		if kind == "presence" or target.sense then
+			return handleMissionSenseHidden(myChar, myHrp, target, dist, dt, now)
+		end
+		if kind == "boss" or kind == "curse" or kind == "vengeful" or kind == "seen" then
+			return handleMissionCombatObjective(myChar, myHrp, target, dist, dt, now)
+		end
+
+		if not carrying then
+			local escortAlly, escortUpPrompt = detectMissionEscort(myHrp, targets)
+			if escortAlly then
+				local handled, res = handleMissionEscort(myChar, myHrp, target, dist, escortAlly, escortUpPrompt, dt, now)
+				if handled then return res end
+			end
+		end
+
+		return handleMissionInteract(myChar, myHrp, target, carrying, dt, now)
+	end
+
 	local function stepPhoneJobs(myChar, myHrp, dt, now, allowWaitingFallback)
 		-- 1. Waiting / boarding MissionPickup car takes absolute priority!
 		if stepPickupCar(myChar, myHrp, dt, now) then
+			MissionNav.trackFsm("PICKUP_CAR", nil, "pickup", nil, now)
 			return true
 		end
 
@@ -14403,8 +14521,8 @@ do (function()
 		-- 3. Phone ringing / talking right now -> yield briefly while CallAction answers
 		local callState = LocalPlayer:GetAttribute("MissionCall")
 		if callState == "ringing" or callState == "talking" then
-			dismountUnderneathIfNeeded(myChar, myHrp)
-			Movement.setFarmDriving(false)
+			MissionNav.trackFsm("RINGING", nil, tostring(callState), nil, now)
+			MissionNav.stopAndLand(myChar, myHrp, false)
 			Automation.activeTask = "Phone Jobs"
 			Automation.status = (callState == "ringing") and "Answering Ijichi's call..." or "Listening to job briefing..."
 			Automation.jobSummary = "Phone: " .. tostring(callState)
@@ -14415,6 +14533,7 @@ do (function()
 		local realPhoneState = tostring(LocalPlayer:GetAttribute("PhoneState") or missionState.phoneState or "off")
 		local phoneNote = tostring(missionState.phoneNote or "")
 		if realPhoneState == "off" and phoneNote:lower():find("vouch", 1, true) then
+			MissionNav.resetFsm("IDLE", now)
 			Automation.jobSummary = "Phone blocked: needs Grade vouch"
 			return false, "Grade vouch required before Phone Jobs"
 		end
@@ -14426,6 +14545,7 @@ do (function()
 				pcall(function() phoneRem:FireServer("In") end)
 			end
 		end
+		MissionNav.trackFsm("CLOCK_IN", nil, realPhoneState, nil, now)
 		Automation.jobSummary = (realPhoneState == "waiting") and "Clocked in, waiting for call"
 			or ((phoneNote ~= "") and ("Phone: " .. phoneNote:sub(1, 44)) or "Clocking in on phone...")
 
@@ -14440,8 +14560,7 @@ do (function()
 				return engageEnemy(myChar, myHrp, waitEnemy, wHrp, wHp, wMax, dt, now)
 			end
 		end
-		dismountUnderneathIfNeeded(myChar, myHrp)
-		Movement.setFarmDriving(false)
+		MissionNav.stopAndLand(myChar, myHrp, false)
 		Automation.activeTask = "Phone Jobs"
 		Automation.status = "Waiting for next call"
 		return true
@@ -14504,7 +14623,7 @@ do (function()
 
 		local bestAnchor, bestName, bestScore = nil, nil, 0.25
 		for _, place in ipairs(negFolder:GetChildren()) do
-			local cd = missionState.emptyGrounds[place.Name]
+			local cd = sustainState.emptyGrounds[place.Name]
 			if not cd or now >= cd then
 				local anc = place:GetAttribute("Anchor")
 				local lvl = tonumber(place:GetAttribute("Negativity") or place:GetAttribute("Level") or place:GetAttribute("Heat")) or 0
@@ -14538,7 +14657,7 @@ do (function()
 			return true
 		end
 		if bestName then
-			missionState.emptyGrounds[bestName] = now + 90.0
+			sustainState.emptyGrounds[bestName] = now + 90.0
 		end
 		return false, "Cursed ground cleared"
 	end
@@ -14685,8 +14804,8 @@ do (function()
 				return true
 			end
 			stopChargingCe()
-			if (now - (missionState.lastVeilCastAt or 0)) >= 2.2 then
-				missionState.lastVeilCastAt = now
+			if (now - (sustainState.lastVeilCastAt or 0)) >= 2.2 then
+				sustainState.lastVeilCastAt = now
 				GameAdapter.fireHotbarMove("Veil")
 			end
 			Automation.status = (qKind == "veil") and "Casting Veil..." or "Lowering Veil..."
@@ -14861,8 +14980,8 @@ do (function()
 					end
 				elseif S.farm.autoClanQuests or (S.farm.enabled and isPriorityActivityConfigured("Clan & Quests")) then
 					Automation.status = "Advancing Story Quest dialogue..."
-					if (now - (missionState.lastStoryDiagAt or 0)) >= 0.45 then
-						missionState.lastStoryDiagAt = now
+					if (now - (sustainState.lastStoryDiagAt or 0)) >= 0.45 then
+						sustainState.lastStoryDiagAt = now
 						-- StoryTalk binds E to advance lines and 1..4 to pick choices (Story/init.luau:230-249)
 						tapKeyCodeSafe(Enum.KeyCode.One)
 						tapKeyCodeSafe(Enum.KeyCode.E)
@@ -14887,26 +15006,26 @@ do (function()
 		-- If attacked while kneeling at a Shrine, stand up immediately so Auto Parry can defend (EC-079).
 		-- Also auto-exit Shrine if stuck kneeling after a "Kneel at a shrine" quest or stalled AutoStats session!
 		if LocalPlayer:GetAttribute("Kneeling") ~= nil then
-			if missionState.kneelSeenAt == 0 then
-				missionState.kneelSeenAt = now
+			if sustainState.kneelSeenAt == 0 then
+				sustainState.kneelSeenAt = now
 			end
 			if Movement.isLocalInCombat(myChar) then
 				leaveShrineIfOwned()
 				local shRem = getRemote("Shrine", "RemoteEvent")
 				if shRem then pcall(function() shRem:FireServer("leave") end) end
-				missionState.kneelSeenAt = 0
+				sustainState.kneelSeenAt = 0
 			elseif not shrineBusy then
 				local maxWait = S.farm.autoStats and 7.5 or 1.6
-				if (now - missionState.kneelSeenAt) >= maxWait then
+				if (now - sustainState.kneelSeenAt) >= maxWait then
 					leaveShrineIfOwned()
 					local shRem = getRemote("Shrine", "RemoteEvent")
 					if shRem then pcall(function() shRem:FireServer("leave") end) end
 					if S.farm.autoStats then shrineBackoffTo = now + 12.0 end
-					missionState.kneelSeenAt = 0
+					sustainState.kneelSeenAt = 0
 				end
 			end
 		else
-			missionState.kneelSeenAt = 0
+			sustainState.kneelSeenAt = 0
 		end
 
 		-- 1. Optional Low-HP Underground Breather (< 35% -> 70% HP) + Auto Bandage (S.farm.lowHpSafe)
@@ -14922,21 +15041,21 @@ do (function()
 					if engagedTarget and engagedTarget.Parent then
 						tAnchor = Movement.getModelPos(engagedTarget)
 					end
-					missionState.retreatAnchor = tAnchor or myHrp.Position
+					sustainState.retreatAnchor = tAnchor or myHrp.Position
 				end
 			elseif hpPct >= 70 then
 				lowHpRetreating = false
-				missionState.retreatAnchor = nil
+				sustainState.retreatAnchor = nil
 			end
 			if lowHpRetreating then
 				stopChargingCe()
 				Movement.setFarmDriving(true)
-				local anchor = missionState.retreatAnchor or myHrp.Position
+				local anchor = sustainState.retreatAnchor or myHrp.Position
 				if engagedTarget and engagedTarget.Parent then
 					local liveAnchor = Movement.getModelPos(engagedTarget)
 					if liveAnchor and (liveAnchor - anchor).Magnitude > 14 then
 						anchor = liveAnchor
-						missionState.retreatAnchor = liveAnchor
+						sustainState.retreatAnchor = liveAnchor
 					end
 				end
 				local away = Vector3.new(myHrp.Position.X - anchor.X, 0, myHrp.Position.Z - anchor.Z)
@@ -14972,7 +15091,7 @@ do (function()
 			end
 		else
 			lowHpRetreating = false
-			missionState.retreatAnchor = nil
+			sustainState.retreatAnchor = nil
 		end
 
 		-- 2. Post-Kill / Nearby Loot, Cursed Orb & Yen Sweep (skipped if carrying mission item/body!)
@@ -15021,21 +15140,21 @@ do (function()
 			local gExp = tonumber(LocalPlayer:GetAttribute("GradeExp")) or 0
 			local gNext = tonumber(LocalPlayer:GetAttribute("GradeExpNext")) or 0
 			if (gNext > 0 and gExp >= gNext) or phoneVouchBlocked then
-				if (not missionState.promoFetching) and ((now - missionState.promoCheckedAt) >= 25.0 or not missionState.promoCache) then
-					missionState.promoFetching = true
-					missionState.promoCheckedAt = now
+				if (not vouchState.promoFetching) and ((now - vouchState.promoCheckedAt) >= 25.0 or not vouchState.promoCache) then
+					vouchState.promoFetching = true
+					vouchState.promoCheckedAt = now
 					regTask(task.spawn(function()
 						local jRem = getRemote("Job", "RemoteFunction")
 						if jRem then
 							local okJ, resJ = pcall(function() return jRem:InvokeServer("Info") end)
 							if okJ and type(resJ) == "table" then
-								missionState.promoCache = resJ.Promo
+								vouchState.promoCache = resJ.Promo
 							end
 						end
-						missionState.promoFetching = false
+						vouchState.promoFetching = false
 					end))
 				end
-				local prm = missionState.promoCache
+				local prm = vouchState.promoCache
 				local needVouch = phoneVouchBlocked or (
 					type(prm) == "table" and prm.Route == "school" and prm.Full and (not prm.Ready) and (not prm.Assessing)
 					and (tonumber(prm.Have) or 0) < (tonumber(prm.Count) or 1)
@@ -15053,7 +15172,7 @@ do (function()
 									local pm = tostring(entry.PinModel or "")
 									if txt:find("vouch", 1, true) and type(entry.Pin) == "table" and #entry.Pin == 3 then
 										local kId = (pm:sub(1, 7) == "kaisen:") and pm:sub(8) or nil
-										local triedExp = kId and missionState.vouchTried[kId]
+										local triedExp = kId and vouchState.vouchTried[kId]
 										if not triedExp or now >= triedExp then
 											local p = Vector3.new(tonumber(entry.Pin[1]) or 0, tonumber(entry.Pin[2]) or 0, tonumber(entry.Pin[3]) or 0)
 											bestId = kId
@@ -15079,7 +15198,7 @@ do (function()
 								local kId = tostring(m:GetAttribute("Kaisen"))
 								local g = tonumber(m:GetAttribute("KaisenGrade")) or 0
 								local st = tostring(m:GetAttribute("KaisenState") or "")
-								local triedExp = missionState.vouchTried[kId]
+								local triedExp = vouchState.vouchTried[kId]
 								if (bestId and kId == bestId) or (not bestPos and g >= minG and st ~= "dead" and st ~= "fight" and (not triedExp or now >= triedExp)) then
 									local p = Movement.getModelPos(m)
 									if p then
@@ -15101,10 +15220,10 @@ do (function()
 							Movement.stepTowardPoint(myChar, myHrp, bestPos + Vector3.new(0, 2.0, 0), S.move.tweenSpeed, dt, 16)
 							Automation.status = ("Seeking Grade vouch: %s (%dm)"):format(bestLabel, math.floor(bestD + 0.5))
 							return
-						elseif bestId and not missionState.vouchBusy then
+						elseif bestId and not vouchState.vouchBusy then
 							Movement.setFarmDriving(false)
-							missionState.vouchBusy = true
-							missionState.vouchTried[bestId] = now + 300
+							vouchState.vouchBusy = true
+							vouchState.vouchTried[bestId] = now + 300
 							Automation.status = "Requesting Grade vouch..."
 							regTask(task.spawn(function()
 								local kt = getRemote("KaisenTalk", "RemoteFunction")
@@ -15114,7 +15233,7 @@ do (function()
 										for _, ch in ipairs(gr.choices) do
 											if type(ch) == "table" and ch.Option == "vouch" then
 												pcall(function() kt:InvokeServer("option", bestId, "vouch") end)
-												missionState.promoCheckedAt = 0
+												vouchState.promoCheckedAt = 0
 												missionState.phoneNote = nil
 												break
 											end
@@ -15122,14 +15241,14 @@ do (function()
 									end
 								end
 								task.wait(0.4)
-								missionState.vouchBusy = false
+								vouchState.vouchBusy = false
 							end))
 							return
 						end
 					end
 				end
 			else
-				missionState.promoCache = nil
+				vouchState.promoCache = nil
 			end
 		end
 
@@ -15152,17 +15271,17 @@ do (function()
 			local yieldNow = Automation.shouldYieldToDefense(now)
 			if yieldNow or ceRatio >= 0.78 then
 				stopChargingCe()
-				missionState.chargeStartedAt = 0
-			elseif ceRatio < 0.22 and not Movement.isLocalInCombat(myChar) and now >= (missionState.chargeBackoffTo or 0) then
-				if not chargingCeNow or (missionState.chargeStartedAt or 0) == 0 then
-					missionState.chargeStartedAt = now
-					missionState.chargeStartCe = curCe
+				sustainState.chargeStartedAt = 0
+			elseif ceRatio < 0.22 and not Movement.isLocalInCombat(myChar) and now >= (sustainState.chargeBackoffTo or 0) then
+				if not chargingCeNow or (sustainState.chargeStartedAt or 0) == 0 then
+					sustainState.chargeStartedAt = now
+					sustainState.chargeStartCe = curCe
 				end
-				local elapsed = now - missionState.chargeStartedAt
-				if (elapsed >= 3.5 and curCe <= (missionState.chargeStartCe or 0) + 2) or elapsed >= 7.0 then
+				local elapsed = now - sustainState.chargeStartedAt
+				if (elapsed >= 3.5 and curCe <= (sustainState.chargeStartCe or 0) + 2) or elapsed >= 7.0 then
 					stopChargingCe()
-					missionState.chargeStartedAt = 0
-					missionState.chargeBackoffTo = now + 22.0
+					sustainState.chargeStartedAt = 0
+					sustainState.chargeBackoffTo = now + 22.0
 				else
 					chargingCeNow = true
 					dismountUnderneathIfNeeded(myChar, myHrp)
@@ -15174,7 +15293,7 @@ do (function()
 			else
 				if chargingCeNow then
 					stopChargingCe()
-					missionState.chargeStartedAt = 0
+					sustainState.chargeStartedAt = 0
 				end
 			end
 		end
