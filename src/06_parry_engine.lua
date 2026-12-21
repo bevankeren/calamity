@@ -945,7 +945,6 @@ do
 				ingestAnimationTrack(model, track, os.clock(), false)
 			end)
 			rec.conns[#rec.conns + 1] = c
-			regConn(c)
 		end
 
 		local function watchAnimatorContainer(container)
@@ -963,7 +962,6 @@ do
 				end
 			end)
 			rec.conns[#rec.conns + 1] = acConn
-			regConn(acConn)
 		end
 
 		local function watchNestedBeast(subModel)
@@ -984,7 +982,6 @@ do
 				end
 			end)
 			rec.conns[#rec.conns + 1] = subConn
-			regConn(subConn)
 		end
 
 		local function watchSoloBody(objVal)
@@ -1003,7 +1000,6 @@ do
 				if isAliveEpoch() then syncSolo() end
 			end)
 			rec.conns[#rec.conns + 1] = vc
-			regConn(vc)
 		end
 
 		-- Bind ALL existing Animators (root Humanoid + nested Beast/AnimationController) — NEVER stop at empty root Humanoid!
@@ -1036,7 +1032,6 @@ do
 			end
 		end)
 		rec.conns[#rec.conns + 1] = childConn
-		regConn(childConn)
 		rec.bindAnimator = bindAnimator
 		rec.watchNestedBeast = watchNestedBeast
 	end

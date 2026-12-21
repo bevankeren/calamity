@@ -361,7 +361,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "2.6",
+	Version            = "2.7",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -472,12 +472,12 @@ local S = {
 		style            = "Stay Behind", -- "Stay Behind" | "Stay Below" | "Hover Above" | "Circle Around"
 		distance         = 6,             -- 3..14 studs
 		skills           = {
-			["Slot 1"] = true,
-			["Slot 2"] = true,
-			["Slot 3"] = true,
-			["Slot 4"] = true,
-			["Slot 5"] = true,
-			["Slot 6"] = true,
+			["Slot 1"] = false,
+			["Slot 2"] = false,
+			["Slot 3"] = false,
+			["Slot 4"] = false,
+			["Slot 5"] = false,
+			["Slot 6"] = false,
 		},
 		raidArena    = "Disciplinary Pit (Endless)", -- "Disciplinary Pit (Endless)" | "Cursed Warehouse" | "Ton Room"
 		raidGrade    = "Auto Match My Power",
@@ -528,7 +528,9 @@ local S = {
 	},
 }
 ClientCtx.S = S
-ENV.__FluffyCalamityCtx = ClientCtx
+if ENV.__FluffyCalamityEpoch == EPOCH then
+	ENV.__FluffyCalamityCtx = ClientCtx
+end
 
 -- ============================================================================
 -- LIFECYCLE, PING, NOTIFICATIONS & CLEAN UNLOAD
@@ -793,8 +795,11 @@ function ClientCtx.Unload(opts)
 	S.world.fullbright = false
 	S.world.noFog = false
 	S.world.disablePostFx = false
+	local isReexec = (type(opts) == "table" and opts.isReexec == true)
 	pcall(function() RunService:Set3dRenderingEnabled(true) end)
-	pcall(function() if type(setfpscap) == "function" then setfpscap(0) end end)
+	if not isReexec then
+		pcall(function() if type(setfpscap) == "function" then setfpscap(0) end end)
+	end
 	for i = #ClientCtx.Cleanups, 1, -1 do
 		pcall(ClientCtx.Cleanups[i])
 	end
