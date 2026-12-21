@@ -11,6 +11,9 @@ do
 	}
 	ClientCtx.Branding = branding
 
+	-- House accent (Dusty Rose), mirrored so HUD chrome can match the palette
+	ClientCtx.AccentHex = "E8799B"
+
 	local function validLogo(data)
 		return type(data) == "string" and #data == branding.bytes
 			and data:sub(1, 8) == "\137PNG\r\n\26\n"

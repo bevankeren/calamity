@@ -301,11 +301,11 @@ local STAFF_META = {
 local Library, ThemeManager, SaveManager
 do
 	local LIB_REPO = "https://raw.githubusercontent.com/bevankeren/BeverlyLIB/refs/heads/main/"
-	local LIB_PIN  = "https://raw.githubusercontent.com/bevankeren/BeverlyLIB/b2dc65c/"
-	local LIB_REV  = "b2dc65c"
-	local LIB_URL  = LIB_REPO .. "Library.lua?v=" .. LIB_REV
-	local TM_URL   = LIB_REPO .. "addons/ThemeManager.lua?v=" .. LIB_REV
-	local SM_URL   = LIB_REPO .. "addons/SaveManager.lua?v=" .. LIB_REV
+	local LIB_PIN  = "https://raw.githubusercontent.com/bevankeren/BeverlyLIB/326e5a3/"
+	local LIB_REV  = "326e5a3"
+	local LIB_URL  = LIB_PIN .. "Library.lua"
+	local TM_URL   = LIB_PIN .. "addons/ThemeManager.lua"
+	local SM_URL   = LIB_PIN .. "addons/SaveManager.lua"
 
 	if type(_G.__ClientUISrcCacheByUrl) ~= "table" then
 		_G.__ClientUISrcCacheByUrl = {}
@@ -15461,6 +15461,9 @@ do
 	}
 	ClientCtx.Branding = branding
 
+	-- House accent (Dusty Rose), mirrored so HUD chrome can match the palette
+	ClientCtx.AccentHex = "E8799B"
+
 	local function validLogo(data)
 		return type(data) == "string" and #data == branding.bytes
 			and data:sub(1, 8) == "\137PNG\r\n\26\n"
@@ -15579,10 +15582,11 @@ do (function()
 			Icon                   = brandLogo,
 			IconSize               = UDim2.fromOffset(22, 22),
 			Version                = "Calamity",
-			TabLayout              = "Top",
-			IconRail               = true,
-			ExpandIconRail         = true,
-			ModuleAccents          = true,
+			TabLayout              = "Side",
+			SideTabsWidth          = 172,
+			IconRail               = false,
+			ExpandIconRail         = false,
+			ModuleAccents          = false,
 			AdaptiveColumns        = true,
 			ShowProfile            = true,
 			Username               = true,
@@ -15593,8 +15597,7 @@ do (function()
 			Footer                 = "",
 			FooterLeft             = "Fluffy · Calamity",
 			FooterRight            = versionBadge,
-			Size                   = UDim2.fromOffset(860, 505),
-			SideTabsWidth          = 175,
+			Size                   = UDim2.fromOffset(740, 540),
 			Center                 = true,
 			AutoShow               = true,
 			CornerRadius           = 10,
@@ -15603,12 +15606,12 @@ do (function()
 			NotifySide             = "Right",
 			ToggleKeybind          = Enum.KeyCode.RightShift,
 			Animations             = {
-				ToggleWindow = false,
-				TabSwitch    = false,
-				Groupbox     = false,
+				ToggleWindow = true,
+				TabSwitch    = true,
+				Groupbox     = true,
 				Dropdown     = true,
-				KeyPicker    = false,
-				ScriptPulse  = true,
+				KeyPicker    = true,
+				ScriptPulse  = false,
 			},
 		})
 		ClientCtx.Window = Window
@@ -15791,11 +15794,31 @@ do (function()
 		-- ====================================================================
 		-- 5 CLEAN TOP-LEVEL TABS (COMBAT · AUTOMATION · MOVEMENT · VISUALS · SETTINGS)
 		-- ====================================================================
-		local tabCombat   = Window:AddTab({ Name = "Combat",     Icon = "swords",     Description = "Parry, insta kill, clashes" })
-		local modAuto     = Window:AddTab({ Name = "Automation", Icon = "bot",        Description = "Farms, bosses, raids, jobs" })
-		local tabMovement = Window:AddTab({ Name = "Movement",   Icon = "navigation", Description = "Fly, speed, fast travel" })
-		local tabVisuals  = Window:AddTab({ Name = "Visuals",    Icon = "eye",        Description = "Quest arrow, ESP, lighting" })
-		local modSettings = Window:AddTab({ Name = "Settings",   Icon = "settings",   Description = "Safety, themes, configs" })
+		local catMain  = (type(Window.AddCategory) == "function") and Window:AddCategory({ Name = "Main",  Order = 1 }) or Window
+		local catOther = (type(Window.AddCategory) == "function") and Window:AddCategory({ Name = "Other", Order = 2 }) or Window
+
+		if type(Window.AddHomeTemplate) == "function" then
+			Window:AddHomeTemplate({
+				Name     = "Home",
+				Icon     = "home",
+				Order    = 0,
+				Category = catMain,
+				Version  = versionBadge,
+				Edition  = (ClientCtx.Edition == "Free") and "Free" or "Premium",
+				Stats    = false,
+				Changes  = {
+					"Dusty Rose warm velvet redesign",
+					"172px sidebar and 740x540 canvas",
+					"Same modules, same option ids",
+				},
+			})
+		end
+
+		local tabCombat   = catMain:AddTab({ Name = "Combat",     Icon = "swords",     Description = "Parry, insta kill, clashes" })
+		local modAuto     = catMain:AddTab({ Name = "Automation", Icon = "bot",        Description = "Farms, bosses, raids, jobs" })
+		local tabMovement = catMain:AddTab({ Name = "Movement",   Icon = "navigation", Description = "Fly, speed, fast travel" })
+		local tabVisuals  = catMain:AddTab({ Name = "Visuals",    Icon = "eye",        Description = "Quest arrow, ESP, lighting" })
+		local modSettings = catOther:AddTab({ Name = "Settings",   Icon = "settings",   Description = "Safety, themes, configs" })
 
 		-- ====================================================================
 		-- TAB 1: COMBAT (LEFT: AUTO PARRY | RIGHT: AUTO MINIGAMES & COMBAT LOG)
@@ -15805,19 +15828,19 @@ do (function()
 				Side        = "Left",
 				Name        = "Auto Parry",
 				IconName    = "shield",
-				Description = "Parry and dodge incoming hits",
+				
 			})
 			local gbInsta = tabCombat:AddGroupbox({
 				Side        = "Right",
 				Name        = "Insta Kill",
 				IconName    = "skull",
-				Description = "Finish low HP PvE enemies",
+				
 			})
 			local gbQte = tabCombat:AddGroupbox({
 				Side        = "Right",
 				Name        = "Auto Minigames",
 				IconName    = "zap",
-				Description = "Clashes, chants, skill timings",
+				
 			})
 
 			local tgParry = gbParry:AddToggle("ParryEnabled", {
@@ -15949,11 +15972,14 @@ do (function()
 				Callback = function(v) S.qte.autoMomentum = v end,
 			})
 
-			local gbLog = tabCombat:AddGroupbox({
-				Side        = "Right",
+			-- Combat Log moved to its own page: Combat stays at three cards.
+			local tabLog = (type(tabCombat.AddSubTab) == "function")
+				and tabCombat:AddSubTab("Combat Log", "activity", "Session parry, dodge, block and hit counters")
+				or tabCombat
+			local gbLog = tabLog:AddGroupbox({
+				Side        = "Left",
 				Name        = "Combat Log",
 				IconName    = "activity",
-				Description = "Session stats and log export",
 			})
 
 			ui.lblCombatStats = gbLog:AddLabel("Parry: 0 · Dodge: 0 · Block: 0 · Hit: 0", true)
@@ -16021,13 +16047,13 @@ do (function()
 				Side        = "Left",
 				Name        = "Auto Farm & Order",
 				IconName    = "flame",
-				Description = "Runs top available activity first",
+				
 			})
 			local gbCombat = subQueue:AddGroupbox({
 				Side        = "Right",
 				Name        = "Combat & Status",
 				IconName    = "crosshair",
-				Description = "Positioning, skills, live status",
+				
 			})
 
 			local function syncFarmStopCleanup()
@@ -16128,13 +16154,13 @@ do (function()
 				Side        = "Left",
 				Name        = "Boss Selection",
 				IconName    = "target",
-				Description = "Pick bosses to farm",
+				
 			})
 			local gbBossLive = subBoss:AddGroupbox({
 				Side        = "Right",
 				Name        = "Live Boss Timers",
 				IconName    = "clock",
-				Description = "Server spawn and reward timers",
+				
 			})
 
 			local tgAutoBoss = gbBossCfg:AddToggle("FarmAutoBoss", {
@@ -16175,13 +16201,13 @@ do (function()
 				Side        = "Left",
 				Name        = "Raid Setup",
 				IconName    = "swords",
-				Description = "Arena, difficulty, auto skip",
+				
 			})
 			local gbRaidLive = subRaid:AddGroupbox({
 				Side        = "Right",
 				Name        = "Raid Status",
 				IconName    = "activity",
-				Description = "Current wave and status",
+				
 			})
 
 			local tgAutoRaid = gbRaidCfg:AddToggle("FarmAutoRaid", {
@@ -16235,13 +16261,13 @@ do (function()
 				Side        = "Left",
 				Name        = "Jobs & Quests",
 				IconName    = "phone-call",
-				Description = "Phone missions and active quests",
+				
 			})
 			local gbJobsLive = subJobs:AddGroupbox({
 				Side        = "Right",
 				Name        = "Current Job",
 				IconName    = "car",
-				Description = "Active job and ride status",
+				
 			})
 
 			local tgAutoJobs = gbJobsCfg:AddToggle("FarmAutoPhoneJobs", {
@@ -16282,13 +16308,13 @@ do (function()
 				Side        = "Left",
 				Name        = "Stat Upgrades",
 				IconName    = "award",
-				Description = "Spend stat points at a shrine",
+				
 			})
 			local gbShrineUtil = subStats:AddGroupbox({
 				Side        = "Right",
 				Name        = "Shrines & Points",
 				IconName    = "sparkles",
-				Description = "Points and shrine discovery",
+				
 			})
 
 			local tgStats = gbStatCfg:AddToggle("FarmAutoStats", {
@@ -16339,13 +16365,13 @@ do (function()
 				Side        = "Left",
 				Name        = "Flight & Speed",
 				IconName    = "wind",
-				Description = "Fly, noclip, run speed",
+				
 			})
 			local gbTravel = tabMovement:AddGroupbox({
 				Side        = "Right",
 				Name        = "Fast Travel",
 				IconName    = "map-pin",
-				Description = "Travel to NPCs, shops, shrines",
+				
 			})
 
 			local tgFly = gbMove:AddToggle("MoveFly", {
@@ -16476,13 +16502,13 @@ do (function()
 				Side        = "Left",
 				Name        = "Quest Helper",
 				IconName    = "compass",
-				Description = "Quest arrow and waypoints",
+				
 			})
 			local gbEsp = tabVisuals:AddGroupbox({
 				Side        = "Right",
 				Name        = "ESP",
 				IconName    = "eye",
-				Description = "Highlight players, mobs, loot",
+				
 			})
 
 			local tgQuest = gbQuest:AddToggle("QuestArrowEnabled", {
@@ -16519,7 +16545,7 @@ do (function()
 				Side        = "Left",
 				Name        = "Lighting & FPS",
 				IconName    = "sun",
-				Description = "Brightness, fog, FPS boost",
+				
 			})
 
 			gbLight:AddToggle("WorldFullbright", {
@@ -16589,13 +16615,13 @@ do (function()
 				Side        = "Left",
 				Name        = "Safety & Alerts",
 				IconName    = "shield-alert",
-				Description = "Mod guard, slot safety, Discord",
+				
 			})
 			local gbPerf = tabGen:AddGroupbox({
 				Side        = "Right",
 				Name        = "Menu & FPS",
 				IconName    = "cpu",
-				Description = "Privacy and performance",
+				
 			})
 
 			gbSafe:AddToggle("GuardStaff", {

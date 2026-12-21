@@ -301,11 +301,11 @@ local STAFF_META = {
 local Library, ThemeManager, SaveManager
 do
 	local LIB_REPO = "https://raw.githubusercontent.com/bevankeren/BeverlyLIB/refs/heads/main/"
-	local LIB_PIN  = "https://raw.githubusercontent.com/bevankeren/BeverlyLIB/b2dc65c/"
-	local LIB_REV  = "b2dc65c"
-	local LIB_URL  = LIB_REPO .. "Library.lua?v=" .. LIB_REV
-	local TM_URL   = LIB_REPO .. "addons/ThemeManager.lua?v=" .. LIB_REV
-	local SM_URL   = LIB_REPO .. "addons/SaveManager.lua?v=" .. LIB_REV
+	local LIB_PIN  = "https://raw.githubusercontent.com/bevankeren/BeverlyLIB/326e5a3/"
+	local LIB_REV  = "326e5a3"
+	local LIB_URL  = LIB_PIN .. "Library.lua"
+	local TM_URL   = LIB_PIN .. "addons/ThemeManager.lua"
+	local SM_URL   = LIB_PIN .. "addons/SaveManager.lua"
 
 	if type(_G.__ClientUISrcCacheByUrl) ~= "table" then
 		_G.__ClientUISrcCacheByUrl = {}
