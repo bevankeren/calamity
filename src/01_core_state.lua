@@ -361,7 +361,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "2.7",
+	Version            = "2.8",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -451,11 +451,11 @@ local S = {
 		instaKillThreshold = 85,  -- 5..100% HP threshold (capped <=92% on Bosses to guarantee drop credit)
 		instaKillRange     = 120, -- 15..250m scan radius
 		priority = {
+			"Nearby Enemies",
 			"Boss Farm",
 			"Phone Jobs",
 			"Raids",
 			"Wanted Bounties",
-			"Clan & Quests",
 		},
 		bossTargets = {
 			["Choso"]          = true,
@@ -470,7 +470,7 @@ local S = {
 		jobIncludeStory  = true,  -- Built-in: Story Quests & Grade Trials handled automatically by Clan & Quests
 		jobWaitEnemies   = false, -- Optional: clear nearby enemies while waiting for Ijichi's next call
 		style            = "Stay Behind", -- "Stay Behind" | "Stay Below" | "Hover Above" | "Circle Around"
-		distance         = 6,             -- 3..14 studs
+		distance         = 9,             -- 3..14 studs
 		skills           = {
 			["Slot 1"] = false,
 			["Slot 2"] = false,
