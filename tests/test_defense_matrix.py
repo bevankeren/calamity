@@ -555,9 +555,9 @@ def verify_bundles() -> None:
         if term in ui_code:
             fail(f"Technical/robotic term leaked in buyer UI (11_ui_builder.lua): {term}")
 
-    # Verify v2.9 release, clean cursor, zero em-dashes, no autoload, all toggles default OFF
-    if not re.search(r'Version\s*=\s*"2\.9"', main_txt):
-        fail("Bundle missing Version = 2.9")
+    # Verify v3.0 release, clean cursor, zero em-dashes, no autoload, all toggles default OFF
+    if not re.search(r'Version\s*=\s*"3\.0"', main_txt):
+        fail("Bundle missing Version = 3.0")
     if "—" in ui_code or "–" in ui_code:
         fail("11_ui_builder.lua must not contain em-dashes or en-dashes in UI copy")
     if "LoadAutoloadConfig" in ui_code:
@@ -649,9 +649,21 @@ def verify_bundles() -> None:
     if "closeMelee" not in viz_code:
         fail("05_hitbox_trajectory.lua missing v2.4 closeMelee rotation-lag tolerance")
 
+    # v3.0 regression checks: never poison Networker.Task thread identity in onVisualPacket,
+    # never float upward in snapAboveFloor, and guard VeilWall + server rubberband loops in Auto Mission.
+    vp_fn = re.search(r'local function onVisualPacket\(packet\)(.*?)ENV\.__FluffyVisualPacketFns\[onVisualPacket\]', pe_code, re.S)
+    if not vp_fn or "elevateThread" in vp_fn.group(1):
+        fail("06_parry_engine.lua onVisualPacket must NOT call elevateThread() (poisons Networker.Task pool)")
+    snap_fn = re.search(r'function Movement\.snapAboveFloor\((.*?)\n\tend', ov_code, re.S)
+    if not snap_fn or "RespectCanCollide = true" not in snap_fn.group(1) or "if res and" not in snap_fn.group(1):
+        fail("08_overlay_guards.lua snapAboveFloor must respect CanCollide and only lift when hitting solid geometry")
+    auto_code = (ROOT / "src" / "09_automation_engine.lua").read_text(encoding="utf-8")
+    if "isBlockedByMissionVeil" not in auto_code or "missionState.rbTrack" not in auto_code:
+        fail("09_automation_engine.lua missing v3.0 VeilWall filter or rubberband blacklist guard")
+
     ok(
         f"Bundles verified: unified main.lua ({len(main_txt):,} B) == main_free.lua — "
-        "v2.9 release, 0 hooks, ArrowFarCursor, 0 em-dashes, no autoload, all toggles OFF by default"
+        "v3.0 release, 0 hooks, VeilWall/rubberband guards, clean VisualPacket identity, all toggles OFF"
     )
 
 

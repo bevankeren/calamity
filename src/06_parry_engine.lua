@@ -941,7 +941,6 @@ do
 			rec.animator = animator
 			local c = animator.AnimationPlayed:Connect(function(track)
 				if not isAliveEpoch() or (not S.parry.enabled and not S.parry.showHitboxes) then return end
-				ClientCtx.elevateThread()
 				ingestAnimationTrack(model, track, os.clock(), false)
 			end)
 			rec.conns[#rec.conns + 1] = c
@@ -3125,7 +3124,8 @@ do
 
 		local function onVisualPacket(packet)
 			if not isAliveEpoch() then return end
-			ClientCtx.elevateThread()
+			-- NEVER call ClientCtx.elevateThread() here: VisualPacket runs on Networker.Task's coroutine pool,
+			-- and leaving identity 8 breaks Replicator:OnQueue() require() calls across the entire game!
 			local ok, err = pcall(ParryEngine.handleVisualPacket, packet)
 			if not ok then
 				warn("[Fluffy Calamity][VisualPacket] " .. tostring(err))
@@ -3170,7 +3170,6 @@ do
 		if cf and cf:IsA("RemoteEvent") then
 			regConn(cf.OnClientEvent:Connect(function(state)
 				if not isAliveEpoch() then return end
-				ClientCtx.elevateThread()
 				if state == "parry" then
 					GameAdapter.onParryOutcome(os.clock())
 				elseif state == "block" then

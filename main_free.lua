@@ -361,7 +361,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "2.9",
+	Version            = "3.0",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -5145,7 +5145,6 @@ do
 			rec.animator = animator
 			local c = animator.AnimationPlayed:Connect(function(track)
 				if not isAliveEpoch() or (not S.parry.enabled and not S.parry.showHitboxes) then return end
-				ClientCtx.elevateThread()
 				ingestAnimationTrack(model, track, os.clock(), false)
 			end)
 			rec.conns[#rec.conns + 1] = c
@@ -7329,7 +7328,8 @@ do
 
 		local function onVisualPacket(packet)
 			if not isAliveEpoch() then return end
-			ClientCtx.elevateThread()
+			-- NEVER call ClientCtx.elevateThread() here: VisualPacket runs on Networker.Task's coroutine pool,
+			-- and leaving identity 8 breaks Replicator:OnQueue() require() calls across the entire game!
 			local ok, err = pcall(ParryEngine.handleVisualPacket, packet)
 			if not ok then
 				warn("[Fluffy Calamity][VisualPacket] " .. tostring(err))
@@ -7374,7 +7374,6 @@ do
 		if cf and cf:IsA("RemoteEvent") then
 			regConn(cf.OnClientEvent:Connect(function(state)
 				if not isAliveEpoch() then return end
-				ClientCtx.elevateThread()
 				if state == "parry" then
 					GameAdapter.onParryOutcome(os.clock())
 				elseif state == "block" then
@@ -12521,6 +12520,39 @@ do (function()
 		return true, hrp, curHp, maxHp, isBoss
 	end
 
+	local function isBlockedByMissionVeil(fromPos, toPos)
+		if typeof(fromPos) ~= "Vector3" or typeof(toPos) ~= "Vector3" then return false end
+		local world = Workspace:FindFirstChild("World")
+		local missions = world and world:FindFirstChild("Missions")
+		if not missions then return false end
+		local callId = tostring(LocalPlayer:GetAttribute("MissionCallId") or "")
+		for _, mFolder in ipairs(missions:GetChildren()) do
+			if callId == "" or mFolder.Name:find(callId, 1, true) then
+				local veils = mFolder:FindFirstChild("Veils")
+				if veils then
+					for _, wall in ipairs(veils:GetChildren()) do
+						if wall:IsA("BasePart") and wall.CanCollide then
+							local hs = wall.Size * 0.5
+							local p1 = wall.CFrame:PointToObjectSpace(fromPos)
+							local p2 = wall.CFrame:PointToObjectSpace(toPos)
+							local crossesZ = (p1.Z * p2.Z < 0)
+								or (math.abs(p1.Z) <= hs.Z + 2.0 and math.abs(p2.Z) > hs.Z + 4.0 and (p1.Z == 0 or (p1.Z > 0) ~= (p2.Z > 0)))
+							if crossesZ then
+								local t = (p1.Z ~= p2.Z) and math.clamp(p1.Z / (p1.Z - p2.Z), 0, 1) or 0.5
+								local hitX = p1.X + (p2.X - p1.X) * t
+								local hitY = p1.Y + (p2.Y - p1.Y) * t
+								if math.abs(hitX) <= hs.X + 4.0 and math.abs(hitY) <= hs.Y + 4.0 then
+									return true
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+		return false
+	end
+
 	local function scanNearestEnemy(myChar, refPos, maxRadius, onlyBosses, now)
 		local bestModel, bestHrp, bestHp, bestMaxHp, bestDist = nil, nil, 0, 100, maxRadius or 900
 		local candidates = {}
@@ -12540,9 +12572,13 @@ do (function()
 			end
 		end
 
+		local checkVeil = (LocalPlayer:GetAttribute("MissionCallId") ~= nil and tostring(LocalPlayer:GetAttribute("MissionCallId")) ~= "")
 		for _, m in ipairs(candidates) do
 			local ok, hrp, curHp, maxHp, isBoss = isHostilePvETarget(m, myChar, onlyBosses, now)
 			if ok and hrp then
+				if checkVeil and isBlockedByMissionVeil(refPos, hrp.Position) then
+					continue
+				end
 				local d = (hrp.Position - refPos).Magnitude
 				local scoreDist = isBoss and (d * 0.65) or d
 				if scoreDist < bestDist then
@@ -12834,6 +12870,25 @@ do (function()
 		end
 
 		local rawDist = (tPos - myHrp.Position).Magnitude
+		-- Server rubberband guard: if moving toward target snaps us backward >=14 studs repeatedly, blacklist target
+		local rb = missionState.rbTrack
+		if not rb or rb.target ~= targetModel or (now - (rb.at or 0)) > 4.0 then
+			rb = { target = targetModel, lastDist = rawDist, count = 0, at = now }
+			missionState.rbTrack = rb
+		else
+			if Movement.farmDriving and rawDist > 18 and (rawDist - rb.lastDist) >= 14.0 then
+				rb.count = rb.count + 1
+				rb.at = now
+				if rb.count >= 3 then
+					targetBlacklist[targetModel] = now + 20.0
+					missionState.rbTrack = nil
+					Movement.setFarmDriving(false)
+					Automation.status = "Skipping unreachable target..."
+					return false
+				end
+			end
+			rb.lastDist = rawDist
+		end
 		if not Movement.isLocalInCombat(myChar) or not (GameAdapter.SafeZone and GameAdapter.SafeZone.At and GameAdapter.SafeZone.At(desiredPos)) then
 			Movement.setFarmDriving(true)
 			local lift = (rawDist > 38 and style ~= "Stay Below" and not missionState.active and not inRaidNow) and 22 or 0
@@ -13815,8 +13870,8 @@ do (function()
 		local targets = collectMissionTargets(myHrp.Position)
 		if #targets == 0 then
 			if not isInActiveMission() then return false end
-			-- 1. Fight any live hostile curse in the mission first (420st covers wide multi-floor dungeons like Main City/Undercity)
-			local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, 420, false, now)
+			-- 1. Fight any live hostile curse in the mission first (1000st covers wide Veil arenas like Forest)
+			local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, 1000, false, now)
 			if foe and fHrp then
 				Automation.activeTask = "Phone Jobs"
 				Automation.jobSummary = "Job: Clearing area curses"
