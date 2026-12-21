@@ -2967,6 +2967,22 @@ do
 				local bestCandidate = candidates[i]
 				local ref = bestCandidate.ref
 				local action, fallbackNote = ParryEngine.chooseAction(ref, defState, S.parry, bestCandidate.eta, effParryWin)
+				-- Verified live v1328 (facingRule = "front_cone"): holding F while facing away takes full unblocked damage;
+				-- if the threat origin is outside our front guard cone and Dodge is available, route cleanly to Dodge.
+				if (action == "Parry" or action == "Block") and bestCandidate.origin and myHrp then
+					local toThreat = Vector3.new(bestCandidate.origin.X - myPos.X, 0, bestCandidate.origin.Z - myPos.Z)
+					local myFlatLook = Vector3.new(myHrp.CFrame.LookVector.X, 0, myHrp.CFrame.LookVector.Z)
+					if toThreat.Magnitude > 1.5 and myFlatLook.Magnitude > 0.01 then
+						local cosAngle = myFlatLook.Unit:Dot(toThreat.Unit)
+						local minCos = (AC_LIMITS.guard and AC_LIMITS.guard.facingConeCos) or 0.4226
+						if cosAngle < minCos then
+							if defState.canDodge and (S.parry.mode or "Smart (Parry+Dodge)") ~= "Parry Only" then
+								action = "Dodge"
+								fallbackNote = "facing_away_dodge"
+							end
+						end
+					end
+				end
 				if action then
 					local baseWin = (action == "Dodge") and dodgeTrigSec or ((action == "Block") and (parryTrigSec + 0.045) or parryTrigSec)
 					-- Subtract already-applied T0 downlink compensation so T0 threats never double-compensate!
@@ -2978,7 +2994,11 @@ do
 							GameAdapter.tapFeint()
 						end
 					end
-					if bestCandidate.effEta <= winSec and bestCandidate.eta >= -0.042 then
+					-- ArenaLab v7 + live v1328 server_hit late-floor guard: do not burn whiff cooldown on an already-past hit
+					-- when our block isn't held and ping makes server arrival impossible.
+					if (action == "Parry" or action == "Block") and (not GameAdapter.ourBlockHeld) and bestCandidate.eta < -0.008 and pingMs >= 50 then
+						ref.lastGateReason = "late_floor_skip"
+					elseif bestCandidate.effEta <= winSec and bestCandidate.eta >= -0.042 then
 						-- Wait briefly for in-flight Feint to replicate Swing=nil instead of burning a 0ms server-dropped Block/Dash
 						if defState.swinging and S.parry.feintOwnSwing and (now - (GameAdapter.lastFeintFireAt or 0)) < 0.112 and bestCandidate.eta > feintWaitFloor then
 							ref.lastGateReason = "feint_wait"

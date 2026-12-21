@@ -150,11 +150,11 @@ do
 end
 
 -- ============================================================================
--- VERSION & UNIVERSE GUARD (VERIFIED BUILD PlaceVersion 1325)
--- Provenance: CALAMITY Universe 10771959469 (2026-12-21, Live MCP + Dump Verified v1325)
+-- VERSION & UNIVERSE GUARD (VERIFIED BUILD PlaceVersion 1328)
+-- Provenance: CALAMITY Universe 10771959469 (2026-12-22, Live MCP + ArenaLab v7 Verified v1328)
 -- ============================================================================
 local SUPPORTED_PLACES = {
-	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, minVersion = 1295, version = 1325, role = "gameplay" },
+	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, minVersion = 1295, version = 1328, role = "gameplay" },
 	[106602008843053] = { name = "CALAMITY (Ranked)", gameId = 10771959469, version = nil,  role = "ranked" },
 	[113191753203169] = { name = "CALAMITY (Menu)",   gameId = 10771959469, version = 2404, role = "menu" },
 }
@@ -194,7 +194,7 @@ end
 local AC_LIMITS = {
 	gameId = 10771959469,
 	gameplayPlaceId = 92364864530407,
-	verifiedPlaceVersion = 1325,
+	verifiedPlaceVersion = 1328,
 	networker = {
 		maxFrameVirtualBytes = 8000,
 		minCallVirtualBytes  = 800, -- >10 raw FireServer calls/frame triggers "Flood"
@@ -202,8 +202,12 @@ local AC_LIMITS = {
 		minToggleGapSec      = 0.025,
 	},
 	guard = {
-		baseParryWindowSec    = 0.25,  -- Verified live PlaceVersion 1308 BehaviorAdded Parry.LifeTime = 0.25s
+		baseParryWindowSec    = 0.25,  -- Verified live v1308 Parry.LifeTime=0.25s & v1328 live bracket (0.093s < w < 0.356s)
 		perfectParryWindowSec = 0.10,  -- Guard.Knobs.PerfectWindow (first 100ms = guardbreak)
+		inputModel            = "hold_block_early_parry", -- Verified live v1328 (F holds 130008976858836; early hit -> parry 82976539199649)
+		hitAuthority          = "server_hit",             -- Verified live v1328 (guard pose replicates ~1x RTT; late press hits unguarded)
+		facingRule            = "front_cone",             -- Verified live v1328 (holding F while facing away takes full unblocked damage)
+		facingConeCos         = math.cos(math.rad(65)),   -- 130 deg front guard cone; outside -> route to Dodge when available
 		defReadScale          = 1.40,  -- SkillTree def_read (+40% parry window)
 		heavenlyParryBonus    = 0.25,  -- Config.Heavenly.Passives.Parry (+25% when Energy == "none")
 		chainReadScale        = 2.00,  -- Guard.Knobs.Chain (next parry within 10s after Perfect Parry)
@@ -361,7 +365,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "3.1",
+	Version            = "3.2",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -7171,6 +7175,22 @@ do
 				local bestCandidate = candidates[i]
 				local ref = bestCandidate.ref
 				local action, fallbackNote = ParryEngine.chooseAction(ref, defState, S.parry, bestCandidate.eta, effParryWin)
+				-- Verified live v1328 (facingRule = "front_cone"): holding F while facing away takes full unblocked damage;
+				-- if the threat origin is outside our front guard cone and Dodge is available, route cleanly to Dodge.
+				if (action == "Parry" or action == "Block") and bestCandidate.origin and myHrp then
+					local toThreat = Vector3.new(bestCandidate.origin.X - myPos.X, 0, bestCandidate.origin.Z - myPos.Z)
+					local myFlatLook = Vector3.new(myHrp.CFrame.LookVector.X, 0, myHrp.CFrame.LookVector.Z)
+					if toThreat.Magnitude > 1.5 and myFlatLook.Magnitude > 0.01 then
+						local cosAngle = myFlatLook.Unit:Dot(toThreat.Unit)
+						local minCos = (AC_LIMITS.guard and AC_LIMITS.guard.facingConeCos) or 0.4226
+						if cosAngle < minCos then
+							if defState.canDodge and (S.parry.mode or "Smart (Parry+Dodge)") ~= "Parry Only" then
+								action = "Dodge"
+								fallbackNote = "facing_away_dodge"
+							end
+						end
+					end
+				end
 				if action then
 					local baseWin = (action == "Dodge") and dodgeTrigSec or ((action == "Block") and (parryTrigSec + 0.045) or parryTrigSec)
 					-- Subtract already-applied T0 downlink compensation so T0 threats never double-compensate!
@@ -7182,7 +7202,11 @@ do
 							GameAdapter.tapFeint()
 						end
 					end
-					if bestCandidate.effEta <= winSec and bestCandidate.eta >= -0.042 then
+					-- ArenaLab v7 + live v1328 server_hit late-floor guard: do not burn whiff cooldown on an already-past hit
+					-- when our block isn't held and ping makes server arrival impossible.
+					if (action == "Parry" or action == "Block") and (not GameAdapter.ourBlockHeld) and bestCandidate.eta < -0.008 and pingMs >= 50 then
+						ref.lastGateReason = "late_floor_skip"
+					elseif bestCandidate.effEta <= winSec and bestCandidate.eta >= -0.042 then
 						-- Wait briefly for in-flight Feint to replicate Swing=nil instead of burning a 0ms server-dropped Block/Dash
 						if defState.swinging and S.parry.feintOwnSwing and (now - (GameAdapter.lastFeintFireAt or 0)) < 0.112 and bestCandidate.eta > feintWaitFloor then
 							ref.lastGateReason = "feint_wait"
