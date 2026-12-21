@@ -1,6 +1,6 @@
 -- ============================================================================
 -- FLUFFY (CALAMITY) — 01 CORE STATE, VERSION GUARD, LIMITS & LIFECYCLE
--- Verified live on GameId = 10771959469, PlaceId = 92364864530407 (PlaceVersion 1321)
+-- Verified live on GameId = 10771959469, PlaceId = 92364864530407 (PlaceVersion 1325)
 -- ============================================================================
 if not game:IsLoaded() then
 	pcall(function() game.Loaded:Wait() end)
@@ -150,11 +150,11 @@ do
 end
 
 -- ============================================================================
--- VERSION & UNIVERSE GUARD (VERIFIED BUILD PlaceVersion 1321)
--- Provenance: CALAMITY Universe 10771959469 (2026-12-20, Live MCP Verified v1321)
+-- VERSION & UNIVERSE GUARD (VERIFIED BUILD PlaceVersion 1325)
+-- Provenance: CALAMITY Universe 10771959469 (2026-12-21, Live MCP + Dump Verified v1325)
 -- ============================================================================
 local SUPPORTED_PLACES = {
-	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, minVersion = 1295, version = 1321, role = "gameplay" },
+	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, minVersion = 1295, version = 1325, role = "gameplay" },
 	[106602008843053] = { name = "CALAMITY (Ranked)", gameId = 10771959469, version = nil,  role = "ranked" },
 	[113191753203169] = { name = "CALAMITY (Menu)",   gameId = 10771959469, version = 2404, role = "menu" },
 }
@@ -194,7 +194,7 @@ end
 local AC_LIMITS = {
 	gameId = 10771959469,
 	gameplayPlaceId = 92364864530407,
-	verifiedPlaceVersion = 1321,
+	verifiedPlaceVersion = 1325,
 	networker = {
 		maxFrameVirtualBytes = 8000,
 		minCallVirtualBytes  = 800, -- >10 raw FireServer calls/frame triggers "Flood"
@@ -361,7 +361,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "2.5",
+	Version            = "2.6",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -2856,6 +2856,17 @@ do
 				Burst        = { kind = "ignore" },
 				Land         = { kind = "ignore" },
 				Dust         = { kind = "ignore" },
+			},
+		},
+		["Abilities/Cursed-Spirit-Manipulation/MiniUzumaki"] = {
+			kind = "projectile", src = "CSM:MiniUzumakiSkill",
+			-- Verified v1325 MiniUzumaki.luau: Coil (0.45s windup), Loose (Range=45 [4..120], Speed=170, Width=2.6 [1..8], Twin), Hit, End, Fizzle.
+			branches = {
+				Coil   = { kind = "ignore" },
+				Loose  = { kind = "projectile", isLaunch = true, speed = 170, range = 45, radius = 3.0, resp = "parry", preferLateral = true },
+				Hit    = { kind = "cancel", cancelByIdOnly = true },
+				End    = { kind = "cancel", cancelByIdOnly = true },
+				Fizzle = { kind = "cancel" },
 			},
 		},
 		["Abilities/Cursed-Spirit-Manipulation/Uzumaki"] = {

@@ -772,6 +772,17 @@ do
 				Dust         = { kind = "ignore" },
 			},
 		},
+		["Abilities/Cursed-Spirit-Manipulation/MiniUzumaki"] = {
+			kind = "projectile", src = "CSM:MiniUzumakiSkill",
+			-- Verified v1325 MiniUzumaki.luau: Coil (0.45s windup), Loose (Range=45 [4..120], Speed=170, Width=2.6 [1..8], Twin), Hit, End, Fizzle.
+			branches = {
+				Coil   = { kind = "ignore" },
+				Loose  = { kind = "projectile", isLaunch = true, speed = 170, range = 45, radius = 3.0, resp = "parry", preferLateral = true },
+				Hit    = { kind = "cancel", cancelByIdOnly = true },
+				End    = { kind = "cancel", cancelByIdOnly = true },
+				Fizzle = { kind = "cancel" },
+			},
+		},
 		["Abilities/Cursed-Spirit-Manipulation/Uzumaki"] = {
 			kind = "projectile", src = "CSM:MaximumUzumaki",
 			branches = {
