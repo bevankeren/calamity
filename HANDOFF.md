@@ -1,6 +1,6 @@
 # CALAMITY — Project Handoff (`HANDOFF.md`)
 
-> Current state is in `docs/PROGRESS.md` (hub 3.6, PlaceVersion 1328) and `docs/GAME_RESEARCH.md`. The sections below are history up to v2.5.
+> Current state is in `docs/PROGRESS.md` (hub 3.9, paused on 2026-12-23, start at "Resume here") and `docs/GAME_RESEARCH.md`. The sections below are history up to v2.5.
 
 ## 1. Scope & Current Status
 - **Status Saat Ini (`Live Build PlaceVersion = 1321`)**:

@@ -1,6 +1,36 @@
 # Calamity rework: progress and how to resume
 
-Updated 2026-12-23. Game version: PlaceVersion 1328. Hub version: 3.8.
+Updated 2026-12-23. Game version: PlaceVersion 1328. Hub version: 3.9, pushed. **Paused by the owner on 2026-12-23.**
+
+## Resume here: Reroll Farm
+
+Goal: one click that copies the owner's video ("Fastest Way To Farm Rerolls In Calamity!") 1:1. The owner wants no differences and no jobs while levelling.
+
+**Where the account stands**
+
+- Slot 1: the video build. Perma death, Zenin, No Cursed Energy, curse user, 26 of 26 points. Last seen at level 13 with 3 lives and full health, in the middle of the quest "Ripped From the Inside". The client closed during that fight, so check the lives before starting.
+- Slot 1 has the special Onguard. The video has Calm, but says any special works that doesn't lock out No Cursed Energy.
+- Slot 2: empty and waiting for a build. It still carries Chosen by the Sparks (Legendary). The owner chose to keep it, so never roll or take a special there.
+- 4 special rolls in the bank. None were spent.
+
+**The route**
+
+| Level | What the video does | Hub |
+|---|---|---|
+| Start | One job from Kagemura, then a shrine | Works. Tried with "The cleanup" only; drop, collection, lift and hit are written but not tried |
+| 1 to 20 | Map quests only, Intelligence first, Heavenly Restriction skills | Works up to 13 on this build: level 5 to 13 took 7 minutes, no life lost. Level 20 was only reached on the earlier Sorcerer test character, partly with jobs |
+| About 20 | Buys a katana | Written, not tried |
+| 20 to 40 | Map quests, grade promotions | Not tried. Promotions work for sorcerers, for a curse user they are unknown |
+| 40 to 50 | Ton Room raid | Written, not tried |
+| 50 to 60 | Map quests, beats Mei Mei, makes her axe | Fight and crafting written, not tried. Nothing gathers iron ore, wood or the mammoth plate |
+| 60 | Disciplinary Pit until 250,000 yen, dies three times, reincarnates | Written, not tried. Needs the Auto Reincarnate toggle |
+| Reborn | Double EXP, opens sealed objects, absorbs cores and fragments, same route again | Written, not tried |
+
+**Do these first**
+
+1. "The Sleeping Bag" in the quest `ftent` stayed at 100% health for almost two minutes while the farm attacked it. Find out why. Stay Below at 5 studs may miss this one.
+2. Continue slot 1 with `tests/live_reroll.lua` and watch the katana at level 20.
+3. Decide with the owner whether to stop at 20: a wipe at Curse 20 already paid one roll (bank 3 to 4), so repeating 1 to 20 could beat the full route per hour. Not measured. Whether levels count again after a rebirth is open.
 
 ## Status
 
@@ -12,7 +42,7 @@ Updated 2026-12-23. Game version: PlaceVersion 1328. Hub version: 3.8.
 | Wanted Bounties | Rewritten, the old version could never take one | One finished, second one engaged |
 | Cursed Grounds | Rewritten, overworld places only | Finds and clears curses |
 | Stat points and grade vouches | Fixed | Points spent, promoted to Grade 3 |
-| Reroll Farm | Follows the video route since v3.7: map quests without jobs, Intelligence first | Level 1 to 20 on a perma death slot with all 3 lives left. Katana, Heavenly Restriction skills, Ton Room, Mei Mei, her axe, the Pit, Double EXP and the rebirth are written but not tested |
+| Reroll Farm | Follows the video route, opens the map quests on a fresh curse user (v3.9) | See "Resume here" above |
 | Food | Eats from the bag, Auto Buy Food is optional and off | Bought and ate live. Whether hunger 0 stops healing is not confirmed |
 | Auto Raid | Unchanged, gains from the new attach default | Disciplinary Pit: 17,143 XP in 132 s, health rose to full |
 | Boss Farm | Gate positions fixed, Mei Mei and Maki added | Choso only |
@@ -30,6 +60,9 @@ Updated 2026-12-23. Game version: PlaceVersion 1328. Hub version: 3.8.
 - `NegativityState` also lists mission places. Check `Site == "overworld"`.
 - After arriving at a shop, wait about 1.5 s before buying, or it answers "far".
 - If health stops moving completely, check the connection first. A dropped client keeps running the hub on frozen data.
+- `GetPartBoundsInRadius` skips some NPCs, Kagemura among them. Get his `StandingTalk` prompt from the model tagged `BM_Vendor`.
+- The farm closes every open dialogue. Talks that run in the game's own window need `Side.holdDialogue`.
+- The menu request is refused with `fighting` while anything still chases us. Go to Jujutsu High (-1420, 65, 815) and wait about 25 s.
 - The boss arena is on the `Out` side of a mist gate. The fight only starts when you enter from the other side.
 
 ## Auto Parry numbers
@@ -57,8 +90,7 @@ Raids on 2026-12-23, build before the last three fixes: 97 attacks defended, 38 
 2. v3.8 keeps hitting one enemy until it's down. Measure whether group fights really end sooner.
 3. Threads (missing people) pay 0.8 of a level and aren't automated yet.
 4. World bosses with Boss Farm: Naoya 42, Hanami 45, Jogo 50, Toji 50, Mei Mei 50, Maki 50, Yuta 55. Then Ogi in the Ton Room.
-5. Reroll Farm past level 20: katana, skills, Ton Room, Mei Mei, axe, Pit, deaths, Tengen, Double EXP. The axe also needs iron ore, wood and a mammoth plate, which nothing gathers yet.
-   A wipe at Curse 20 paid one roll, so repeating 1 to 20 may beat the full route per hour. Not measured, and whether levels count again after a rebirth is open.
+5. Reroll Farm: see "Resume here" at the top.
 6. Curse Points: 73 unspent on the test character. Clean Read (+40% parry window, 1 point) is the best buy. **Nothing bought, needs the owner's yes.**
 7. Auto Parry checks with numbers: standing, strafing, sprinting, back turned, projectiles, several enemies, high ping.
 
@@ -69,6 +101,7 @@ If the game has updated since, compare a new dump first.
 - Build, test and copy a dev version: `bash tests/tools/dev.sh`. It writes `cal_dev.lua` to the executor workspace and reloads itself after a teleport.
 - Copy `tests/live_*.lua` to the executor workspace before using them. `live_swap.lua` goes there as `cal_swap.lua`.
 - Farm test with a log: `_G.CalSide = { autoClanQuests = true, autoPhoneJobs = true }`, then `live_side.lua`. It writes `cal_side_log.txt`. `live_features.lua` runs travel, grounds, bounties and bosses in turn.
+- Reroll Farm with a log: copy `live_side.lua` and `live_reroll.lua` to the executor workspace and run the second one.
 - Record a raid: `_G.CalRaid = { arena = "Ton Room", save = "r1", minutes = 45 }`, then run `live_raid.lua`.
 - Stand in front of an enemy without hitting back: `live_duel.lua`. Several styles in a row: `live_chain.lua`.
 - Read recordings: `python tests/tools/cause.py r1` sorts hits by cause, `hits.py r1` shows what led to each one, `press.py` measures press delay and feints, `perfect.py` counts Perfect parries.
