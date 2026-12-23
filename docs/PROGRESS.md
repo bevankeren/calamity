@@ -1,6 +1,6 @@
 # Calamity rework: progress and how to resume
 
-Updated 2026-12-23. Game version: PlaceVersion 1328. Hub version: 3.6.
+Updated 2026-12-23. Game version: PlaceVersion 1328. Hub version: 3.8.
 
 ## Status
 
@@ -8,16 +8,16 @@ Updated 2026-12-23. Game version: PlaceVersion 1328. Hub version: 3.6.
 |---|---|---|
 | Travel | Teleport by default, flying as fallback | Jumps up to 1,926 studs, in the open world and in missions |
 | Auto Side Quests | New (`src/09b_side_quests.lua`) | 11 story quests, NPC bounties, one clan delivery by hand |
-| Auto Phone Jobs | Reworked, does side quests until the phone rings | Item, Undercity, curse user and body jobs all finished, at least two rated S |
+| Auto Phone Jobs | Reworked, does side quests until the phone rings | Item, Undercity, curse user and body jobs all finished, at least two rated S. A dropped body stalled the sewer job for minutes, fixed in v3.7 |
 | Wanted Bounties | Rewritten, the old version could never take one | One finished, second one engaged |
 | Cursed Grounds | Rewritten, overworld places only | Finds and clears curses |
 | Stat points and grade vouches | Fixed | Points spent, promoted to Grade 3 |
-| Reroll Farm | New (`src/09c_reroll_farm.lua`), one click | Starting, choosing quests and stopping. The switch to raids, Double EXP and the rebirth are not tested: no perma death slot yet |
+| Reroll Farm | Follows the video route since v3.7: map quests without jobs, Intelligence first | Level 1 to 20 on a perma death slot with all 3 lives left. Katana, Heavenly Restriction skills, Ton Room, Mei Mei, her axe, the Pit, Double EXP and the rebirth are written but not tested |
 | Food | Eats from the bag, Auto Buy Food is optional and off | Bought and ate live. Whether hunger 0 stops healing is not confirmed |
 | Auto Raid | Unchanged, gains from the new attach default | Disciplinary Pit: 17,143 XP in 132 s, health rose to full |
 | Boss Farm | Gate positions fixed, Mei Mei and Maki added | Choso only |
 | Auto Parry, Combo Breaker | Unchanged this round | See the numbers below |
-| Escort jobs | Leg planning rewritten | The new version hasn't met an escort job yet |
+| Escort jobs | Leg planning rewritten | One finished and paid, a 1.2 km one was closing in steadily |
 | Clan work | New | A delivery done by hand. The automatic version hasn't run a full job yet |
 | Insta-Kill, ESP, minigames, guards | Not touched this round | No errors in the log, not tested one by one |
 
@@ -54,10 +54,11 @@ Raids on 2026-12-23, build before the last three fixes: 97 attacks defended, 38 
 ## What to do next, in order
 
 1. Clan work: watch the other kinds live (curse, track, post, scouts, collect, fetch, missing, find). Only a delivery was seen.
-2. Escort jobs: watch one with the new leg planning. The ally is never pulled along: 118 studs ahead was already too far, and they got knocked down.
+2. v3.8 keeps hitting one enemy until it's down. Measure whether group fights really end sooner.
 3. Threads (missing people) pay 0.8 of a level and aren't automated yet.
 4. World bosses with Boss Farm: Naoya 42, Hanami 45, Jogo 50, Toji 50, Mei Mei 50, Maki 50, Yuta 55. Then Ogi in the Ton Room.
-5. Reroll Farm on a perma death slot: watch the deaths, the Tengen answer and the Double EXP purchase. Check in the menu whether a reroll really arrives at Curse 20. If it also counts again after a rebirth, stopping at 20 may give more rerolls per hour than going to 60.
+5. Reroll Farm past level 20: katana, skills, Ton Room, Mei Mei, axe, Pit, deaths, Tengen, Double EXP. The axe also needs iron ore, wood and a mammoth plate, which nothing gathers yet.
+   A wipe at Curse 20 paid one roll, so repeating 1 to 20 may beat the full route per hour. Not measured, and whether levels count again after a rebirth is open.
 6. Curse Points: 73 unspent on the test character. Clean Read (+40% parry window, 1 point) is the best buy. **Nothing bought, needs the owner's yes.**
 7. Auto Parry checks with numbers: standing, strafing, sprinting, back turned, projectiles, several enemies, high ping.
 

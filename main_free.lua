@@ -371,7 +371,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "3.7",
+	Version            = "3.8",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -13161,7 +13161,8 @@ do (function()
 				end
 				local d = (hrp.Position - refPos).Magnitude
 				local scoreDist = isBoss and (d * 0.65) or d
-				if m == engagedTarget then scoreDist = scoreDist * 0.45 end -- finish one before starting the next
+				-- Finish one before starting the next. In a group the others stand closer to us than the one we knocked back
+				if m == engagedTarget then scoreDist = d <= 45 and 0 or scoreDist * 0.45 end
 				if scoreDist < bestDist then
 					bestDist = scoreDist
 					bestModel = m

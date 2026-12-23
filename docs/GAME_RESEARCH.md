@@ -250,7 +250,12 @@ Bringing in a wanted person (3.0) and Underworld operations (2.2) pay more on pa
 - Codex pages have XP that must be claimed: `Journal("claimall")`.
 
 ### Special rerolls and rebirth [D] unless marked
-- `Specials.Config`: `RollsPerCurse = 20`, 3 free rolls. Odds: Mythic 0.5%, Legendary 4.5%, Rare 20%, Uncommon 25%, Common 50%. A player video says the reroll per 20 levels comes on perma death slots. Not confirmed by us [?].
+- `Specials.Config`: `RollsPerCurse = 20`, 3 free rolls. Odds: Mythic 0.5%, Legendary 4.5%, Rare 20%, Uncommon 25%, Common 50%. The menu says perma death rolls are banked when the character is wiped. Seen: a perma death character wiped at Curse 20 raised the bank from 3 to 4 [L]. A finished character shows `bank=0` even when rolls are there, the real number only shows while making one [L].
+- The special survives a wipe: `Specials.Carry` keeps it while `KeepAlways` isn't false. Chosen by the Sparks stayed through two wipes [L]. It rules out the No Cursed Energy and Low Cursed Energy paths.
+- Menu calls go through `MenuCutscene.Remotes.Slot`: `Select`, `LifeMode` (answers with the slot, no `ok`), `Allegiance`, `Path`, `Clan`, `Flaw`, `Perk`, `SpecialTake`, `LockBuild`, `Look`, `Finish`, `Wipe`. Then `Play` starts the game [L].
+- Build from the video: Zenin, Toji path (11 points for a Zenin), perks IronBody, HeavyHands, QuickStudy, flaws Infamous, CurseMagnet, OwesMeiMei, Ravenous, side Curse User, 26 of 26 points.
+- Intelligence gives 0.4% EXP per point (`Stats.ExpGain`). Only Reserves, Output and Barrier are capped at 0 for that path.
+- The map quests from the video are the ones in `Story/Pack_Finds`, ids starting with `f`. Highway Robbery paid 11,172 EXP at level 17 [L].
 - Perma death: 3 lives, one back every 5 levels. The last death at Curse 20 or higher allows one rebirth, +1% EXP per level reached, up to 60%. The video says yen and items stay [?].
 - `Tengen` sends `"Life"` with `Reincarnate = "open" | "spent" | "low"`. The answer is `Tengen("Choose", "reincarnate")`. `"rest"` deletes the character.
 - Double EXP for 30 minutes costs 250,000 yen: `Store("yen", "DoubleExp")`. `Store("buy", ...)` is the Robux route.

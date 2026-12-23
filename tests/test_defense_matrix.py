@@ -580,9 +580,9 @@ def verify_bundles() -> None:
         if term in ui_code:
             fail(f"Technical/robotic term leaked in buyer UI (11_ui_builder.lua): {term}")
 
-    # Verify v3.7 release, clean cursor, zero em-dashes, no autoload, all toggles default OFF
-    if not re.search(r'Version\s*=\s*"3\.7"', main_txt):
-        fail("Bundle missing Version = 3.7")
+    # Verify v3.8 release, clean cursor, zero em-dashes, no autoload, all toggles default OFF
+    if not re.search(r'Version\s*=\s*"3\.8"', main_txt):
+        fail("Bundle missing Version = 3.8")
     if "—" in ui_code or "–" in ui_code:
         fail("11_ui_builder.lua must not contain em-dashes or en-dashes in UI copy")
     if "LoadAutoloadConfig" in ui_code:

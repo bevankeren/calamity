@@ -1595,7 +1595,8 @@ do (function()
 				end
 				local d = (hrp.Position - refPos).Magnitude
 				local scoreDist = isBoss and (d * 0.65) or d
-				if m == engagedTarget then scoreDist = scoreDist * 0.45 end -- finish one before starting the next
+				-- Finish one before starting the next. In a group the others stand closer to us than the one we knocked back
+				if m == engagedTarget then scoreDist = d <= 45 and 0 or scoreDist * 0.45 end
 				if scoreDist < bestDist then
 					bestDist = scoreDist
 					bestModel = m
