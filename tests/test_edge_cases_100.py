@@ -1113,6 +1113,8 @@ def _():
     side = CODE["09b_side_quests.lua"]
     assert "not S.farm.rerollFarm and Side.stepBounty(" in side and "not S.farm.rerollFarm and stepClanOffer(" in side
     assert "elseif bodyDropped then" in CODE["09_automation_engine.lua"]
+    # A fresh curse user has no quests until one Kagemura job is done and Aina was met
+    assert "stepBrokerJob(" in side[side.index("function Side.step("):] and '"aina", "1"' in CODE["09_automation_engine.lua"]
 
 
 def main() -> None:

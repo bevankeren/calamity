@@ -371,7 +371,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "3.8",
+	Version            = "3.9",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -12839,6 +12839,11 @@ do (function()
 		local pts = tonumber(LocalPlayer:GetAttribute("InvestmentPoints")) or 0
 		local minBatch = math.max(1, tonumber(S.farm.statBatch) or 3)
 		local targetStat, chunk = pickSpendableStat()
+		-- Map quests stay closed until Aina's first scene was seen to the end
+		local meetAina = LocalPlayer:GetAttribute("AinaNext") == 1
+		if meetAina then
+			targetStat, minBatch = targetStat or "skills", 0
+		end
 		if not targetStat or (not shrineKneelOwned and pts < minBatch) then
 			if shrineKneelOwned then leaveShrineIfOwned() end
 			return false
@@ -12895,6 +12900,14 @@ do (function()
 					Automation.stats.statsSpent = Automation.stats.statsSpent + (afterVal - beforeVal)
 				end
 				if ClientCtx.RerollFarm then ClientCtx.RerollFarm.learn() end
+				if meetAina and isAliveEpoch() then
+					Automation.status = "Meeting Aina"
+					local since = os.clock()
+					while os.clock() - since < 7 and LocalPlayer:GetAttribute("Kneeling") ~= nil do task.wait(0.2) end
+					local story = getRemote("StoryAct", "RemoteFunction")
+					if story and LocalPlayer:GetAttribute("Kneeling") ~= nil then pcall(story.InvokeServer, story, "aina", "1") end
+					shrineBackoffTo = os.clock() + 15 -- the attribute needs a moment
+				end
 				leaveShrineIfOwned()
 				shrineBusy = false
 			end))
@@ -15569,7 +15582,7 @@ do (function()
 		if LocalPlayer:GetAttribute("InDialogue") == true and not ainaTalking then
 			Movement.setFarmDriving(false)
 			stopChargingCe()
-			if farmOn then
+			if farmOn and not ClientCtx.SideQuests.holdDialogue then
 				if isInActiveMission() then
 					Automation.status = "Answering mission witness..."
 					if (now - missionState.lastTalkAdvance) >= 1.8 and (not missionState.pendingTalk or (now - missionState.pendingTalk.at) >= 1.8) then
@@ -16458,6 +16471,114 @@ do (function()
 		return true
 	end
 
+	-- ---------------------------------------------------------------- Kagemura's first job
+
+	-- A new curse user has no map quests: Story/Pack_Finds opens them after one finished job.
+	-- Kagemura hands out drop, cleanup, collection, lift or hit at random, all as a chain of pins
+	local BROKER = Vector3.new(415, 16.5, -2495.5) -- in front of his table, seen live on v1328
+	local brokerTalk = nil
+	local promptScanAt, nearPrompt = 0, nil
+	do
+		local remote = kit.remote("Standing", "RemoteEvent")
+		if remote then
+			regConn(remote.OnClientEvent:Connect(function(kind, talk)
+				if kind == "Talk" and type(talk) == "table" and talk.Name == "Kagemura" then brokerTalk = talk end
+			end))
+		end
+	end
+
+	local function promptNear(pos, radius, now)
+		if now < promptScanAt and nearPrompt and nearPrompt.Parent then return nearPrompt end
+		if now < promptScanAt then return nil end
+		promptScanAt, nearPrompt = now + 0.5, nil
+		for _, part in ipairs(Workspace:GetPartBoundsInRadius(pos, radius)) do
+			for _, d in ipairs(part:GetDescendants()) do
+				if d:IsA("ProximityPrompt") and d.Enabled then nearPrompt = d return d end
+			end
+		end
+		return nil
+	end
+
+	local function askBroker(myChar, myHrp, dt, now, label)
+		if not goTo(myChar, myHrp, BROKER, 5, dt, label) or busy or now < nextTalkAt then return end
+		local prompt
+		for _, vendor in ipairs(CollectionService:GetTagged("BM_Vendor")) do -- area queries skip his body
+			if vendor:GetAttribute("Name") == "Kagemura" then prompt = vendor:FindFirstChild("StandingTalk", true) end
+		end
+		if not prompt then return end
+		kit.setStatus(label)
+		busy, brokerTalk = true, nil
+		Side.holdDialogue = true -- this talk runs in the game's own window, so it must stay open
+		kit.prompt(prompt, now)
+		regTask(task.spawn(function()
+			local waited = os.clock()
+			while not brokerTalk and os.clock() - waited < 4 do task.wait(0.1) end
+			local talk = brokerTalk
+			local remote = kit.remote("Standing", "RemoteEvent")
+			for _, want in ipairs({ "It's done.", "Got any work?" }) do
+				for _, choice in ipairs(talk and type(talk.Choices) == "table" and talk.Choices or {}) do
+					if choice.Word == want and remote then
+						task.wait(LINE_SEC * math.max(#(talk.Lines or {}), 1))
+						pcall(remote.FireServer, remote, "Pick", tostring(talk.Id), tostring(choice.Key))
+						task.wait(1.5)
+						talk = nil
+						break
+					end
+				end
+				if not talk then break end
+			end
+			nextTalkAt = os.clock() + 2
+			Side.holdDialogue = false
+			busy = false
+		end))
+	end
+
+	-- Answers that belong to Kagemura's errand mention him, the rest is small talk
+	local function chooseErrand(choices, picked)
+		for _, choice in ipairs(choices) do
+			local option = tostring(choice.Option)
+			local text = tostring(choice.Word or choice.Text or choice.Ask or "")
+			if not picked[option] and (text:find("Kagemura", 1, true) or text:find("Pay it yourself", 1, true)) then return option end
+		end
+	end
+
+	local function stepBrokerJob(myChar, myHrp, dt, now)
+		local job = decode("UnderworldJob")
+		if not job or job.State == "over" then
+			askBroker(myChar, myHrp, dt, now, "Getting work from Kagemura")
+			return true
+		end
+		local title = tostring(job.Title or "Kagemura's job")
+		local person = job.PinKaisen and kaisenModel(function(m) return m:GetAttribute("Kaisen") == job.PinKaisen end)
+		local pin = person and person:GetPivot().Position
+			or type(job.Pin) == "table" and #job.Pin == 3 and Vector3.new(job.Pin[1], job.Pin[2], job.Pin[3]) or nil
+		if not pin or (pin - BROKER).Magnitude < 25 then
+			askBroker(myChar, myHrp, dt, now, "Reporting to Kagemura")
+			return true
+		end
+		if person and job.Kind == "hit" then
+			local root, hum = person:FindFirstChild("HumanoidRootPart"), person:FindFirstChildOfClass("Humanoid")
+			if root and hum and hum.Health > 0 then return kit.engage(myChar, myHrp, person, root, hum.Health, hum.MaxHealth, dt, now) end
+		end
+		if job.PinKaisen then
+			if goTo(myChar, myHrp, pin, person and TALK_REACH or 12, dt, title) and person then
+				kit.setStatus("Talking to " .. tostring(job.PinName))
+				Side.askKaisen(job.PinKaisen, chooseErrand)
+			end
+			return true
+		end
+		if (pin - myHrp.Position).Magnitude <= 70 then
+			local foe, root, hp, maxHp = kit.scan(myChar, pin, 60, "none", now)
+			if foe then return kit.engage(myChar, myHrp, foe, root, hp, maxHp, dt, now) end
+		end
+		if goTo(myChar, myHrp, pin, 6, dt, title) then
+			local prompt = promptNear(pin, 14, now)
+			if prompt then kit.prompt(prompt, now) end
+			kit.setStatus(title .. (prompt and ": taking it" or ": waiting"))
+		end
+		return true
+	end
+
 	-- ---------------------------------------------------------------- resting
 
 	local REST_BELOW, REST_UNTIL = 0.45, 0.85
@@ -16756,6 +16877,10 @@ do (function()
 			return stepQuest(myChar, myHrp, myHum, quest, dt, now)
 		end
 		if stepOffer(myChar, myHrp, book.o or {}, dt, now) then return true end
+		if S.farm.rerollFarm and #(book.o or {}) == 0 and LocalPlayer:GetAttribute("Job") == "killer"
+			and tostring(LocalPlayer:GetAttribute("UWRankNext")):find("(0 of", 1, true) then
+			return stepBrokerJob(myChar, myHrp, dt, now)
+		end
 		-- The reroll farm lives on map quests alone: bounties and clan work pay less for the same time
 		if not S.farm.rerollFarm and Side.stepBounty(myChar, myHrp, myHum, dt, now) then return true end
 		kit.setTask("Side Quests")

@@ -1273,6 +1273,11 @@ do (function()
 		local pts = tonumber(LocalPlayer:GetAttribute("InvestmentPoints")) or 0
 		local minBatch = math.max(1, tonumber(S.farm.statBatch) or 3)
 		local targetStat, chunk = pickSpendableStat()
+		-- Map quests stay closed until Aina's first scene was seen to the end
+		local meetAina = LocalPlayer:GetAttribute("AinaNext") == 1
+		if meetAina then
+			targetStat, minBatch = targetStat or "skills", 0
+		end
 		if not targetStat or (not shrineKneelOwned and pts < minBatch) then
 			if shrineKneelOwned then leaveShrineIfOwned() end
 			return false
@@ -1329,6 +1334,14 @@ do (function()
 					Automation.stats.statsSpent = Automation.stats.statsSpent + (afterVal - beforeVal)
 				end
 				if ClientCtx.RerollFarm then ClientCtx.RerollFarm.learn() end
+				if meetAina and isAliveEpoch() then
+					Automation.status = "Meeting Aina"
+					local since = os.clock()
+					while os.clock() - since < 7 and LocalPlayer:GetAttribute("Kneeling") ~= nil do task.wait(0.2) end
+					local story = getRemote("StoryAct", "RemoteFunction")
+					if story and LocalPlayer:GetAttribute("Kneeling") ~= nil then pcall(story.InvokeServer, story, "aina", "1") end
+					shrineBackoffTo = os.clock() + 15 -- the attribute needs a moment
+				end
 				leaveShrineIfOwned()
 				shrineBusy = false
 			end))
@@ -4003,7 +4016,7 @@ do (function()
 		if LocalPlayer:GetAttribute("InDialogue") == true and not ainaTalking then
 			Movement.setFarmDriving(false)
 			stopChargingCe()
-			if farmOn then
+			if farmOn and not ClientCtx.SideQuests.holdDialogue then
 				if isInActiveMission() then
 					Automation.status = "Answering mission witness..."
 					if (now - missionState.lastTalkAdvance) >= 1.8 and (not missionState.pendingTalk or (now - missionState.pendingTalk.at) >= 1.8) then
