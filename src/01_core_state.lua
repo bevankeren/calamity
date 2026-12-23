@@ -371,7 +371,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "3.4",
+	Version            = "3.5",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -481,6 +481,7 @@ local S = {
 			["Maki Zen'in"]    = false,
 		},
 		bossSkipRewardCd = false, -- Optional: skip bosses still on BossPaid reward cooldown
+		autoFood         = false, -- Optional: spend yen on food when hungry with nothing left to eat
 		jobWaitEnemies   = false, -- Optional: clear nearby enemies while waiting for Ijichi's next call
 		style            = "Stay Below", -- "Stay Behind" | "Stay Below" | "Hover Above" | "Circle Around"
 		distance         = 5,             -- 3..14 studs. Fist damage per second below a target on v1328: 4 = 3.9, 5 = 9.9, 6 = 5.0, 7 = 2.1, 8 = 1.9

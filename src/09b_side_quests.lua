@@ -36,6 +36,7 @@ do (function()
 	local arrivedAt  = nil  -- standing at a clan post since
 	local postIndex  = 1
 	local lastTakeAt = 0
+	local shopSince  = nil  -- waiting at a food shop without a keeper
 
 	local function decode(attribute)
 		local raw = LocalPlayer:GetAttribute(attribute)
@@ -430,6 +431,97 @@ do (function()
 		resting = not Movement.isLocalInCombat(myChar) and ratio < (resting and REST_UNTIL or REST_BELOW)
 		if resting then rest(myChar, myHrp, ratio, now) end
 		return resting
+	end
+
+	-- ---------------------------------------------------------------- eating
+
+	local FoodMod
+	pcall(function() FoodMod = require(ReplicatedStorage.Titan.Food) end)
+	local HUNGRY      = 35
+	local BUY_COUNT   = 5 -- Food.K.MostAtOnce
+	local eatAt       = 0
+	local bagEmpty    = false
+	local eating      = false
+
+	-- UseItem answers true, or false and "none" when we don't carry it
+	local function eatFromBag()
+		local remote = kit.remote("UseItem", "RemoteFunction")
+		if not remote or eating then return end
+		eating = true
+		regTask(task.spawn(function()
+			local ids = { "onigiri" }
+			for id in pairs(FoodMod and FoodMod.Dishes or {}) do
+				if id ~= "onigiri" then ids[#ids + 1] = id end
+			end
+			local ate, blocked = false, false
+			for _, id in ipairs(ids) do
+				local ok, used, why = pcall(remote.InvokeServer, remote, id)
+				if ok and used == true then ate = true break end
+				if ok and why ~= "none" then blocked = true break end -- in a fight or busy: says nothing about the bag
+				task.wait(0.15)
+			end
+			bagEmpty = not ate and not blocked
+			eating = false
+		end))
+	end
+
+	local function nearestShop(pos)
+		local pins = ReplicatedStorage:FindFirstChild("FoodShopPins")
+		local best, bestPos, bestDist = nil, nil, math.huge
+		for shop, at in pairs(pins and pins:GetAttributes() or {}) do
+			if typeof(at) == "Vector3" and os.clock() >= (skipUntil["food:" .. shop] or 0) and (at - pos).Magnitude < bestDist then
+				best, bestPos, bestDist = shop, at, (at - pos).Magnitude
+			end
+		end
+		return best, bestPos
+	end
+
+	-- Returns true only while it's on the way to buy something
+	function Side.stepFood(myChar, myHrp, dt, now, free)
+		if (tonumber(LocalPlayer:GetAttribute("Hunger")) or 100) >= HUNGRY then return false end
+		if Movement.isLocalInCombat(myChar) then return false end
+		if now >= eatAt then
+			eatAt = now + 45
+			eatFromBag()
+		end
+		if not (bagEmpty and free and S.farm.autoFood) or eating or busy then return false end
+		if (tonumber(LocalPlayer:GetAttribute("Yen")) or 0) < BUY_COUNT * 50 then return false end
+		local shop, pin = nearestShop(myHrp.Position)
+		if not shop then return false end
+
+		local keeper
+		for _, m in ipairs(CollectionService:GetTagged("FoodShop_Keeper")) do
+			if m:GetAttribute("Shop") == shop and m:IsDescendantOf(Workspace) then keeper = m end
+		end
+		if not keeper then
+			if goTo(myChar, myHrp, pin, 12, dt, "Getting food") then
+				shopSince = shopSince or now
+				if now - shopSince > 8 then -- nobody behind the counter
+					shopSince = nil
+					skipUntil["food:" .. shop] = now + SKIP_SEC
+				end
+			end
+			return true
+		end
+		shopSince = nil
+		local counter = keeper:GetPivot()
+		if goTo(myChar, myHrp, counter.Position + counter.LookVector * 5, 4, dt, "Getting food") then
+			local remote = kit.remote("FoodShop", "RemoteFunction")
+			if not remote then return false end
+			kit.setStatus("Buying food")
+			busy = true
+			regTask(task.spawn(function()
+				task.wait(1.5) -- right after arriving the shop answers "far"
+				local ok, reply = pcall(remote.InvokeServer, remote, "buy", shop, "onigiri", BUY_COUNT)
+				if ok and type(reply) == "table" and reply.Ok then
+					bagEmpty, eatAt = false, 0
+				else
+					skipUntil["food:" .. shop] = os.clock() + 30
+				end
+				busy = false
+			end))
+		end
+		return true
 	end
 
 	-- ---------------------------------------------------------------- escaping

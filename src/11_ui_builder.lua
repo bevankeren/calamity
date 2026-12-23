@@ -783,6 +783,13 @@ do (function()
 			ClientCtx.Toggles.FarmAutoClanQuests = tgAutoQuests
 			tgAutoQuests:AddKeyPicker("AutoQuestsKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Side Quests" })
 
+			gbJobsCfg:AddToggle("FarmAutoFood", {
+				Text    = "Auto Buy Food",
+				Default = false,
+				Tooltip = "Buys rice balls (50 yen each) when you're hungry and have nothing left to eat. Food you carry is eaten either way.",
+				Callback = function(v) S.farm.autoFood = v end,
+			})
+
 			gbJobsCfg:AddToggle("FarmJobWaitEnemies", {
 				Text    = "Clear Nearby While Waiting",
 				Default = false,

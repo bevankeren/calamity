@@ -216,7 +216,6 @@ do (function()
 	local lastPromptAt      = 0
 	local lastSenseAt       = 0
 	local lastBandageAt     = 0
-	local lastEatAt         = 0
 	local lastSimpleDomAt   = 0
 
 	local postKillLootUntil  = 0
@@ -4319,13 +4318,8 @@ do (function()
 			end
 		end
 
-		local hunger = tonumber(LocalPlayer:GetAttribute("Hunger")) or 100
-		if hunger < 25 and not Movement.isLocalInCombat(myChar) and (now - lastEatAt) >= 12.0 then
-			lastEatAt = now
-			local quRem = getRemote("QuickUse", "RemoteEvent")
-			if quRem then
-				pcall(function() quRem:FireServer("use", 1) end)
-			end
+		if ClientCtx.SideQuests.stepFood(myChar, myHrp, dt, now, not RaidHelper.isActive() and not isInActiveMission() and getActivePickupCar() == nil) then
+			return
 		end
 
 		-- 5. Sticky Instance Commitment (never abandon an active Raid, Pickup Car, or Phone Mission!)

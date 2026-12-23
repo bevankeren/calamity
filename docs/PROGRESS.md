@@ -1,6 +1,6 @@
 # Calamity rework: progress and how to resume
 
-Updated 2026-12-23. Game version: PlaceVersion 1328. Hub version: 3.4.
+Updated 2026-12-23. Game version: PlaceVersion 1328. Hub version: 3.5.
 
 ## Status
 
@@ -12,6 +12,7 @@ Updated 2026-12-23. Game version: PlaceVersion 1328. Hub version: 3.4.
 | Wanted Bounties | Rewritten, the old version could never take one | One finished, second one engaged |
 | Cursed Grounds | Rewritten, overworld places only | Finds and clears curses |
 | Stat points and grade vouches | Fixed | Points spent, promoted to Grade 3 |
+| Food | Eats from the bag, Auto Buy Food is optional and off | Bought and ate live. Whether hunger 0 stops healing is not confirmed |
 | Auto Raid | Unchanged, gains from the new attach default | Disciplinary Pit: 17,143 XP in 132 s, health rose to full |
 | Boss Farm | Gate positions fixed, Mei Mei and Maki added | Choso only |
 | Auto Parry, Combo Breaker | Unchanged this round | See the numbers below |
@@ -26,6 +27,8 @@ Updated 2026-12-23. Game version: PlaceVersion 1328. Hub version: 3.4.
 - A model that isn't streamed in reports the map origin as its position.
 - Aina talks at shrines when there's news. Her scene only ends by standing up.
 - `NegativityState` also lists mission places. Check `Site == "overworld"`.
+- After arriving at a shop, wait about 1.5 s before buying, or it answers "far".
+- If health stops moving completely, check the connection first. A dropped client keeps running the hub on frozen data.
 - The boss arena is on the `Out` side of a mist gate. The fight only starts when you enter from the other side.
 
 ## Auto Parry numbers
