@@ -263,6 +263,12 @@ local AC_LIMITS = {
 		wallSweepMaxStep     = 60.0,
 		fallDamageVelYFloor  = -40.0,
 		safeZoneBounceRange  = 300.0,
+		-- Measured live on v1328: single jumps of 61, 183 and 1926 studs were kept, and the server let us kneel at the far shrine
+		teleportMinDist      = 40.0,  -- shorter trips are flown, so fights keep smooth positioning
+		teleportGapSec       = 0.60,
+		teleportPinMinSec    = 0.35,  -- hold in place at least this long
+		teleportPinMaxSec    = 4.00,  -- give up waiting for the ground to stream in
+		teleportRetrySec     = 60.0,  -- fly for this long after the server refused two jumps in a row
 	},
 	automation = {
 		maxPacketsPerFrame   = 2,
@@ -276,7 +282,7 @@ local AC_LIMITS = {
 		stuckTimeoutSec      = 12.0,
 		blacklistDurationSec = 20.0,
 		postKillLootHoldSec  = 1.80,
-		parryYieldEtaSec     = 0.19,
+		parryYieldEtaSec     = 0.36,
 		dodgeYieldSec        = 0.36,
 		voidFloorY           = -180.0,
 	},
@@ -365,7 +371,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "3.2",
+	Version            = "3.3",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -402,6 +408,8 @@ local S = {
 		feintOwnSwing     = true,
 		directionalRoll   = true,
 		cancelOnFeint     = true,
+		comboBreaker      = true,                  -- Burst out of a hit chain when the skill is owned and ready
+		autoFace          = true,                  -- guard only covers the front, so turn to the attacker
 		respectCounters   = true,
 		pingComp          = true,
 		pingWeight        = 0.92,
@@ -442,6 +450,7 @@ local S = {
 		speedEnabled  = false,
 		walkSpeed     = 42,                        -- Capped <= 65 (Ground FastRunSpeed=42, Sprint+Agility)
 		tweenSpeed    = 74,                        -- Capped <= 92 (Nue sustained flight speed 74..96.2)
+		travelMode    = "Teleport",                -- "Teleport" | "Fly"
 		tweenTarget   = "[Quest] Current Objective",
 	},
 	farm = {
@@ -449,17 +458,17 @@ local S = {
 		autoBoss           = false, -- Dedicated Boss Farm toggle (standalone without Priority Queue)
 		autoRaid           = false, -- Dedicated Auto Raid toggle (standalone without Priority Queue)
 		autoPhoneJobs      = false, -- Dedicated Auto Phone Jobs toggle (standalone without Priority Queue)
-		autoClanQuests     = false, -- Dedicated Auto Clan & Quests toggle (standalone without Priority Queue)
+		autoClanQuests     = false, -- Dedicated Auto Side Quests toggle (standalone without Priority Queue)
 		lowHpSafe          = false, -- Aerial safe retreat on <25% HP + Bandage (OFF by default, toggleable)
 		instaKill          = false,
 		instaKillThreshold = 85,  -- 5..100% HP threshold (capped <=92% on Bosses to guarantee drop credit)
 		instaKillRange     = 120, -- 15..250m scan radius
 		priority = {
-			"Nearby Enemies",
-			"Boss Farm",
+			"Side Quests",
 			"Phone Jobs",
+			"Boss Farm",
 			"Raids",
-			"Wanted Bounties",
+			"Nearby Enemies",
 		},
 		bossTargets = {
 			["Choso"]          = true,
@@ -468,13 +477,13 @@ local S = {
 			["Hanami"]         = true,
 			["Toji Fushiguro"] = true,
 			["Yuta Okkotsu"]   = true,
+			["Mei Mei"]        = false,
+			["Maki Zen'in"]    = false,
 		},
 		bossSkipRewardCd = false, -- Optional: skip bosses still on BossPaid reward cooldown
-		jobIncludeClan   = true,  -- Built-in: Clan Work handled automatically by Clan & Quests
-		jobIncludeStory  = true,  -- Built-in: Story Quests & Grade Trials handled automatically by Clan & Quests
 		jobWaitEnemies   = false, -- Optional: clear nearby enemies while waiting for Ijichi's next call
-		style            = "Stay Behind", -- "Stay Behind" | "Stay Below" | "Hover Above" | "Circle Around"
-		distance         = 9,             -- 3..14 studs
+		style            = "Stay Below", -- "Stay Behind" | "Stay Below" | "Hover Above" | "Circle Around"
+		distance         = 5,             -- 3..14 studs. Fist damage per second below a target on v1328: 4 = 3.9, 5 = 9.9, 6 = 5.0, 7 = 2.1, 8 = 1.9
 		skills           = {
 			["Slot 1"] = false,
 			["Slot 2"] = false,
@@ -763,17 +772,19 @@ function ClientCtx.sendWebhook(title, description, colorInt)
 end
 
 local autoReexecQueued = false
+ClientCtx.reloadCode = 'loadstring(game:HttpGet("https://raw.githubusercontent.com/bevankeren/calamity/main/loader.lua?t=" .. tostring(os.time()), true))()'
 function ClientCtx.setupAutoReexec()
 	if autoReexecQueued then return end
 	local qot = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
 	if type(qot) ~= "function" then return end
 	autoReexecQueued = true
+	local queued = false
 	regConn(LocalPlayer.OnTeleport:Connect(function()
-		if not S.ui.autoReexec then return end
-		pcall(function()
-			local url = "https://raw.githubusercontent.com/bevankeren/calamity/main/loader.lua"
-			qot(('pcall(function() loadstring(game:HttpGet(%q .. "?t=" .. tostring(os.time()), true))() end)'):format(url))
-		end)
+		-- A raid runs on its own server, so Auto Raid needs the hub there too
+		if not S.ui.autoReexec and not S.farm.autoRaid then return end
+		pcall(function() ClientCtx.SaveManager:Save("Teleport") end)
+		if queued then return end -- this event fires several times per teleport
+		queued = pcall(qot, "getgenv().__FluffyResume = true pcall(function() " .. ClientCtx.reloadCode .. " end)")
 	end))
 end
 
@@ -1029,8 +1040,20 @@ do
 		"Gripped", "AssassinationGrabbed", "HookShotGrabbed", "RepressGrabbed",
 		"LapseBlueHeld", "VoidStruck", "RikaBitten", "HeatedBurstHeld", "Spiked", "RitualHeld",
 		"PlayingDead",
-		"TrueStun", "Stun", "Guardbreak",
+		"Guardbreak",
 	}
+
+	-- Seconds of stun left as seen on this client; math.huge when the server gave no end time
+	local function stunSecondsLeft(beh)
+		local left = 0
+		for name, b in pairs(beh:GetAllBehaviors()) do
+			local tags = type(b.Tags) == "table" and b.Tags or {}
+			if name == "Stun" or name == "TrueStun" or table.find(tags, "Stun") or table.find(tags, "TrueStun") then
+				left = math.max(left, tonumber(b.LifeTime) or math.huge)
+			end
+		end
+		return left
+	end
 
 	local cachedOwnedNodes = nil
 	local cachedOwnedAt = 0
@@ -1091,9 +1114,11 @@ do
 		local blocking = GameAdapter.ourBlockHeld
 		local blockCd = false
 		local parryCd = false
+		local feintCd = false
 		local dashCd = false
 		local dashing = false
 		local inAction = false
+		local stunLeft = 0
 
 		if beh then
 			for _, bName in ipairs(INCAP_BEHAVIORS) do
@@ -1105,10 +1130,23 @@ do
 					end
 				end
 			end
-			if beh:HasTag("Stun") or beh:HasTag("TrueStun") or beh:HasTag("Ragdoll") then
+			if beh:HasTag("Ragdoll") then
 				stunned = true
 			end
-			if beh:GetBehavior("Dashing") ~= nil or beh:GetBehavior("PerfectDodge") ~= nil then
+			-- A press sent now arrives one round trip after the state we see, so in an M1 chain the guard
+			-- can go up in the gap between the end of the stun and the next hit
+			stunLeft = stunSecondsLeft(beh)
+			if stunLeft > ClientCtx.getWireRttMs() / 1000 - 0.005 then
+				stunned = true
+			end
+			-- The removal of "Dashing" sometimes never replicates; the game itself ignores it after 0.8 s (DynamicMovement AddOns)
+			if beh:GetBehavior("Dashing") == nil then
+				GameAdapter.dashSeenAt = nil
+			else
+				GameAdapter.dashSeenAt = GameAdapter.dashSeenAt or now
+				dashing = (now - GameAdapter.dashSeenAt) < 0.8
+			end
+			if beh:GetBehavior("PerfectDodge") ~= nil then
 				dashing = true
 			end
 			if beh:GetBehavior("Block") ~= nil or beh:GetBehavior("Blocking") ~= nil or beh:GetBehavior("Parry") ~= nil then
@@ -1122,6 +1160,7 @@ do
 			end
 			blockCd = beh:HasCooldown("Block")
 			parryCd = beh:HasCooldown("Parry")
+			feintCd = beh:HasCooldown("Feint")
 			local cdDashMain = beh:HasCooldown("Dash")
 			local cdDash1    = beh:HasCooldown("Dash1")
 			local cdDash2    = beh:HasCooldown("Dash2")
@@ -1137,7 +1176,7 @@ do
 		end
 
 		local stateAttr = tostring(ch:GetAttribute("state") or "")
-		if stateAttr == "Stun" or stateAttr == "Guardbreak" or stateAttr == "Ragdoll" then
+		if (stateAttr == "Stun" and stunLeft == 0) or stateAttr == "Guardbreak" or stateAttr == "Ragdoll" then
 			stunned = true
 		elseif stateAttr == "Block" then
 			blocking = true
@@ -1166,10 +1205,12 @@ do
 			ourBlockHeld = GameAdapter.ourBlockHeld,
 			ourBlockAge = GameAdapter.ourBlockHeld and (now - GameAdapter.ourBlockDownAt) or 999,
 			swinging    = swinging,
+			feintCd     = feintCd,
 			dashing     = dashing,
 			exhausted   = exhausted,
 			inAction    = inAction,
 			stunned     = stunned,
+			stunLeft    = stunLeft,
 			guardbroken = guardbroken,
 			posture     = tonumber(ch:GetAttribute("Posture")) or 0,
 			weapon      = tostring(ch:GetAttribute("Weapon") or "Fist"),
@@ -1279,12 +1320,39 @@ do
 		return false
 	end
 
+	-- The game's packet signal is a plain linked list: disconnecting a node twice, or one that is already
+	-- cut off, detaches every listener added later. Repair the tail before touching it, disconnect once.
+	function GameAdapter.connectVisualPacket(fn)
+		local signal = GameAdapter.VisualPacket and GameAdapter.VisualPacket.OnClientEvent
+		if not signal then return nil end
+		local function find(target)
+			local node = signal
+			for _ = 1, 256 do
+				if node.Next == target then return node end
+				node = node.Next
+				if node == signal then return nil end
+			end
+		end
+		signal.Previous = find(signal) or signal.Previous
+		local mine = signal:Connect(fn)
+		return {
+			Disconnect = function()
+				local before = mine and find(mine)
+				if before then
+					before.Next = mine.Next
+					mine.Next.Previous = before
+				end
+				mine = nil
+			end,
+		}
+	end
+
 	-- Edge-triggered Block Raise (Parry)
 	function GameAdapter.pressBlock(holdSec, needFeintFirst, opts)
 		GameAdapter.init()
 		local now = os.clock()
 		local effWin = (type(opts) == "table" and tonumber(opts.effParryWin)) or AC_LIMITS.guard.baseParryWindowSec
-		local maxHoldCap = math.clamp(effWin + 0.08, 0.34, 0.52)
+		local maxHoldCap = (type(opts) == "table" and opts.maxHold) or math.clamp(effWin + 0.08, 0.34, 0.52)
 		local targetHold = math.clamp(tonumber(holdSec) or 0.20, 0.14, maxHoldCap)
 		local isBlockBypass = (type(opts) == "table" and opts.blockBypass == true)
 		local isGuardOnly   = (type(opts) == "table" and opts.guardOnly == true)
@@ -1385,7 +1453,24 @@ do
 		elseif GameAdapter.EntityPacket and GameAdapter.EntityPacket.Input then
 			pcall(function() GameAdapter.EntityPacket.Input:Fire("Block", false, {}) end)
 		end
+		GameAdapter.releaseSentAt = now
 		return true
+	end
+
+	-- The server drops a release that arrives while we are stunned and keeps us blocking, which blocks
+	-- dodges and new parries. Send it again until the block is really gone.
+	function GameAdapter.confirmRelease(now)
+		if not GameAdapter.releaseSentAt or GameAdapter.ourBlockHeld then return end
+		local beh = GameAdapter.getLocalBehavior()
+		local since = now - GameAdapter.releaseSentAt
+		if not beh or beh:GetBehavior("Blocking") == nil then
+			if since > 0.4 then GameAdapter.releaseSentAt = nil end
+		elseif since > ClientCtx.getWireRttMs() / 1000 + 0.05
+			and not UserInputService:IsKeyDown(Enum.KeyCode.F) and allowPacketNow()
+		then
+			GameAdapter.releaseSentAt = now
+			pcall(function() GameAdapter.EntityPacket.Input:Fire("Block", false, {}) end)
+		end
 	end
 
 	-- Wall-checked Directional Roll Solver ("A" | "D" | "S" | "W")
@@ -1522,7 +1607,8 @@ do
 				task.delay(0.105, function()
 					if not isAliveEpoch() or GameAdapter.lastDashFireAt ~= myDashAt then return end
 					local behNow = GameAdapter.getLocalBehavior()
-					if behNow and behNow:GetBehavior("Dashing") == nil and behNow:GetBehavior("PerfectDodge") == nil then
+					local dashing = GameAdapter.dashSeenAt and os.clock() - GameAdapter.dashSeenAt < 0.8
+					if behNow and not dashing and behNow:GetBehavior("PerfectDodge") == nil then
 						if behNow:HasTag("Stun") or behNow:HasTag("TrueStun") or behNow:HasTag("Ragdoll") or behNow:GetBehavior("Guardbreak") ~= nil then
 							return
 						end
@@ -1686,6 +1772,15 @@ do
 			if matchedTool then break end
 		end
 		if not matchedTool or not isAbilityToolReady(matchedTool, true) then return false end
+		-- Not attacks: Veil eats the energy, and an untamed shikigami starts its taming boss fight
+		if matchedTool.Name == "Veil" then return false end
+		-- Burst is saved for the combo breaker
+		if matchedTool.Name == "Burst" and S.parry.enabled and S.parry.comboBreaker then return false end
+		if matchedTool:GetAttribute("WeaponClass") == "Ten Shadows"
+			and not table.find(tostring(LocalPlayer:GetAttribute("TamedShadows") or ""):split(","), matchedTool.Name)
+		then
+			return false
+		end
 		if triggerAbilityTool(matchedTool, targetPos) then
 			return true, matchedTool.Name
 		end
@@ -1793,11 +1888,11 @@ AnimCatalog.ATTACKS = {
 	["85167536180124"] = { src = "BloodManipulation:PiercingBlood", cat = "skill_beam", hitAt = 0.96, len = 1.4667, reach = 200.0, width = 6.5, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true },
 	["87843886115166"] = { src = "BloodManipulation:TwinStreams", cat = "skill_ranged", hitAt = 0.367, len = 0.9667, reach = 18.0, width = 9.0, shape = "cone", resp = "parry", deferFarProjectile = true },
 	["93580845880082"] = { src = "Bow:Shot", cat = "weapon_ranged", hitAt = 0.2333, len = 0.4833, reach = 18.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
-	["90620047760829"] = { src = "Combat:AirKick", cat = "weapon_aerial", hitAt = 0.667, len = 1.8333, reach = 10.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true, aerialDive = true, deferFarProjectile = true },
+	["90620047760829"] = { src = "Combat:AirKick", cat = "weapon_aerial", hitAt = 0.667, len = 1.8333, reach = 10.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true, deferFarProjectile = true },
 	["97166322724397"] = { src = "Combat:AssassinateAttacker", cat = "skill_grab", hitAt = 0.3, len = 1.4333, reach = 9.5, width = 7.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["118869594622349"] = { src = "Combat:ChokeGrab", cat = "skill_grab", hitAt = 0.28, len = 0.8333, reach = 8.5, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["96976454821893"] = { src = "Curse_Centipede:Bite", cat = "curse", hitAt = 0.4, len = 1, reach = 9.5, width = 6.5, shape = "lane", resp = "parry" },
-	["93560530128633"] = { src = "Curse_Centipede:Rear", cat = "curse", hitAt = 0.95, len = 1.55, reach = 8.5, width = 8.5, shape = "circle", resp = "parry", guardbreak = true },
+	["93560530128633"] = { src = "Curse_Centipede:Rear", cat = "curse", hitAt = 0.95, len = 1.55, reach = 8.5, width = 8.5, shape = "circle", resp = "dodge" },
 	["131402032639334"] = { src = "Curse_Centipede:Thrash", cat = "curse", hitAt = 0.36, len = 1.4, reach = 8.0, width = 8.0, shape = "circle", resp = "parry", multiHits = { 0.7, 1.04 } },
 	["135198146086115"] = { src = "Curse_FlyHead:Bite", cat = "curse", hitAt = 0.44, len = 1, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
 	["111670069922598"] = { src = "Curse_Mantis:Combo", cat = "curse", hitAt = 0.36, len = 1.7, reach = 11.5, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.76, 1.18 } },
@@ -1838,12 +1933,12 @@ AnimCatalog.ATTACKS = {
 	["131264225104702"] = { src = "Feral:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
 	["117263180337470"] = { src = "Feral:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
 	["79149957583697"] = { src = "Feral:M1_4", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
-	["124516460444724"] = { src = "Fist:Critical", cat = "weapon_heavy", hitAt = 0.35, len = 0.8, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+	["124516460444724"] = { src = "Fist:Critical", cat = "weapon_heavy", hitAt = 0.45, len = 0.8, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
 	["122448811740656"] = { src = "Fist:M1_1", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
 	["90904254724634"] = { src = "Fist:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
 	["134802543745542"] = { src = "Fist:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
 	["84480899035485"] = { src = "Fist:M1_4", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
-	["76378206596976"] = { src = "General:Burst", cat = "skill_aoe", hitAt = 0.22, len = 1, reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
+	["76378206596976"] = { src = "General:Burst", cat = "skill_aoe", hitAt = 0.40, len = 1, reach = 13.0, width = 13.0, shape = "circle", resp = "dodge", unparryable = true },
 	["110223524557044"] = { src = "General:Rush", cat = "skill_melee", hitAt = 0.3, len = 1.2667, reach = 14.0, width = 7.5, shape = "lane", resp = "parry" },
 	["98602345043730"] = { src = "General:TreeThrow", cat = "skill_ranged", hitAt = 1.25, len = 2.0833, reach = 18.0, width = 9.0, shape = "ray", resp = "parry", deferFarProjectile = true },
 	["94006091041374"] = { src = "Glock:DoubleShot", cat = "weapon_ranged", hitAt = 0.017, len = 1.1667, reach = 72.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true, multiHits = { 0.167 } },
@@ -1863,21 +1958,21 @@ AnimCatalog.ATTACKS = {
 	["113674790364890"] = { src = "Kamutoke:M1_3", cat = "weapon_m1", hitAt = 0.4167, len = 0.7333, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["87054292547448"] = { src = "Kamutoke:M1_4", cat = "weapon_m1", hitAt = 0.3167, len = 0.6667, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["81261803191208"] = { src = "Katana/Fist/Feral:Aerial", cat = "weapon_aerial", hitAt = 0.42, len = 1.2333, reach = 9.5, width = 7.0, shape = "lane", resp = "parry", aerialDive = true },
-	["127944602337005"] = { src = "Katana:BattoDraw", cat = "skill_melee", hitAt = 0.34, len = 1.3, reach = 18.0, width = 8.0, shape = "lane", resp = "parry", ignorePaused = true, multiHits = { 0.68 } },
-	["123960549713219"] = { src = "Katana:Critical_Iai", cat = "weapon_heavy", hitAt = 0.617, len = 0.9333, reach = 13.0, width = 13.0, shape = "lane", resp = "parry", guardbreak = true },
-	["120284508523689"] = { src = "Katana:EveningMoon", cat = "skill_ranged", hitAt = 0.32, len = 0.7667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry", deferProjectile = true },
+	["127944602337005"] = { src = "Katana:BattoDraw", cat = "skill_melee", hitAt = 1.07, len = 1.3, reach = 18.0, width = 8.0, shape = "lane", resp = "parry", ignorePaused = true },
+	["123960549713219"] = { src = "Katana:Critical_Iai", cat = "weapon_heavy", hitAt = 0.645, len = 0.9333, reach = 18.0, width = 13.0, shape = "lane", resp = "parry", guardbreak = true },
+	["120284508523689"] = { src = "Katana:EveningMoon", cat = "skill_ranged", hitAt = 0.40, len = 0.7667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry", deferProjectile = true },
 	["97698435476800"] = { src = "Katana:FullMoon", cat = "skill_melee", hitAt = 0.4, len = 2.7833, reach = 12.0, width = 9.0, shape = "cone", resp = "parry", multiHits = { 0.78, 1.15, 1.52, 1.88, 2.22, 2.52, 2.74 } },
 	["133980024879316"] = { src = "Katana:M1_1", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 8.2, width = 6.5, shape = "lane", resp = "parry" },
 	["138402579012853"] = { src = "Katana:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 8.2, width = 6.5, shape = "lane", resp = "parry" },
 	["106699847175089"] = { src = "Katana:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 8.2, width = 6.5, shape = "lane", resp = "parry" },
 	["114885965628069"] = { src = "Katana:M1_4", cat = "weapon_m1", hitAt = 0.3333, len = 0.75, reach = 8.2, width = 6.5, shape = "lane", resp = "parry" },
 	["122844540249568"] = { src = "Katana:MoonGuard_Cut", cat = "skill_melee", hitAt = 0.24, len = 1.0167, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
-	["105859478049882"] = { src = "Katana:RendingMoon", cat = "skill_melee", hitAt = 0.45, len = 1.69, reach = 13.0, width = 13.0, shape = "circle", resp = "parry", guardbreak = true },
+	["105859478049882"] = { src = "Katana:RendingMoon", cat = "skill_melee", hitAt = 0.62, len = 1.69, reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
 	["75988948523640"] = { src = "Katana:RisingCut_Down", cat = "skill_melee", hitAt = 0.3, len = 0.7833, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
 	["92985618493313"] = { src = "Katana:RisingCut_Up", cat = "skill_melee", hitAt = 0.35, len = 1.4833, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
 	["95374094678404"] = { src = "Katana:RunAttack", cat = "weapon_skill", hitAt = 0.26, len = 0.6667, reach = 12.5, width = 7.5, shape = "lane", resp = "parry" },
-	["139248688742108"] = { src = "Katana:ThreeStroke", cat = "skill_melee", hitAt = 0.38, len = 2.2167, reach = 12.5, width = 8.0, shape = "lane", resp = "parry", gbHitIndex = 3, multiHits = { 0.92, 1.48 } },
-	["73294739111751"] = { src = "Katana:WhirlingCut", cat = "skill_aoe", hitAt = 0.38, len = 1.5333, reach = 11.5, width = 11.5, shape = "circle", resp = "parry" },
+	["139248688742108"] = { src = "Katana:ThreeStroke", cat = "skill_melee", hitAt = 0.5, len = 2.2167, reach = 12.5, width = 8.0, shape = "lane", resp = "parry", gbHitIndex = 3, multiHits = { 1.15, 1.74 } },
+	["73294739111751"] = { src = "Katana:WhirlingCut", cat = "skill_aoe", hitAt = 0.50, len = 1.5333, reach = 11.5, width = 11.5, shape = "circle", resp = "parry" },
 	["106425921163108"] = { src = "Limitless:LapseBlue_Cast", cat = "skill_ranged", hitAt = 0.38, len = 0.8333, reach = 22.0, width = 15.0, shape = "circle", resp = "parry", blockBypass = true, deferProjectile = true },
 	["109342123260986"] = { src = "Limitless:ReversalRed_Cast", cat = "skill_ranged", hitAt = 0.45, len = 1.1667, reach = 14.0, width = 8.0, shape = "lane", resp = "parry", deferFarProjectile = true },
 	["130756703515500"] = { src = "Limitless:ReversalRed_PointBlank", cat = "skill_melee", hitAt = 0.767, len = 1.1667, reach = 11.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
@@ -1910,7 +2005,7 @@ AnimCatalog.ATTACKS = {
 	["86563523273790"] = { src = "Rika:Crush", cat = "shikigami_grab", hitAt = 0.58, len = 4, reach = 11.5, width = 11.5, shape = "circle", resp = "dodge", blockBypass = true, isGrab = true },
 	["77659350431887"] = { src = "Rika:Punch", cat = "shikigami", hitAt = 0.46, len = 1.5, reach = 15.0, width = 10.5, shape = "cone", resp = "parry", guardbreak = true },
 	["103825188715510"] = { src = "Rika:PureLoveFire", cat = "shikigami", hitAt = 0.2, len = 0.5, reach = 150.0, width = 14.0, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true, deferProjectile = true },
-	["122809440545627"] = { src = "Shrine:Cleave", cat = "skill_melee", hitAt = 0.26, len = 0.6667, reach = 12.0, width = 9.0, shape = "cone", resp = "parry" },
+	["122809440545627"] = { src = "Shrine:Cleave", cat = "skill_melee", hitAt = 0.43, len = 0.6667, reach = 30.0, width = 9.0, shape = "lane", resp = "parry" },
 	["96562267312965"] = { src = "Shrine:WorldCuttingSlash_Cut", cat = "skill_beam", hitAt = 0.11, len = 0.9333, reach = 250.0, width = 9.0, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true },
 	["81370721796051"] = { src = "Shrine:WorldCuttingSlash_Palm", cat = "skill_beam", hitAt = 0.18, len = 0.3667, reach = 250.0, width = 9.0, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true },
 	["128163394794005"] = { src = "Skill:Blood Manipulation:BloodMeteorite:Air", cat = "skill_ranged", hitAt = 0.5, len = 1.2, reach = 12.0, width = 8.0, shape = "ray", resp = "parry", deferProjectile = true },
@@ -1924,8 +2019,6 @@ AnimCatalog.ATTACKS = {
 	["98618656145856"] = { src = "Skill:Discharge:SweepFire", cat = "skill_ranged", hitAt = 0.352, len = 0.8, reach = 12.0, width = 8.0, shape = "cone", resp = "parry", deferProjectile = true },
 	["84415753100361"] = { src = "Skill:FistStorm:Storm", cat = "skill_melee", hitAt = 0.08, len = 0.5, reach = 12.0, width = 8.0, shape = "lane", resp = "parry", looped = true, multiHits = { 0.2, 0.32, 0.44 } },
 	["118318963404802"] = { src = "Skill:HeavenlyForks:Throw", cat = "skill_ranged", hitAt = 0.4, len = 0.9167, reach = 18.0, width = 5.2, shape = "ray", resp = "parry", deferFarProjectile = true },
-	["77986657990940"] = { src = "Skill:Rush:RushDrive", cat = "skill_melee", hitAt = 0.1613, len = 0.3667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["138490788522311"] = { src = "Skill:Rush:RushStart", cat = "skill_melee", hitAt = 0.1027, len = 0.2333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["80406198356392"] = { src = "Skill:Strength:BarrageSlam:AirReach", cat = "skill_grab", hitAt = 0.33, len = 0.75, reach = 12.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["136128444001420"] = { src = "Skill:Strength:Flurry:Attempt", cat = "skill_melee", hitAt = 0.3887, len = 0.8833, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["90932812706545"] = { src = "Skill:Strength:Skyfall:Cast", cat = "skill_grab", hitAt = 0.5, len = 1.3167, reach = 14.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
@@ -1947,17 +2040,16 @@ AnimCatalog.ATTACKS = {
 	["113845492952241"] = { src = "Staff:M1_3", cat = "weapon_m1", hitAt = 0.3167, len = 0.6667, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["83079488772165"] = { src = "Staff:M1_4", cat = "weapon_m1", hitAt = 0.3667, len = 0.8333, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["98239683829908"] = { src = "Strength:Aftershock", cat = "skill_aoe", hitAt = 0.42, len = 1.1, reach = 13.0, width = 13.0, shape = "circle", resp = "parry", blockBypass = true, guardbreak = true },
-	["76277202144858"] = { src = "Strength:AxeKick", cat = "skill_melee", hitAt = 0.44, len = 1.1833, reach = 10.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
-	["137317973840654"] = { src = "Strength:BarrageSlam_Ground", cat = "skill_melee", hitAt = 0.32, len = 1.3167, reach = 11.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true, multiHits = { 0.78 } },
+	["76277202144858"] = { src = "Strength:AxeKick", cat = "skill_melee", hitAt = 0.62, len = 1.1833, reach = 10.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+	["137317973840654"] = { src = "Strength:BarrageSlam_Ground", cat = "skill_melee", hitAt = 0.34, len = 1.3167, reach = 11.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true, condFollowup = true, multiHits = { 0.60, 0.98 } },
 	["97654122824200"] = { src = "Strength:BulletBarrage", cat = "skill_melee", hitAt = 0.46, len = 1.4667, reach = 11.0, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.62, 0.75, 0.86, 1.0 } },
 	["119462565345744"] = { src = "Strength:CounterKick_Strike", cat = "skill_melee", hitAt = 0.25, len = 1.2667, reach = 10.0, width = 7.5, shape = "lane", resp = "parry" },
 	["109360387499163"] = { src = "Strength:CycloneSweep", cat = "skill_aoe", hitAt = 0.36, len = 4.9333, reach = 11.0, width = 11.0, shape = "circle", resp = "parry", multiHits = { 0.85, 1.35, 1.85 } },
-	["99551051517442"] = { src = "Strength:DivergentFist", cat = "skill_melee", hitAt = 0.36, len = 1.7833, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", gbHitIndex = 2, condFollowup = true, multiHits = { 0.78 } },
+	["99551051517442"] = { src = "Strength:DivergentFist", cat = "skill_melee", hitAt = 0.87, len = 1.7833, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", gbHitIndex = 2, condFollowup = true, multiHits = { 1.20 } },
 	["121789281576826"] = { src = "Strength:DropDownKick_Reach", cat = "skill_grab", hitAt = 0.25, len = 0.5167, reach = 10.5, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
-	["98255353956174"] = { src = "Strength:DropKick_Start", cat = "skill_melee", hitAt = 0.28, len = 0.3167, reach = 16.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
 	["106690391433275"] = { src = "Strength:HookShot", cat = "skill_grab", hitAt = 0.38, len = 1.3713, reach = 26.0, width = 5.5, shape = "ray", resp = "dodge", blockBypass = true, isGrab = true },
 	["71587061894286"] = { src = "Strength:Piledriver_Grab", cat = "skill_grab", hitAt = 0.3, len = 0.7667, reach = 9.0, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
-	["120959111144107"] = { src = "Strength:RendingPalm", cat = "skill_melee", hitAt = 0.48, len = 1.4, reach = 13.0, width = 10.0, shape = "cone", resp = "parry", guardbreak = true },
+	["120959111144107"] = { src = "Strength:RendingPalm", cat = "skill_melee", hitAt = 0.98, len = 1.4, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
 	["129561981541982"] = { src = "Strength:Repress_Grab", cat = "skill_grab", hitAt = 0.26, len = 0.65, reach = 9.0, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["135303168185321"] = { src = "Strength:Suplex_Grab", cat = "skill_grab", hitAt = 0.34, len = 0.9833, reach = 9.0, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["129269403838253"] = { src = "Strength:TripleKick", cat = "skill_melee", hitAt = 0.45, len = 1.5833, reach = 11.0, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.7, 1.24 } },
@@ -2048,7 +2140,7 @@ AnimCatalog.NON_THREATS = {
 	["112485258107228"] = true, ["112962909160983"] = true, ["112973293622044"] = true, ["113097940919176"] = true, ["113345083247298"] = true, ["113500459167898"] = true,
 	["113596712607663"] = true, ["113710741620518"] = true, ["114112922531206"] = true, ["114324525096011"] = true, ["114325805006744"] = true, ["114336529450363"] = true,
 	["114616953127710"] = true, ["114658676516813"] = true, ["114703275072884"] = true, ["114777601636615"] = true, ["114890595019337"] = true, ["115222539355944"] = true,
-	["115249161379118"] = true, ["115405946141092"] = true, ["115571350561409"] = true, ["116041758743250"] = true, ["116169272159352"] = true, ["116292581611588"] = true,
+	["115249161379118"] = true, ["98255353956174"] = true, ["77986657990940"] = true, ["138490788522311"] = true, ["115405946141092"] = true, ["115571350561409"] = true, ["116041758743250"] = true, ["116169272159352"] = true, ["116292581611588"] = true,
 	["116370420502282"] = true, ["116503661136017"] = true, ["116606079459552"] = true, ["117192478466832"] = true, ["117337659451272"] = true, ["117344502741754"] = true,
 	["117417354064594"] = true, ["117455428109461"] = true, ["117653543856042"] = true, ["118028966790288"] = true, ["118602772186579"] = true, ["118711501248639"] = true,
 	["118791030740049"] = true, ["118829269047388"] = true, ["118867591671225"] = true, ["119105382919692"] = true, ["119122498149106"] = true, ["119220356228137"] = true,
@@ -2252,8 +2344,8 @@ do
 			-- Do NOT pre-parry Index="Charge" (held up to 5s); trigger on Ready/Release only
 			branches = {
 				Charge  = { kind = "ignore" },
-				Ready   = { kind = "melee_tele", delay = 0.22, reach = 10.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
-				Release = { kind = "melee_tele", delay = 0.08, reach = 10.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				Ready   = { kind = "melee_tele", delay = 0.15, reach = 10.0, width = 7.5, shape = "lane", resp = "parry" },
+				Release = { kind = "melee_tele", delay = 0.30, diveSpeed = 90, reach = 22.0, width = 7.5, shape = "lane", resp = "parry" },
 				End     = { kind = "cancel" },
 				Hit     = { kind = "cancel" },
 			},
@@ -2338,8 +2430,8 @@ do
 		["Weapons/Katana/Heavy"] = {
 			kind = "melee_tele", src = "Katana:Heavy",
 			branches = {
-				Start  = { kind = "melee_tele", delay = 0.510, special = "katana_heavy", reach = 12.5, width = 11.0, shape = "lane", resp = "parry", guardbreak = true },
-				Step   = { kind = "melee_tele", delay = 0.16,  reach = 12.5, width = 11.0, shape = "lane", resp = "parry", guardbreak = true },
+				Start  = { kind = "melee_tele", delay = 0.59, special = "katana_heavy", reach = 18.0, width = 11.0, shape = "lane", resp = "parry", guardbreak = true },
+				Step   = { kind = "melee_tele", delay = 0.19,  reach = 18.0, width = 11.0, shape = "lane", resp = "parry", guardbreak = true },
 				Struck = { kind = "ignore" },
 			},
 		},
@@ -2408,27 +2500,28 @@ do
 				Struck = { kind = "ignore" },
 			},
 		},
+		-- Arrive is only the end of the dash: 10 recorded hits, 0.18 to 0.24 s, late ones up to 0.49 s
 		["Weapons/RunAttack"] = {
 			kind = "melee_tele", src = "Weapon:RunAttack",
 			branches = {
-				[1]      = { kind = "melee_tele", delay = 0.25, timeField = "Arrive", usePropsTime = true, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
-				_default = { kind = "melee_tele", delay = 0.25, timeField = "Arrive", usePropsTime = true, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
+				[1]      = { kind = "melee_tele", delay = 0.22, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
+				_default = { kind = "melee_tele", delay = 0.22, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
 				[2]      = { kind = "ignore" },
 			},
 		},
 		["Weapons/Fist/FistRun"] = {
 			kind = "melee_tele", src = "Fist:RunAttack",
 			branches = {
-				[1]      = { kind = "melee_tele", delay = 0.25, timeField = "Arrive", usePropsTime = true, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
-				_default = { kind = "melee_tele", delay = 0.25, timeField = "Arrive", usePropsTime = true, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
+				[1]      = { kind = "melee_tele", delay = 0.22, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
+				_default = { kind = "melee_tele", delay = 0.22, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
 				[2]      = { kind = "ignore" },
 			},
 		},
 		["Weapons/Feral/FistRun"] = {
 			kind = "melee_tele", src = "Feral:RunAttack",
 			branches = {
-				[1]      = { kind = "melee_tele", delay = 0.25, timeField = "Arrive", usePropsTime = true, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
-				_default = { kind = "melee_tele", delay = 0.25, timeField = "Arrive", usePropsTime = true, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
+				[1]      = { kind = "melee_tele", delay = 0.22, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
+				_default = { kind = "melee_tele", delay = 0.22, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
 				[2]      = { kind = "ignore" },
 			},
 		},
@@ -2436,8 +2529,8 @@ do
 			kind = "melee_tele", src = "Fist:Aerial",
 			branches = {
 				Start    = { kind = "ignore" }, -- Midair hang/gather before dive; Spin signals actual dive!
-				Spin     = { kind = "melee_tele", delay = 0.28, timeField = "Flight", usePropsTime = true, diveSpeed = 82, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
-				_default = { kind = "melee_tele", delay = 0.28, timeField = "Flight", usePropsTime = true, diveSpeed = 82, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				Spin     = { kind = "melee_tele", delay = 0.28, timeField = "Flight", usePropsTime = true, diveSpeed = 82, kickDelay = 0.57, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				_default = { kind = "melee_tele", delay = 0.28, timeField = "Flight", usePropsTime = true, diveSpeed = 82, kickDelay = 0.57, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
 				Hit      = { kind = "cancel" },
 				Whiff    = { kind = "cancel" },
 			},
@@ -2580,7 +2673,8 @@ do
 			kind = "aoe", src = "Shrine:Cleave",
 			branches = {
 				[0] = { kind = "cancel" },
-				[1] = { kind = "aoe", delay = 0.24, radius = 12.0, resp = "parry" },
+				-- the dash through us starts at BlitzAt (0.27) and cuts when it ends
+				[1] = { kind = "melee_tele", delay = 0.43, reach = 30.0, width = 9.0, shape = "lane", resp = "parry" },
 				[2] = { kind = "melee_tele", delay = 0.15, usePropsTime = true, usePropsToAsCenter = true, reach = 14.0, width = 8.0, shape = "lane", resp = "parry" },
 				[3] = { kind = "aoe", delay = 0.2667, timeField = "Final", usePropsTime = true, radius = 12.0, onlyIfVictim = true, resp = "parry", guardbreak = true },
 				[5] = { kind = "ignore" }, -- killingBlow cosmetic
@@ -3219,9 +3313,11 @@ do
 		["Abilities/Katana/BattoDraw"] = {
 			kind = "melee_tele", src = "Katana:BattoDraw",
 			branches = {
-				Stance = { kind = "melee_tele", delay = 0.70, usePropsTime = true, reach = 18.0, width = 8.0, shape = "lane", resp = "parry" },
-				Set    = { kind = "melee_tele", delay = 0.24, reach = 18.0, width = 8.0, shape = "lane", resp = "parry" },
-				Draw   = { kind = "melee_tele", delay = 0.16, usePropsToAsCenter = true, reach = 18.0, width = 8.0, shape = "lane", resp = "parry" },
+				-- Time is only the stance; the cut runs From -> To and lands 0.30 s after Draw (recorded 5 of 5)
+				Stance = { kind = "ignore" },
+				Set    = { kind = "ignore" },
+				-- 10 recorded contacts: from 9 studs behind the start to 4 past the end, up to 9 to the side
+				Draw   = { kind = "melee_tele", delay = 0.30, useToRange = true, backReach = 11.0, reach = 20.0, width = 19.0, shape = "lane", resp = "parry" },
 				Open   = { kind = "ignore" },
 				Slide  = { kind = "cancel" },
 				Off    = { kind = "cancel" },
@@ -3230,7 +3326,7 @@ do
 		["Abilities/Katana/EveningMoon"] = {
 			kind = "projectile", src = "Katana:EveningMoon",
 			branches = {
-				Start = { kind = "projectile", isWindup = true, delay = 0.32, windupReach = 14, speed = 155, range = 65, radius = 5.5, resp = "parry" },
+				Start = { kind = "projectile", isWindup = true, delay = 0.40, windupReach = 26, speed = 155, range = 65, radius = 5.5, resp = "parry" },
 				Wave  = { kind = "projectile", isLaunch = true, speed = 155, range = 65, radius = 5.5, resp = "parry" },
 				Cut   = { kind = "ignore" },
 				End   = { kind = "cancel", cancelByIdOnly = true },
@@ -3240,11 +3336,11 @@ do
 		["Abilities/Katana/RendingMoon"] = {
 			kind = "melee_tele", src = "Katana:RendingMoon",
 			branches = {
-				Coil   = { kind = "melee_tele", delay = 0.60, usePropsTime = true, reach = 13.0, width = 13.0, shape = "circle", resp = "parry", guardbreak = true },
-				Set    = { kind = "melee_tele", delay = 0.18, reach = 13.0, width = 13.0, shape = "circle", resp = "parry", guardbreak = true },
-				Sweep  = { kind = "melee_tele", delay = 0.12, reach = 13.0, width = 13.0, shape = "circle", resp = "parry", guardbreak = true },
+				Coil   = { kind = "melee_tele", delay = 0.60, usePropsTime = true, reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
+				Set    = { kind = "melee_tele", delay = 0.62, reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
+				Sweep  = { kind = "melee_tele", delay = 0.19, reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
 				Hit    = { kind = "aoe", delay = 0.06, radius = 13.0, resp = "parry" },
-				Gash   = { kind = "melee_tele", delay = 0.14, reach = 18.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				Gash   = { kind = "melee_tele", delay = 0.14, reach = 18.0, width = 7.5, shape = "lane", resp = "parry" },
 				Struck = { kind = "ignore" },
 				Open   = { kind = "ignore" },
 				Off    = { kind = "cancel" },
@@ -3283,7 +3379,7 @@ do
 		["Abilities/Katana/ThreeStroke"] = {
 			kind = "melee_tele", src = "Katana:ThreeStroke",
 			branches = {
-				Start  = { kind = "melee_tele", delay = 0.38, reach = 12.5, width = 8.0, shape = "lane", resp = "parry" },
+				Start  = { kind = "melee_tele", delay = 0.50, reach = 12.5, width = 8.0, shape = "lane", resp = "parry" },
 				Stroke = { kind = "ignore" },
 				Struck = { kind = "ignore" },
 				Off    = { kind = "cancel" },
@@ -3292,7 +3388,7 @@ do
 		["Abilities/Katana/WhirlingCut"] = {
 			kind = "aoe", src = "Katana:WhirlingCut",
 			branches = {
-				Start  = { kind = "aoe", delay = 0.38, radius = 11.5, resp = "parry" },
+				Start  = { kind = "aoe", delay = 0.50, radius = 11.5, resp = "parry" },
 				Cut    = { kind = "ignore" },
 				Struck = { kind = "ignore" },
 				Off    = { kind = "cancel" },
@@ -3330,7 +3426,7 @@ do
 		["Abilities/Strength/DivergentFist"] = {
 			kind = "melee_tele", src = "Strength:DivergentFist",
 			branches = {
-				Gather = { kind = "melee_tele", delay = 0.36, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
+				Gather = { kind = "melee_tele", delay = 0.88, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
 				Whip   = { kind = "melee_tele", delay = 0.12, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
 				Land   = { kind = "ignore", special = "divergent_land" },
 				Second = { kind = "melee_tele", delay = 0.10, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", blockBypass = true, guardbreak = true },
@@ -3362,8 +3458,8 @@ do
 		["Abilities/Strength/DropKick"] = {
 			kind = "melee_tele", src = "Strength:DropKick",
 			branches = {
-				Crouch = { kind = "melee_tele", delay = 0.28, reach = 18.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
-				Launch = { kind = "melee_tele", delay = 0.22, reach = 18.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				Crouch = { kind = "melee_tele", delay = 0.28, rushLead = 0.33, reach = 40.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				Launch = { kind = "melee_tele", delay = 0.56, diveSpeed = 95, reach = 55.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
 				Impact = { kind = "cancel" },
 				Wall   = { kind = "cancel" },
 				Skid   = { kind = "cancel" },
@@ -3430,7 +3526,7 @@ do
 		["Abilities/Strength/AxeKick"] = {
 			kind = "melee_tele", src = "Strength:AxeKick",
 			branches = {
-				Start = { kind = "melee_tele", delay = 0.44, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				Start = { kind = "melee_tele", delay = 0.62, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
 				Rise  = { kind = "ignore" },
 				Hit   = { kind = "cancel" },
 				Off   = { kind = "cancel" },
@@ -3504,7 +3600,8 @@ do
 		["Abilities/Strength/RendingPalm"] = {
 			kind = "melee_tele", src = "Strength:RendingPalm",
 			branches = {
-				Charge = { kind = "melee_tele", delay = 0.45, usePropsTime = true, reach = 13.0, width = 10.0, shape = "cone", resp = "parry", guardbreak = true },
+				-- charge, dash, then the blow: measured 0.98 s after the start
+				Charge = { kind = "melee_tele", delay = 0.98, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
 				Dash   = { kind = "ignore" },
 				Blast  = { kind = "ignore" },
 				Off    = { kind = "cancel" },
@@ -3558,15 +3655,17 @@ do
 		["Abilities/General/Burst"] = {
 			kind = "aoe", src = "General:Burst",
 			branches = {
-				Start = { kind = "aoe", delay = 0.40, usePropsTime = true, radius = 13.0, resp = "parry" },
+				-- goes through an active parry: 6 of 6 recorded ones hit, 4 of them parried in time
+				Start = { kind = "aoe", delay = 0.40, usePropsTime = true, radius = 13.0, resp = "dodge", unparryable = true, leave = 0.45 },
 				Wave  = { kind = "cancel" },
 			},
 		},
 		["Abilities/General/Rush"] = {
 			kind = "melee_tele", src = "General:Rush",
 			branches = {
-				Start = { kind = "melee_tele", delay = 0.28, reach = 16.0, width = 7.5, shape = "lane", resp = "parry" },
-				Go    = { kind = "melee_tele", delay = 0.24, reach = 16.0, width = 7.5, shape = "lane", resp = "parry" },
+				-- 70 recorded: Go comes at 0.18 s and flies straight at 70 st/s for Time seconds
+				Start = { kind = "melee_tele", delay = 0.28, rushLead = 0.20, reach = 22.0, width = 7.5, shape = "lane", resp = "parry" },
+				Go    = { kind = "melee_tele", delay = 0.24, rushLead = 0.02, lockDir = true, reach = 22.0, width = 7.5, shape = "lane", resp = "parry" },
 				Catch = { kind = "cancel" },
 				Throw = { kind = "cancel" },
 				Wall  = { kind = "cancel" },
@@ -3620,18 +3719,19 @@ do
 		["Bosses/Ogi"] = {
 			kind = "melee_tele", src = "Boss_Ogi",
 			branches = {
-				DrawSet     = { kind = "melee_tele", delay = 0.34, reach = 16.0, width = 8.0, shape = "lane", resp = "parry" },
+				-- Every Set names its own windup in Time
+				DrawSet     = { kind = "melee_tele", delay = 0.34, usePropsTime = true, reach = 16.0, width = 8.0, shape = "lane", resp = "parry" },
 				Draw        = { kind = "melee_tele", delay = 0.14, useToRange = true, reach = 18.0, width = 8.0, shape = "lane", resp = "parry" },
-				ThrustSet   = { kind = "melee_tele", delay = 0.34, reach = 18.0, width = 7.0, shape = "lane", resp = "parry" },
-				ThrustGlint = { kind = "melee_tele", delay = 0.16, reach = 18.0, width = 7.0, shape = "lane", resp = "parry" },
+				ThrustSet   = { kind = "melee_tele", delay = 1.00, reach = 18.0, width = 7.0, shape = "lane", resp = "parry" },
+				ThrustGlint = { kind = "melee_tele", delay = 0.69, reach = 18.0, width = 7.0, shape = "lane", resp = "parry" },
 				Thrust      = { kind = "melee_tele", delay = 0.12, useToRange = true, reach = 18.0, width = 7.0, shape = "lane", resp = "parry" },
-				ExtendSet   = { kind = "ignore" },
+				ExtendSet   = { kind = "melee_tele", delay = 0.51, usePropsTime = true, reach = 20.0, width = 13.0, shape = "lane", resp = "parry" },
 				Extend      = { kind = "projectile", isLaunch = true, speed = 75, range = 17, radius = 6.5, resp = "parry", guardbreak = true },
 				ExtendEnd   = { kind = "cancel", cancelByIdOnly = true },
-				SurgeSet    = { kind = "aoe", delay = 0.32, radius = 8.5, resp = "parry" },
-				Surge       = { kind = "aoe", delay = 0.10, radius = 8.5, resp = "parry" },
-				FullSet     = { kind = "aoe", delay = 0.42, radius = 15.0, resp = "parry", guardbreak = true },
-				Full        = { kind = "aoe", delay = 0.10, radius = 15.0, resp = "parry", guardbreak = true },
+				SurgeSet    = { kind = "aoe", delay = 1.05, usePropsTime = true, radius = 8.5, resp = "dodge", leave = 2.6 }, -- keep the parry for the burning swing after it
+				Surge       = { kind = "aoe", delay = 0.10, radius = 8.5, resp = "dodge" },
+				FullSet     = { kind = "aoe", delay = 0.80, usePropsTime = true, radius = 15.0, resp = "parry" },
+				Full        = { kind = "aoe", delay = 0.10, radius = 15.0, resp = "parry" },
 				Open        = { kind = "ignore" },
 				ExtendCut   = { kind = "ignore" },
 				SurgeHit    = { kind = "ignore" },
@@ -3703,13 +3803,14 @@ do
 			kind = "aoe", src = "Curse:Beast",
 			-- Whitelist ONLY true pre-hit telegraphs & projectiles; ignore all post-hit / ambient / death / grab VFX!
 			branches = {
-				Rear    = { kind = "aoe", delay = 0.40, radius = 9.0, resp = "parry" },
+				-- the slam was only ever blocked, never parried (6 of 6 presses inside the window)
+				Rear    = { kind = "aoe", delay = 0.42, radius = 9.0, resp = "dodge" },
 				Lunge   = { kind = "melee_tele", delay = 0.14, reach = 13.0, width = 7.0, shape = "lane", resp = "parry" },
 				Dive    = { kind = "melee_tele", delay = 0.12, reach = 13.0, width = 7.0, shape = "lane", resp = "parry", aerialDive = true },
 				Crouch  = { kind = "aoe", delay = 0.76, radius = 8.5, resp = "parry" },
 				Leap    = { kind = "aoe", delay = 0.44, radius = 8.5, resp = "parry", aerialDive = true },
 				Windup  = { kind = "melee_tele", delay = 0.36, reach = 12.0, width = 7.5, shape = "lane", resp = "parry" },
-				Rush    = { kind = "projectile", isLaunch = true, speed = 62, range = 30, radius = 4.5, resp = "parry" },
+				Rush    = { kind = "ignore" }, -- only the run-up: the hit is the Bite 0.83 to 0.92 s later, which has its own animation
 				Spit    = { kind = "projectile", isLaunch = true, special = "from_to_proj", speed = 70, range = 45, radius = 3.5, resp = "parry" },
 				Web     = { kind = "projectile", isLaunch = true, special = "from_to_proj", speed = 80, range = 34, radius = 3.5, resp = "parry" },
 				Wave    = { kind = "projectile", isLaunch = true, special = "from_to_proj", speed = 100, range = 35, radius = 6.0, resp = "parry" },
@@ -4034,12 +4135,16 @@ do
 			return hit, curDist, facingDeg
 		else
 			-- Default "lane" (OBB forward box from attacker torso, checking both current & predicted lunge)
-			-- Allow slight client-rotation lag at close melee range (<= 5.8st -> 130 deg / -2.0st fwd);
-			-- strictly reject attacks facing sharply away (> 105 deg) at longer ranges
-			local closeMelee = (math.min(curDistXZ, distXZ) <= 5.8)
-			local maxDeg = closeMelee and 130 or 105
+			-- The attacker keeps turning on the server while its rotation reaches us late, so up close only the
+			-- angle counts: live M1s landed on us up to 142 degrees off its facing (151 recorded). Beyond that, use the box.
+			-- An NPC that is after us turns to us on the server before we see it, so its facing says nothing at all.
+			local closeMelee = (math.min(curDistXZ, distXZ) <= (spec.turnsToMe and reach or math.clamp(reach, 5.8, 9.0)))
+			local maxDeg = closeMelee and (spec.turnsToMe and 180 or 150) or 105
 			if facingDeg > maxDeg then
 				return false, curDist, facingDeg
+			end
+			if closeMelee then
+				return true, curDist, facingDeg
 			end
 			local curToMeXZ = flatVec(curDelta)
 			local fwdPred = toMeXZ:Dot(lookXZ)
@@ -4047,8 +4152,8 @@ do
 			local rightXZ = Vector3.new(-lookXZ.Z, 0, lookXZ.X)
 			local latPred = math.abs(toMeXZ:Dot(rightXZ))
 			local latCur = math.abs(curToMeXZ:Dot(rightXZ))
-			local halfW = width * 0.5 + (closeMelee and 1.35 or 0.9)
-			local minFwd = closeMelee and -2.0 or -1.2
+			local halfW = width * 0.5 + 0.9
+			local minFwd = -1.2
 			local hitPred = (fwdPred >= minFwd) and (fwdPred <= reach) and (latPred <= halfW)
 			local hitCur  = (fwdCur >= minFwd) and (fwdCur <= reach) and (latCur <= halfW)
 			return (hitPred or hitCur), curDist, facingDeg
@@ -4207,6 +4312,173 @@ do
 end
 
 -- ============================================================================
+-- FLUFFY (CALAMITY) - 05b HIT LEARNING
+-- Combat/Hits and Combat/Parry name the attacker and the victim of every hit on the
+-- server, so each fight around us shows where in its animation an attack really lands
+-- and how far it reaches. The catalog times are only the starting point.
+--
+--   watch()      an attack animation started, whoever plays it
+--   hitLanded()  the server judged a hit
+--   hitTimes()   catalog times corrected by what was seen
+--   reach()      longest reach seen, never less than the catalog
+--
+-- Samples are kept per PlaceVersion on disk.
+-- ============================================================================
+local HitLearn = { accepted = 0 }
+ClientCtx.HitLearn = HitLearn
+
+do
+	local HttpService = game:GetService("HttpService")
+
+	local EARLIEST     = 0.08 -- a hit this soon belongs to the attack before
+	local SAME_HIT     = 0.05 -- one swing hitting several bodies
+	local CLUSTER_HALF = 0.05
+	local MIN_AGREE    = 3
+	local MIN_SHARE    = 0.25 -- of all samples; fewer is damage from something else
+	local MAX_HITS     = 6
+	local RING_SIZE    = 24
+	local MAX_SHIFT    = 0.18 -- a learned hit this close to a catalog hit is the same hit
+	local MAX_REACH    = 24
+	local SAVE_EVERY   = 30
+	local DIR          = "Fluffy"
+	local SUBDIR       = "Fluffy/calamity"
+	local FILE         = ("%s/hit_times_%d.json"):format(SUBDIR, game.PlaceVersion)
+
+	local swings  = setmetatable({}, { __mode = "k" }) -- [model] = newest attack { track, animId, lastHitAt }
+	local samples = {} -- [animId] = { t = { track position, ... }, d = { studs, ... } } newest last
+	local learned = {} -- [animId] = { track position, ... } ascending
+	local reaches = {} -- [animId] = studs
+	local dirty, lastSaveAt = false, os.clock()
+
+	-- Repeatedly takes the densest group of samples until none is dense enough.
+	local function findHits(ring)
+		local rest = table.clone(ring)
+		table.sort(rest)
+		local need = math.max(MIN_AGREE, #ring * MIN_SHARE)
+		local found = {}
+		while #found < MAX_HITS do
+			local bestFrom, bestCount = 0, 0
+			for i = 1, #rest do
+				local j = i
+				while rest[j + 1] and rest[j + 1] - rest[i] <= CLUSTER_HALF * 2 do j = j + 1 end
+				if j - i + 1 > bestCount then bestFrom, bestCount = i, j - i + 1 end
+			end
+			if bestCount < need then break end
+			local center = rest[bestFrom + math.floor(bestCount / 2)]
+			found[#found + 1] = center
+			local left = {}
+			for _, v in ipairs(rest) do
+				if math.abs(v - center) > CLUSTER_HALF * 2 then left[#left + 1] = v end
+			end
+			rest = left
+		end
+		table.sort(found)
+		return #found > 0 and found or nil
+	end
+
+	local function rebuild(animId)
+		local s = samples[animId]
+		learned[animId] = findHits(s.t)
+		local far = table.clone(s.d)
+		table.sort(far)
+		-- second farthest: one freak sample must not stretch the reach
+		reaches[animId] = #far >= MIN_AGREE and math.min(far[#far - 1], MAX_REACH) or nil
+	end
+
+	function HitLearn.addSample(animId, position, studs)
+		local s = samples[animId]
+		if not s then
+			s = { t = {}, d = {} }
+			samples[animId] = s
+		end
+		s.t[#s.t + 1] = position
+		s.d[#s.d + 1] = studs
+		if #s.t > RING_SIZE then
+			table.remove(s.t, 1)
+			table.remove(s.d, 1)
+		end
+		rebuild(animId)
+		HitLearn.accepted = HitLearn.accepted + 1
+		dirty = true
+	end
+
+	function HitLearn.watch(model, track, animId)
+		local cur = swings[model]
+		if cur and cur.track == track then return end
+		swings[model] = { track = track, animId = animId, lastHitAt = 0, startedAt = os.clock() - track.TimePosition }
+	end
+
+	function HitLearn.hitLanded(attacker, victim, now)
+		local swing = attacker and swings[attacker]
+		if not swing or now - swing.lastHitAt < SAME_HIT then return end
+		local track = swing.track
+		-- a parry stops the swing before its packet reaches us
+		local pos = track.IsPlaying and track.TimePosition or now - swing.startedAt
+		if pos > track.Length then return end
+		local a, v = attacker:FindFirstChild("HumanoidRootPart"), victim and victim:FindFirstChild("HumanoidRootPart")
+		if pos < EARLIEST or not a or not v then return end
+		swing.lastHitAt = now
+		HitLearn.addSample(swing.animId, pos, Vector3.new(a.Position.X - v.Position.X, 0, a.Position.Z - v.Position.Z).Magnitude)
+	end
+
+	-- `listed`: catalog times, or nil for a clip the catalog does not know
+	function HitLearn.hitTimes(animId, listed)
+		local seen = learned[animId]
+		if not seen or not listed then return seen or listed end
+		local out, used = {}, {}
+		for i, t in ipairs(listed) do
+			local best, gap = nil, MAX_SHIFT
+			for j, s in ipairs(seen) do
+				if not used[j] and math.abs(s - t) <= gap then best, gap = j, math.abs(s - t) end
+			end
+			if best then used[best] = true end
+			out[i] = best and seen[best] or t
+		end
+		for j, s in ipairs(seen) do
+			if not used[j] then out[#out + 1] = s end
+		end
+		return out
+	end
+
+	function HitLearn.reach(animId, listed)
+		return math.max(listed, reaches[animId] or 0)
+	end
+
+	function HitLearn.save()
+		if not dirty or type(writefile) ~= "function" then return end
+		dirty, lastSaveAt = false, os.clock()
+		pcall(function()
+			if not isfolder(DIR) then makefolder(DIR) end
+			if not isfolder(SUBDIR) then makefolder(SUBDIR) end
+			writefile(FILE, HttpService:JSONEncode(samples))
+		end)
+	end
+
+	local ok, stored = pcall(function()
+		return isfile(FILE) and HttpService:JSONDecode(readfile(FILE)) or {}
+	end)
+	for animId, s in pairs(ok and type(stored) == "table" and stored or {}) do
+		if type(s) == "table" and type(s.t) == "table" and type(s.d) == "table" and #s.t == #s.d then
+			local clean = { t = {}, d = {} }
+			for i, t in ipairs(s.t) do
+				if type(t) == "number" and type(s.d[i]) == "number" then
+					clean.t[#clean.t + 1], clean.d[#clean.d + 1] = t, s.d[i]
+				end
+			end
+			if #clean.t > 0 then
+				samples[animId] = clean
+				rebuild(animId)
+			end
+		end
+	end
+
+	regConn(RunService.Heartbeat:Connect(function()
+		if dirty and os.clock() - lastSaveAt >= SAVE_EVERY then HitLearn.save() end
+	end))
+	regCleanup(HitLearn.save)
+end
+
+-- ============================================================================
 -- FLUFFY (CALAMITY) — 06 AUTO-PARRY, 3D PROJECTILE/SKILL DEFENSE & TELEMETRY v6
 -- Zero-hook dual-channel engine (audited across 50 weapon/mob/boss/skill tracks):
 --   Channel A: Animator.AnimationPlayed + PlayingTracks sync (paused/loop/curve aware)
@@ -4216,6 +4488,11 @@ local ParryEngine = {
 	activeThreats     = {}, -- [threatKey] = threatRecord
 	activeProjectiles = {}, -- [projId] = projRecord
 	activeCounters    = {}, -- [Model] = expireClock
+	ownSummonUntil    = {}, -- [first 6 letters of the shikigami] = expireClock; short summons carry no owner attribute
+	staggeredUntil    = setmetatable({}, { __mode = "k" }), -- [Model] = expireClock after our parry stunned it
+	chargingUntil     = setmetatable({}, { __mode = "k" }), -- [Model] = expireClock while it holds a charged hit
+	burningBladeUntil = setmetatable({}, { __mode = "k" }), -- [Model] = expireClock while its next hit breaks any block
+	dangerZones       = setmetatable({}, { __mode = "k" }), -- [Model] = { till, radius } around an enemy the farm should step out of
 	watchedEntities   = {}, -- [Model] = { conns = {...}, animator = Animator? }
 	visualThreats     = {}, -- array snapshot for 3D Hitbox Visualizer
 	nextThreatId      = 0,
@@ -4253,6 +4530,7 @@ do
 	local AnimCatalog       = ClientCtx.AnimCatalog
 	local ReplicatorCatalog = ClientCtx.ReplicatorCatalog
 	local HitboxMath        = ClientCtx.HitboxMath
+	local HitLearn          = ClientCtx.HitLearn
 	local Telemetry         = ParryEngine.Telemetry
 	local rng               = Random.new()
 
@@ -4263,6 +4541,7 @@ do
 		lastStepClock    = os.clock(),
 		lagDt            = 0.016,
 		candidates       = {},
+		posTrail         = {},
 		bloodPackPos     = {}, -- [id] = Vector3
 		mahoRitualPos    = {}, -- [id] = { pos = Vector3, radius = number }
 		judgementScale   = {}, -- [attacker] = number
@@ -4445,6 +4724,20 @@ do
 		return myDist <= 42
 	end
 
+	-- The game never says who an NPC is after, so take it to be the closest player.
+	local function npcIsAfterMe(npc)
+		local root = npc and GameAdapter.getModelRoot(npc)
+		if not root or Players:GetPlayerFromCharacter(npc) then return false end
+		local mine, closest = nil, math.huge
+		for _, p in ipairs(Players:GetPlayers()) do
+			local r = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+			local d = r and (r.Position - root.Position).Magnitude
+			if d and p == LocalPlayer then mine = d end
+			if d and d < closest then closest = d end
+		end
+		return mine ~= nil and mine <= closest
+	end
+
 	local function getModelScaleFactor(model)
 		if not model then return 1.0 end
 		if model:GetAttribute("Mammoth") == nil and model:GetAttribute("SpecialEncounter") == nil then
@@ -4577,6 +4870,9 @@ do
 				end
 			end
 		end
+		if isShikigami and os.clock() < (ParryEngine.ownSummonUntil[mName:sub(1, 6)] or 0) then
+			return "ally_summon", false
+		end
 		if isShikigami then
 			return "shikigami", (S.parry.parryShikigami == true) or (isBossModel and S.parry.parryNpcs == true)
 		end
@@ -4601,7 +4897,8 @@ do
 		if not model or not model.Parent then return true end
 		local hum = model:FindFirstChildOfClass("Humanoid")
 		if hum and hum.Health <= 0 then return true end
-		if model:GetAttribute("Died") or model:GetAttribute("Limp") == true or model:GetAttribute("Ragdolled") == true then
+		-- Not Limp: it is still set when an enemy gets up swinging, and those hits landed unanswered
+		if model:GetAttribute("Died") or model:GetAttribute("Ragdolled") == true then
 			return true
 		end
 		local st = tostring(model:GetAttribute("state") or "")
@@ -4648,7 +4945,8 @@ do
 			coreParrySec = math.min(0.085, pWin * 0.34)
 		end
 		-- Perfect Dodge is first 0.14s of dash on server; total dodge i-frames = 0.40s.
-		local coreDodgeSec = 0.108
+		-- Aim the hit at the middle of that: 65 ms for the dash to start on the server, 70 ms into it.
+		local coreDodgeSec = 0.070
 
 		local parryTriggerSec = math.clamp(coreParrySec + leadSec + pingCompSec + dtPad, 0.050, 0.52)
 		local dodgeTriggerSec = math.clamp(coreDodgeSec + leadSec + pingCompSec + dtPad, 0.075, 0.55)
@@ -4697,6 +4995,8 @@ do
 					return "Dodge", threat.unparryable and "Unparryable" or "Dodge preferred"
 				elseif (not threat.unparryable) and defState.canParry then
 					return "Parry", "Dodge CD fallback"
+				elseif canGuardBlock then
+					return "Block", "Dodge CD guard fallback"
 				end
 				return nil, "Dodge unavailable for unparryable"
 			else
@@ -4709,7 +5009,7 @@ do
 					if (heldAge + hitEta) < (effWin - 0.045) then
 						return "Parry", "held_cover"
 					end
-					if (not defState.canParry) and (not defState.canDodge) and canGuardBlock then
+					if (not defState.canParry) and canGuardBlock then
 						return "Block", "guard_hold_extend"
 					end
 					if (not defState.canParry) and (not threat.guardbreak) and heldAge < effWin then
@@ -4718,10 +5018,14 @@ do
 				end
 				if defState.canParry then
 					return "Parry", nil
+				elseif canGuardBlock then
+					-- a dash costs about 3 s, so keep it for hits that break guard
+					return "Block", "Parry CD guard fallback"
 				elseif defState.canDodge then
 					return "Dodge", "Block unavailable"
-				elseif canGuardBlock then
-					return "Block", "Parry+Dodge CD guard fallback"
+				elseif defState.canBlock and not threat.blockBypass then
+					-- 142 recorded blocks, 1 broken guard: even a flagged heavy is better blocked than eaten
+					return "Block", "Last resort guard"
 				end
 				return nil, "All defenses on cooldown"
 			end
@@ -4843,7 +5147,8 @@ do
 					match = true
 				end
 			end
-			if match then
+			-- a swing that started together with the feint packet is the next one, not the feinted one
+			if match and not (opts and opts.bornBefore and th.bornAt > opts.bornBefore) then
 				if th.triggered and (now - (th.triggeredAt or 0)) <= 0.26 then
 					canceledOurTarget = true
 				end
@@ -4920,6 +5225,10 @@ do
 		end
 
 		local spec = AnimCatalog.getAttack(numId)
+		-- Shots and beams land when they arrive, not at a point of the animation
+		if not spec or not (spec.looped or spec.cat == "weapon_ranged" or spec.cat == "skill_ranged" or spec.cat == "skill_beam") then
+			HitLearn.watch(model, track, numId)
+		end
 		local entityCat, allowed = ParryEngine.classifyEntity(model, spec ~= nil)
 		if not allowed then return end
 
@@ -4935,7 +5244,8 @@ do
 				or (prio == Enum.AnimationPriority.Action3)
 				or (prio == Enum.AnimationPriority.Action4)
 			local clipLen = tonumber(track.Length) or 0
-			if not isAction or clipLen < 0.26 or clipLen > 2.40 then
+			local seen = HitLearn.hitTimes(numId)
+			if not seen and (not isAction or clipLen < 0.26 or clipLen > 2.40) then
 				return
 			end
 			local wName = tostring(model:GetAttribute("Weapon") or "Fist")
@@ -4944,7 +5254,7 @@ do
 			spec = {
 				src    = ("Dynamic:%s(%s)"):format(wName, numId),
 				cat    = "dynamic_action",
-				hitAt  = math.clamp(clipLen * 0.42, 0.22, 0.54),
+				hitAt  = seen and seen[1] or math.clamp(clipLen * 0.42, 0.22, 0.54),
 				len    = clipLen,
 				reach  = wReach + 1.5,
 				width  = 7.0,
@@ -5042,6 +5352,7 @@ do
 				hitTimes[#hitTimes + 1] = mh
 			end
 		end
+		hitTimes = HitLearn.hitTimes(numId, hitTimes)
 
 		local trigMap = (not isLooped) and engineState.triggeredTracks[track] or nil
 		local trackUid = instUid(track)
@@ -5075,7 +5386,7 @@ do
 						bornAt             = now,
 						src                = hitIdx > 1 and (spec.src .. "#H" .. hitIdx) or spec.src,
 						cat                = spec.cat,
-						reach              = (spec.reach or 8.5) * scaleMult,
+						reach              = HitLearn.reach(numId, (spec.reach or 8.5) * scaleMult),
 						width              = (spec.width or 7.0) * math.max(1.0, scaleMult * 0.85),
 						maxDy              = (scaleMult > 1.2) and (14.0 * scaleMult) or nil,
 						shape              = spec.shape or "lane",
@@ -5149,7 +5460,24 @@ do
 			rec.animator = animator
 			local c = animator.AnimationPlayed:Connect(function(track)
 				if not isAliveEpoch() or (not S.parry.enabled and not S.parry.showHitboxes) then return end
+				-- Every play event is a new swing. A feint replays the same track in the same instant, so the
+				-- old swing has to let go of the track or the real one is taken for "already answered".
+				engineState.triggeredTracks[track] = nil
+				local answered = {}
+				for k, th in pairs(ParryEngine.activeThreats) do
+					if th.track == track then
+						ParryEngine.activeThreats[k] = nil
+						if th.triggered then
+							th.track = nil
+							answered[#answered + 1] = th
+						end
+					end
+				end
 				ingestAnimationTrack(model, track, os.clock(), false)
+				for _, th in ipairs(answered) do
+					th.key = th.key .. "@replayed"
+					ParryEngine.activeThreats[th.key] = th
+				end
 			end)
 			rec.conns[#rec.conns + 1] = c
 		end
@@ -5450,7 +5778,7 @@ do
 			end
 		end
 
-		local origin = nil
+		local origin, live = nil, false
 		for _, k in ipairs({ "Origin", "From", "Start", "Muzzle", "At", "Position", "Center", "Spot", "C" }) do
 			local v = props[k]
 			if typeof(v) == "Vector3" then
@@ -5469,6 +5797,8 @@ do
 		end
 		if not origin and attRoot then
 			origin = attRoot.Position
+			-- the packet names no place, so the attack starts wherever the attacker is by then
+			live = attacker ~= nil and attRoot == GameAdapter.getModelRoot(attacker)
 		end
 
 		local dir = nil
@@ -5507,13 +5837,14 @@ do
 		if not dir and typeof(props.CFrame) == "CFrame" then
 			dir = props.CFrame.LookVector
 		end
+		live = live and dir == nil
 		if not dir and attRoot then
 			dir = attRoot.CFrame.LookVector
 		end
 		if not dir and origin and myPos and (myPos - origin).Magnitude > 0.2 then
 			dir = (myPos - origin).Unit
 		end
-		return origin, dir, inferredSpeed
+		return origin, dir, inferredSpeed, live
 	end
 
 	local function captureForensicSnapshot(myPos)
@@ -5591,9 +5922,12 @@ do
 			GameAdapter.serverParryReadyAt = 0
 		elseif kind == "GUARDBREAK" then
 			Telemetry.stats.guardbreak = Telemetry.stats.guardbreak + 1
+			engineState.comboHits, engineState.lastHitAt = 2, now
 			GameAdapter.onHitOutcome(now)
 		elseif kind == "HIT" then
 			Telemetry.stats.hit = Telemetry.stats.hit + 1
+			engineState.comboHits = (now - (engineState.lastHitAt or 0)) < 1.2 and (engineState.comboHits or 0) + 1 or 1
+			engineState.lastHitAt = now
 			GameAdapter.onHitOutcome(now)
 		end
 
@@ -5615,6 +5949,11 @@ do
 		if kind == "HIT" or kind == "GUARDBREAK" then
 			if isUnhandled then
 				Telemetry.stats.unhandledHit = Telemetry.stats.unhandledHit + 1
+				for _, th in pairs(ParryEngine.activeThreats) do
+					if th.attName == attName then
+						note = ("%s, %s: %s"):format(tostring(note), tostring(th.src), th.triggered and "triggered" or tostring(th.lastGateReason or "no candidate"))
+					end
+				end
 			end
 			local _, myHrp = GameAdapter.getLocalCharacter()
 			forensic = captureForensicSnapshot(myHrp and myHrp.Position or nil)
@@ -5722,6 +6061,13 @@ do
 		local adjDelay = math.max(0.01, (tonumber(delaySec) or 0.15) - preElapsed)
 		local newHitTime = now + adjDelay
 
+		-- One rush = one threat: Go refines Start unless Start is already being answered
+		if spec.rushLead then
+			tKey = ("REPL:%s:%s%s"):format(instUid(attacker or key), key, idPart)
+			local old = ParryEngine.activeThreats[tKey]
+			if old and old.triggered and (now - (old.triggeredAt or 0)) <= 0.38 then return end
+		end
+
 		-- Spatial dedup for attackerless Shadows:Erupt vs nearby GreatSerpent:Emerge ANIM threat
 		if key == "Abilities/Ten-Shadows/Shadows" and subStr == "Erupt" and origin then
 			local lastE = engineState.lastSerpentErupt
@@ -5776,7 +6122,8 @@ do
 			entityCat           = entityCat,
 			origin              = origin,
 			dir                 = dir,
-			lockedOnMe          = (forceLockedOnMe == true) or spec.lockedOnMe or nil,
+			-- Face is who a sprint slash steers at: it lands from up to 19 studs (80 recorded, live v1328)
+			lockedOnMe          = (forceLockedOnMe == true) or spec.lockedOnMe or (props.Face ~= nil and props.Face == GameAdapter.getLocalCharacter()) or nil,
 			hitTime             = newHitTime,
 			bornAt              = now,
 			t0CompSec           = preElapsed,
@@ -6094,7 +6441,7 @@ do
 		elseif sp == "katana_heavy" then
 			local dly = (props.Variant == "Iai") and 0.600 or 0.510
 			local width = (props.Variant == "Iai") and 13.0 or 11.0
-			local reach = (props.Variant == "Iai") and 13.0 or 11.5
+			local reach = (props.Variant == "Iai") and 18.0 or 11.5
 			local existing = findMatchingAnimThreat(attacker, bodyModel, dly, 1.0, now)
 			if existing then
 				existing.hitTime = now + math.max(0.01, dly - preElapsed)
@@ -6257,9 +6604,15 @@ do
 		local myChar, myHrp = GameAdapter.getLocalCharacter()
 		local baseSpec = ReplicatorCatalog.SPECS[key]
 		if not baseSpec or baseSpec.kind == "ignore" then return end
+		if props.Index == "Summon" and myChar and props.Caster == myChar and type(props.Skill) == "string" then
+			ParryEngine.ownSummonUntil[props.Skill:gsub(" ", ""):sub(1, 6)] = os.clock() + 8
+		end
 
 		-- 1. Server combat outcomes (Parry, GuardFX Perfect, PerfectDodge, Hits/Block/Guardbreak)
 		if baseSpec.kind == "outcome" then
+			if key == "Combat/Hits" or key == "Combat/Parry" then
+				HitLearn.hitLanded(props.Attacker or props.Enemy, props.Character, os.clock())
+			end
 			if not myChar then return end
 			if key == "Combat/GuardFX" then
 				if props.Character == myChar and props.Index == "Perfect" then
@@ -6271,6 +6624,7 @@ do
 					local enemyInst = (typeof(props.Enemy) == "Instance" and props.Enemy) or nil
 					if enemyInst then cancelConditionalFollowups(enemyInst) end
 					recordServerOutcome("PARRY", enemyInst and enemyInst.Name or "?", "VisualPacket Combat/Parry")
+					if enemyInst then ParryEngine.staggeredUntil[enemyInst] = os.clock() + 0.4 end
 				end
 			elseif key == "Combat/PerfectDodge" then
 				if props.Character == myChar then
@@ -6323,7 +6677,7 @@ do
 		-- 2. Feint handling
 		if baseSpec.kind == "feint" or key == "Combat/Feint" then
 			if attacker then
-				ParryEngine.cancelAttackerThreats(attacker, nil, "Combat/Feint")
+				ParryEngine.cancelAttackerThreats(attacker, nil, "Combat/Feint", { bornBefore = os.clock() - 0.06 })
 			end
 			return
 		end
@@ -6346,6 +6700,13 @@ do
 		end
 		if spec and spec.clearCounter and attacker then
 			ParryEngine.activeCounters[attacker] = nil
+		end
+		if key == "Combat/ChargedPunch" and attacker then
+			ParryEngine.chargingUntil[attacker] = props.Index == "Charge" and now + 1.2 or nil
+		end
+		-- Ogi's first swing after Surge broke guard on every block (8 recorded, 0.4 to 3.7 s later), a parry works
+		if key == "Bosses/Ogi" and attacker and (props.Index == "Surge" or props.Index == "SurgeHit") then
+			ParryEngine.burningBladeUntil[attacker] = props.Index == "Surge" and now + 4.5 or nil
 		end
 		if spec and spec.kind == "ignore" then
 			if spec.special then
@@ -6385,6 +6746,9 @@ do
 		end
 
 		if not spec then return end
+		if spec.leave and attacker then
+			ParryEngine.dangerZones[attacker] = { till = now + spec.leave, radius = spec.radius }
+		end
 		if spec.requirePropTrue and props[spec.requirePropTrue] ~= true then return end
 		if spec.ignoreIfPropTrue and props[spec.ignoreIfPropTrue] == true then return end
 		if spec.onlyIfVictim and ReplicatorCatalog.victimOf(props) ~= myChar then return end
@@ -6477,7 +6841,7 @@ do
 				or (spec.launchIdx and idx ~= nil and spec.launchIdx[idx] == true)
 				or (idx == nil and spec.defaultLaunch == true)
 
-			local origin, dir, velSpeed = extractOriginAndDir(props, attacker, bodyModel, myHrp.Position)
+			local origin, dir, velSpeed, live = extractOriginAndDir(props, attacker, bodyModel, myHrp.Position)
 			if not origin then return end
 
 			if key == "Abilities/Technique-Extinguishment/Angel/Judgement" and idx == "Build" and attacker and tonumber(props.Scale) then
@@ -6507,12 +6871,15 @@ do
 						attacker            = attacker,
 						attName             = attacker and attacker.Name or (spec.src or key),
 						entityCat           = entityCat,
-						origin              = origin,
-						dir                 = dir,
+						origin              = not live and origin or nil,
+						dir                 = not live and dir or nil,
+						maxDy               = wReach > 24 and wReach or nil,
 						hitTime             = now + wDelay,
 						bornAt              = now,
 						t0CompSec           = preElapsed,
 						hitTimeLockedByRepl = true,
+						-- casters turn to us while charging: two live hits began with their back to us
+						lockedOnMe          = live and wReach > 24 and npcIsAfterMe(attacker),
 						src                 = (spec.src or key) .. ":Charge",
 						reach               = math.max(wReach, 14),
 						width               = math.max((spec.radius or 4.5) * 2.2, 9.0),
@@ -6661,7 +7028,7 @@ do
 
 			local isUnparry = runtimeUnparry or (spec.unparryable == true)
 			local isDirectVictim = (ReplicatorCatalog.victimOf(props) == myChar)
-			local origin, dir = extractOriginAndDir(props, attacker, bodyModel, myHrp.Position)
+			local origin, dir, _, live = extractOriginAndDir(props, attacker, bodyModel, myHrp.Position)
 			if spec.usePropsToAsCenter then
 				local impactPt = props.To or props.Strike or props.At or props.Target
 				if typeof(impactPt) == "Vector3" then
@@ -6675,12 +7042,26 @@ do
 				delaySec = math.clamp(diveDist / spec.diveSpeed, 0.04, maxFly)
 			end
 
+			-- An air kick hangs first: 35 recorded ones landed 0.55-0.62 s after Spin at any distance
+			if spec.kickDelay and props.Kick == true then delaySec = spec.kickDelay end
+
+			if spec.rushLead then
+				delaySec = spec.rushLead + math.max(0.03, ((myHrp.Position - (origin or myHrp.Position)).Magnitude - 6) / 75)
+			end
+
 			local shape = spec.shape or (spec.kind == "aoe" and "circle") or (spec.kind == "beam" and "ray") or "lane"
 			local reach = tonumber(props.Reach or props.Range or props.Length or props.Len or props.Half)
 				or (spec.kind == "aoe" and tonumber(props.Radius))
 				or spec.range or spec.reach or spec.radius or 12.0
 			if spec.useToRange and typeof(props.To) == "Vector3" and origin then
 				reach = math.clamp((props.To - origin).Magnitude, 3.0, math.max(reach, 40.0))
+				if spec.backReach and dir then
+					origin = origin - dir * spec.backReach
+					reach = reach + spec.backReach + 4
+				end
+			end
+			if spec.lockDir and tonumber(props.Speed) and tonumber(props.Time) then
+				reach = props.Speed * props.Time + 4
 			end
 			if spec.isDomain then
 				reach = math.max(reach, getLiveDomainRadius(attacker, reach))
@@ -6697,8 +7078,9 @@ do
 				existing.t0CompSec = preElapsed
 				existing.hitTimeLockedByRepl = true
 				existing.replKey = key
-				if origin then existing.origin = origin end
-				if dir then existing.dir = dir end
+				if not live then
+					existing.origin, existing.dir = origin or existing.origin, dir or existing.dir
+				end
 				if reach > (existing.reach or 0) then existing.reach = reach end
 				if width > (existing.width or 0) then existing.width = width end
 				if isDirectVictim then existing.lockedOnMe = true end
@@ -6715,6 +7097,7 @@ do
 				return
 			end
 
+			if live and not spec.lockDir then origin, dir = nil, nil end
 			spawnTimedThreat(key, spec, props, attacker, entityCat, origin, dir, delaySec, reach, width, shape, preElapsed, now, idx, isDirectVictim)
 		end
 	end
@@ -6752,9 +7135,13 @@ do
 			local dynHold = serverRem + (isGuardOnly and 0.185 or 0.160)
 			local maxCap = isGuardOnly and 0.50 or math.clamp((effParryWin or 0.25) + 0.09, 0.34, 0.46)
 			local holdSec = math.clamp(math.max(dynHold, (tonumber(S.parry.holdMs) or 195) / 1000), 0.16, maxCap)
+			-- These land over a long span (charged punch 0.10 to 0.40 s, sprint slash 0.20 to 0.49 s): keep guarding
+			local longHit = ref.src == "Combat:ChargedPunch:Ready" or tostring(ref.src):find(":RunAttack$") ~= nil
+			if longHit then holdSec = 0.46 end
 			fired, status = GameAdapter.pressBlock(holdSec, needFeint, {
 				blockBypass = ref.blockBypass == true,
 				guardOnly   = isGuardOnly,
+				maxHold     = longHit and holdSec or nil,
 				wasSwinging = defState.swinging == true,
 				hitEta      = candidate.eta,
 				effParryWin = effParryWin,
@@ -6893,6 +7280,34 @@ do
 		return fired, status
 	end
 
+	-- Point we must look at right now for the guard to cover the next hit, or nil
+	function ParryEngine.getFacePoint()
+		local face = ParryEngine.face
+		if not face or os.clock() > face.till then return nil end
+		local root = face.attacker and GameAdapter.getModelRoot(face.attacker)
+		return root and root.Position or face.origin
+	end
+
+	local function turnToThreat(myHrp)
+		local point = ParryEngine.getFacePoint()
+		local hum = myHrp.Parent:FindFirstChildOfClass("Humanoid")
+		if not point then
+			if engineState.heldRotation then
+				engineState.heldRotation = nil
+				if hum then hum.AutoRotate = true end
+			end
+			return
+		end
+		-- running turns the body back toward the move direction every frame
+		if hum and hum.AutoRotate then
+			hum.AutoRotate = false
+			engineState.heldRotation = true
+		end
+		local flat = Vector3.new(point.X - myHrp.Position.X, 0, point.Z - myHrp.Position.Z)
+		if flat.Magnitude < 0.5 or flat.Unit:Dot(myHrp.CFrame.LookVector) > 0.94 then return end
+		myHrp.CFrame = CFrame.lookAt(myHrp.Position, myHrp.Position + flat)
+	end
+
 	local function stepEngine()
 		local now = os.clock()
 		local rawDt = math.clamp(now - engineState.lastStepClock, 0.001, 0.25)
@@ -6901,6 +7316,7 @@ do
 		engineState.lagDt = (engineState.lagDt or 0.016) * 0.78 + math.min(rawDt, 0.085) * 0.22
 
 		local effParryWin, _, hasPerfectParry = GameAdapter.getEffectiveParryWindows()
+		GameAdapter.confirmRelease(now)
 
 		-- Release expired virtual block cleanly ONLY if no safe parryable follow-up lands inside our parry window
 		if GameAdapter.ourBlockHeld and now >= GameAdapter.ourBlockReleaseAt then
@@ -6932,6 +7348,11 @@ do
 
 		local myPos = myHrp.Position
 		local myVel = myHrp.AssemblyLinearVelocity
+		-- The server judges a hit by where it last heard we were, about 0.1 s behind our screen
+		local trail = engineState.posTrail
+		trail[#trail + 1] = { at = now, pos = myPos }
+		while trail[2] and now - trail[2].at >= 0.10 do table.remove(trail, 1) end
+		local serverPos = trail[1].pos
 
 		if ClientCtx.StaffPaused or (not S.parry.enabled and not S.parry.showHitboxes) then
 			if S.parry.showHitboxes then pcall(HitboxMath.clearVisualizer) end
@@ -6979,6 +7400,7 @@ do
 		local parryTrigSec, dodgeTrigSec, pingCompSec = ParryEngine.computeTriggerWindows(effParryWin, pingMs, S.parry, hasPerfectParry, engineState.lagDt)
 		local extraPad = tonumber(S.parry.extraRange) or 2.2
 
+		turnToThreat(myHrp)
 		table.clear(ParryEngine.visualThreats)
 		local candidates = engineState.candidates
 		table.clear(candidates)
@@ -7050,7 +7472,9 @@ do
 						local attHrp = att and GameAdapter.getModelRoot(att)
 						local origin = th.origin or (attHrp and attHrp.Position)
 						local dir    = th.dir or (attHrp and attHrp.CFrame.LookVector) or Vector3.new(0, 0, -1)
-						local attVel = attHrp and attHrp.AssemblyLinearVelocity or Vector3.zero
+						local attVel = attHrp and not th.origin and attHrp.AssemblyLinearVelocity or Vector3.zero
+						th.turnsToMe = not th.origin and npcIsAfterMe(att)
+						if att and now < (ParryEngine.burningBladeUntil[att] or 0) then th.blockBypass = true end
 
 						if origin then
 							local curDist = (myPos - origin).Magnitude
@@ -7068,6 +7492,9 @@ do
 								inBox, curDist, facingDeg = HitboxMath.evaluateMeleeOrBeam(
 									origin, dir, attVel, myPos, myVel, math.max(eta, 0), th, extraPad
 								)
+								if not inBox and (serverPos - myPos).Magnitude > 1.5 then
+									inBox = HitboxMath.evaluateMeleeOrBeam(origin, dir, attVel, serverPos, Vector3.zero, 0, th, extraPad)
+								end
 							end
 
 							th.lastDist = curDist
@@ -7171,6 +7598,7 @@ do
 			local defState = GameAdapter.getDefenseState()
 			local preFeintLead = math.clamp((pingMs / 1000) + 0.055, 0.115, 0.21)
 			local feintWaitFloor = math.max(0.055, pingCompSec * 0.78)
+			local turning = false
 			for i = 1, #candidates do
 				local bestCandidate = candidates[i]
 				local ref = bestCandidate.ref
@@ -7184,7 +7612,9 @@ do
 						local cosAngle = myFlatLook.Unit:Dot(toThreat.Unit)
 						local minCos = (AC_LIMITS.guard and AC_LIMITS.guard.facingConeCos) or 0.4226
 						if cosAngle < minCos then
-							if defState.canDodge and (S.parry.mode or "Smart (Parry+Dodge)") ~= "Parry Only" then
+							if S.parry.autoFace then
+								fallbackNote = fallbackNote or "turning"
+							elseif defState.canDodge and (S.parry.mode or "Smart (Parry+Dodge)") ~= "Parry Only" then
 								action = "Dodge"
 								fallbackNote = "facing_away_dodge"
 							end
@@ -7196,6 +7626,12 @@ do
 					-- Subtract already-applied T0 downlink compensation so T0 threats never double-compensate!
 					local t0Adj = math.min(ref.t0CompSec or 0, pingCompSec * 0.55)
 					local winSec = math.max(0.045, baseWin - t0Adj)
+					-- The turn needs one ping to reach the server, like the press, plus a few frames
+					if action ~= "Dodge" and S.parry.autoFace and not turning and bestCandidate.eta <= winSec + 0.10 then
+						turning = true
+						ParryEngine.face = { attacker = ref.attacker, origin = bestCandidate.origin, till = now + bestCandidate.eta + 0.05 }
+						turnToThreat(myHrp)
+					end
 					-- Layer A Proactive Pre-Feint: cancel own M1 swing ~115-210ms BEFORE trigger window so server clears Swing first!
 					if defState.swinging and S.parry.feintOwnSwing and bestCandidate.effEta <= (winSec + preFeintLead) and bestCandidate.eta >= -0.02 then
 						if (now - (GameAdapter.lastFeintFireAt or 0)) >= 0.24 then
@@ -7226,8 +7662,8 @@ do
 					end
 				elseif ref then
 					ref.lastGateReason = fallbackNote or (defState and defState.reason) or "gated"
-					-- Anti-Guardbreak: never sit holding a stale static Block into an imminent guardbreak when Parry is on CD!
-					if GameAdapter.ourBlockHeld and (ref.guardbreak or ref.unparryable or ref.isGrab)
+					-- Never sit holding a stale static Block into a grab when Parry is on CD!
+					if GameAdapter.ourBlockHeld and (ref.unparryable or ref.isGrab)
 						and (not defState.canParry) and bestCandidate.eta <= (parryTrigSec + 0.04) and bestCandidate.eta >= -0.02
 					then
 						local heldAge = now - GameAdapter.ourBlockDownAt
@@ -7239,6 +7675,20 @@ do
 			end
 		elseif (not S.parry.enabled) and #candidates > 0 then
 			candidates[1].ref.lastGateReason = "ap_off"
+		end
+
+		-- Burst works through stun and nothing lands during it (28.9 s cooldown, live v1328). Use it on the second
+		-- hit of a chain, a broken guard, or when a parried punch left us stunned with another hit coming
+		if S.parry.enabled and S.parry.comboBreaker and now - (engineState.lastBurstAt or 0) > 0.5
+			and GameAdapter.getDefenseState().stunned
+			and ((engineState.comboHits or 0) >= 2 and now - engineState.lastHitAt < 0.6
+				or candidates[1] and candidates[1].eta > 0.06 and candidates[1].eta < 0.6)
+		then
+			engineState.lastBurstAt = now
+			if GameAdapter.fireHotbarMove("Burst") then
+				engineState.comboHits = 0
+				pushLog({ kind = "BURST", ev = "BURST", note = "Combo breaker" })
+			end
 		end
 
 		-- 4. Render 3D Hitbox Visualizer inside pcall so visuals can NEVER disrupt combat defense
@@ -7325,54 +7775,17 @@ do
 		if isAliveEpoch() then hookLocalHealthDiagnostics(ch) end
 	end))
 
-	local vpConn = nil
-	if GameAdapter.VisualPacket and GameAdapter.VisualPacket.OnClientEvent then
-		local vpSignal = GameAdapter.VisualPacket.OnClientEvent
-		if type(ENV.__FluffyVisualPacketFns) ~= "table" then
-			ENV.__FluffyVisualPacketFns = setmetatable({}, { __mode = "k" })
+	regConn(GameAdapter.connectVisualPacket(function(packet)
+		if not isAliveEpoch() then return end
+		-- NEVER call ClientCtx.elevateThread() here: VisualPacket runs on Networker.Task's coroutine pool,
+		-- and leaving identity 8 breaks Replicator:OnQueue() require() calls across the entire game!
+		local ok, err = pcall(ParryEngine.handleVisualPacket, packet)
+		if not ok then
+			warn("[Fluffy Calamity][VisualPacket] " .. tostring(err))
 		end
-		if ENV.__FluffyVisualPacketConn then
-			pcall(function() ENV.__FluffyVisualPacketConn:Disconnect() end)
-			ENV.__FluffyVisualPacketConn = nil
-		end
-		pcall(function()
-			local seen = {}
-			local cur = vpSignal.Next
-			local steps = 0
-			while cur and cur ~= vpSignal and not seen[cur] and steps < 128 do
-				seen[cur] = true
-				steps = steps + 1
-				local nxt = cur.Next
-				if cur.Function and ENV.__FluffyVisualPacketFns[cur.Function] then
-					pcall(function() cur:Disconnect() end)
-				end
-				cur = nxt
-			end
-		end)
-
-		local function onVisualPacket(packet)
-			if not isAliveEpoch() then return end
-			-- NEVER call ClientCtx.elevateThread() here: VisualPacket runs on Networker.Task's coroutine pool,
-			-- and leaving identity 8 breaks Replicator:OnQueue() require() calls across the entire game!
-			local ok, err = pcall(ParryEngine.handleVisualPacket, packet)
-			if not ok then
-				warn("[Fluffy Calamity][VisualPacket] " .. tostring(err))
-			end
-		end
-		ENV.__FluffyVisualPacketFns[onVisualPacket] = true
-		vpConn = vpSignal:Connect(onVisualPacket)
-		ENV.__FluffyVisualPacketConn = vpConn
-		regConn(vpConn)
-	end
+	end))
 
 	regCleanup(function()
-		if vpConn then
-			pcall(function() vpConn:Disconnect() end)
-			if ENV.__FluffyVisualPacketConn == vpConn then
-				ENV.__FluffyVisualPacketConn = nil
-			end
-			vpConn = nil
-		end
 		local toDetach = {}
 		for model in pairs(ParryEngine.watchedEntities) do
 			toDetach[#toDetach + 1] = model
@@ -8396,14 +8809,17 @@ do (function()
 	local activeQuestPins = {}   -- array of { pos, title, sub, kind, color, isPrimary }
 	local activeTrailNodes = {}  -- array of Vector3 for 3D residue path
 
-	local function resolveQuestTargets(myPos)
+	-- onlyQuest limits the result to that one entry of the quest book
+	local function resolveQuestTargets(myPos, modeOverride, onlyQuest)
 		table.clear(activeQuestPins)
 		table.clear(activeTrailNodes)
 
-		local mode = S.quest.mode or "Active Quest & Mission"
+		local mode = modeOverride or S.quest.mode or "Active Quest & Mission"
+
+		if onlyQuest then mode = "Active Quest & Mission" end
 
 		-- 0. Waiting Mission Pickup Car (MissionPickup._cars -> exact Park.Position / PickupZone)
-		if mode ~= "Nearby Quest Givers" and MissionPickupMod and type(MissionPickupMod._cars) == "table" then
+		if not onlyQuest and mode ~= "Nearby Quest Givers" and MissionPickupMod and type(MissionPickupMod._cars) == "table" then
 			for _, car in pairs(MissionPickupMod._cars) do
 				if type(car) == "table" and car.mine == true and not car.boardAt and not car.leaving and not car.gone then
 					local parkPos = (car.pin and typeof(car.pin.base) == "Vector3" and car.pin.base)
@@ -8426,7 +8842,7 @@ do (function()
 		end
 
 		-- 1. Active Mission / Dungeon Targets (MissionMarkers.State().targets — verified v1301 schema)
-		if mode ~= "Nearby Quest Givers" and MissionMarkersMod and type(MissionMarkersMod.State) == "function" then
+		if not onlyQuest and mode ~= "Nearby Quest Givers" and MissionMarkersMod and type(MissionMarkersMod.State) == "function" then
 			local okSt, st = pcall(MissionMarkersMod.State)
 			if okSt and type(st) == "table" and st.on == true and type(st.targets) == "table" then
 				local missionCandidates = {}
@@ -8462,15 +8878,16 @@ do (function()
 		end
 
 		-- 1b. Active Clan Work objective / residue trail (PlayerScripts/ClanWork.luau)
-		if mode ~= "Nearby Quest Givers" and LocalPlayer:GetAttribute("ClanJob") ~= nil then
+		if not onlyQuest and mode ~= "Nearby Quest Givers" and LocalPlayer:GetAttribute("ClanJob") ~= nil then
 			local clanExtra = MissionMarkersMod and type(MissionMarkersMod.Extra) == "table" and MissionMarkersMod.Extra["clan_work"] or nil
 			local cPos = clanExtra and (getModelPos(clanExtra.model) or (typeof(clanExtra.base) == "Vector3" and clanExtra.base)) or nil
 			if not cPos then
 				local rawTrail = LocalPlayer:GetAttribute("ClanJobTrail")
 				if type(rawTrail) == "string" and rawTrail ~= "" then
 					local okT, pts = pcall(HttpService.JSONDecode, HttpService, rawTrail)
-					if okT and type(pts) == "table" and #pts > 0 then
-						cPos = vecFromArr(pts[#pts])
+					local marks = okT and type(pts) == "table" and pts.marks
+					if type(marks) == "table" and #marks > 0 then
+						cPos = vecFromArr(marks[#marks])
 					end
 				end
 			end
@@ -8563,7 +8980,7 @@ do (function()
 		if book and type(book.q) == "table" then
 			local orderedQuests = {}
 			for _, q in ipairs(book.q) do
-				if type(q) == "table" then
+				if type(q) == "table" and (not onlyQuest or q.id == onlyQuest) then
 					local isTracked = (tostring(q.id or "") == trackedId)
 					if mode ~= "Tracked Quest Only" or isTracked or trackedId == "" then
 						orderedQuests[#orderedQuests + 1] = { q = q, tracked = isTracked }
@@ -8749,7 +9166,7 @@ do (function()
 			end
 		end
 
-		if #activeQuestPins > 0 and mode ~= "All Active Quests" then
+		if onlyQuest or (#activeQuestPins > 0 and mode ~= "All Active Quests") then
 			return
 		end
 
@@ -9574,8 +9991,8 @@ do (function()
 		return (S.move.flyEnabled == true) or (Movement.tweenActive == true) or (Movement.permaEvading == true)
 	end
 
-	function Movement.resolvePrimaryQuestPin(myPos)
-		resolveQuestTargets(myPos or Vector3.zero)
+	function Movement.resolvePrimaryQuestPin(myPos, mode, onlyQuest)
+		resolveQuestTargets(myPos or Vector3.zero, mode, onlyQuest)
 		return activeQuestPins[1], activeQuestPins, activeTrailNodes
 	end
 
@@ -9584,10 +10001,84 @@ do (function()
 	Movement.resolveStoryRegionPos = StoryHelper.regionAnchor
 	Movement.getDecodedQuestBook   = getDecodedQuestBook
 
+	-- Teleport travel: jump once, then hold still until the ground has streamed in under us
+	local teleport = { pin = nil, from = nil, startedAt = 0, checkUntil = 0, refused = 0, blockedUntil = 0 }
+	Movement.teleport = teleport
+	local teleportRay = RaycastParams.new()
+	teleportRay.FilterType = Enum.RaycastFilterType.Exclude
+
+	function Movement.tryTeleport(ch, hrp, goalPos, walkOnly)
+		if teleport.pin then return true end
+		local limits = AC_LIMITS.movement
+		local now = os.clock()
+		if walkOnly or S.move.travelMode ~= "Teleport" or now < teleport.blockedUntil
+			or (now - teleport.startedAt) < limits.teleportGapSec
+			or (goalPos - hrp.Position).Magnitude < limits.teleportMinDist
+			or goalPos.Y < AC_LIMITS.automation.voidFloorY
+			or LocalPlayer:GetAttribute("InRaid") ~= nil
+		then
+			return false
+		end
+		if isLocalInCombat(ch) and GameAdapter.SafeZone and type(GameAdapter.SafeZone.At) == "function" then
+			local okSz, inSz = pcall(GameAdapter.SafeZone.At, goalPos)
+			if okSz and inSz == true then return false end
+		end
+		teleport.from = hrp.Position
+		teleport.pin = goalPos
+		teleport.startedAt = now
+		regTask(task.spawn(function()
+			pcall(LocalPlayer.RequestStreamAroundAsync, LocalPlayer, goalPos, 3)
+		end))
+		hrp.CFrame = hrp.CFrame.Rotation + goalPos
+		return true
+	end
+
+	-- Returns true while the jump still owns the character
+	local function stepTeleportPin(ch, hrp, now)
+		local limits = AC_LIMITS.movement
+		if teleport.pin then
+			local held = now - teleport.startedAt
+			teleportRay.FilterDescendantsInstances = { ch }
+			local grounded = Workspace:Raycast(teleport.pin + Vector3.new(0, 3, 0), Vector3.new(0, -150, 0), teleportRay) ~= nil
+			if held >= limits.teleportPinMaxSec or (held >= limits.teleportPinMinSec and grounded) then
+				teleport.landed = teleport.pin
+				teleport.pin = nil
+				teleport.checkUntil = now + 1.5
+			else
+				hrp.CFrame = hrp.CFrame.Rotation + teleport.pin
+			end
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+			softLandUntil = math.max(softLandUntil, now + 0.65)
+			return true
+		end
+		if teleport.checkUntil > 0 then
+			-- Back where we jumped from means the server refused it
+			if (hrp.Position - teleport.from).Magnitude < 20 and (hrp.Position - teleport.landed).Magnitude > 25 then
+				teleport.checkUntil = 0
+				teleport.refused = teleport.refused + 1
+				if teleport.refused >= 2 then
+					teleport.refused = 0
+					teleport.blockedUntil = now + limits.teleportRetrySec
+					ClientCtx.notify("Teleport Refused", "The server sent us back twice. Flying for a minute.", 4)
+				end
+			elseif now >= teleport.checkUntil then
+				teleport.checkUntil = 0
+				teleport.refused = 0
+			end
+		end
+		return false
+	end
+
 	-- Shared speed-clamped, void-floor-guarded CFrame stepper for Fast Travel & Auto Farm
-	function Movement.stepTowardPoint(ch, hrp, goalPos, reqSpeed, dt, liftClearance, lookTarget)
+	-- walkOnly keeps the trip on foot speed, for leading an ally who has to follow
+	function Movement.stepTowardPoint(ch, hrp, goalPos, reqSpeed, dt, liftClearance, lookTarget, walkOnly)
+		lookTarget = ParryEngine.getFacePoint() or lookTarget
 		if not ch or not hrp or typeof(goalPos) ~= "Vector3" then return false, 999 end
 		if isBlueFloatWindow(ch) or ch:GetAttribute("HeldAt") ~= nil then return false, 999 end
+		if Movement.tryTeleport(ch, hrp, goalPos, walkOnly) then
+			return false, (goalPos - hrp.Position).Magnitude
+		end
 		local voidFloor = (AC_LIMITS.automation and AC_LIMITS.automation.voidFloorY) or -180
 		local safeGoal = Vector3.new(goalPos.X, math.max(goalPos.Y, voidFloor), goalPos.Z)
 
@@ -9681,9 +10172,15 @@ do (function()
 				end
 
 				local spot = nil
-				if gateInst and gateInst:IsA("PVInstance") and b.Kind ~= "WorldBoss" then
+				-- A gate keeps its position in attributes even while unloaded. The arena is on its Out side and the
+				-- mist only starts the fight from the other one. The journal's Door can be far off (Choso's is the cave entrance)
+				local center, out = gateInst and gateInst:GetAttribute("Center"), gateInst and gateInst:GetAttribute("Out")
+				if typeof(center) == "Vector3" and typeof(out) == "Vector3" then
+					spot = center - out * 5.5
+				elseif gateInst and gateInst:IsA("PVInstance") and b.Kind ~= "WorldBoss" then
 					local okP, cf = pcall(gateInst.GetPivot, gateInst)
-					if okP and typeof(cf) == "CFrame" then spot = cf.Position end
+					-- A gate that isn't streamed in has no parts, and its pivot reads as the map origin
+					if okP and typeof(cf) == "CFrame" and cf.Position.Magnitude > 1 then spot = cf.Position end
 				end
 				if not spot and BossWhereMod then
 					local okW, res = pcall(BossWhereMod, b.Key)
@@ -9756,7 +10253,7 @@ do (function()
 	regConn(RunService.PreSimulation:Connect(function()
 		if not isAliveEpoch() then return end
 		local wantNoclip = (not ClientCtx.StaffPaused)
-			and (S.move.noclipEnabled or Movement.tweenActive or Movement.farmDriving or Movement.permaEvading)
+			and (S.move.noclipEnabled or Movement.tweenActive or Movement.farmDriving or Movement.permaEvading or teleport.pin ~= nil)
 		local ch, hrp = GameAdapter.getLocalCharacter()
 
 		if wantNoclip and ch then
@@ -9809,16 +10306,20 @@ do (function()
 
 		local ch, hrp, hum = GameAdapter.getLocalCharacter()
 		if not ch or not hrp or not hum then
+			teleport.pin = nil
+			teleport.checkUntil = 0
 			if Movement.tweenActive then
 				Movement.stopTween("Stopped (Respawning)")
 			end
 			return
 		end
 		if ch:GetAttribute("HeldAt") ~= nil or ch:GetAttribute("Died") or LocalPlayer:GetAttribute("InCutscene") == true then
+			teleport.pin = nil
 			return
 		end
 
 		local now = os.clock()
+		if stepTeleportPin(ch, hrp, now) then return end
 		local stepDt = math.clamp(dt, 0.001, 0.05)
 		local limits = AC_LIMITS.movement
 
@@ -9907,6 +10408,7 @@ do (function()
 			local flatVec = Vector3.new(goalPos.X - curPos.X, 0, goalPos.Z - curPos.Z)
 			local flatDist = flatVec.Magnitude
 			local totalDist = (goalPos - curPos).Magnitude
+			if Movement.tryTeleport(ch, hrp, goalPos) then return end
 
 			if totalDist <= 3.2 then
 				hrp.CFrame = hrp.CFrame.Rotation + goalPos
@@ -11111,7 +11613,6 @@ do (function()
 
 	local ShrineMod        = nil
 	local RaidsMod         = nil
-	local BountyMod        = nil
 	local MissionsMod      = nil
 	local MissionMarkers   = nil
 	local MissionPickupMod = nil
@@ -11121,7 +11622,6 @@ do (function()
 		if titan then
 			if titan:FindFirstChild("Shrine") then ShrineMod = require(titan.Shrine) end
 			if titan:FindFirstChild("Raids") then RaidsMod = require(titan.Raids) end
-			if titan:FindFirstChild("Bounty") then BountyMod = require(titan.Bounty) end
 			if titan:FindFirstChild("Missions") then MissionsMod = require(titan.Missions) end
 		end
 	end)
@@ -11133,6 +11633,16 @@ do (function()
 			if vis:FindFirstChild("MissionPickup") then MissionPickupMod = require(vis.MissionPickup) end
 		end
 	end)
+
+	-- List without the missing entries; ipairs would stop at the first one
+	local function present(...)
+		local list = {}
+		for i = 1, select("#", ...) do
+			local value = select(i, ...)
+			if value then list[#list + 1] = value end
+		end
+		return list
+	end
 
 	local function getRemotes()
 		return GameAdapter.Remotes
@@ -11283,7 +11793,6 @@ do (function()
 	local lastMissionDoneAt = 0
 	local lastRaidStartAt   = 0
 	local lastRaidSkipAt    = 0
-	local lastBountyPollAt  = 0
 	local shrineKneelOwned  = false
 	local shrineBusy        = false
 	local shrineBackoffTo   = 0
@@ -11481,7 +11990,7 @@ do (function()
 		lastTalkAdvance  = 0,
 		activeHoldPrompt = nil,
 		activeHoldKey    = nil,
-		escortPath       = { wps = nil, idx = 1, goal = nil, at = 0, computing = false, noPath = false },
+		escortPath       = { wps = nil, idx = 1, at = 0, computing = false, fails = 0 },
 		phoneState       = nil,
 		phoneNote        = nil,
 		rbTrack          = nil,
@@ -11514,7 +12023,7 @@ do (function()
 		promoCheckedAt = 0,
 		promoFetching  = false,
 		vouchTried     = {},
-		vouchBusy      = false,
+		arrivedAt      = nil,
 	}
 
 	local function releaseActivePromptHold()
@@ -12047,9 +12556,17 @@ do (function()
 		for _, th in pairs(ParryEngine.activeThreats or {}) do
 			if type(th) == "table" and not th.triggered and type(th.hitTime) == "number" then
 				local eta = th.hitTime - now
-				if eta >= -0.06 and eta <= yieldWindow then
+				if eta >= -0.06 and eta <= yieldWindow and (th.lastDist or 0) <= (th.reach or 9) + 14 then
 					return true, (th.unparryable and "rolling" or "incoming_attack")
 				end
+			end
+		end
+		-- A charged hit can land any moment, and our own punch would leave us open for it
+		local _, myHrp = GameAdapter.getLocalCharacter()
+		for model, till in pairs(ParryEngine.chargingUntil) do
+			local root = now < till and model.Parent and GameAdapter.getModelRoot(model)
+			if root and myHrp and (root.Position - myHrp.Position).Magnitude <= 16 then
+				return true, "incoming_attack"
 			end
 		end
 		return false, nil
@@ -12474,21 +12991,25 @@ do (function()
 		return cur, math.max(mx, 1), nil
 	end
 
+	local EXECUTE_REACH = 5.2 -- GripPrompt.luau
+
 	local function isDownedExecuteTarget(model, curHp)
 		if not curHp or curHp <= 0 or model:GetAttribute("Died") == true then
 			return false
 		end
-		return (model:GetAttribute("Limp") == true)
-			or (model:GetAttribute("DownKill") == true)
-			or (tostring(model:GetAttribute("state") or "") == "Knocked")
+		-- All the game's own Grip prompt checks. Limp is only the ragdoll of a heavy hit, on healthy enemies too
+		return model:GetAttribute("KnockedDown") == true
 	end
 
+	-- onlyBosses: true = bosses only, "none" = no world bosses, false = anything hostile
 	local function isHostilePvETarget(model, myChar, onlyBosses, now)
 		if not model or model == myChar or not model:IsA("Model") or not model.Parent then
 			return false
 		end
 		local exp = targetBlacklist[model]
 		if exp and now < exp then return false end
+		local questOf = model:GetAttribute("StoryQuestFoe")
+		if questOf ~= nil and questOf ~= LocalPlayer.UserId then return false end -- someone else's quest, pays us nothing
 		if Players:GetPlayerFromCharacter(model) ~= nil then return false end -- PvE farm never attacks players (EC-034)
 		if model:GetAttribute("SpawnProtected") == true
 			or model:GetAttribute("Died") == true
@@ -12539,7 +13060,8 @@ do (function()
 			or model:GetAttribute("Mammoth") ~= nil
 			or ((tonumber(model:GetAttribute("KaisenGrade")) or 0) >= 6 and (tonumber(model:GetAttribute("KaisenAggro") or 0) > 0))
 
-		if onlyBosses and not isBoss then return false end
+		if onlyBosses == "none" and model:GetAttribute("ChallengeBoss") ~= nil then return false end
+		if onlyBosses == true and not isBoss then return false end
 
 		-- Peaceful townsfolk, Jujutsu Tech Instructors & passive Kaisen NPCs (EC-033 + live v1304 Kaisen/Assessor fix)
 		-- Note: RaidFoe enemies (Kukuru Unit, Warehouse Intruders, Raid Curses) carry NoReward=true and are always hostile!
@@ -12633,6 +13155,7 @@ do (function()
 				end
 				local d = (hrp.Position - refPos).Magnitude
 				local scoreDist = isBoss and (d * 0.65) or d
+				if m == engagedTarget then scoreDist = scoreDist * 0.45 end -- finish one before starting the next
 				if scoreDist < bestDist then
 					bestDist = scoreDist
 					bestModel = m
@@ -12664,12 +13187,14 @@ do (function()
 		if not hrp or not hrp.Parent or hrp.Anchored then
 			return false
 		end
+		-- isnetworkowner alone also says yes to other players; a body we really simulate is never received
+		local okAge, recAge = pcall(function() return hrp.ReceiveAge end)
+		if not okAge or recAge ~= 0 then return false end
 		if hasIsNetOwner then
 			local ok, owned = pcall(isnetworkowner, hrp)
 			return ok and owned == true
 		end
-		local okAge, recAge = pcall(function() return hrp.ReceiveAge end)
-		return okAge and recAge == 0 and not hrp.Anchored
+		return true
 	end
 	InstaKill.isEntityNetworkOwned = isEntityNetworkOwned
 
@@ -12700,7 +13225,8 @@ do (function()
 					pcall(function() rec.hum.Health = rec.beforeHp end)
 				end
 				rec.tries = 0
-				rec.backoffUntil = now + 0.35
+				rec.refused = (rec.refused or 0) + 1
+				rec.backoffUntil = rec.refused >= 3 and math.huge or now + 0.35 -- three refusals: leave this enemy to Execute
 			end
 		end
 
@@ -12731,7 +13257,7 @@ do (function()
 		local seen = {}
 		local pool = {}
 		local world = Workspace:FindFirstChild("World")
-		for _, folder in ipairs({ world and world:FindFirstChild("Entities"), world and world:FindFirstChild("Missions") }) do
+		for _, folder in ipairs(present(world and world:FindFirstChild("Entities"), world and world:FindFirstChild("Missions"))) do
 			if folder then
 				for _, m in ipairs(folder:GetChildren()) do
 					if m:IsA("Model") and not seen[m] then
@@ -12775,7 +13301,7 @@ do (function()
 					local labelName = getPrettyEnemyName(m)
 
 					-- Auto-finish downed Curse Users / Sorcerers when within Execute reach
-					if isDownedExecuteTarget(m, curHp) and dist <= 7.5 and (now - lastExecuteAt) >= 0.65 then
+					if isDownedExecuteTarget(m, curHp) and dist <= EXECUTE_REACH and (now - lastExecuteAt) >= 0.65 then
 						if not Automation.shouldYieldToDefense(now) then
 							lastExecuteAt = now
 							GameAdapter.tapAction("Execute")
@@ -12807,6 +13333,8 @@ do (function()
 								end)
 							end
 							activeActionLabel = ("Killing %s (%d%% HP)"):format(labelName, math.clamp(math.floor(hpPct + 0.5), 0, 100))
+						elseif rec.refused and rec.refused >= 3 then
+							waitingLabel = ("Skipped %s, the server refused 3 times"):format(labelName)
 						end
 					elseif dist < closestWaitDist then
 						closestWaitDist = dist
@@ -12815,7 +13343,7 @@ do (function()
 								labelName, math.floor(effThreshold + 0.5), math.clamp(math.floor(hpPct + 0.5), 0, 100)
 							)
 						else
-							waitingLabel = ("Hit %s closer to claim kill"):format(labelName)
+							waitingLabel = ("The server runs %s, finishing it once it's down"):format(labelName)
 						end
 					end
 				end
@@ -12854,7 +13382,9 @@ do (function()
 	local function engageEnemy(myChar, myHrp, targetModel, targetHrp, curHp, maxHp, dt, now)
 		local lim = AC_LIMITS.automation
 
-		-- 12-second zero-damage anti-stuck watchdog (QoL #4, EC-039)
+		-- 12-second zero-damage anti-stuck watchdog (QoL #4, EC-039). Time spent defending doesn't count
+		local yieldDef, yieldReason = Automation.shouldYieldToDefense(now)
+		if yieldDef then engagedLastDropAt = engagedLastDropAt + dt end
 		if engagedTarget ~= targetModel then
 			engagedTarget = targetModel
 			engagedBestHp = curHp
@@ -12872,7 +13402,19 @@ do (function()
 		end
 
 		stopChargingCe()
-		local yieldDef, yieldReason = Automation.shouldYieldToDefense(now)
+
+		-- Step out of a burst or burning ground; guard and dash keep working on the way
+		local zone = ParryEngine.dangerZones[targetModel]
+		if zone and now < zone.till and (now - (GameAdapter.lastDashFireAt or 0)) >= lim.dodgeYieldSec then
+			local away = (myHrp.Position - targetHrp.Position) * Vector3.new(1, 0, 1)
+			away = (away.Magnitude > 0.1) and away.Unit or -targetHrp.CFrame.LookVector
+			local out = targetHrp.Position + away * (zone.radius + 3)
+			if RaidHelper.isActive() then out = RaidHelper.clampPos(out, now) end
+			Movement.setFarmDriving(true)
+			Movement.stepTowardPoint(myChar, myHrp, out, S.move.tweenSpeed, dt, 0, targetHrp.Position)
+			Automation.status = "Stepping out of danger..."
+			return true
+		end
 
 		-- Yield CFrame lock during directional dodge roll so we evade unblockables cleanly (EC-016)
 		if yieldReason == "rolling" then
@@ -12883,8 +13425,13 @@ do (function()
 
 		-- Downed enemy -> approach within 4.2st & Execute (B) (EC-041)
 		local downed = isDownedExecuteTarget(targetModel, curHp)
+		if downed and sustainState.spareDowned then
+			targetBlacklist[targetModel] = now + 30.0
+			engagedTarget = nil
+			return false
+		end
 		local distSetting = math.clamp(tonumber(S.farm.distance) or 6, 3, 14)
-		local style = tostring(S.farm.style or "Stay Behind")
+		local style = tostring(S.farm.style or "Stay Below")
 		local tCF = targetHrp.CFrame
 		local tPos = tCF.Position
 
@@ -12895,7 +13442,7 @@ do (function()
 		elseif style == "Stay Below" then
 			local backFlat = Vector3.new(tCF.LookVector.X, 0, tCF.LookVector.Z)
 			backFlat = (backFlat.Magnitude > 0.01) and backFlat.Unit or Vector3.new(0, 0, -1)
-			local yOff = math.clamp(distSetting, 4.5, 8.0)
+			local yOff = math.clamp(distSetting, 3.0, 8.0)
 			local floorMin = (AC_LIMITS.automation.voidFloorY or -180) + 6
 			-- Tiny 0.45-stud horizontal offset prevents CFrame.lookAt vertical singularity while keeping us directly beneath target
 			desiredPos = Vector3.new(
@@ -12990,17 +13537,16 @@ do (function()
 		end
 
 		if downed then
-			if (now - lastExecuteAt) >= 0.65 and rawDist <= 7.5 then
+			if (now - lastExecuteAt) >= 0.65 and rawDist <= EXECUTE_REACH then
 				lastExecuteAt = now
 				GameAdapter.tapAction("Execute")
 			end
 			return true
 		end
 
-		-- Guardbreak blocking foes with Heavy / Critical (R) (EC-037)
-		local foeBlocking = (tostring(targetModel:GetAttribute("state") or "") == "Block")
-			or (targetModel:GetAttribute("Blocking") == true)
-		if (foeBlocking or (now - lastHeavyAt) >= 4.2) and (now - lastHeavyAt) >= lim.heavyCooldownSec and rawDist <= 10.5 then
+		-- Critical (R) only on an enemy we just parried: it can't be cancelled, and otherwise 8 of 43 got parried back (EC-037)
+		local staggered = now < (ParryEngine.staggeredUntil[targetModel] or 0)
+		if staggered and (now - lastHeavyAt) >= lim.heavyCooldownSec and rawDist <= 10.5 then
 			lastHeavyAt = now
 			GameAdapter.tapAction("Critical")
 			return true
@@ -13023,8 +13569,8 @@ do (function()
 			end
 		end
 
-		-- Standard M1 Combo String
-		if (now - lastM1At) >= lim.attackCadenceSec and rawDist <= 11.5 then
+		-- Standard M1 Combo String. Without Feint (1.48 s cooldown) a punch can't be cancelled into a block, so wait for it
+		if (staggered or not defState.feintCd) and (now - lastM1At) >= lim.attackCadenceSec and rawDist <= 11.5 then
 			lastM1At = now
 			local lookDir = (tPos - myHrp.Position)
 			lookDir = (lookDir.Magnitude > 0.05) and lookDir.Unit or myHrp.CFrame.LookVector
@@ -13351,6 +13897,7 @@ do (function()
 
 		Automation.activeTask = "Boss Farm"
 		if bestDist > 9.5 then
+			sustainState.bossArrivedAt = nil
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			Movement.setFarmDriving(true)
 			Movement.stepTowardPoint(myChar, myHrp, bestEntry.pos + Vector3.new(0, 3.0, 0), S.move.tweenSpeed, dt, 26)
@@ -13378,6 +13925,11 @@ do (function()
 		if pr then
 			triggerPromptSafe(pr, now)
 			Automation.status = "Challenging " .. bestEntry.name .. "..."
+			return true
+		end
+		sustainState.bossArrivedAt = sustainState.bossArrivedAt or now
+		if now - sustainState.bossArrivedAt < 6 then -- the gate or the challenger loads in after we arrive
+			Automation.status = "Waiting for " .. bestEntry.name
 			return true
 		end
 		return false, bestEntry.name .. " gate not ready"
@@ -13496,8 +14048,8 @@ do (function()
 
 	-- Resolve the active MissionKit folder inside Workspace.Locations.<Place> (verified 8/8 Places v1301)
 	local function resolveActiveMissionKit()
+		local job = nil
 		if MissionsMod then
-			local job = nil
 			local jId = missionState.jobId
 			if (type(jId) ~= "string" or jId == "") and MissionMarkers and type(MissionMarkers.State) == "function" then
 				local okS, st = pcall(MissionMarkers.State)
@@ -13533,12 +14085,12 @@ do (function()
 						cur = cur and cur:FindFirstChild(seg)
 					end
 					if cur then
-						return cur:FindFirstChild(place.Kit or "MissionKit"), cur
+						return cur:FindFirstChild(place.Kit or "MissionKit"), cur, job
 					end
 				end
 			end
 		end
-		return nil, nil
+		return nil, nil, job
 	end
 
 	local function findMissionBossRoomPos(kit)
@@ -13604,25 +14156,23 @@ do (function()
 
 		local kit, placeFolder = resolveActiveMissionKit()
 		local world = Workspace:FindFirstChild("World")
-		for _, folder in ipairs({
+		for _, folder in ipairs(present(
+			world and world:FindFirstChild("Missions"), -- items, bodies and people of this very job
 			kit and kit:FindFirstChild("Doors"),
 			kit,
 			placeFolder,
-			world and world:FindFirstChild("Missions"),
 			world and world:FindFirstChild("Entities"),
 			world and world:FindFirstChild("Interactables"),
 			Workspace:FindFirstChild("Locations"),
-			Workspace:FindFirstChild("Map"),
-		}) do
-			if folder then
+			Workspace:FindFirstChild("Map")
+		)) do
+			do
 				for _, d in ipairs(folder:GetDescendants()) do
 					if d:IsA("ProximityPrompt") then
 						considerPrompt(d)
 					end
 				end
-				if bestPrompt and (folder == kit or (kit and folder == kit:FindFirstChild("Doors"))) then
-					return bestPrompt
-				end
+				if bestPrompt then return bestPrompt end
 			end
 		end
 		return bestPrompt
@@ -13747,7 +14297,7 @@ do (function()
 		local spd = (opts and opts.speed) or S.move.tweenSpeed
 		local lift = (opts and opts.lift) or 0
 		local yOff = (opts and opts.yOffset) or 2.0
-		Movement.stepTowardPoint(myChar, myHrp, destPos + Vector3.new(0, yOff, 0), spd, dt, lift)
+		Movement.stepTowardPoint(myChar, myHrp, destPos + Vector3.new(0, yOff, 0), spd, dt, lift, nil, opts and opts.walk)
 	end
 
 	function MissionNav.stopAndLand(myChar, myHrp, softLand)
@@ -13764,6 +14314,7 @@ do (function()
 		if dDoor > 6.0 then
 			MissionNav.travelTo(myChar, myHrp, doorPos, dt, {
 				speed = speedOverride or S.move.tweenSpeed,
+				walk = speedOverride ~= nil,
 				lift = 0,
 				yOffset = 2.0,
 			})
@@ -13781,12 +14332,15 @@ do (function()
 		return true
 	end
 
+	local INVASION_RANGE = 1500 -- raid rings and world bosses in town have boss pins too, thousands of studs away
 	function MissionNav.findInvasionBossPin()
+		local _, root = GameAdapter.getLocalCharacter()
 		if not MissionMarkers or type(MissionMarkers.Extra) ~= "table" then return nil, nil end
 		for kEx, vEx in pairs(MissionMarkers.Extra) do
 			if kEx ~= "story_quest" and type(vEx) == "table"
 				and (kEx == "invasion" or vEx.kind == "boss")
 				and typeof(vEx.anchor) == "Vector3" and vEx.anchor.Magnitude >= 25
+				and root and (vEx.anchor - root.Position).Magnitude <= INVASION_RANGE
 			then
 				return vEx.anchor, tostring(vEx.name or "Mission Boss")
 			end
@@ -13794,8 +14348,64 @@ do (function()
 		return nil, nil
 	end
 
+	-- With teleport the doors don't matter. The place lists every spot something can hide in, and the job
+	-- says which zones belong to this stage, so visit those one by one until something shows itself
+	local SWEEP_STAY_SEC = 1.4
+	local function sweepMissionSpots(myChar, myHrp, dt, now)
+		local kit, _, job = resolveActiveMissionKit()
+		if not kit then return false end
+		local stage = job and type(job.Stages) == "table" and job.Stages[missionState.stage]
+		local zones = stage and type(stage.Zones) == "table" and stage.Zones or nil
+
+		local sweep = missionState.sweep
+		local key = tostring(missionState.jobId) .. ":" .. tostring(missionState.stage)
+		if not sweep or sweep.key ~= key then
+			sweep = { key = key, visited = {}, at = nil }
+			missionState.sweep = sweep
+		end
+
+		local best, bestScore, total = nil, math.huge, 0
+		for _, folderName in ipairs({ "Spots", "BossSpots" }) do
+			local folder = kit:FindFirstChild(folderName)
+			for _, part in ipairs(folder and folder:GetDescendants() or {}) do
+				if part:IsA("BasePart") and (not zones or table.find(zones, part:GetAttribute("Zone"))) then
+					total = total + 1
+					if not sweep.visited[part] then
+						local score = (part.Position - myHrp.Position).Magnitude + (folderName == "BossSpots" and 1e5 or 0)
+						if part == sweep.spot then score = -1 end
+						if score < bestScore then best, bestScore = part, score end
+					end
+				end
+			end
+		end
+		if total == 0 then return false end
+		if not best then
+			table.clear(sweep.visited)
+			return true
+		end
+		if sweep.spot ~= best then sweep.spot, sweep.at = best, nil end
+
+		local dist = (best.Position - myHrp.Position).Magnitude
+		if dist > 8 then
+			MissionNav.travelTo(myChar, myHrp, best.Position, dt, { lift = 0, yOffset = 2.5 })
+		else
+			MissionNav.stopAndLand(myChar, myHrp, true)
+			sweep.at = sweep.at or now
+			if (now - lastSenseAt) >= 3.0 then
+				lastSenseAt = now
+				GameAdapter.tapAction("CursedSense")
+			end
+			if now - sweep.at >= SWEEP_STAY_SEC then sweep.visited[best] = true end
+		end
+		Automation.activeTask = "Phone Jobs"
+		Automation.status = "Searching hiding spots"
+		Automation.jobSummary = "Job: Searching " .. tostring(stage and stage.Name or "the area")
+		return true
+	end
+
 	-- Navigate to and activate a Mission Door / Freight Elevator when server Route.Via requires room transition
 	local function stepMissionRouteDoor(myChar, myHrp, dt, now)
+		if S.move.travelMode == "Teleport" then return false end
 		-- Never abandon a live curse/boss on our current floor to ride a lift/door (prevents Main City/Undercity lift ping-pong)
 		local floorFoe, floorHrp = scanNearestEnemy(myChar, myHrp.Position, 180, false, now)
 		if floorFoe and floorHrp and math.abs(floorHrp.Position.Y - myHrp.Position.Y) <= MISSION_CFG.FLOOR_DY_MAX then
@@ -13999,6 +14609,8 @@ do (function()
 			end
 		end
 
+		if S.move.travelMode == "Teleport" and sweepMissionSpots(myChar, myHrp, dt, now) then return true end
+
 		-- 3. Forward MissionKit Door/Lift OR enter BossSpots room to wake the Final Boss
 		local kit, placeFolder = resolveActiveMissionKit()
 		local bossRoomPos = findMissionBossRoomPos(kit)
@@ -14058,6 +14670,8 @@ do (function()
 	-- Handler B: Hidden / Masked / Presence target -> approach & tap CursedSense (J)
 	local function handleMissionSenseHidden(myChar, myHrp, target, dist, dt, now)
 		MissionNav.trackFsm("OBJECTIVE", "SENSE_HIDDEN", target.kind .. ":" .. target.name, dist, now)
+		local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, target.pos, 60, false, now)
+		if foe and fHrp then return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now) end
 		if dist > 14.0 then
 			MissionNav.travelTo(myChar, myHrp, target.pos, dt, { lift = 0, yOffset = 2.4 })
 			Automation.status = ("Approaching signal: %s (%dm)"):format(target.name, math.floor(dist + 0.5))
@@ -14104,7 +14718,7 @@ do (function()
 					return true
 				end
 			end
-			if dist > 40.0 or stuckStage >= 1 then
+			if S.move.travelMode ~= "Teleport" and (dist > 40.0 or stuckStage >= 1) then
 				local kit, placeFolder = resolveActiveMissionKit()
 				local doorPr, doorPos = findForwardMissionDoor(kit, placeFolder, myHrp.Position, nil)
 				if doorPr and doorPos and ((doorPos - myHrp.Position).Magnitude < dist or stuckStage >= 1) then
@@ -14200,6 +14814,29 @@ do (function()
 		return escortAlly, escortUpPrompt
 	end
 
+	local ESCORT = {
+		LEG         = 150, -- studs planned at once
+		LEG_SEC     = 12,
+		SPEED       = 38,  -- allies run at up to 46 (Escort.Follow.RunMost)
+		GAP_WAIT    = 42,
+		GAP_OK      = 22,
+		GAP_FETCH   = 90,
+		WAIT_SEC    = 8,
+	}
+
+	-- Ground point one leg closer to the exit; every failed path turns it a little
+	local escortRay = RaycastParams.new()
+	escortRay.FilterType = Enum.RaycastFilterType.Exclude
+	local function escortLegGoal(myChar, from, exit, fails)
+		local flat = (exit - from) * Vector3.new(1, 0, 1)
+		if flat.Magnitude <= ESCORT.LEG then return exit end
+		local turn = ({ 0, 30, -30, 60, -60 })[fails + 1]
+		local goal = from + CFrame.Angles(0, math.rad(turn), 0):VectorToWorldSpace(flat.Unit) * ESCORT.LEG
+		escortRay.FilterDescendantsInstances = { myChar, Workspace:FindFirstChild("World") }
+		local hit = Workspace:Raycast(goal + Vector3.new(0, 200, 0), Vector3.new(0, -500, 0), escortRay)
+		return hit and hit.Position or goal
+	end
+
 	local function handleMissionEscort(myChar, myHrp, target, dist, escortAlly, escortUpPrompt, dt, now)
 		local kind = target.kind
 		local tPos = target.pos
@@ -14244,107 +14881,64 @@ do (function()
 		end
 
 		dismountUnderneathIfNeeded(myChar, myHrp)
-		local myHum = myChar:FindFirstChildOfClass("Humanoid")
-		local allyDy = math.abs(escortAlly.pos.Y - myHrp.Position.Y)
-		if escortAlly.dist > 46 or allyDy > 14 then
-			missionState.escortPath.wps = nil
-			MissionNav.travelTo(myChar, myHrp, escortAlly.pos, dt, { lift = 0, yOffset = 2.2 })
-			Automation.status = ("Regrouping with ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
-			Automation.jobSummary = ("Escort: regrouping with ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
-			return true, true
-		elseif dist <= 9.5 then
+		local ep = missionState.escortPath
+		local gap = escortAlly.dist
+
+		if dist <= 9.5 then
 			MissionNav.stopAndLand(myChar, myHrp, true)
-			if myHum then myHum:MoveTo(myHrp.Position) end
-			Automation.status = ("At exit, waiting for ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
+			Automation.status = ("At exit, waiting for ally (%dm)"):format(math.floor(gap + 0.5))
 			Automation.jobSummary = "Escort: waiting at exit"
 			return true, true
 		end
 
-		local ep = missionState.escortPath
-		local needRecompute = (not ep.computing) and (
-			(not ep.wps)
-			or (not ep.goal)
-			or ((ep.goal - tPos).Magnitude > 12)
-			or ((now - ep.at) >= 1.6)
-			or (ep.idx > #(ep.wps or {}))
-		)
-		if needRecompute then
+		-- The ally runs after us but is never pulled along, so wait when they drop back and fetch them if that takes long
+		ep.waiting = gap > (ep.waiting and ESCORT.GAP_OK or ESCORT.GAP_WAIT)
+		if ep.waiting then
+			ep.waitSince = ep.waitSince or now
+			if gap > ESCORT.GAP_FETCH or now - ep.waitSince > ESCORT.WAIT_SEC then
+				ep.wps = nil
+				MissionNav.travelTo(myChar, myHrp, escortAlly.pos, dt, { lift = 0, yOffset = 2.2 })
+				Automation.status = ("Going back for the ally (%dm)"):format(math.floor(gap + 0.5))
+			else
+				MissionNav.stopAndLand(myChar, myHrp, true)
+				Automation.status = ("Waiting for the ally (%dm)"):format(math.floor(gap + 0.5))
+			end
+			Automation.jobSummary = ("Escort: ally %dm behind"):format(math.floor(gap + 0.5))
+			return true, true
+		end
+		ep.waitSince = nil
+
+		-- Plan one leg at a time: a path across the whole map fails
+		if not ep.computing and (not ep.wps or ep.idx > #ep.wps or now - ep.at > ESCORT.LEG_SEC) then
 			ep.computing = true
 			ep.at = now
-			ep.goal = tPos
-			local startP = myHrp.Position
-			local endP = tPos
+			local from, to = myHrp.Position, escortLegGoal(myChar, myHrp.Position, tPos, ep.fails or 0)
 			regTask(task.spawn(function()
-				local pfs = game:GetService("PathfindingService")
-				local path = pfs:CreatePath({
-					AgentRadius = 2.5,
-					AgentHeight = 5.0,
-					AgentCanJump = true,
-					WaypointSpacing = 12,
+				local path = game:GetService("PathfindingService"):CreatePath({
+					AgentRadius = 2.5, AgentHeight = 5.0, AgentCanJump = true, WaypointSpacing = 10,
 				})
-				local okP = pcall(function() path:ComputeAsync(startP, endP) end)
+				local okP = pcall(path.ComputeAsync, path, from, to)
 				if okP and path.Status == Enum.PathStatus.Success then
-					local wps = path:GetWaypoints()
-					if #wps >= 2 then
-						ep.wps = wps
-						ep.idx = 2
-						ep.noPath = false
-					else
-						ep.wps = nil
-						ep.noPath = true
-					end
+					ep.wps, ep.idx, ep.fails = path:GetWaypoints(), 2, 0
 				else
-					ep.wps = nil
-					ep.noPath = true
+					ep.wps, ep.idx = { { Position = from }, { Position = to } }, 2
+					ep.fails = ((ep.fails or 0) + 1) % 5 -- try another direction next time
 				end
 				ep.computing = false
 			end))
 		end
 
-		local adaptiveSpd = (escortAlly.dist <= 26) and 38
-			or ((escortAlly.dist <= 36) and 26 or 14)
-
-		if ep.wps and ep.idx <= #ep.wps and myHum then
-			while ep.idx <= #ep.wps do
-				local wp = ep.wps[ep.idx]
-				local dWp = Vector3.new(wp.Position.X - myHrp.Position.X, 0, wp.Position.Z - myHrp.Position.Z).Magnitude
-				if dWp <= 4.5 and math.abs(wp.Position.Y - myHrp.Position.Y) <= 6.0 then
-					ep.idx = ep.idx + 1
-				else
-					break
-				end
-			end
-			local curWp = ep.wps[ep.idx]
-			if curWp then
-				Movement.setFarmDriving(false)
-				if myHum.WalkSpeed < adaptiveSpd then
-					pcall(function() myHum.WalkSpeed = adaptiveSpd end)
-				end
-				if curWp.Action == Enum.PathWaypointAction.Jump then
-					pcall(function() myHum.Jump = true end)
-				end
-				pcall(function() myHum:MoveTo(curWp.Position) end)
-				Automation.status = ("Escorting ally to exit (%dm)"):format(math.floor(dist + 0.5))
-				Automation.jobSummary = ("Escort: running route (%dm, ally %dm)"):format(math.floor(dist + 0.5), math.floor(escortAlly.dist + 0.5))
-				return true, true
-			end
+		while ep.wps and ep.wps[ep.idx] and ((ep.wps[ep.idx].Position - myHrp.Position) * Vector3.new(1, 0, 1)).Magnitude <= 4.5 do
+			ep.idx = ep.idx + 1
 		end
-
-		if ep.noPath then
-			local kit, placeFolder = resolveActiveMissionKit()
-			local doorPr, doorPos = findForwardMissionDoor(kit, placeFolder, myHrp.Position, nil)
-			if doorPr and doorPos and (doorPos - myHrp.Position).Magnitude < dist then
-				return true, MissionNav.activateDoor(myChar, myHrp, doorPr, doorPos, dt, now, "Leading ally to door", adaptiveSpd)
-			end
+		local waypoint = ep.wps and ep.wps[ep.idx]
+		if waypoint then
+			MissionNav.travelTo(myChar, myHrp, waypoint.Position, dt, { speed = ESCORT.SPEED, lift = 0, yOffset = 3.0, walk = true })
+		else
+			MissionNav.stopAndLand(myChar, myHrp, false)
 		end
-
-		MissionNav.travelTo(myChar, myHrp, tPos, dt, {
-			speed = math.min(S.move.tweenSpeed, adaptiveSpd),
-			lift = 0,
-			yOffset = 1.5,
-		})
-		Automation.status = ("Leading ally to exit (%dm)"):format(math.floor(dist + 0.5))
-		Automation.jobSummary = ("Escort: leading ally to exit (%dm)"):format(math.floor(dist + 0.5))
+		Automation.status = ("Leading the ally to the exit (%dm)"):format(math.floor(dist + 0.5))
+		Automation.jobSummary = ("Escort: %dm to go, ally %dm behind"):format(math.floor(dist + 0.5), math.floor(gap + 0.5))
 		return true, true
 	end
 
@@ -14590,190 +15184,107 @@ do (function()
 		return true
 	end
 
-	local function stepWantedBounties(myChar, myHrp, dt, now)
-		if BountyMod and type(BountyMod.Board) == "function" and (now - lastBountyPollAt) >= 10.0 then
-			lastBountyPollAt = now
-			local btRem = getRemote("BountyTake", "RemoteFunction")
-			if btRem then
-				local okB, board = pcall(BountyMod.Board)
-				if okB and type(board) == "table" and #board > 0 then
-					local bestId, bestPay = nil, -1
-					for _, row in ipairs(board) do
-						if type(row) == "table" then
-							local id = row.id or row.Id
-							local pay = tonumber(row.amount or row.Amount) or 0
-							if id and pay > bestPay then
-								bestPay = pay
-								bestId = id
-							end
-						end
-					end
-					if bestId then
-						regTask(task.spawn(function()
-							pcall(btRem.InvokeServer, btRem, tostring(bestId), "me")
-						end))
-					end
-				end
-			end
-		end
+	-- Boss lairs, which also count as heavy ground
+	local LAIRS = {
+		["The Depths"] = true, ["The Great Stair"] = true, ["The Throne"] = true, ["The Deep Seam"] = true,
+		["The Cave"] = true, ["The Old Mine"] = true, ["The Black Market"] = true,
+	}
+	local GROUND_WAIT_SEC = 6.0 -- curses appear a few seconds after we arrive
 
-		local world = Workspace:FindFirstChild("World")
-		local ents = world and world:FindFirstChild("Entities")
-		if ents then
-			for _, m in ipairs(ents:GetChildren()) do
-				if m:GetAttribute("BountyOf") == LocalPlayer.UserId or m:GetAttribute("TargetOf") == LocalPlayer.UserId then
-					local ok, hrp, hp, mx = isHostilePvETarget(m, myChar, false, now)
-					if ok and hrp then
-						Automation.activeTask = "Wanted Bounties"
-						return engageEnemy(myChar, myHrp, m, hrp, hp, mx, dt, now)
-					end
+	-- Highest negativity first. Low levels stay near 0.6, where Grade 4 to 3 curses live
+	local function pickCursedGround(myPos, now)
+		local titan = ReplicatedStorage:FindFirstChild("Titan")
+		local negFolder = titan and titan:FindFirstChild("NegativityState")
+		if not negFolder then return nil, nil end
+		local lowLevel = (tonumber(LocalPlayer:GetAttribute("Level")) or 1) < 25
+		local bestName, bestAnchor, bestScore = nil, nil, -math.huge
+		for _, place in ipairs(negFolder:GetChildren()) do
+			local anchor = place:GetAttribute("Anchor")
+			local level = tonumber(place:GetAttribute("Level")) or 0
+			if place:GetAttribute("Site") == "overworld" and level > 0.25 and typeof(anchor) == "Vector3"
+				and math.abs(anchor.X) < 4000 and math.abs(anchor.Z) < 4000 and anchor.Y < 1500
+				and not LAIRS[place.Name] and now >= (sustainState.emptyGrounds[place.Name] or 0)
+			then
+				local heat = lowLevel and -math.abs(level - 0.6) or level
+				local score = heat - (anchor - myPos).Magnitude / 20000
+				if score > bestScore then
+					bestName, bestAnchor, bestScore = place.Name, anchor, score
 				end
 			end
 		end
-		return false, "No active bounty target"
+		return bestName, bestAnchor
 	end
 
 	local function stepCursedGrounds(myChar, myHrp, dt, now)
-		-- Kill any live curse already close to us before flying across the map
-		local nearFoe, nHrp, nHp, nMax = scanNearestEnemy(myChar, myHrp.Position, 220, false, now)
-		if nearFoe and nHrp then
-			Automation.activeTask = "Cursed Grounds"
-			return engageEnemy(myChar, myHrp, nearFoe, nHrp, nHp, nMax, dt, now)
-		end
-
-		local titan = ReplicatedStorage:FindFirstChild("Titan")
-		local negFolder = titan and titan:FindFirstChild("NegativityState")
-		if not negFolder then return false, "No cursed grounds" end
-
-		local bestAnchor, bestName, bestScore = nil, nil, 0.25
-		for _, place in ipairs(negFolder:GetChildren()) do
-			local cd = sustainState.emptyGrounds[place.Name]
-			if not cd or now >= cd then
-				local anc = place:GetAttribute("Anchor")
-				local lvl = tonumber(place:GetAttribute("Negativity") or place:GetAttribute("Level") or place:GetAttribute("Heat")) or 0
-				if typeof(anc) == "Vector3"
-					and anc.Magnitude >= 25
-					and math.abs(anc.X) < 9000
-					and math.abs(anc.Z) < 9000
-					and anc.Y < 1500
-					and lvl > bestScore
-				then
-					bestScore = lvl
-					bestAnchor = anc
-					bestName = place.Name
-				end
-			end
-		end
-		if not bestAnchor then return false, "No high-heat cursed ground" end
-
-		Automation.activeTask = "Cursed Grounds"
-		local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, bestAnchor, 130, false, now)
+		-- Kill any live curse already close to us before moving on
+		local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, 220, "none", now)
 		if foe and fHrp then
+			sustainState.groundSince = nil
 			return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
 		end
 
-		local d = (bestAnchor - myHrp.Position).Magnitude
-		if d > 14 then
+		local name, anchor = sustainState.groundName, sustainState.groundAnchor
+		if not name or now < (sustainState.emptyGrounds[name] or 0) then
+			name, anchor = pickCursedGround(myHrp.Position, now)
+			sustainState.groundName, sustainState.groundAnchor, sustainState.groundSince = name, anchor, nil
+		end
+		if not name then return false, "No high-heat cursed ground" end
+
+		local flat = Vector3.new(anchor.X - myHrp.Position.X, 0, anchor.Z - myHrp.Position.Z).Magnitude
+		if flat > 60 then
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			Movement.setFarmDriving(true)
-			Movement.stepTowardPoint(myChar, myHrp, bestAnchor + Vector3.new(0, 3.0, 0), S.move.tweenSpeed, dt, 24)
-			Automation.status = ("Heading to Cursed Ground (%dm)"):format(math.floor(d + 0.5))
+			Movement.stepTowardPoint(myChar, myHrp, anchor + Vector3.new(0, 3.0, 0), S.move.tweenSpeed, dt, 24)
+			Automation.status = ("Going to %s (%dm)"):format(name, math.floor(flat + 0.5))
 			return true
 		end
-		if bestName then
-			sustainState.emptyGrounds[bestName] = now + 90.0
+		MissionNav.stopAndLand(myChar, myHrp, true)
+		sustainState.groundSince = sustainState.groundSince or now
+		if now - sustainState.groundSince < GROUND_WAIT_SEC then
+			Automation.status = "Looking for curses at " .. name
+			return true
 		end
-		return false, "Cursed ground cleared"
+		sustainState.emptyGrounds[name] = now + 90.0
+		sustainState.groundName = nil
+		return true
 	end
 
-	-- Unified Clan Work + ALL 16 Story Quest Step Kinds + Grade Trials solver (ClanWork.luau & Story/Quests.luau)
-	local function stepClanAndQuests(myChar, myHrp, myHum, dt, now)
+	-- All 16 story quest step kinds and grade trials (Story/Quests.luau). Clan work and new offers live in 09b
+	local function stepStoryQuest(myChar, myHrp, myHum, dt, now, questId)
 		if now < activePromptHoldTo then
 			local hpPr = missionState.activeHoldPrompt
 			if Automation.shouldYieldToDefense(now) or (hpPr and (not hpPr.Parent or not hpPr.Enabled)) then
 				releaseActivePromptHold()
 			else
 				Movement.setFarmDriving(false)
-				Automation.activeTask = "Clan & Quests"
+				Automation.activeTask = "Side Quests"
 				Automation.status = "Gathering / interacting..."
 				return true
 			end
 		end
 
-		-- 1. Active Clan Work task (ClanWork.luau:419-686)
-		if S.farm.jobIncludeClan ~= false and LocalPlayer:GetAttribute("ClanJob") ~= nil then
-			local clanExtra = MissionMarkers and type(MissionMarkers.Extra) == "table" and MissionMarkers.Extra["clan_work"] or nil
-			local cPos = clanExtra and (Movement.getModelPos(clanExtra.model) or (typeof(clanExtra.base) == "Vector3" and clanExtra.base)) or nil
-			if not cPos then
-				local rawTrail = LocalPlayer:GetAttribute("ClanJobTrail")
-				if type(rawTrail) == "string" and rawTrail ~= "" then
-					local okT, pts = pcall(HttpService.JSONDecode, HttpService, rawTrail)
-					if okT and type(pts) == "table" and #pts > 0 then
-						local lastPt = pts[#pts]
-						if type(lastPt) == "table" and tonumber(lastPt[1]) and tonumber(lastPt[2]) and tonumber(lastPt[3]) then
-							cPos = Vector3.new(tonumber(lastPt[1]), tonumber(lastPt[2]), tonumber(lastPt[3]))
-						end
-					end
-				end
-			end
-			if cPos then
-				Automation.activeTask = "Clan & Quests"
-				local d = (cPos - myHrp.Position).Magnitude
-				if d > 8.0 then
-					dismountUnderneathIfNeeded(myChar, myHrp)
-					Movement.setFarmDriving(true)
-					Movement.stepTowardPoint(myChar, myHrp, cPos + Vector3.new(0, 2.5, 0), S.move.tweenSpeed, dt, 22)
-					Automation.status = ("Clan Work (%dm)"):format(math.floor(d + 0.5))
-					return true
-				end
-				dismountUnderneathIfNeeded(myChar, myHrp)
-				Movement.setFarmDriving(false)
-				local cwRem = getRemote("ClanWork", "RemoteEvent")
-				local world = Workspace:FindFirstChild("World")
-				for _, container in ipairs({ Workspace, world }) do
-					if container then
-						for _, desc in ipairs(container:GetDescendants()) do
-							if desc:IsA("ProximityPrompt") and desc.Enabled and desc:GetAttribute("ClanWorkPrompt") == true then
-								local p = Movement.getModelPos(desc.Parent)
-								if p and (p - cPos).Magnitude <= 18 then
-									local cwId = desc:GetAttribute("ClanWork")
-									if cwRem and cwId ~= nil and (now - lastPromptAt) >= 0.45 then
-										lastPromptAt = now
-										pcall(function() cwRem:FireServer("take", cwId) end)
-									else
-										triggerPromptSafe(desc, now)
-									end
-									Automation.status = "Completing Clan Work item..."
-									return true
-								end
-							end
-						end
-					end
-				end
-				local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, cPos, 55, false, now)
-				if foe and fHrp then
-					return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
-				end
-			end
-		end
-
 		-- 2. Active Story Quests & Grade Trials (ALL 16 step kinds: bring/gather, search, residue, talk, report, veil, lower, take, go, stay, curse, lurk, hold, boss, hunt, raid)
-		if S.farm.jobIncludeStory == false then
-			return false, "Story quests disabled"
-		end
-		local pin = Movement.resolvePrimaryQuestPin(myHrp.Position)
+		-- Never the arrow's own mode setting, which can point at quest givers instead
+		local pin = Movement.resolvePrimaryQuestPin(myHrp.Position, "Active Quest & Mission", questId)
 		if not pin or typeof(pin.pos) ~= "Vector3" then
 			return false, "No active quest pin"
 		end
 
-		Automation.activeTask = "Clan & Quests"
 		local qKind = tostring(pin.kind or "onward")
 		local qData = type(pin.qData) == "table" and pin.qData or nil
 		local carrying = (myChar:GetAttribute("CarryBox") ~= nil) or (myChar:GetAttribute("StoryCarry") ~= nil)
 
+		-- World bosses wander into quest areas; only fight one when the step asks for it
+		local bossFilter = (qKind ~= "boss") and "none" or false
+
 		-- 2A. Raid Quest Step
 		if qKind == "raid" then
 			return stepWaveRaids(myChar, myHrp, myHum, dt, now)
+		end
+
+		-- 2A2. Exorcise curses anywhere: the step has no place of its own
+		if qKind == "hunt" then
+			return stepCursedGrounds(myChar, myHrp, dt, now)
 		end
 
 		-- 2B. Gather / Bring Materials (Mushrooms, Herbs, Bamboo, Stone, Ice, Wood)
@@ -14783,7 +15294,7 @@ do (function()
 			local distG = (gPos - myHrp.Position).Magnitude
 
 			-- Self-defend only if an enemy is right on top of us
-			local nearFoe, nfHrp, nfHp, nfMax = scanNearestEnemy(myChar, myHrp.Position, 22, false, now)
+			local nearFoe, nfHrp, nfHp, nfMax = scanNearestEnemy(myChar, myHrp.Position, 22, bossFilter, now)
 			if nearFoe and nfHrp then
 				return engageEnemy(myChar, myHrp, nearFoe, nfHrp, nfHp, nfMax, dt, now)
 			end
@@ -14842,6 +15353,9 @@ do (function()
 				lastSenseAt = now
 				GameAdapter.tapAction("CursedSense")
 			end
+			-- Standing at the last mark finishes the step, seen live on v1328
+			local last = S.move.travelMode == "Teleport" and qData and type(qData.tr) == "table" and qData.tr[#qData.tr]
+			if last then pin.pos = Vector3.new(last[1], last[2], last[3]) end
 		end
 
 		-- 2E. Combat Quest Steps (`curse`, `lurk`, `hold`, `boss`, `hunt`)
@@ -14850,20 +15364,20 @@ do (function()
 		if not carrying then
 			if isCombatStep then
 				local scanR = (qKind == "hunt") and 160 or 95
-				local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, (d <= 85) and pin.pos or myHrp.Position, (d <= 85) and scanR or 35, false, now)
+				local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, (d <= 85) and pin.pos or myHrp.Position, (d <= 85) and scanR or 35, bossFilter, now)
 				if foe and fHrp then
 					return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
 				end
-			else
+			elseif d <= 45 or S.move.travelMode ~= "Teleport" then -- further away, leaving is quicker than fighting
 				local closeR = (qKind == "go" or qKind == "stay") and 42 or 20
-				local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, closeR, false, now)
+				local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, closeR, bossFilter, now)
 				if foe and fHrp then
 					return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
 				end
 			end
 		end
 
-		local arriveDist = (qKind == "talk" or qKind == "report" or qKind == "search" or qKind == "take" or qKind == "item") and 5.2 or 8.0
+		local arriveDist = (qKind == "talk" or qKind == "report" or qKind == "lead" or qKind == "search" or qKind == "take" or qKind == "item") and 5.2 or 8.0
 		if d > arriveDist then
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			Movement.setFarmDriving(true)
@@ -14875,6 +15389,12 @@ do (function()
 		dismountUnderneathIfNeeded(myChar, myHrp)
 		Movement.setFarmDriving(false)
 		Movement.armSoftLanding(0.5)
+
+		if (qKind == "talk" or qKind == "report" or qKind == "lead") and pin.personId then
+			Automation.status = "Talking to " .. tostring(pin.title or "quest target")
+			ClientCtx.SideQuests.talk(pin.personId)
+			return true
+		end
 
 		-- 2F. Direct StorySearch remote fallback if StorySearch prop is ready
 		if qKind == "search" and qData and type(qData.pr) == "table" and type(qData.pr.sid) == "string" then
@@ -14890,7 +15410,7 @@ do (function()
 		end
 
 		-- 2G. Trigger StorySearch / StoryTalk / StoryQuestTalk / StoryCarry prompts
-		for _, container in ipairs({ Workspace:FindFirstChild("StoryCarry"), Workspace:FindFirstChild("StoryPeople"), Workspace:FindFirstChild("StoryClient"), Workspace:FindFirstChild("World") }) do
+		for _, container in ipairs(present(Workspace:FindFirstChild("StoryCarry"), Workspace:FindFirstChild("StoryPeople"), Workspace:FindFirstChild("StoryClient"), Workspace:FindFirstChild("World"))) do
 			if container then
 				for _, desc in ipairs(container:GetDescendants()) do
 					if desc:IsA("ProximityPrompt") and desc.Enabled
@@ -14916,6 +15436,35 @@ do (function()
 		end
 		return false, "Quest objective waiting"
 	end
+
+	-- What 09b needs from this file
+	Automation.kit = {
+		remote    = getRemote,
+		running   = function() return isFarmRunning() and not ClientCtx.StaffPaused end,
+		dismount  = dismountUnderneathIfNeeded,
+		engage    = engageEnemy,
+		scan      = scanNearestEnemy,
+		prompt    = triggerPromptSafe,
+		stepStory = stepStoryQuest,
+		setStatus = function(text) Automation.status = text end,
+		setTask   = function(name) Automation.activeTask = name end,
+		setSpare  = function(on) sustainState.spareDowned = on end,
+		sense     = function(now)
+			if LocalPlayer:GetAttribute("CursedSensing") ~= true and (now - lastSenseAt) >= 3.0 then
+				lastSenseAt = now
+				GameAdapter.tapAction("CursedSense")
+			end
+		end,
+		holding   = function(now)
+			if now >= activePromptHoldTo then return false end
+			local prompt = missionState.activeHoldPrompt
+			if Automation.shouldYieldToDefense(now) or (prompt and (not prompt.Parent or not prompt.Enabled)) then
+				releaseActivePromptHold()
+				return false
+			end
+			return true
+		end,
+	}
 
 	-- ========================================================================
 	-- MAIN AUTOMATION HEARTBEAT COORDINATOR (ORDERED COOLDOWN PRIORITY QUEUE)
@@ -14981,10 +15530,12 @@ do (function()
 		end
 
 		-- Respect manual typing, dialogue, cutscenes, MissionCover car rides & manual Fly/Fast Travel
+		-- Aina talks whenever there's news at a shrine. Points can be spent meanwhile, and standing up ends her scene
+		local ainaTalking = LocalPlayer:GetAttribute("Kneeling") ~= nil and LocalPlayer:GetAttribute("StoryScene") == "aina"
 		if UserInputService:GetFocusedTextBox() ~= nil
-			or LocalPlayer:GetAttribute("StoryScene") ~= nil
+			or (LocalPlayer:GetAttribute("StoryScene") ~= nil and not ainaTalking)
 			or LocalPlayer:GetAttribute("InCutscene") == true
-			or myChar:GetAttribute("HeldAt") ~= nil
+			or (myChar:GetAttribute("HeldAt") ~= nil and LocalPlayer:GetAttribute("Kneeling") == nil) -- a shrine holds us too
 			or Movement.isManualOverrideActive()
 		then
 			Movement.setFarmDriving(false)
@@ -14992,7 +15543,7 @@ do (function()
 			return
 		end
 
-		if LocalPlayer:GetAttribute("InDialogue") == true then
+		if LocalPlayer:GetAttribute("InDialogue") == true and not ainaTalking then
 			Movement.setFarmDriving(false)
 			stopChargingCe()
 			if farmOn then
@@ -15002,13 +15553,14 @@ do (function()
 						missionState.lastTalkAdvance = now
 						tapKeyCodeSafe(Enum.KeyCode.E)
 					end
-				elseif S.farm.autoClanQuests or (S.farm.enabled and isPriorityActivityConfigured("Clan & Quests")) then
-					Automation.status = "Advancing Story Quest dialogue..."
+				else
+					-- Quests talk without this window, so whatever opened only needs closing.
+					-- Q closes it, except on a menu where something has to be asked first
+					Automation.status = "Closing dialogue..."
 					if (now - (sustainState.lastStoryDiagAt or 0)) >= 0.45 then
 						sustainState.lastStoryDiagAt = now
-						-- StoryTalk binds E to advance lines and 1..4 to pick choices (Story/init.luau:230-249)
-						tapKeyCodeSafe(Enum.KeyCode.One)
-						tapKeyCodeSafe(Enum.KeyCode.E)
+						sustainState.dialogTaps = (sustainState.dialogTaps or 0) + 1
+						tapKeyCodeSafe((sustainState.dialogTaps % 3 == 0) and Enum.KeyCode.One or Enum.KeyCode.Q)
 					end
 				end
 			end
@@ -15179,10 +15731,9 @@ do (function()
 					end))
 				end
 				local prm = vouchState.promoCache
-				local needVouch = phoneVouchBlocked or (
-					type(prm) == "table" and prm.Route == "school" and prm.Full and (not prm.Ready) and (not prm.Assessing)
+				local needVouch = type(prm) == "table" and prm.Route == "school" and prm.Full and (not prm.Ready) and (not prm.Assessing)
 					and (tonumber(prm.Have) or 0) < (tonumber(prm.Count) or 1)
-				)
+				if type(prm) == "table" and not needVouch then missionState.phoneNote = nil end
 				if needVouch then
 					local bestId, bestPos, bestD, bestLabel = nil, nil, math.huge, "Sorcerer"
 					-- Priority 1: GuideNext JSON pin (exact world Vector3 + kaisenId even when streamed out!)
@@ -15240,33 +15791,30 @@ do (function()
 					if bestPos then
 						dismountUnderneathIfNeeded(myChar, myHrp)
 						if bestD > 9.5 then
+							vouchState.arrivedAt = nil
 							Movement.setFarmDriving(true)
 							Movement.stepTowardPoint(myChar, myHrp, bestPos + Vector3.new(0, 2.0, 0), S.move.tweenSpeed, dt, 16)
 							Automation.status = ("Seeking Grade vouch: %s (%dm)"):format(bestLabel, math.floor(bestD + 0.5))
 							return
-						elseif bestId and not vouchState.vouchBusy then
+						elseif bestId then
 							Movement.setFarmDriving(false)
-							vouchState.vouchBusy = true
-							vouchState.vouchTried[bestId] = now + 300
 							Automation.status = "Requesting Grade vouch..."
-							regTask(task.spawn(function()
-								local kt = getRemote("KaisenTalk", "RemoteFunction")
-								if kt then
-									local okG, gr = pcall(function() return kt:InvokeServer("greet", bestId) end)
-									if okG and type(gr) == "table" and type(gr.choices) == "table" then
-										for _, ch in ipairs(gr.choices) do
-											if type(ch) == "table" and ch.Option == "vouch" then
-												pcall(function() kt:InvokeServer("option", bestId, "vouch") end)
-												vouchState.promoCheckedAt = 0
-												missionState.phoneNote = nil
-												break
-											end
-										end
+							vouchState.arrivedAt = vouchState.arrivedAt or now
+							if now - vouchState.arrivedAt >= 0.6 then -- the server needs to see us standing there
+								ClientCtx.SideQuests.askKaisen(bestId, function(choices, picked)
+									for _, choice in ipairs(choices) do
+										if choice.Option == "vouch" and not picked.vouch then return "vouch" end
 									end
-								end
-								task.wait(0.4)
-								vouchState.vouchBusy = false
-							end))
+								end, function(picked)
+									vouchState.arrivedAt = nil
+									vouchState.vouchTried[bestId] = os.clock() + (picked.vouch and 300 or 60)
+									if picked.vouch then
+										vouchState.promoCheckedAt = 0
+										vouchState.promoCache = nil
+										missionState.phoneNote = nil
+									end
+								end)
+							end
 							return
 						end
 					end
@@ -15287,8 +15835,10 @@ do (function()
 		end
 
 		-- 4. Out-of-combat Sustain: Auto Charge CE (with anti-stall timeout) & Auto Eat
-		local noCe = (LocalPlayer:GetAttribute("Energy") == "none")
-		if not noCe and getActivePickupCar() == nil then
+		-- Only skills spend it; quests that need a veil charge on their own
+		local usesCe = false
+		for _, on in pairs(S.farm.skills) do usesCe = usesCe or on == true end
+		if usesCe and LocalPlayer:GetAttribute("Energy") ~= "none" and getActivePickupCar() == nil then
 			local curCe = tonumber(myChar:GetAttribute("CursedEnergy") or LocalPlayer:GetAttribute("CursedEnergy")) or 100
 			local maxCe = math.max(tonumber(myChar:GetAttribute("MaxCursedEnergy") or LocalPlayer:GetAttribute("MaxCursedEnergy")) or 100, 1)
 			local ceRatio = curCe / maxCe
@@ -15296,7 +15846,7 @@ do (function()
 			if yieldNow or ceRatio >= 0.78 then
 				stopChargingCe()
 				sustainState.chargeStartedAt = 0
-			elseif ceRatio < 0.22 and not Movement.isLocalInCombat(myChar) and now >= (sustainState.chargeBackoffTo or 0) then
+			elseif (chargingCeNow or ceRatio < 0.22) and not Movement.isLocalInCombat(myChar) and now >= (sustainState.chargeBackoffTo or 0) then
 				if not chargingCeNow or (sustainState.chargeStartedAt or 0) == 0 then
 					sustainState.chargeStartedAt = now
 					sustainState.chargeStartCe = curCe
@@ -15365,22 +15915,23 @@ do (function()
 				end
 			end
 			if S.farm.autoPhoneJobs then
-				if stepPhoneJobs(myChar, myHrp, dt, now, true) then
+				-- Stay clocked in and do side quests until the phone rings
+				if stepPhoneJobs(myChar, myHrp, dt, now, not S.farm.autoClanQuests) then
 					Automation.queueNote = "Direct: Phone Jobs"
 					return
 				end
 			end
 			if S.farm.autoClanQuests then
-				local ranQ, rsn = stepClanAndQuests(myChar, myHrp, myHum, dt, now)
+				local ranQ, rsn = ClientCtx.SideQuests.step(myChar, myHrp, myHum, dt, now)
 				if ranQ then
-					Automation.queueNote = "Direct: Clan & Quests"
+					Automation.queueNote = "Direct: Side Quests"
 					return
 				elseif rsn then
 					skippedDirect[#skippedDirect + 1] = rsn
 				end
 			end
 
-			local aggroFoe, aHrp, aHp, aMax = scanNearestEnemy(myChar, myHrp.Position, 85, false, now)
+			local aggroFoe, aHrp, aHp, aMax = scanNearestEnemy(myChar, myHrp.Position, 85, "none", now)
 			if aggroFoe and aHrp then
 				Automation.activeTask = "Self-Defense"
 				Automation.queueNote = (#skippedDirect > 0) and (skippedDirect[1] .. " -> Clearing nearby foe") or "Direct: Clearing nearby foe"
@@ -15417,13 +15968,14 @@ do (function()
 					ran = stepWaveRaids(myChar, myHrp, myHum, dt, now)
 					if not ran then skipReason = "Raid not ready" end
 				elseif taskName == "Wanted Bounties" then
-					ran, skipReason = stepWantedBounties(myChar, myHrp, dt, now)
-				elseif taskName == "Clan & Quests" then
-					ran, skipReason = stepClanAndQuests(myChar, myHrp, myHum, dt, now)
+					ran, skipReason = ClientCtx.SideQuests.stepBounty(myChar, myHrp, myHum, dt, now)
+				elseif taskName == "Side Quests" or taskName == "Clan & Quests" then -- the old name lives on in saved configs
+					ran, skipReason = ClientCtx.SideQuests.step(myChar, myHrp, myHum, dt, now)
 				elseif taskName == "Cursed Grounds" then
+					Automation.activeTask = "Cursed Grounds"
 					ran, skipReason = stepCursedGrounds(myChar, myHrp, dt, now)
 				elseif taskName == "Nearby Enemies" then
-					local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, 750, false, now)
+					local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, 750, "none", now)
 					if foe and fHrp then
 						Automation.activeTask = "Nearby Enemies"
 						ran = engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
@@ -15456,7 +16008,7 @@ do (function()
 		end
 
 		-- Self-defense fallback: clear any aggroed enemy nearby while all queued tasks are on cooldown
-		local aggroFoe, aHrp, aHp, aMax = scanNearestEnemy(myChar, myHrp.Position, 85, false, now)
+		local aggroFoe, aHrp, aHp, aMax = scanNearestEnemy(myChar, myHrp.Position, 85, "none", now)
 		if aggroFoe and aHrp then
 			Automation.activeTask = "Self-Defense"
 			Automation.queueNote = (#skippedNotes > 0) and (skippedNotes[1] .. " -> Clearing nearby foe") or "Clearing nearby foe"
@@ -15470,6 +16022,634 @@ do (function()
 		Automation.queueNote = (#skippedNotes > 0) and table.concat(skippedNotes, " · ") or "Queue idle"
 		Automation.status = (#skippedNotes > 0) and ("Waiting (" .. skippedNotes[1] .. ")...") or "Scanning for next activity target..."
 	end))
+end)() end
+
+-- ============================================================================
+-- FLUFFY (CALAMITY) - 09b SIDE QUESTS
+-- Titan/Pay.luau pays each activity as a share of a whole level: job 0.95, story quest 0.80,
+-- clan work 0.70, bounty 0.40, curse kill 0.065. So this takes story quests while any are on offer,
+-- then NPC bounties, then keeps asking the clan for work, which never runs out.
+--
+--   Side.step()       finish what is active, otherwise fetch the next one
+--   Side.talk()       hold a story conversation and pick the answer that moves the quest on
+--   Side.askKaisen()  the same for the wandering NPCs, who hand out clan work
+--   Side.stepBounty() take a wanted poster and hunt that NPC down
+--
+-- The server refuses clan work while a story quest is active, so only one runs at a time.
+-- ============================================================================
+local Side = { status = "Idle", done = 0, xp = 0, startedAt = os.clock() }
+ClientCtx.SideQuests = Side
+
+do (function()
+	local Movement = ClientCtx.Movement
+	local kit      = ClientCtx.Automation.kit
+
+	local TALK_REACH  = 6.0
+	local LINE_SEC    = 0.45 -- time a player needs to click through one line
+	local SKIP_SEC    = 300  -- an offer that led nowhere
+	local CLAN_AGAIN  = 95   -- ClanWork.K.Again is 90
+	local CLAN_SEATS  = { Zenin = Vector3.new(942, 103, -665) } -- seen live on v1328
+
+	local StoryMod, ClansMod
+	pcall(function() StoryMod = require(ReplicatedStorage.Titan.Story) end)
+	pcall(function() ClansMod = require(ReplicatedStorage.Titan.Kaisen.Clans) end)
+
+	local skipUntil  = {}   -- [person id] = clock
+	local failures   = {}   -- [person id] = talks in a row that led nowhere
+	local busy       = false
+	local nextTalkAt = 0
+	local clanAt     = 0    -- no clan work before this
+	local arrivedAt  = nil  -- standing at a clan post since
+	local postIndex  = 1
+	local lastTakeAt = 0
+
+	local function decode(attribute)
+		local raw = LocalPlayer:GetAttribute(attribute)
+		if type(raw) ~= "string" or raw == "" then return nil end
+		local ok, value = pcall(HttpService.JSONDecode, HttpService, raw)
+		return ok and type(value) == "table" and value or nil
+	end
+
+	-- XP earned this session. Level, Exp and ExpNext change one after another, so compare them once they settle
+	do
+		local function read()
+			return tonumber(LocalPlayer:GetAttribute("Level")) or 1, tonumber(LocalPlayer:GetAttribute("Exp")) or 0,
+				tonumber(LocalPlayer:GetAttribute("ExpNext")) or 0
+		end
+		local level, exp, need = read()
+		local waiting = false
+		local function changed()
+			if waiting then return end
+			waiting = true
+			task.delay(0.2, function()
+				waiting = false
+				local newLevel, newExp, newNeed = read()
+				-- shortcut: levels skipped in one go count as the first one's size, exact would need the level curve
+				local gained = newExp - exp + math.max(newLevel - level, 0) * need
+				Side.xp = Side.xp + math.max(gained, 0)
+				level, exp, need = newLevel, newExp, newNeed
+			end)
+		end
+		regConn(LocalPlayer:GetAttributeChangedSignal("Exp"):Connect(changed))
+		regConn(LocalPlayer:GetAttributeChangedSignal("Level"):Connect(changed))
+	end
+
+	function Side.xpPerHour()
+		return Side.xp / math.max(os.clock() - Side.startedAt, 60) * 3600
+	end
+
+	-- ---------------------------------------------------------------- talking
+
+	-- Nearest answer that does something for a quest: returns the server action and how many lines it takes
+	local function findAction(nodes, start, extraChoices)
+		local queue, seen = { { start, 1 } }, { [start] = true }
+		while #queue > 0 do
+			local name, depth = table.unpack(table.remove(queue, 1))
+			local node = nodes[name]
+			if type(node) == "table" then
+				local act = node.Then
+				if act == "follow" then return "accept", nil, depth end
+				if act == "reward" then return "reward", nil, depth end
+				if type(act) == "string" and act:sub(1, 6) == "quest:" then return "quest", act:sub(7), depth end
+				local choices = {}
+				for _, c in ipairs(name == start and extraChoices or {}) do choices[#choices + 1] = c end
+				for _, c in ipairs(node.Choices or {}) do choices[#choices + 1] = c end
+				for _, c in ipairs(choices) do
+					if type(c.Go) == "string" and not seen[c.Go] then
+						seen[c.Go] = true
+						queue[#queue + 1] = { c.Go, depth + 1 }
+					end
+				end
+			end
+		end
+		return nil
+	end
+	Side.findAction = findAction
+
+	-- Calls onResult(true) when an answer was sent
+	function Side.talk(who, onResult)
+		local remote = kit.remote("StoryAct", "RemoteFunction")
+		if busy or os.clock() < nextTalkAt or not remote then return false end
+		busy = true
+		regTask(task.spawn(function()
+			local sent = false
+			local ok, reply = pcall(remote.InvokeServer, remote, "talk", who)
+			if ok and type(reply) == "table" and type(reply.node) == "string" then
+				local person = StoryMod and StoryMod.People[who]
+				local talk = person and StoryMod.Talks[person.Talk]
+				local extra = type(reply.extra) == "table" and reply.extra or {}
+				local nodes = table.clone(talk and talk.Nodes or {})
+				for name, node in pairs(extra.nodes or {}) do nodes[name] = node end
+				local verb, arg, lines = findAction(nodes, reply.node, extra.choices)
+				if verb then
+					task.wait(LINE_SEC * lines)
+					if isAliveEpoch() and kit.running() then
+						sent = pcall(remote.InvokeServer, remote, verb, arg and (who .. "|" .. arg) or who)
+					end
+				end
+			end
+			nextTalkAt = os.clock() + 1.2
+			busy = false
+			if onResult then onResult(sent) end
+		end))
+		return true
+	end
+
+	-- choose(choices, picked) returns the Option id to answer with, asked again on every reply until it returns nil
+	function Side.askKaisen(id, choose, onResult)
+		local remote = kit.remote("KaisenTalk", "RemoteFunction")
+		if busy or os.clock() < nextTalkAt or not remote then return false end
+		busy = true
+		regTask(task.spawn(function()
+			local picked = {}
+			local ok, reply = pcall(remote.InvokeServer, remote, "greet", id)
+			for _ = 1, 4 do
+				if not ok or type(reply) ~= "table" or type(reply.choices) ~= "table" then break end
+				local option = choose(reply.choices, picked)
+				if not option then break end
+				picked[option] = true
+				picked[#picked + 1] = option
+				task.wait(LINE_SEC * math.max(#(reply.lines or {}), 1))
+				if not isAliveEpoch() or not kit.running() then break end
+				ok, reply = pcall(remote.InvokeServer, remote, "option", id, option)
+			end
+			nextTalkAt = os.clock() + 1.2
+			busy = false
+			if onResult then onResult(picked) end
+		end))
+		return true
+	end
+
+	-- ---------------------------------------------------------------- moving
+
+	-- true once we stand within reach; otherwise keeps travelling
+	local SETTLE_SEC = 0.6 -- the server ignored talks sent 0.1 s after a teleport
+	local reachedAt = nil
+	local function goTo(myChar, myHrp, pos, reach, dt, label)
+		local dist = (pos - myHrp.Position).Magnitude
+		kit.dismount(myChar, myHrp)
+		if dist <= reach then
+			Movement.setFarmDriving(false)
+			Movement.armSoftLanding(0.5)
+			reachedAt = reachedAt or os.clock()
+			return os.clock() - reachedAt >= SETTLE_SEC
+		end
+		reachedAt = nil
+		Movement.setFarmDriving(true)
+		Movement.stepTowardPoint(myChar, myHrp, pos + Vector3.new(0, 2.2, 0), S.move.tweenSpeed, dt, dist > 40 and 20 or 0)
+		kit.setStatus(("%s (%dm)"):format(label, math.floor(dist + 0.5)))
+		return false
+	end
+
+	local function kaisenModel(match)
+		local world = Workspace:FindFirstChild("World")
+		local entities = world and world:FindFirstChild("Entities")
+		for _, m in ipairs(entities and entities:GetChildren() or {}) do
+			if m:GetAttribute("Kaisen") ~= nil and match(m) then return m end
+		end
+		return nil
+	end
+
+	-- ---------------------------------------------------------------- story offers
+
+	-- Best XP per step among the quests this person can give
+	local function offerValue(who)
+		local best = 0
+		for _, quest in pairs(StoryMod.Quests) do
+			if quest.Giver == who and type(quest.Reward) == "table" then
+				best = math.max(best, (tonumber(quest.Reward.Exp) or 0) / math.max(#quest.Steps, 1))
+			end
+		end
+		return best
+	end
+
+	local function pickOffer(offers, now)
+		local bestWho, bestPos, bestValue = nil, nil, 0
+		for _, who in ipairs(offers) do
+			if now >= (skipUntil[who] or 0) then
+				local pos = Movement.resolveStoryPersonPos(who)
+				local value = pos and offerValue(who) or 0
+				if value > bestValue then
+					bestWho, bestPos, bestValue = who, pos, value
+				end
+			end
+		end
+		return bestWho, bestPos
+	end
+
+	local function stepOffer(myChar, myHrp, offers, dt, now)
+		if not StoryMod then return false end
+		local who, pos = pickOffer(offers, now)
+		if not who then return false end
+		local name = StoryMod.People[who] and StoryMod.People[who].Name or who
+		if goTo(myChar, myHrp, pos, TALK_REACH, dt, "Quest from " .. name) then
+			kit.setStatus("Taking the quest from " .. name)
+			Side.talk(who, function(sent)
+				-- Accepted quests leave the offer list. No answer twice means it's locked for our grade
+				failures[who] = sent and 0 or (failures[who] or 0) + 1
+				skipUntil[who] = os.clock() + (sent and 20 or failures[who] >= 2 and SKIP_SEC or 5)
+			end)
+		end
+		return true
+	end
+
+	-- ---------------------------------------------------------------- accepted quests
+
+	local STUCK_SEC = 150 -- one step without any change
+	local progress = { key = nil, since = 0 }
+	local setAside = {}   -- [quest id] = clock; stuck quests wait while others run
+	local lastTrackAt = 0
+
+	-- "Exorcise curses anywhere" depends on luck, so it waits until nothing else is left
+	local function pickQuest(quests, now)
+		local hunt
+		for _, quest in ipairs(quests) do
+			if type(quest) == "table" and now >= (setAside[quest.id] or 0) then
+				if quest.k ~= "hunt" then return quest, hunt end
+				hunt = hunt or quest
+			end
+		end
+		return nil, hunt
+	end
+
+	local function trackQuest(book, quest, now)
+		local remote = kit.remote("StoryAct", "RemoteFunction")
+		if book.t == quest.id or now - lastTrackAt < 3 or not remote then return end
+		lastTrackAt = now
+		regTask(task.spawn(function() pcall(remote.InvokeServer, remote, "track", quest.id) end))
+	end
+
+	local function stepQuest(myChar, myHrp, myHum, quest, dt, now)
+		local counts = {}
+		for _, row in ipairs(quest.rows or {}) do counts[#counts + 1] = tostring(row.Count) end
+		local key = ("%s:%s:%s"):format(quest.id, tostring(quest.s), table.concat(counts, ","))
+		if progress.key ~= key then
+			if progress.key and progress.key:match("^[^:]+") ~= quest.id then Side.done = Side.done + 1 end
+			progress.key, progress.since = key, now
+		elseif now - progress.since > STUCK_SEC then
+			setAside[quest.id] = now + SKIP_SEC
+			progress.key = nil
+			ClientCtx.notify("Quest Set Aside", ("No progress on %s, trying something else."):format(tostring(quest.ti)), 4)
+			return true
+		end
+		if not kit.stepStory(myChar, myHrp, myHum, dt, now, quest.id) then
+			kit.setStatus("Waiting on " .. tostring(quest.ti))
+		end
+		return true
+	end
+
+	-- ---------------------------------------------------------------- clan work
+
+	-- Clan members walk between the seat and these road posts
+	local function clanPosts(clan)
+		local posts = { CLAN_SEATS[clan] }
+		for _, stop in ipairs(ClansMod.Stops[clan] or {}) do
+			posts[#posts + 1] = Vector3.new(stop.At[1], 110, stop.At[2]) -- x and z only; we drop to the ground there
+		end
+		return posts
+	end
+
+	-- The clan's own story quest pays more than its errands, so it goes first
+	local function chooseWork(choices, picked)
+		local function first(pattern)
+			for _, choice in ipairs(choices) do
+				local option = tostring(choice.Option)
+				if option:find(pattern) and not picked[option] then return option end
+			end
+		end
+		return first(":take$") or first("^zo_") or first("^cw_work$")
+	end
+
+	local function stepClanOffer(myChar, myHrp, dt, now)
+		if now < clanAt then return false end
+		local clan = LocalPlayer:GetAttribute("Clan")
+		if not (ClansMod and ClansMod.Data[clan]) then return false end
+		local giver = kaisenModel(function(m)
+			local state = m:GetAttribute("KaisenState")
+			return m:GetAttribute("KaisenClan") == clan and state ~= "fight" and state ~= "dead"
+				and now >= (skipUntil[m:GetAttribute("Kaisen")] or 0)
+		end)
+		if giver then
+			arrivedAt = nil
+			if goTo(myChar, myHrp, giver:GetPivot().Position, TALK_REACH, dt, "Asking the clan for work") then
+				kit.setStatus("Asking the clan for work")
+				local id = giver:GetAttribute("Kaisen")
+				Side.askKaisen(id, chooseWork, function(picked)
+					local took = false
+					for _, option in ipairs(picked) do took = took or option:find(":take$") ~= nil end
+					if not took then
+						skipUntil[id] = os.clock() + CLAN_AGAIN
+						clanAt = os.clock() + CLAN_AGAIN / 3
+					end
+				end)
+			end
+			return true
+		end
+		local posts = clanPosts(clan)
+		local post = posts[postIndex]
+		if not post then
+			postIndex, clanAt = 1, now + CLAN_AGAIN
+			return false
+		end
+		if goTo(myChar, myHrp, post, 60, dt, "Looking for the clan") then
+			arrivedAt = arrivedAt or now
+			kit.setStatus("Looking for someone from the clan")
+			if now - arrivedAt > 6 then -- they load in a few seconds after we arrive
+				arrivedAt, postIndex = nil, postIndex + 1
+			end
+		end
+		return true
+	end
+
+	local CLAN_STUCK_SEC = 120
+	local clanProgress = { key = nil, since = 0 }
+
+	local function chooseClanTalk(choices, picked)
+		local giveUp = clanProgress.stuck
+		for _, choice in ipairs(choices) do
+			local option = tostring(choice.Option)
+			if option:find("^cw_") and option ~= "cw_work" and not picked[option]
+				and (option:find("drop") ~= nil) == (giveUp == true)
+			then
+				return option
+			end
+		end
+	end
+
+	-- Any errand is a chain of pins: a person to talk to, a thing to pick up, a trail, a curse or a post to hold
+	local function stepClanJob(myChar, myHrp, job, dt, now)
+		local title = tostring(job.Title or "Clan work")
+		local key = tostring(job.Id) .. tostring(job.State) .. tostring(LocalPlayer:GetAttribute("ClanJob"))
+		if clanProgress.key ~= key then
+			clanProgress.key, clanProgress.since, clanProgress.stuck = key, now, nil
+		elseif now - clanProgress.since > CLAN_STUCK_SEC then
+			clanProgress.stuck = true
+			return false, "Clan work is stuck: " .. title
+		end
+
+		-- Scouts have to go down, not die
+		kit.setSpare(tostring(LocalPlayer:GetAttribute("ClanJob")):find('"scouts', 1, true) ~= nil)
+
+		local things = Workspace:FindFirstChild("ClanWork")
+		local thing = things and job.Item and things:FindFirstChild(job.Item)
+		if thing and thing:GetAttribute("ClanWorkOwner") == LocalPlayer.UserId then
+			if goTo(myChar, myHrp, thing:GetPivot().Position, TALK_REACH, dt, title) and now - lastTakeAt > 1.5 then
+				lastTakeAt = now
+				local remote = kit.remote("ClanWork", "RemoteEvent")
+				if remote then pcall(remote.FireServer, remote, "take", thing:GetAttribute("ClanWork")) end
+				kit.setStatus("Picking it up")
+			end
+			return true
+		end
+
+		local pin = type(job.Pin) == "table" and #job.Pin == 3 and Vector3.new(job.Pin[1], job.Pin[2], job.Pin[3]) or nil
+		local trail = decode("ClanJobTrail")
+		local mark = trail and type(trail.marks) == "table" and trail.marks[#trail.marks]
+		if mark and job.PinKind ~= "talk" and job.PinKind ~= "curse" then pin = Vector3.new(mark[1], mark[2], mark[3]) end
+		if not pin then
+			kit.setStatus(title .. ": no place given yet")
+			return true
+		end
+
+		if job.PinKaisen then
+			local person = kaisenModel(function(m) return m:GetAttribute("Kaisen") == job.PinKaisen end)
+			local pos = person and person:GetPivot().Position or pin
+			if job.PinKind == "talk" then
+				if goTo(myChar, myHrp, pos, person and TALK_REACH or 12, dt, title) and person then
+					kit.setStatus("Talking to " .. tostring(job.PinName))
+					Side.askKaisen(job.PinKaisen, chooseClanTalk)
+				end
+				return true
+			end
+		end
+
+		if (pin - myHrp.Position).Magnitude <= 70 then
+			local foe, root, hp, maxHp = kit.scan(myChar, pin, 60, "none", now)
+			if foe then return kit.engage(myChar, myHrp, foe, root, hp, maxHp, dt, now) end
+		end
+		if goTo(myChar, myHrp, pin, 8, dt, title) then
+			kit.sense(now)
+			kit.setStatus(title .. ": waiting")
+		end
+		return true
+	end
+
+	-- ---------------------------------------------------------------- resting
+
+	local REST_BELOW, REST_UNTIL = 0.45, 0.85
+	local resting, lastBandageAt = false, 0
+
+	local function rest(myChar, myHrp, ratio, now)
+		kit.dismount(myChar, myHrp)
+		Movement.setFarmDriving(false)
+		local remote = kit.remote("Bandaging", "RemoteEvent")
+		if remote and now - lastBandageAt >= 8 then
+			lastBandageAt = now
+			pcall(remote.FireServer, remote, "start")
+		end
+		kit.setStatus(("Resting (%d%% HP)"):format(math.floor(ratio * 100 + 0.5)))
+	end
+
+	-- Heals between fights instead of walking into the next one half dead
+	local function stepRest(myChar, myHrp, myHum, now)
+		local ratio = myHum.Health / math.max(myHum.MaxHealth, 1)
+		resting = not Movement.isLocalInCombat(myChar) and ratio < (resting and REST_UNTIL or REST_BELOW)
+		if resting then rest(myChar, myHrp, ratio, now) end
+		return resting
+	end
+
+	-- ---------------------------------------------------------------- escaping
+
+	local ESCAPE_HP    = 0.35
+	local BOSS_NEAR    = 70
+	local BOSS_BACKOFF = 120 -- they walk back to their spot in the meantime
+	local refuge, refugeUntil = nil, 0
+
+	local function worldBossNear(pos)
+		for _, m in ipairs(CollectionService:GetTagged("Boss")) do
+			if m:IsA("Model") and m:IsDescendantOf(Workspace) and m:GetAttribute("ChallengeBoss") ~= nil and m:GetAttribute("Died") ~= true
+				and (m:GetPivot().Position - pos).Magnitude <= BOSS_NEAR
+			then
+				return true
+			end
+		end
+		return false
+	end
+
+	-- Closest quiet place in the open world, out of reach of whoever is chasing us
+	local function findRefuge(pos)
+		local best, bestDist = nil, math.huge
+		local places = ReplicatedStorage.Titan:FindFirstChild("NegativityState")
+		for _, place in ipairs(places and places:GetChildren() or {}) do
+			local anchor = place:GetAttribute("Anchor")
+			if place:GetAttribute("Site") == "overworld" and place:GetAttribute("Kind") ~= "safe" -- no entry to safe zones in combat
+				and (tonumber(place:GetAttribute("Level")) or 1) < 0.35 and typeof(anchor) == "Vector3"
+				and math.abs(anchor.X) < 4000 and math.abs(anchor.Z) < 4000 and anchor.Y > 0 and anchor.Y < 200
+			then
+				local dist = (anchor - pos).Magnitude
+				if dist > 450 and dist < bestDist then best, bestDist = anchor, dist end
+			end
+		end
+		return best
+	end
+
+	local function stepEscape(myChar, myHrp, myHum, dt, now)
+		local ratio = myHum.Health / math.max(myHum.MaxHealth, 1)
+		if not refuge and Movement.isLocalInCombat(myChar) then
+			local boss = worldBossNear(myHrp.Position)
+			if (boss and ratio < 0.8) or ratio < ESCAPE_HP then
+				refuge, refugeUntil = findRefuge(myHrp.Position), now + 45
+				if boss and progress.key then setAside[progress.key:match("^[^:]+")] = now + BOSS_BACKOFF end
+			end
+		end
+		if not refuge then return false end
+		if ratio >= REST_UNTIL or now > refugeUntil then
+			refuge = nil
+			return false
+		end
+		if goTo(myChar, myHrp, refuge, 30, dt, "Getting away") then rest(myChar, myHrp, ratio, now) end
+		return true
+	end
+
+	-- ---------------------------------------------------------------- journal
+
+	-- The journal knows where wanted people were last seen, and pays XP for codex pages nobody claimed yet
+	local JOURNAL_EVERY = 20
+	local CLAIM_EVERY   = 600
+	local journal = { entries = {}, askedAt = -math.huge, claimedAt = -math.huge }
+	do
+		local remote = kit.remote("Journal", "RemoteEvent")
+		if remote then
+			regConn(remote.OnClientEvent:Connect(function(kind, payload)
+				if kind ~= "list" or type(payload) ~= "string" then return end
+				local ok, data = pcall(HttpService.JSONDecode, HttpService, payload)
+				if not ok or type(data) ~= "table" then return end
+				journal.entries = type(data.Entries) == "table" and data.Entries or {}
+				local ready = type(data.Codex) == "table" and tonumber(data.Codex.ReadyExp) or 0
+				if ready > 0 and kit.running() and os.clock() - journal.claimedAt > 5 then
+					journal.claimedAt = os.clock()
+					pcall(remote.FireServer, remote, "claimall")
+				end
+			end))
+		end
+	end
+
+	local function askJournal(now, every)
+		local remote = kit.remote("Journal", "RemoteEvent")
+		if not remote or now - journal.askedAt < every then return end
+		journal.askedAt = now
+		pcall(remote.FireServer, remote, "open")
+		task.delay(1.5, function() pcall(remote.FireServer, remote, "close") end)
+	end
+
+	-- ---------------------------------------------------------------- bounties
+
+	local BountyMod
+	pcall(function() BountyMod = require(ReplicatedStorage.Titan.Bounty) end)
+	local NOTICEBOARD = Vector3.new(134.5, 0.2, 1177.5) -- Kagenuma, seen live on v1328
+	local LOST_SEC    = 60
+	local searchingSince = nil
+
+	-- Wanted NPCs only. Posters of real players are never taken
+	function Side.stepBounty(myChar, myHrp, myHum, dt, now)
+		local ok, board = pcall(function() return BountyMod.Board() end)
+		if not ok or type(board) ~= "table" then return false, "No bounty board" end
+		local taken = "," .. tostring(LocalPlayer:GetAttribute("BountiesTaken") or "") .. ","
+		local row, held
+		for _, r in ipairs(board) do
+			if r.kind == "npc" and type(r.key) == "string" and now >= (skipUntil[r.key] or 0) then
+				local mine = taken:find("," .. r.key .. ",", 1, true) ~= nil
+				if not row or (mine and not held) or (mine == held and (r.amount or 0) > (row.amount or 0)) then
+					row, held = r, mine
+				end
+			end
+		end
+		if not row then return false, "No NPC bounty" end
+		kit.setTask("Wanted Bounties")
+		if stepEscape(myChar, myHrp, myHum, dt, now) or stepRest(myChar, myHrp, myHum, now) then return true end
+		local name = tostring(row.name or "the target")
+
+		if not held then
+			if goTo(myChar, myHrp, NOTICEBOARD, 8, dt, "Going to the noticeboard") and not busy then
+				kit.setStatus("Taking the poster of " .. name)
+				local remote = kit.remote("BountyTake", "RemoteFunction")
+				if not remote then return false, "No bounty remote" end
+				busy = true
+				regTask(task.spawn(function()
+					local sent, reply = pcall(remote.InvokeServer, remote, "take", row.key)
+					if not (sent and type(reply) == "table" and reply.ok) then skipUntil[row.key] = os.clock() + SKIP_SEC end
+					task.wait(1)
+					busy = false
+				end))
+			end
+			return true
+		end
+
+		local target = kaisenModel(function(m)
+			return tostring(m:GetAttribute("Kaisen")) == tostring(row.soulId) and m:GetAttribute("KaisenState") ~= "dead"
+		end)
+		local root = target and target:FindFirstChild("HumanoidRootPart")
+		local hum = target and target:FindFirstChildOfClass("Humanoid")
+		if root and hum and hum.Health > 0 then
+			searchingSince = nil
+			return kit.engage(myChar, myHrp, target, root, hum.Health, hum.MaxHealth, dt, now)
+		end
+
+		askJournal(now, JOURNAL_EVERY)
+		searchingSince = searchingSince or now
+		if now - searchingSince > LOST_SEC then
+			searchingSince = nil
+			skipUntil[row.key] = now + SKIP_SEC
+			return false, "Lost track of " .. name
+		end
+		for _, entry in ipairs(journal.entries) do
+			if entry.Id == "bounty:taken:" .. row.key and type(entry.At) == "table" then
+				if goTo(myChar, myHrp, Vector3.new(entry.At[1], entry.At[2], entry.At[3]), 15, dt, "Tracking " .. name) then
+					kit.setStatus("Looking around for " .. name)
+				end
+				return true
+			end
+		end
+		kit.setStatus("Waiting for a lead on " .. name)
+		return true
+	end
+
+	-- ---------------------------------------------------------------- coordinator
+
+	-- Returns true while it owns the character
+	function Side.step(myChar, myHrp, myHum, dt, now)
+		if kit.holding(now) then
+			Movement.setFarmDriving(false)
+			return true
+		end
+		kit.setTask("Side Quests")
+		if stepEscape(myChar, myHrp, myHum, dt, now) or stepRest(myChar, myHrp, myHum, now) then return true end
+		local job = decode("ClanJob")
+		if job and job.State ~= "over" then
+			local ran, reason = stepClanJob(myChar, myHrp, job, dt, now)
+			if ran then return true end
+			kit.setSpare(false)
+			return false, reason
+		end
+		kit.setSpare(false)
+		if busy then return true end
+		askJournal(now, CLAIM_EVERY)
+		local book = decode("QuestBook") or {}
+		local quest, hunt = pickQuest(book.q or {}, now)
+		if quest then
+			trackQuest(book, quest, now)
+			return stepQuest(myChar, myHrp, myHum, quest, dt, now)
+		end
+		if stepOffer(myChar, myHrp, book.o or {}, dt, now) then return true end
+		if Side.stepBounty(myChar, myHrp, myHum, dt, now) then return true end
+		kit.setTask("Side Quests")
+		if hunt then
+			trackQuest(book, hunt, now)
+			return kit.stepStory(myChar, myHrp, myHum, dt, now, hunt.id)
+		end
+		if stepClanOffer(myChar, myHrp, dt, now) then return true end
+		return false, "No side quest on offer"
+	end
 end)() end
 
 -- ============================================================================
@@ -15918,6 +17098,20 @@ do (function()
 				{ "Projectiles & Skills", { "parryProjectiles", "parryAoE" } },
 			}, "Choose which enemies and attack types trigger automatic defense.")
 
+			gbParry:AddToggle("ParryAutoFace", {
+				Text    = "Face Attacker",
+				Default = S.parry.autoFace,
+				Tooltip = "Guard only covers the front, so this turns you toward the attack first.",
+				Callback = function(v) S.parry.autoFace = v end,
+			})
+
+			gbParry:AddToggle("ParryComboBreaker", {
+				Text    = "Combo Breaker",
+				Default = S.parry.comboBreaker,
+				Tooltip = "Uses Burst when you are stuck in a combo or your guard breaks. Needs the Burst skill, rejoin after learning it.",
+				Callback = function(v) S.parry.comboBreaker = v end,
+			})
+
 			gbParry:AddToggle("ParryShowHitboxes", {
 				Text    = "Show Attack Ranges",
 				Default = S.parry.showHitboxes,
@@ -15940,7 +17134,7 @@ do (function()
 			local tgInsta = gbInsta:AddToggle("InstaKillEnabled", {
 				Text    = "Insta Kill",
 				Default = S.farm.instaKill,
-				Tooltip = "Finishes nearby damaged enemies automatically. Nearby enemies glow green when ready to claim, or red until you move closer / hit them.",
+				Tooltip = "Kills damaged enemies your game controls (green). Red ones are run by the server, so they get finished once they're down.",
 				Callback = function(v)
 					S.farm.instaKill = v
 					if not v and InstaKill and type(InstaKill.reset) == "function" then
@@ -16059,7 +17253,7 @@ do (function()
 				"Phone Jobs",
 				"Raids",
 				"Wanted Bounties",
-				"Clan & Quests",
+				"Side Quests",
 				"Cursed Grounds",
 				"Nearby Enemies",
 				"None",
@@ -16145,14 +17339,14 @@ do (function()
 				Max      = 14,
 				Rounding = 0,
 				Suffix   = "m",
-				Tooltip  = "Preferred spacing or vertical offset from your target.",
+				Tooltip  = "Distance to your target. 5 hits fastest with Stay Below.",
 				Callback = function(v) S.farm.distance = v end,
 			})
 
 			gbCombat:AddToggle("FarmLowHpSafe", {
 				Text    = "Safe Retreat on Low HP",
 				Default = S.farm.lowHpSafe == true,
-				Tooltip = "Flies safely above combat and bandages when your HP drops under 25% until you recover above 55%. Off by default.",
+				Tooltip = "Hides underground below 35% HP and bandages until 70%. Side quests always retreat on their own.",
 				Callback = function(v) S.farm.lowHpSafe = v end,
 			})
 
@@ -16206,6 +17400,8 @@ do (function()
 				"Hanami",
 				"Toji Fushiguro",
 				"Yuta Okkotsu",
+				"Mei Mei",
+				"Maki Zen'in",
 			}, "Select which bosses to farm.")
 
 			gbBossCfg:AddToggle("FarmBossSkipRewardCd", {
@@ -16307,15 +17503,16 @@ do (function()
 			tgAutoJobs:AddKeyPicker("AutoJobsKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Phone Jobs" })
 
 			local tgAutoQuests = gbJobsCfg:AddToggle("FarmAutoClanQuests", {
-				Text    = "Auto Clan & Quests",
+				Text    = "Auto Side Quests",
 				Default = false,
-				Tooltip = "Complete active clan work and story quests.",
+				Tooltip = "Takes the best paid side quests, then bounties and clan work. Fastest XP.",
 				Callback = function(v)
 					S.farm.autoClanQuests = v
 					if not v then syncFarmStopCleanup() end
 				end,
 			})
 			ClientCtx.Toggles.FarmAutoClanQuests = tgAutoQuests
+			tgAutoQuests:AddKeyPicker("AutoQuestsKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Side Quests" })
 
 			gbJobsCfg:AddToggle("FarmJobWaitEnemies", {
 				Text    = "Clear Nearby While Waiting",
@@ -16325,6 +17522,7 @@ do (function()
 			})
 
 			ui.lblJobStatus = gbJobsLive:AddLabel("No active job", true)
+			ui.lblXpRate    = gbJobsLive:AddLabel("XP: 0", true)
 
 			-- 2E. STATS & SHRINES
 			local subStats = modAuto:AddSubTab("Stats & Shrines", "award", "Stat upgrades and shrines")
@@ -16466,6 +17664,14 @@ do (function()
 				end,
 			})
 
+			gbTravel:AddDropdown("MoveTravelMode", {
+				Text     = "Travel Mode",
+				Default  = S.move.travelMode,
+				Values   = { "Teleport", "Fly" },
+				Tooltip  = "Teleport jumps straight there. Fly is slower. Farms use this too.",
+				Callback = function(v) S.move.travelMode = v end,
+			})
+
 			gbTravel:AddSlider("MoveTravelSpeed", {
 				Text     = "Travel Speed",
 				Default  = Movement.getTravelSpeed(),
@@ -16473,13 +17679,13 @@ do (function()
 				Max      = Movement.getTravelSpeedLimit(),
 				Rounding = 0,
 				Suffix   = " st/s",
-				Tooltip  = "Travel speed kept safely inside normal flight limits.",
+				Tooltip  = "Used for short trips and when Travel Mode is Fly.",
 				Callback = function(v) Movement.setTravelSpeed(v) end,
 			})
 
 			gbTravel:AddButton({
 				Text    = "Go There",
-				Tooltip = "Starts smooth automatic travel to your chosen destination.",
+				Tooltip = "Travels to the chosen destination.",
 				Func    = function()
 					if Movement and type(Movement.startTravel) == "function" then
 						Movement.startTravel(Movement.getTravelTarget())
@@ -16690,7 +17896,7 @@ do (function()
 			gbSafe:AddToggle("UiAutoReexec", {
 				Text    = "Auto Reload on Teleport",
 				Default = S.ui.autoReexec,
-				Tooltip = "Reloads Fluffy automatically when switching servers or entering Ranked.",
+				Tooltip = "Reloads Fluffy with your settings when switching servers or entering Ranked. Always on for raids.",
 				Callback = function(v)
 					S.ui.autoReexec = v
 					if v and type(ClientCtx.setupAutoReexec) == "function" then
@@ -16801,7 +18007,11 @@ do (function()
 					SaveManager:SetIgnoreIndexes({ "MenuKeybind", "KeybindMenuOpen" })
 					SaveManager:SetFolder("Fluffy/Calamity")
 					SaveManager:BuildConfigSection(subAppear, "folder-cog")
-					-- Fresh start on every execute (no autoload)
+					-- Fresh start on every execute, except right after a teleport
+					if getgenv().__FluffyResume then
+						getgenv().__FluffyResume = nil
+						SaveManager:Load("Teleport")
+					end
 				end)
 			end
 		end
@@ -16851,6 +18061,8 @@ do (function()
 						setLbl(ui.lblFarmStatus, "Status: " .. tostring(Automation.status or "Idle"))
 						setLbl(ui.lblQueueNote, "Queue: " .. tostring(Automation.queueNote or "Idle"))
 						setLbl(ui.lblJobStatus, tostring(Automation.jobSummary or "No active job"))
+						local side = ClientCtx.SideQuests
+						setLbl(ui.lblXpRate, ("XP: %d earned · %dk per hour · %d quests"):format(side.xp, math.floor(side.xpPerHour() / 1000 + 0.5), side.done))
 						setLbl(ui.lblRaidStatus, "Status: " .. tostring(Automation.raidSummary or "Outside raid"))
 						local ast = Automation.stats
 						setLbl(ui.lblFarmStats, ("Session: %d Kills · %d Jobs · %d Loot · %d Pts"):format(

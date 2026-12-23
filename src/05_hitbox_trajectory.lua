@@ -216,12 +216,16 @@ do
 			return hit, curDist, facingDeg
 		else
 			-- Default "lane" (OBB forward box from attacker torso, checking both current & predicted lunge)
-			-- Allow slight client-rotation lag at close melee range (<= 5.8st -> 130 deg / -2.0st fwd);
-			-- strictly reject attacks facing sharply away (> 105 deg) at longer ranges
-			local closeMelee = (math.min(curDistXZ, distXZ) <= 5.8)
-			local maxDeg = closeMelee and 130 or 105
+			-- The attacker keeps turning on the server while its rotation reaches us late, so up close only the
+			-- angle counts: live M1s landed on us up to 142 degrees off its facing (151 recorded). Beyond that, use the box.
+			-- An NPC that is after us turns to us on the server before we see it, so its facing says nothing at all.
+			local closeMelee = (math.min(curDistXZ, distXZ) <= (spec.turnsToMe and reach or math.clamp(reach, 5.8, 9.0)))
+			local maxDeg = closeMelee and (spec.turnsToMe and 180 or 150) or 105
 			if facingDeg > maxDeg then
 				return false, curDist, facingDeg
+			end
+			if closeMelee then
+				return true, curDist, facingDeg
 			end
 			local curToMeXZ = flatVec(curDelta)
 			local fwdPred = toMeXZ:Dot(lookXZ)
@@ -229,8 +233,8 @@ do
 			local rightXZ = Vector3.new(-lookXZ.Z, 0, lookXZ.X)
 			local latPred = math.abs(toMeXZ:Dot(rightXZ))
 			local latCur = math.abs(curToMeXZ:Dot(rightXZ))
-			local halfW = width * 0.5 + (closeMelee and 1.35 or 0.9)
-			local minFwd = closeMelee and -2.0 or -1.2
+			local halfW = width * 0.5 + 0.9
+			local minFwd = -1.2
 			local hitPred = (fwdPred >= minFwd) and (fwdPred <= reach) and (latPred <= halfW)
 			local hitCur  = (fwdCur >= minFwd) and (fwdCur <= reach) and (latCur <= halfW)
 			return (hitPred or hitCur), curDist, facingDeg

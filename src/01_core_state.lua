@@ -263,6 +263,12 @@ local AC_LIMITS = {
 		wallSweepMaxStep     = 60.0,
 		fallDamageVelYFloor  = -40.0,
 		safeZoneBounceRange  = 300.0,
+		-- Measured live on v1328: single jumps of 61, 183 and 1926 studs were kept, and the server let us kneel at the far shrine
+		teleportMinDist      = 40.0,  -- shorter trips are flown, so fights keep smooth positioning
+		teleportGapSec       = 0.60,
+		teleportPinMinSec    = 0.35,  -- hold in place at least this long
+		teleportPinMaxSec    = 4.00,  -- give up waiting for the ground to stream in
+		teleportRetrySec     = 60.0,  -- fly for this long after the server refused two jumps in a row
 	},
 	automation = {
 		maxPacketsPerFrame   = 2,
@@ -276,7 +282,7 @@ local AC_LIMITS = {
 		stuckTimeoutSec      = 12.0,
 		blacklistDurationSec = 20.0,
 		postKillLootHoldSec  = 1.80,
-		parryYieldEtaSec     = 0.19,
+		parryYieldEtaSec     = 0.36,
 		dodgeYieldSec        = 0.36,
 		voidFloorY           = -180.0,
 	},
@@ -365,7 +371,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "3.2",
+	Version            = "3.3",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -402,6 +408,8 @@ local S = {
 		feintOwnSwing     = true,
 		directionalRoll   = true,
 		cancelOnFeint     = true,
+		comboBreaker      = true,                  -- Burst out of a hit chain when the skill is owned and ready
+		autoFace          = true,                  -- guard only covers the front, so turn to the attacker
 		respectCounters   = true,
 		pingComp          = true,
 		pingWeight        = 0.92,
@@ -442,6 +450,7 @@ local S = {
 		speedEnabled  = false,
 		walkSpeed     = 42,                        -- Capped <= 65 (Ground FastRunSpeed=42, Sprint+Agility)
 		tweenSpeed    = 74,                        -- Capped <= 92 (Nue sustained flight speed 74..96.2)
+		travelMode    = "Teleport",                -- "Teleport" | "Fly"
 		tweenTarget   = "[Quest] Current Objective",
 	},
 	farm = {
@@ -449,17 +458,17 @@ local S = {
 		autoBoss           = false, -- Dedicated Boss Farm toggle (standalone without Priority Queue)
 		autoRaid           = false, -- Dedicated Auto Raid toggle (standalone without Priority Queue)
 		autoPhoneJobs      = false, -- Dedicated Auto Phone Jobs toggle (standalone without Priority Queue)
-		autoClanQuests     = false, -- Dedicated Auto Clan & Quests toggle (standalone without Priority Queue)
+		autoClanQuests     = false, -- Dedicated Auto Side Quests toggle (standalone without Priority Queue)
 		lowHpSafe          = false, -- Aerial safe retreat on <25% HP + Bandage (OFF by default, toggleable)
 		instaKill          = false,
 		instaKillThreshold = 85,  -- 5..100% HP threshold (capped <=92% on Bosses to guarantee drop credit)
 		instaKillRange     = 120, -- 15..250m scan radius
 		priority = {
-			"Nearby Enemies",
-			"Boss Farm",
+			"Side Quests",
 			"Phone Jobs",
+			"Boss Farm",
 			"Raids",
-			"Wanted Bounties",
+			"Nearby Enemies",
 		},
 		bossTargets = {
 			["Choso"]          = true,
@@ -468,13 +477,13 @@ local S = {
 			["Hanami"]         = true,
 			["Toji Fushiguro"] = true,
 			["Yuta Okkotsu"]   = true,
+			["Mei Mei"]        = false,
+			["Maki Zen'in"]    = false,
 		},
 		bossSkipRewardCd = false, -- Optional: skip bosses still on BossPaid reward cooldown
-		jobIncludeClan   = true,  -- Built-in: Clan Work handled automatically by Clan & Quests
-		jobIncludeStory  = true,  -- Built-in: Story Quests & Grade Trials handled automatically by Clan & Quests
 		jobWaitEnemies   = false, -- Optional: clear nearby enemies while waiting for Ijichi's next call
-		style            = "Stay Behind", -- "Stay Behind" | "Stay Below" | "Hover Above" | "Circle Around"
-		distance         = 9,             -- 3..14 studs
+		style            = "Stay Below", -- "Stay Behind" | "Stay Below" | "Hover Above" | "Circle Around"
+		distance         = 5,             -- 3..14 studs. Fist damage per second below a target on v1328: 4 = 3.9, 5 = 9.9, 6 = 5.0, 7 = 2.1, 8 = 1.9
 		skills           = {
 			["Slot 1"] = false,
 			["Slot 2"] = false,
@@ -763,17 +772,19 @@ function ClientCtx.sendWebhook(title, description, colorInt)
 end
 
 local autoReexecQueued = false
+ClientCtx.reloadCode = 'loadstring(game:HttpGet("https://raw.githubusercontent.com/bevankeren/calamity/main/loader.lua?t=" .. tostring(os.time()), true))()'
 function ClientCtx.setupAutoReexec()
 	if autoReexecQueued then return end
 	local qot = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
 	if type(qot) ~= "function" then return end
 	autoReexecQueued = true
+	local queued = false
 	regConn(LocalPlayer.OnTeleport:Connect(function()
-		if not S.ui.autoReexec then return end
-		pcall(function()
-			local url = "https://raw.githubusercontent.com/bevankeren/calamity/main/loader.lua"
-			qot(('pcall(function() loadstring(game:HttpGet(%q .. "?t=" .. tostring(os.time()), true))() end)'):format(url))
-		end)
+		-- A raid runs on its own server, so Auto Raid needs the hub there too
+		if not S.ui.autoReexec and not S.farm.autoRaid then return end
+		pcall(function() ClientCtx.SaveManager:Save("Teleport") end)
+		if queued then return end -- this event fires several times per teleport
+		queued = pcall(qot, "getgenv().__FluffyResume = true pcall(function() " .. ClientCtx.reloadCode .. " end)")
 	end))
 end
 

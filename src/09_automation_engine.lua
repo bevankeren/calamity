@@ -52,7 +52,6 @@ do (function()
 
 	local ShrineMod        = nil
 	local RaidsMod         = nil
-	local BountyMod        = nil
 	local MissionsMod      = nil
 	local MissionMarkers   = nil
 	local MissionPickupMod = nil
@@ -62,7 +61,6 @@ do (function()
 		if titan then
 			if titan:FindFirstChild("Shrine") then ShrineMod = require(titan.Shrine) end
 			if titan:FindFirstChild("Raids") then RaidsMod = require(titan.Raids) end
-			if titan:FindFirstChild("Bounty") then BountyMod = require(titan.Bounty) end
 			if titan:FindFirstChild("Missions") then MissionsMod = require(titan.Missions) end
 		end
 	end)
@@ -74,6 +72,16 @@ do (function()
 			if vis:FindFirstChild("MissionPickup") then MissionPickupMod = require(vis.MissionPickup) end
 		end
 	end)
+
+	-- List without the missing entries; ipairs would stop at the first one
+	local function present(...)
+		local list = {}
+		for i = 1, select("#", ...) do
+			local value = select(i, ...)
+			if value then list[#list + 1] = value end
+		end
+		return list
+	end
 
 	local function getRemotes()
 		return GameAdapter.Remotes
@@ -224,7 +232,6 @@ do (function()
 	local lastMissionDoneAt = 0
 	local lastRaidStartAt   = 0
 	local lastRaidSkipAt    = 0
-	local lastBountyPollAt  = 0
 	local shrineKneelOwned  = false
 	local shrineBusy        = false
 	local shrineBackoffTo   = 0
@@ -422,7 +429,7 @@ do (function()
 		lastTalkAdvance  = 0,
 		activeHoldPrompt = nil,
 		activeHoldKey    = nil,
-		escortPath       = { wps = nil, idx = 1, goal = nil, at = 0, computing = false, noPath = false },
+		escortPath       = { wps = nil, idx = 1, at = 0, computing = false, fails = 0 },
 		phoneState       = nil,
 		phoneNote        = nil,
 		rbTrack          = nil,
@@ -455,7 +462,7 @@ do (function()
 		promoCheckedAt = 0,
 		promoFetching  = false,
 		vouchTried     = {},
-		vouchBusy      = false,
+		arrivedAt      = nil,
 	}
 
 	local function releaseActivePromptHold()
@@ -988,9 +995,17 @@ do (function()
 		for _, th in pairs(ParryEngine.activeThreats or {}) do
 			if type(th) == "table" and not th.triggered and type(th.hitTime) == "number" then
 				local eta = th.hitTime - now
-				if eta >= -0.06 and eta <= yieldWindow then
+				if eta >= -0.06 and eta <= yieldWindow and (th.lastDist or 0) <= (th.reach or 9) + 14 then
 					return true, (th.unparryable and "rolling" or "incoming_attack")
 				end
+			end
+		end
+		-- A charged hit can land any moment, and our own punch would leave us open for it
+		local _, myHrp = GameAdapter.getLocalCharacter()
+		for model, till in pairs(ParryEngine.chargingUntil) do
+			local root = now < till and model.Parent and GameAdapter.getModelRoot(model)
+			if root and myHrp and (root.Position - myHrp.Position).Magnitude <= 16 then
+				return true, "incoming_attack"
 			end
 		end
 		return false, nil
@@ -1415,21 +1430,25 @@ do (function()
 		return cur, math.max(mx, 1), nil
 	end
 
+	local EXECUTE_REACH = 5.2 -- GripPrompt.luau
+
 	local function isDownedExecuteTarget(model, curHp)
 		if not curHp or curHp <= 0 or model:GetAttribute("Died") == true then
 			return false
 		end
-		return (model:GetAttribute("Limp") == true)
-			or (model:GetAttribute("DownKill") == true)
-			or (tostring(model:GetAttribute("state") or "") == "Knocked")
+		-- All the game's own Grip prompt checks. Limp is only the ragdoll of a heavy hit, on healthy enemies too
+		return model:GetAttribute("KnockedDown") == true
 	end
 
+	-- onlyBosses: true = bosses only, "none" = no world bosses, false = anything hostile
 	local function isHostilePvETarget(model, myChar, onlyBosses, now)
 		if not model or model == myChar or not model:IsA("Model") or not model.Parent then
 			return false
 		end
 		local exp = targetBlacklist[model]
 		if exp and now < exp then return false end
+		local questOf = model:GetAttribute("StoryQuestFoe")
+		if questOf ~= nil and questOf ~= LocalPlayer.UserId then return false end -- someone else's quest, pays us nothing
 		if Players:GetPlayerFromCharacter(model) ~= nil then return false end -- PvE farm never attacks players (EC-034)
 		if model:GetAttribute("SpawnProtected") == true
 			or model:GetAttribute("Died") == true
@@ -1480,7 +1499,8 @@ do (function()
 			or model:GetAttribute("Mammoth") ~= nil
 			or ((tonumber(model:GetAttribute("KaisenGrade")) or 0) >= 6 and (tonumber(model:GetAttribute("KaisenAggro") or 0) > 0))
 
-		if onlyBosses and not isBoss then return false end
+		if onlyBosses == "none" and model:GetAttribute("ChallengeBoss") ~= nil then return false end
+		if onlyBosses == true and not isBoss then return false end
 
 		-- Peaceful townsfolk, Jujutsu Tech Instructors & passive Kaisen NPCs (EC-033 + live v1304 Kaisen/Assessor fix)
 		-- Note: RaidFoe enemies (Kukuru Unit, Warehouse Intruders, Raid Curses) carry NoReward=true and are always hostile!
@@ -1574,6 +1594,7 @@ do (function()
 				end
 				local d = (hrp.Position - refPos).Magnitude
 				local scoreDist = isBoss and (d * 0.65) or d
+				if m == engagedTarget then scoreDist = scoreDist * 0.45 end -- finish one before starting the next
 				if scoreDist < bestDist then
 					bestDist = scoreDist
 					bestModel = m
@@ -1605,12 +1626,14 @@ do (function()
 		if not hrp or not hrp.Parent or hrp.Anchored then
 			return false
 		end
+		-- isnetworkowner alone also says yes to other players; a body we really simulate is never received
+		local okAge, recAge = pcall(function() return hrp.ReceiveAge end)
+		if not okAge or recAge ~= 0 then return false end
 		if hasIsNetOwner then
 			local ok, owned = pcall(isnetworkowner, hrp)
 			return ok and owned == true
 		end
-		local okAge, recAge = pcall(function() return hrp.ReceiveAge end)
-		return okAge and recAge == 0 and not hrp.Anchored
+		return true
 	end
 	InstaKill.isEntityNetworkOwned = isEntityNetworkOwned
 
@@ -1641,7 +1664,8 @@ do (function()
 					pcall(function() rec.hum.Health = rec.beforeHp end)
 				end
 				rec.tries = 0
-				rec.backoffUntil = now + 0.35
+				rec.refused = (rec.refused or 0) + 1
+				rec.backoffUntil = rec.refused >= 3 and math.huge or now + 0.35 -- three refusals: leave this enemy to Execute
 			end
 		end
 
@@ -1672,7 +1696,7 @@ do (function()
 		local seen = {}
 		local pool = {}
 		local world = Workspace:FindFirstChild("World")
-		for _, folder in ipairs({ world and world:FindFirstChild("Entities"), world and world:FindFirstChild("Missions") }) do
+		for _, folder in ipairs(present(world and world:FindFirstChild("Entities"), world and world:FindFirstChild("Missions"))) do
 			if folder then
 				for _, m in ipairs(folder:GetChildren()) do
 					if m:IsA("Model") and not seen[m] then
@@ -1716,7 +1740,7 @@ do (function()
 					local labelName = getPrettyEnemyName(m)
 
 					-- Auto-finish downed Curse Users / Sorcerers when within Execute reach
-					if isDownedExecuteTarget(m, curHp) and dist <= 7.5 and (now - lastExecuteAt) >= 0.65 then
+					if isDownedExecuteTarget(m, curHp) and dist <= EXECUTE_REACH and (now - lastExecuteAt) >= 0.65 then
 						if not Automation.shouldYieldToDefense(now) then
 							lastExecuteAt = now
 							GameAdapter.tapAction("Execute")
@@ -1748,6 +1772,8 @@ do (function()
 								end)
 							end
 							activeActionLabel = ("Killing %s (%d%% HP)"):format(labelName, math.clamp(math.floor(hpPct + 0.5), 0, 100))
+						elseif rec.refused and rec.refused >= 3 then
+							waitingLabel = ("Skipped %s, the server refused 3 times"):format(labelName)
 						end
 					elseif dist < closestWaitDist then
 						closestWaitDist = dist
@@ -1756,7 +1782,7 @@ do (function()
 								labelName, math.floor(effThreshold + 0.5), math.clamp(math.floor(hpPct + 0.5), 0, 100)
 							)
 						else
-							waitingLabel = ("Hit %s closer to claim kill"):format(labelName)
+							waitingLabel = ("The server runs %s, finishing it once it's down"):format(labelName)
 						end
 					end
 				end
@@ -1795,7 +1821,9 @@ do (function()
 	local function engageEnemy(myChar, myHrp, targetModel, targetHrp, curHp, maxHp, dt, now)
 		local lim = AC_LIMITS.automation
 
-		-- 12-second zero-damage anti-stuck watchdog (QoL #4, EC-039)
+		-- 12-second zero-damage anti-stuck watchdog (QoL #4, EC-039). Time spent defending doesn't count
+		local yieldDef, yieldReason = Automation.shouldYieldToDefense(now)
+		if yieldDef then engagedLastDropAt = engagedLastDropAt + dt end
 		if engagedTarget ~= targetModel then
 			engagedTarget = targetModel
 			engagedBestHp = curHp
@@ -1813,7 +1841,19 @@ do (function()
 		end
 
 		stopChargingCe()
-		local yieldDef, yieldReason = Automation.shouldYieldToDefense(now)
+
+		-- Step out of a burst or burning ground; guard and dash keep working on the way
+		local zone = ParryEngine.dangerZones[targetModel]
+		if zone and now < zone.till and (now - (GameAdapter.lastDashFireAt or 0)) >= lim.dodgeYieldSec then
+			local away = (myHrp.Position - targetHrp.Position) * Vector3.new(1, 0, 1)
+			away = (away.Magnitude > 0.1) and away.Unit or -targetHrp.CFrame.LookVector
+			local out = targetHrp.Position + away * (zone.radius + 3)
+			if RaidHelper.isActive() then out = RaidHelper.clampPos(out, now) end
+			Movement.setFarmDriving(true)
+			Movement.stepTowardPoint(myChar, myHrp, out, S.move.tweenSpeed, dt, 0, targetHrp.Position)
+			Automation.status = "Stepping out of danger..."
+			return true
+		end
 
 		-- Yield CFrame lock during directional dodge roll so we evade unblockables cleanly (EC-016)
 		if yieldReason == "rolling" then
@@ -1824,8 +1864,13 @@ do (function()
 
 		-- Downed enemy -> approach within 4.2st & Execute (B) (EC-041)
 		local downed = isDownedExecuteTarget(targetModel, curHp)
+		if downed and sustainState.spareDowned then
+			targetBlacklist[targetModel] = now + 30.0
+			engagedTarget = nil
+			return false
+		end
 		local distSetting = math.clamp(tonumber(S.farm.distance) or 6, 3, 14)
-		local style = tostring(S.farm.style or "Stay Behind")
+		local style = tostring(S.farm.style or "Stay Below")
 		local tCF = targetHrp.CFrame
 		local tPos = tCF.Position
 
@@ -1836,7 +1881,7 @@ do (function()
 		elseif style == "Stay Below" then
 			local backFlat = Vector3.new(tCF.LookVector.X, 0, tCF.LookVector.Z)
 			backFlat = (backFlat.Magnitude > 0.01) and backFlat.Unit or Vector3.new(0, 0, -1)
-			local yOff = math.clamp(distSetting, 4.5, 8.0)
+			local yOff = math.clamp(distSetting, 3.0, 8.0)
 			local floorMin = (AC_LIMITS.automation.voidFloorY or -180) + 6
 			-- Tiny 0.45-stud horizontal offset prevents CFrame.lookAt vertical singularity while keeping us directly beneath target
 			desiredPos = Vector3.new(
@@ -1931,17 +1976,16 @@ do (function()
 		end
 
 		if downed then
-			if (now - lastExecuteAt) >= 0.65 and rawDist <= 7.5 then
+			if (now - lastExecuteAt) >= 0.65 and rawDist <= EXECUTE_REACH then
 				lastExecuteAt = now
 				GameAdapter.tapAction("Execute")
 			end
 			return true
 		end
 
-		-- Guardbreak blocking foes with Heavy / Critical (R) (EC-037)
-		local foeBlocking = (tostring(targetModel:GetAttribute("state") or "") == "Block")
-			or (targetModel:GetAttribute("Blocking") == true)
-		if (foeBlocking or (now - lastHeavyAt) >= 4.2) and (now - lastHeavyAt) >= lim.heavyCooldownSec and rawDist <= 10.5 then
+		-- Critical (R) only on an enemy we just parried: it can't be cancelled, and otherwise 8 of 43 got parried back (EC-037)
+		local staggered = now < (ParryEngine.staggeredUntil[targetModel] or 0)
+		if staggered and (now - lastHeavyAt) >= lim.heavyCooldownSec and rawDist <= 10.5 then
 			lastHeavyAt = now
 			GameAdapter.tapAction("Critical")
 			return true
@@ -1964,8 +2008,8 @@ do (function()
 			end
 		end
 
-		-- Standard M1 Combo String
-		if (now - lastM1At) >= lim.attackCadenceSec and rawDist <= 11.5 then
+		-- Standard M1 Combo String. Without Feint (1.48 s cooldown) a punch can't be cancelled into a block, so wait for it
+		if (staggered or not defState.feintCd) and (now - lastM1At) >= lim.attackCadenceSec and rawDist <= 11.5 then
 			lastM1At = now
 			local lookDir = (tPos - myHrp.Position)
 			lookDir = (lookDir.Magnitude > 0.05) and lookDir.Unit or myHrp.CFrame.LookVector
@@ -2292,6 +2336,7 @@ do (function()
 
 		Automation.activeTask = "Boss Farm"
 		if bestDist > 9.5 then
+			sustainState.bossArrivedAt = nil
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			Movement.setFarmDriving(true)
 			Movement.stepTowardPoint(myChar, myHrp, bestEntry.pos + Vector3.new(0, 3.0, 0), S.move.tweenSpeed, dt, 26)
@@ -2319,6 +2364,11 @@ do (function()
 		if pr then
 			triggerPromptSafe(pr, now)
 			Automation.status = "Challenging " .. bestEntry.name .. "..."
+			return true
+		end
+		sustainState.bossArrivedAt = sustainState.bossArrivedAt or now
+		if now - sustainState.bossArrivedAt < 6 then -- the gate or the challenger loads in after we arrive
+			Automation.status = "Waiting for " .. bestEntry.name
 			return true
 		end
 		return false, bestEntry.name .. " gate not ready"
@@ -2437,8 +2487,8 @@ do (function()
 
 	-- Resolve the active MissionKit folder inside Workspace.Locations.<Place> (verified 8/8 Places v1301)
 	local function resolveActiveMissionKit()
+		local job = nil
 		if MissionsMod then
-			local job = nil
 			local jId = missionState.jobId
 			if (type(jId) ~= "string" or jId == "") and MissionMarkers and type(MissionMarkers.State) == "function" then
 				local okS, st = pcall(MissionMarkers.State)
@@ -2474,12 +2524,12 @@ do (function()
 						cur = cur and cur:FindFirstChild(seg)
 					end
 					if cur then
-						return cur:FindFirstChild(place.Kit or "MissionKit"), cur
+						return cur:FindFirstChild(place.Kit or "MissionKit"), cur, job
 					end
 				end
 			end
 		end
-		return nil, nil
+		return nil, nil, job
 	end
 
 	local function findMissionBossRoomPos(kit)
@@ -2545,25 +2595,23 @@ do (function()
 
 		local kit, placeFolder = resolveActiveMissionKit()
 		local world = Workspace:FindFirstChild("World")
-		for _, folder in ipairs({
+		for _, folder in ipairs(present(
+			world and world:FindFirstChild("Missions"), -- items, bodies and people of this very job
 			kit and kit:FindFirstChild("Doors"),
 			kit,
 			placeFolder,
-			world and world:FindFirstChild("Missions"),
 			world and world:FindFirstChild("Entities"),
 			world and world:FindFirstChild("Interactables"),
 			Workspace:FindFirstChild("Locations"),
-			Workspace:FindFirstChild("Map"),
-		}) do
-			if folder then
+			Workspace:FindFirstChild("Map")
+		)) do
+			do
 				for _, d in ipairs(folder:GetDescendants()) do
 					if d:IsA("ProximityPrompt") then
 						considerPrompt(d)
 					end
 				end
-				if bestPrompt and (folder == kit or (kit and folder == kit:FindFirstChild("Doors"))) then
-					return bestPrompt
-				end
+				if bestPrompt then return bestPrompt end
 			end
 		end
 		return bestPrompt
@@ -2688,7 +2736,7 @@ do (function()
 		local spd = (opts and opts.speed) or S.move.tweenSpeed
 		local lift = (opts and opts.lift) or 0
 		local yOff = (opts and opts.yOffset) or 2.0
-		Movement.stepTowardPoint(myChar, myHrp, destPos + Vector3.new(0, yOff, 0), spd, dt, lift)
+		Movement.stepTowardPoint(myChar, myHrp, destPos + Vector3.new(0, yOff, 0), spd, dt, lift, nil, opts and opts.walk)
 	end
 
 	function MissionNav.stopAndLand(myChar, myHrp, softLand)
@@ -2705,6 +2753,7 @@ do (function()
 		if dDoor > 6.0 then
 			MissionNav.travelTo(myChar, myHrp, doorPos, dt, {
 				speed = speedOverride or S.move.tweenSpeed,
+				walk = speedOverride ~= nil,
 				lift = 0,
 				yOffset = 2.0,
 			})
@@ -2722,12 +2771,15 @@ do (function()
 		return true
 	end
 
+	local INVASION_RANGE = 1500 -- raid rings and world bosses in town have boss pins too, thousands of studs away
 	function MissionNav.findInvasionBossPin()
+		local _, root = GameAdapter.getLocalCharacter()
 		if not MissionMarkers or type(MissionMarkers.Extra) ~= "table" then return nil, nil end
 		for kEx, vEx in pairs(MissionMarkers.Extra) do
 			if kEx ~= "story_quest" and type(vEx) == "table"
 				and (kEx == "invasion" or vEx.kind == "boss")
 				and typeof(vEx.anchor) == "Vector3" and vEx.anchor.Magnitude >= 25
+				and root and (vEx.anchor - root.Position).Magnitude <= INVASION_RANGE
 			then
 				return vEx.anchor, tostring(vEx.name or "Mission Boss")
 			end
@@ -2735,8 +2787,64 @@ do (function()
 		return nil, nil
 	end
 
+	-- With teleport the doors don't matter. The place lists every spot something can hide in, and the job
+	-- says which zones belong to this stage, so visit those one by one until something shows itself
+	local SWEEP_STAY_SEC = 1.4
+	local function sweepMissionSpots(myChar, myHrp, dt, now)
+		local kit, _, job = resolveActiveMissionKit()
+		if not kit then return false end
+		local stage = job and type(job.Stages) == "table" and job.Stages[missionState.stage]
+		local zones = stage and type(stage.Zones) == "table" and stage.Zones or nil
+
+		local sweep = missionState.sweep
+		local key = tostring(missionState.jobId) .. ":" .. tostring(missionState.stage)
+		if not sweep or sweep.key ~= key then
+			sweep = { key = key, visited = {}, at = nil }
+			missionState.sweep = sweep
+		end
+
+		local best, bestScore, total = nil, math.huge, 0
+		for _, folderName in ipairs({ "Spots", "BossSpots" }) do
+			local folder = kit:FindFirstChild(folderName)
+			for _, part in ipairs(folder and folder:GetDescendants() or {}) do
+				if part:IsA("BasePart") and (not zones or table.find(zones, part:GetAttribute("Zone"))) then
+					total = total + 1
+					if not sweep.visited[part] then
+						local score = (part.Position - myHrp.Position).Magnitude + (folderName == "BossSpots" and 1e5 or 0)
+						if part == sweep.spot then score = -1 end
+						if score < bestScore then best, bestScore = part, score end
+					end
+				end
+			end
+		end
+		if total == 0 then return false end
+		if not best then
+			table.clear(sweep.visited)
+			return true
+		end
+		if sweep.spot ~= best then sweep.spot, sweep.at = best, nil end
+
+		local dist = (best.Position - myHrp.Position).Magnitude
+		if dist > 8 then
+			MissionNav.travelTo(myChar, myHrp, best.Position, dt, { lift = 0, yOffset = 2.5 })
+		else
+			MissionNav.stopAndLand(myChar, myHrp, true)
+			sweep.at = sweep.at or now
+			if (now - lastSenseAt) >= 3.0 then
+				lastSenseAt = now
+				GameAdapter.tapAction("CursedSense")
+			end
+			if now - sweep.at >= SWEEP_STAY_SEC then sweep.visited[best] = true end
+		end
+		Automation.activeTask = "Phone Jobs"
+		Automation.status = "Searching hiding spots"
+		Automation.jobSummary = "Job: Searching " .. tostring(stage and stage.Name or "the area")
+		return true
+	end
+
 	-- Navigate to and activate a Mission Door / Freight Elevator when server Route.Via requires room transition
 	local function stepMissionRouteDoor(myChar, myHrp, dt, now)
+		if S.move.travelMode == "Teleport" then return false end
 		-- Never abandon a live curse/boss on our current floor to ride a lift/door (prevents Main City/Undercity lift ping-pong)
 		local floorFoe, floorHrp = scanNearestEnemy(myChar, myHrp.Position, 180, false, now)
 		if floorFoe and floorHrp and math.abs(floorHrp.Position.Y - myHrp.Position.Y) <= MISSION_CFG.FLOOR_DY_MAX then
@@ -2940,6 +3048,8 @@ do (function()
 			end
 		end
 
+		if S.move.travelMode == "Teleport" and sweepMissionSpots(myChar, myHrp, dt, now) then return true end
+
 		-- 3. Forward MissionKit Door/Lift OR enter BossSpots room to wake the Final Boss
 		local kit, placeFolder = resolveActiveMissionKit()
 		local bossRoomPos = findMissionBossRoomPos(kit)
@@ -2999,6 +3109,8 @@ do (function()
 	-- Handler B: Hidden / Masked / Presence target -> approach & tap CursedSense (J)
 	local function handleMissionSenseHidden(myChar, myHrp, target, dist, dt, now)
 		MissionNav.trackFsm("OBJECTIVE", "SENSE_HIDDEN", target.kind .. ":" .. target.name, dist, now)
+		local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, target.pos, 60, false, now)
+		if foe and fHrp then return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now) end
 		if dist > 14.0 then
 			MissionNav.travelTo(myChar, myHrp, target.pos, dt, { lift = 0, yOffset = 2.4 })
 			Automation.status = ("Approaching signal: %s (%dm)"):format(target.name, math.floor(dist + 0.5))
@@ -3045,7 +3157,7 @@ do (function()
 					return true
 				end
 			end
-			if dist > 40.0 or stuckStage >= 1 then
+			if S.move.travelMode ~= "Teleport" and (dist > 40.0 or stuckStage >= 1) then
 				local kit, placeFolder = resolveActiveMissionKit()
 				local doorPr, doorPos = findForwardMissionDoor(kit, placeFolder, myHrp.Position, nil)
 				if doorPr and doorPos and ((doorPos - myHrp.Position).Magnitude < dist or stuckStage >= 1) then
@@ -3141,6 +3253,29 @@ do (function()
 		return escortAlly, escortUpPrompt
 	end
 
+	local ESCORT = {
+		LEG         = 150, -- studs planned at once
+		LEG_SEC     = 12,
+		SPEED       = 38,  -- allies run at up to 46 (Escort.Follow.RunMost)
+		GAP_WAIT    = 42,
+		GAP_OK      = 22,
+		GAP_FETCH   = 90,
+		WAIT_SEC    = 8,
+	}
+
+	-- Ground point one leg closer to the exit; every failed path turns it a little
+	local escortRay = RaycastParams.new()
+	escortRay.FilterType = Enum.RaycastFilterType.Exclude
+	local function escortLegGoal(myChar, from, exit, fails)
+		local flat = (exit - from) * Vector3.new(1, 0, 1)
+		if flat.Magnitude <= ESCORT.LEG then return exit end
+		local turn = ({ 0, 30, -30, 60, -60 })[fails + 1]
+		local goal = from + CFrame.Angles(0, math.rad(turn), 0):VectorToWorldSpace(flat.Unit) * ESCORT.LEG
+		escortRay.FilterDescendantsInstances = { myChar, Workspace:FindFirstChild("World") }
+		local hit = Workspace:Raycast(goal + Vector3.new(0, 200, 0), Vector3.new(0, -500, 0), escortRay)
+		return hit and hit.Position or goal
+	end
+
 	local function handleMissionEscort(myChar, myHrp, target, dist, escortAlly, escortUpPrompt, dt, now)
 		local kind = target.kind
 		local tPos = target.pos
@@ -3185,107 +3320,64 @@ do (function()
 		end
 
 		dismountUnderneathIfNeeded(myChar, myHrp)
-		local myHum = myChar:FindFirstChildOfClass("Humanoid")
-		local allyDy = math.abs(escortAlly.pos.Y - myHrp.Position.Y)
-		if escortAlly.dist > 46 or allyDy > 14 then
-			missionState.escortPath.wps = nil
-			MissionNav.travelTo(myChar, myHrp, escortAlly.pos, dt, { lift = 0, yOffset = 2.2 })
-			Automation.status = ("Regrouping with ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
-			Automation.jobSummary = ("Escort: regrouping with ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
-			return true, true
-		elseif dist <= 9.5 then
+		local ep = missionState.escortPath
+		local gap = escortAlly.dist
+
+		if dist <= 9.5 then
 			MissionNav.stopAndLand(myChar, myHrp, true)
-			if myHum then myHum:MoveTo(myHrp.Position) end
-			Automation.status = ("At exit, waiting for ally (%dm)"):format(math.floor(escortAlly.dist + 0.5))
+			Automation.status = ("At exit, waiting for ally (%dm)"):format(math.floor(gap + 0.5))
 			Automation.jobSummary = "Escort: waiting at exit"
 			return true, true
 		end
 
-		local ep = missionState.escortPath
-		local needRecompute = (not ep.computing) and (
-			(not ep.wps)
-			or (not ep.goal)
-			or ((ep.goal - tPos).Magnitude > 12)
-			or ((now - ep.at) >= 1.6)
-			or (ep.idx > #(ep.wps or {}))
-		)
-		if needRecompute then
+		-- The ally runs after us but is never pulled along, so wait when they drop back and fetch them if that takes long
+		ep.waiting = gap > (ep.waiting and ESCORT.GAP_OK or ESCORT.GAP_WAIT)
+		if ep.waiting then
+			ep.waitSince = ep.waitSince or now
+			if gap > ESCORT.GAP_FETCH or now - ep.waitSince > ESCORT.WAIT_SEC then
+				ep.wps = nil
+				MissionNav.travelTo(myChar, myHrp, escortAlly.pos, dt, { lift = 0, yOffset = 2.2 })
+				Automation.status = ("Going back for the ally (%dm)"):format(math.floor(gap + 0.5))
+			else
+				MissionNav.stopAndLand(myChar, myHrp, true)
+				Automation.status = ("Waiting for the ally (%dm)"):format(math.floor(gap + 0.5))
+			end
+			Automation.jobSummary = ("Escort: ally %dm behind"):format(math.floor(gap + 0.5))
+			return true, true
+		end
+		ep.waitSince = nil
+
+		-- Plan one leg at a time: a path across the whole map fails
+		if not ep.computing and (not ep.wps or ep.idx > #ep.wps or now - ep.at > ESCORT.LEG_SEC) then
 			ep.computing = true
 			ep.at = now
-			ep.goal = tPos
-			local startP = myHrp.Position
-			local endP = tPos
+			local from, to = myHrp.Position, escortLegGoal(myChar, myHrp.Position, tPos, ep.fails or 0)
 			regTask(task.spawn(function()
-				local pfs = game:GetService("PathfindingService")
-				local path = pfs:CreatePath({
-					AgentRadius = 2.5,
-					AgentHeight = 5.0,
-					AgentCanJump = true,
-					WaypointSpacing = 12,
+				local path = game:GetService("PathfindingService"):CreatePath({
+					AgentRadius = 2.5, AgentHeight = 5.0, AgentCanJump = true, WaypointSpacing = 10,
 				})
-				local okP = pcall(function() path:ComputeAsync(startP, endP) end)
+				local okP = pcall(path.ComputeAsync, path, from, to)
 				if okP and path.Status == Enum.PathStatus.Success then
-					local wps = path:GetWaypoints()
-					if #wps >= 2 then
-						ep.wps = wps
-						ep.idx = 2
-						ep.noPath = false
-					else
-						ep.wps = nil
-						ep.noPath = true
-					end
+					ep.wps, ep.idx, ep.fails = path:GetWaypoints(), 2, 0
 				else
-					ep.wps = nil
-					ep.noPath = true
+					ep.wps, ep.idx = { { Position = from }, { Position = to } }, 2
+					ep.fails = ((ep.fails or 0) + 1) % 5 -- try another direction next time
 				end
 				ep.computing = false
 			end))
 		end
 
-		local adaptiveSpd = (escortAlly.dist <= 26) and 38
-			or ((escortAlly.dist <= 36) and 26 or 14)
-
-		if ep.wps and ep.idx <= #ep.wps and myHum then
-			while ep.idx <= #ep.wps do
-				local wp = ep.wps[ep.idx]
-				local dWp = Vector3.new(wp.Position.X - myHrp.Position.X, 0, wp.Position.Z - myHrp.Position.Z).Magnitude
-				if dWp <= 4.5 and math.abs(wp.Position.Y - myHrp.Position.Y) <= 6.0 then
-					ep.idx = ep.idx + 1
-				else
-					break
-				end
-			end
-			local curWp = ep.wps[ep.idx]
-			if curWp then
-				Movement.setFarmDriving(false)
-				if myHum.WalkSpeed < adaptiveSpd then
-					pcall(function() myHum.WalkSpeed = adaptiveSpd end)
-				end
-				if curWp.Action == Enum.PathWaypointAction.Jump then
-					pcall(function() myHum.Jump = true end)
-				end
-				pcall(function() myHum:MoveTo(curWp.Position) end)
-				Automation.status = ("Escorting ally to exit (%dm)"):format(math.floor(dist + 0.5))
-				Automation.jobSummary = ("Escort: running route (%dm, ally %dm)"):format(math.floor(dist + 0.5), math.floor(escortAlly.dist + 0.5))
-				return true, true
-			end
+		while ep.wps and ep.wps[ep.idx] and ((ep.wps[ep.idx].Position - myHrp.Position) * Vector3.new(1, 0, 1)).Magnitude <= 4.5 do
+			ep.idx = ep.idx + 1
 		end
-
-		if ep.noPath then
-			local kit, placeFolder = resolveActiveMissionKit()
-			local doorPr, doorPos = findForwardMissionDoor(kit, placeFolder, myHrp.Position, nil)
-			if doorPr and doorPos and (doorPos - myHrp.Position).Magnitude < dist then
-				return true, MissionNav.activateDoor(myChar, myHrp, doorPr, doorPos, dt, now, "Leading ally to door", adaptiveSpd)
-			end
+		local waypoint = ep.wps and ep.wps[ep.idx]
+		if waypoint then
+			MissionNav.travelTo(myChar, myHrp, waypoint.Position, dt, { speed = ESCORT.SPEED, lift = 0, yOffset = 3.0, walk = true })
+		else
+			MissionNav.stopAndLand(myChar, myHrp, false)
 		end
-
-		MissionNav.travelTo(myChar, myHrp, tPos, dt, {
-			speed = math.min(S.move.tweenSpeed, adaptiveSpd),
-			lift = 0,
-			yOffset = 1.5,
-		})
-		Automation.status = ("Leading ally to exit (%dm)"):format(math.floor(dist + 0.5))
-		Automation.jobSummary = ("Escort: leading ally to exit (%dm)"):format(math.floor(dist + 0.5))
+		Automation.status = ("Leading the ally to the exit (%dm)"):format(math.floor(dist + 0.5))
+		Automation.jobSummary = ("Escort: %dm to go, ally %dm behind"):format(math.floor(dist + 0.5), math.floor(gap + 0.5))
 		return true, true
 	end
 
@@ -3531,190 +3623,107 @@ do (function()
 		return true
 	end
 
-	local function stepWantedBounties(myChar, myHrp, dt, now)
-		if BountyMod and type(BountyMod.Board) == "function" and (now - lastBountyPollAt) >= 10.0 then
-			lastBountyPollAt = now
-			local btRem = getRemote("BountyTake", "RemoteFunction")
-			if btRem then
-				local okB, board = pcall(BountyMod.Board)
-				if okB and type(board) == "table" and #board > 0 then
-					local bestId, bestPay = nil, -1
-					for _, row in ipairs(board) do
-						if type(row) == "table" then
-							local id = row.id or row.Id
-							local pay = tonumber(row.amount or row.Amount) or 0
-							if id and pay > bestPay then
-								bestPay = pay
-								bestId = id
-							end
-						end
-					end
-					if bestId then
-						regTask(task.spawn(function()
-							pcall(btRem.InvokeServer, btRem, tostring(bestId), "me")
-						end))
-					end
-				end
-			end
-		end
+	-- Boss lairs, which also count as heavy ground
+	local LAIRS = {
+		["The Depths"] = true, ["The Great Stair"] = true, ["The Throne"] = true, ["The Deep Seam"] = true,
+		["The Cave"] = true, ["The Old Mine"] = true, ["The Black Market"] = true,
+	}
+	local GROUND_WAIT_SEC = 6.0 -- curses appear a few seconds after we arrive
 
-		local world = Workspace:FindFirstChild("World")
-		local ents = world and world:FindFirstChild("Entities")
-		if ents then
-			for _, m in ipairs(ents:GetChildren()) do
-				if m:GetAttribute("BountyOf") == LocalPlayer.UserId or m:GetAttribute("TargetOf") == LocalPlayer.UserId then
-					local ok, hrp, hp, mx = isHostilePvETarget(m, myChar, false, now)
-					if ok and hrp then
-						Automation.activeTask = "Wanted Bounties"
-						return engageEnemy(myChar, myHrp, m, hrp, hp, mx, dt, now)
-					end
+	-- Highest negativity first. Low levels stay near 0.6, where Grade 4 to 3 curses live
+	local function pickCursedGround(myPos, now)
+		local titan = ReplicatedStorage:FindFirstChild("Titan")
+		local negFolder = titan and titan:FindFirstChild("NegativityState")
+		if not negFolder then return nil, nil end
+		local lowLevel = (tonumber(LocalPlayer:GetAttribute("Level")) or 1) < 25
+		local bestName, bestAnchor, bestScore = nil, nil, -math.huge
+		for _, place in ipairs(negFolder:GetChildren()) do
+			local anchor = place:GetAttribute("Anchor")
+			local level = tonumber(place:GetAttribute("Level")) or 0
+			if place:GetAttribute("Site") == "overworld" and level > 0.25 and typeof(anchor) == "Vector3"
+				and math.abs(anchor.X) < 4000 and math.abs(anchor.Z) < 4000 and anchor.Y < 1500
+				and not LAIRS[place.Name] and now >= (sustainState.emptyGrounds[place.Name] or 0)
+			then
+				local heat = lowLevel and -math.abs(level - 0.6) or level
+				local score = heat - (anchor - myPos).Magnitude / 20000
+				if score > bestScore then
+					bestName, bestAnchor, bestScore = place.Name, anchor, score
 				end
 			end
 		end
-		return false, "No active bounty target"
+		return bestName, bestAnchor
 	end
 
 	local function stepCursedGrounds(myChar, myHrp, dt, now)
-		-- Kill any live curse already close to us before flying across the map
-		local nearFoe, nHrp, nHp, nMax = scanNearestEnemy(myChar, myHrp.Position, 220, false, now)
-		if nearFoe and nHrp then
-			Automation.activeTask = "Cursed Grounds"
-			return engageEnemy(myChar, myHrp, nearFoe, nHrp, nHp, nMax, dt, now)
-		end
-
-		local titan = ReplicatedStorage:FindFirstChild("Titan")
-		local negFolder = titan and titan:FindFirstChild("NegativityState")
-		if not negFolder then return false, "No cursed grounds" end
-
-		local bestAnchor, bestName, bestScore = nil, nil, 0.25
-		for _, place in ipairs(negFolder:GetChildren()) do
-			local cd = sustainState.emptyGrounds[place.Name]
-			if not cd or now >= cd then
-				local anc = place:GetAttribute("Anchor")
-				local lvl = tonumber(place:GetAttribute("Negativity") or place:GetAttribute("Level") or place:GetAttribute("Heat")) or 0
-				if typeof(anc) == "Vector3"
-					and anc.Magnitude >= 25
-					and math.abs(anc.X) < 9000
-					and math.abs(anc.Z) < 9000
-					and anc.Y < 1500
-					and lvl > bestScore
-				then
-					bestScore = lvl
-					bestAnchor = anc
-					bestName = place.Name
-				end
-			end
-		end
-		if not bestAnchor then return false, "No high-heat cursed ground" end
-
-		Automation.activeTask = "Cursed Grounds"
-		local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, bestAnchor, 130, false, now)
+		-- Kill any live curse already close to us before moving on
+		local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, 220, "none", now)
 		if foe and fHrp then
+			sustainState.groundSince = nil
 			return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
 		end
 
-		local d = (bestAnchor - myHrp.Position).Magnitude
-		if d > 14 then
+		local name, anchor = sustainState.groundName, sustainState.groundAnchor
+		if not name or now < (sustainState.emptyGrounds[name] or 0) then
+			name, anchor = pickCursedGround(myHrp.Position, now)
+			sustainState.groundName, sustainState.groundAnchor, sustainState.groundSince = name, anchor, nil
+		end
+		if not name then return false, "No high-heat cursed ground" end
+
+		local flat = Vector3.new(anchor.X - myHrp.Position.X, 0, anchor.Z - myHrp.Position.Z).Magnitude
+		if flat > 60 then
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			Movement.setFarmDriving(true)
-			Movement.stepTowardPoint(myChar, myHrp, bestAnchor + Vector3.new(0, 3.0, 0), S.move.tweenSpeed, dt, 24)
-			Automation.status = ("Heading to Cursed Ground (%dm)"):format(math.floor(d + 0.5))
+			Movement.stepTowardPoint(myChar, myHrp, anchor + Vector3.new(0, 3.0, 0), S.move.tweenSpeed, dt, 24)
+			Automation.status = ("Going to %s (%dm)"):format(name, math.floor(flat + 0.5))
 			return true
 		end
-		if bestName then
-			sustainState.emptyGrounds[bestName] = now + 90.0
+		MissionNav.stopAndLand(myChar, myHrp, true)
+		sustainState.groundSince = sustainState.groundSince or now
+		if now - sustainState.groundSince < GROUND_WAIT_SEC then
+			Automation.status = "Looking for curses at " .. name
+			return true
 		end
-		return false, "Cursed ground cleared"
+		sustainState.emptyGrounds[name] = now + 90.0
+		sustainState.groundName = nil
+		return true
 	end
 
-	-- Unified Clan Work + ALL 16 Story Quest Step Kinds + Grade Trials solver (ClanWork.luau & Story/Quests.luau)
-	local function stepClanAndQuests(myChar, myHrp, myHum, dt, now)
+	-- All 16 story quest step kinds and grade trials (Story/Quests.luau). Clan work and new offers live in 09b
+	local function stepStoryQuest(myChar, myHrp, myHum, dt, now, questId)
 		if now < activePromptHoldTo then
 			local hpPr = missionState.activeHoldPrompt
 			if Automation.shouldYieldToDefense(now) or (hpPr and (not hpPr.Parent or not hpPr.Enabled)) then
 				releaseActivePromptHold()
 			else
 				Movement.setFarmDriving(false)
-				Automation.activeTask = "Clan & Quests"
+				Automation.activeTask = "Side Quests"
 				Automation.status = "Gathering / interacting..."
 				return true
 			end
 		end
 
-		-- 1. Active Clan Work task (ClanWork.luau:419-686)
-		if S.farm.jobIncludeClan ~= false and LocalPlayer:GetAttribute("ClanJob") ~= nil then
-			local clanExtra = MissionMarkers and type(MissionMarkers.Extra) == "table" and MissionMarkers.Extra["clan_work"] or nil
-			local cPos = clanExtra and (Movement.getModelPos(clanExtra.model) or (typeof(clanExtra.base) == "Vector3" and clanExtra.base)) or nil
-			if not cPos then
-				local rawTrail = LocalPlayer:GetAttribute("ClanJobTrail")
-				if type(rawTrail) == "string" and rawTrail ~= "" then
-					local okT, pts = pcall(HttpService.JSONDecode, HttpService, rawTrail)
-					if okT and type(pts) == "table" and #pts > 0 then
-						local lastPt = pts[#pts]
-						if type(lastPt) == "table" and tonumber(lastPt[1]) and tonumber(lastPt[2]) and tonumber(lastPt[3]) then
-							cPos = Vector3.new(tonumber(lastPt[1]), tonumber(lastPt[2]), tonumber(lastPt[3]))
-						end
-					end
-				end
-			end
-			if cPos then
-				Automation.activeTask = "Clan & Quests"
-				local d = (cPos - myHrp.Position).Magnitude
-				if d > 8.0 then
-					dismountUnderneathIfNeeded(myChar, myHrp)
-					Movement.setFarmDriving(true)
-					Movement.stepTowardPoint(myChar, myHrp, cPos + Vector3.new(0, 2.5, 0), S.move.tweenSpeed, dt, 22)
-					Automation.status = ("Clan Work (%dm)"):format(math.floor(d + 0.5))
-					return true
-				end
-				dismountUnderneathIfNeeded(myChar, myHrp)
-				Movement.setFarmDriving(false)
-				local cwRem = getRemote("ClanWork", "RemoteEvent")
-				local world = Workspace:FindFirstChild("World")
-				for _, container in ipairs({ Workspace, world }) do
-					if container then
-						for _, desc in ipairs(container:GetDescendants()) do
-							if desc:IsA("ProximityPrompt") and desc.Enabled and desc:GetAttribute("ClanWorkPrompt") == true then
-								local p = Movement.getModelPos(desc.Parent)
-								if p and (p - cPos).Magnitude <= 18 then
-									local cwId = desc:GetAttribute("ClanWork")
-									if cwRem and cwId ~= nil and (now - lastPromptAt) >= 0.45 then
-										lastPromptAt = now
-										pcall(function() cwRem:FireServer("take", cwId) end)
-									else
-										triggerPromptSafe(desc, now)
-									end
-									Automation.status = "Completing Clan Work item..."
-									return true
-								end
-							end
-						end
-					end
-				end
-				local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, cPos, 55, false, now)
-				if foe and fHrp then
-					return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
-				end
-			end
-		end
-
 		-- 2. Active Story Quests & Grade Trials (ALL 16 step kinds: bring/gather, search, residue, talk, report, veil, lower, take, go, stay, curse, lurk, hold, boss, hunt, raid)
-		if S.farm.jobIncludeStory == false then
-			return false, "Story quests disabled"
-		end
-		local pin = Movement.resolvePrimaryQuestPin(myHrp.Position)
+		-- Never the arrow's own mode setting, which can point at quest givers instead
+		local pin = Movement.resolvePrimaryQuestPin(myHrp.Position, "Active Quest & Mission", questId)
 		if not pin or typeof(pin.pos) ~= "Vector3" then
 			return false, "No active quest pin"
 		end
 
-		Automation.activeTask = "Clan & Quests"
 		local qKind = tostring(pin.kind or "onward")
 		local qData = type(pin.qData) == "table" and pin.qData or nil
 		local carrying = (myChar:GetAttribute("CarryBox") ~= nil) or (myChar:GetAttribute("StoryCarry") ~= nil)
 
+		-- World bosses wander into quest areas; only fight one when the step asks for it
+		local bossFilter = (qKind ~= "boss") and "none" or false
+
 		-- 2A. Raid Quest Step
 		if qKind == "raid" then
 			return stepWaveRaids(myChar, myHrp, myHum, dt, now)
+		end
+
+		-- 2A2. Exorcise curses anywhere: the step has no place of its own
+		if qKind == "hunt" then
+			return stepCursedGrounds(myChar, myHrp, dt, now)
 		end
 
 		-- 2B. Gather / Bring Materials (Mushrooms, Herbs, Bamboo, Stone, Ice, Wood)
@@ -3724,7 +3733,7 @@ do (function()
 			local distG = (gPos - myHrp.Position).Magnitude
 
 			-- Self-defend only if an enemy is right on top of us
-			local nearFoe, nfHrp, nfHp, nfMax = scanNearestEnemy(myChar, myHrp.Position, 22, false, now)
+			local nearFoe, nfHrp, nfHp, nfMax = scanNearestEnemy(myChar, myHrp.Position, 22, bossFilter, now)
 			if nearFoe and nfHrp then
 				return engageEnemy(myChar, myHrp, nearFoe, nfHrp, nfHp, nfMax, dt, now)
 			end
@@ -3783,6 +3792,9 @@ do (function()
 				lastSenseAt = now
 				GameAdapter.tapAction("CursedSense")
 			end
+			-- Standing at the last mark finishes the step, seen live on v1328
+			local last = S.move.travelMode == "Teleport" and qData and type(qData.tr) == "table" and qData.tr[#qData.tr]
+			if last then pin.pos = Vector3.new(last[1], last[2], last[3]) end
 		end
 
 		-- 2E. Combat Quest Steps (`curse`, `lurk`, `hold`, `boss`, `hunt`)
@@ -3791,20 +3803,20 @@ do (function()
 		if not carrying then
 			if isCombatStep then
 				local scanR = (qKind == "hunt") and 160 or 95
-				local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, (d <= 85) and pin.pos or myHrp.Position, (d <= 85) and scanR or 35, false, now)
+				local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, (d <= 85) and pin.pos or myHrp.Position, (d <= 85) and scanR or 35, bossFilter, now)
 				if foe and fHrp then
 					return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
 				end
-			else
+			elseif d <= 45 or S.move.travelMode ~= "Teleport" then -- further away, leaving is quicker than fighting
 				local closeR = (qKind == "go" or qKind == "stay") and 42 or 20
-				local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, closeR, false, now)
+				local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, closeR, bossFilter, now)
 				if foe and fHrp then
 					return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
 				end
 			end
 		end
 
-		local arriveDist = (qKind == "talk" or qKind == "report" or qKind == "search" or qKind == "take" or qKind == "item") and 5.2 or 8.0
+		local arriveDist = (qKind == "talk" or qKind == "report" or qKind == "lead" or qKind == "search" or qKind == "take" or qKind == "item") and 5.2 or 8.0
 		if d > arriveDist then
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			Movement.setFarmDriving(true)
@@ -3816,6 +3828,12 @@ do (function()
 		dismountUnderneathIfNeeded(myChar, myHrp)
 		Movement.setFarmDriving(false)
 		Movement.armSoftLanding(0.5)
+
+		if (qKind == "talk" or qKind == "report" or qKind == "lead") and pin.personId then
+			Automation.status = "Talking to " .. tostring(pin.title or "quest target")
+			ClientCtx.SideQuests.talk(pin.personId)
+			return true
+		end
 
 		-- 2F. Direct StorySearch remote fallback if StorySearch prop is ready
 		if qKind == "search" and qData and type(qData.pr) == "table" and type(qData.pr.sid) == "string" then
@@ -3831,7 +3849,7 @@ do (function()
 		end
 
 		-- 2G. Trigger StorySearch / StoryTalk / StoryQuestTalk / StoryCarry prompts
-		for _, container in ipairs({ Workspace:FindFirstChild("StoryCarry"), Workspace:FindFirstChild("StoryPeople"), Workspace:FindFirstChild("StoryClient"), Workspace:FindFirstChild("World") }) do
+		for _, container in ipairs(present(Workspace:FindFirstChild("StoryCarry"), Workspace:FindFirstChild("StoryPeople"), Workspace:FindFirstChild("StoryClient"), Workspace:FindFirstChild("World"))) do
 			if container then
 				for _, desc in ipairs(container:GetDescendants()) do
 					if desc:IsA("ProximityPrompt") and desc.Enabled
@@ -3857,6 +3875,35 @@ do (function()
 		end
 		return false, "Quest objective waiting"
 	end
+
+	-- What 09b needs from this file
+	Automation.kit = {
+		remote    = getRemote,
+		running   = function() return isFarmRunning() and not ClientCtx.StaffPaused end,
+		dismount  = dismountUnderneathIfNeeded,
+		engage    = engageEnemy,
+		scan      = scanNearestEnemy,
+		prompt    = triggerPromptSafe,
+		stepStory = stepStoryQuest,
+		setStatus = function(text) Automation.status = text end,
+		setTask   = function(name) Automation.activeTask = name end,
+		setSpare  = function(on) sustainState.spareDowned = on end,
+		sense     = function(now)
+			if LocalPlayer:GetAttribute("CursedSensing") ~= true and (now - lastSenseAt) >= 3.0 then
+				lastSenseAt = now
+				GameAdapter.tapAction("CursedSense")
+			end
+		end,
+		holding   = function(now)
+			if now >= activePromptHoldTo then return false end
+			local prompt = missionState.activeHoldPrompt
+			if Automation.shouldYieldToDefense(now) or (prompt and (not prompt.Parent or not prompt.Enabled)) then
+				releaseActivePromptHold()
+				return false
+			end
+			return true
+		end,
+	}
 
 	-- ========================================================================
 	-- MAIN AUTOMATION HEARTBEAT COORDINATOR (ORDERED COOLDOWN PRIORITY QUEUE)
@@ -3922,10 +3969,12 @@ do (function()
 		end
 
 		-- Respect manual typing, dialogue, cutscenes, MissionCover car rides & manual Fly/Fast Travel
+		-- Aina talks whenever there's news at a shrine. Points can be spent meanwhile, and standing up ends her scene
+		local ainaTalking = LocalPlayer:GetAttribute("Kneeling") ~= nil and LocalPlayer:GetAttribute("StoryScene") == "aina"
 		if UserInputService:GetFocusedTextBox() ~= nil
-			or LocalPlayer:GetAttribute("StoryScene") ~= nil
+			or (LocalPlayer:GetAttribute("StoryScene") ~= nil and not ainaTalking)
 			or LocalPlayer:GetAttribute("InCutscene") == true
-			or myChar:GetAttribute("HeldAt") ~= nil
+			or (myChar:GetAttribute("HeldAt") ~= nil and LocalPlayer:GetAttribute("Kneeling") == nil) -- a shrine holds us too
 			or Movement.isManualOverrideActive()
 		then
 			Movement.setFarmDriving(false)
@@ -3933,7 +3982,7 @@ do (function()
 			return
 		end
 
-		if LocalPlayer:GetAttribute("InDialogue") == true then
+		if LocalPlayer:GetAttribute("InDialogue") == true and not ainaTalking then
 			Movement.setFarmDriving(false)
 			stopChargingCe()
 			if farmOn then
@@ -3943,13 +3992,14 @@ do (function()
 						missionState.lastTalkAdvance = now
 						tapKeyCodeSafe(Enum.KeyCode.E)
 					end
-				elseif S.farm.autoClanQuests or (S.farm.enabled and isPriorityActivityConfigured("Clan & Quests")) then
-					Automation.status = "Advancing Story Quest dialogue..."
+				else
+					-- Quests talk without this window, so whatever opened only needs closing.
+					-- Q closes it, except on a menu where something has to be asked first
+					Automation.status = "Closing dialogue..."
 					if (now - (sustainState.lastStoryDiagAt or 0)) >= 0.45 then
 						sustainState.lastStoryDiagAt = now
-						-- StoryTalk binds E to advance lines and 1..4 to pick choices (Story/init.luau:230-249)
-						tapKeyCodeSafe(Enum.KeyCode.One)
-						tapKeyCodeSafe(Enum.KeyCode.E)
+						sustainState.dialogTaps = (sustainState.dialogTaps or 0) + 1
+						tapKeyCodeSafe((sustainState.dialogTaps % 3 == 0) and Enum.KeyCode.One or Enum.KeyCode.Q)
 					end
 				end
 			end
@@ -4120,10 +4170,9 @@ do (function()
 					end))
 				end
 				local prm = vouchState.promoCache
-				local needVouch = phoneVouchBlocked or (
-					type(prm) == "table" and prm.Route == "school" and prm.Full and (not prm.Ready) and (not prm.Assessing)
+				local needVouch = type(prm) == "table" and prm.Route == "school" and prm.Full and (not prm.Ready) and (not prm.Assessing)
 					and (tonumber(prm.Have) or 0) < (tonumber(prm.Count) or 1)
-				)
+				if type(prm) == "table" and not needVouch then missionState.phoneNote = nil end
 				if needVouch then
 					local bestId, bestPos, bestD, bestLabel = nil, nil, math.huge, "Sorcerer"
 					-- Priority 1: GuideNext JSON pin (exact world Vector3 + kaisenId even when streamed out!)
@@ -4181,33 +4230,30 @@ do (function()
 					if bestPos then
 						dismountUnderneathIfNeeded(myChar, myHrp)
 						if bestD > 9.5 then
+							vouchState.arrivedAt = nil
 							Movement.setFarmDriving(true)
 							Movement.stepTowardPoint(myChar, myHrp, bestPos + Vector3.new(0, 2.0, 0), S.move.tweenSpeed, dt, 16)
 							Automation.status = ("Seeking Grade vouch: %s (%dm)"):format(bestLabel, math.floor(bestD + 0.5))
 							return
-						elseif bestId and not vouchState.vouchBusy then
+						elseif bestId then
 							Movement.setFarmDriving(false)
-							vouchState.vouchBusy = true
-							vouchState.vouchTried[bestId] = now + 300
 							Automation.status = "Requesting Grade vouch..."
-							regTask(task.spawn(function()
-								local kt = getRemote("KaisenTalk", "RemoteFunction")
-								if kt then
-									local okG, gr = pcall(function() return kt:InvokeServer("greet", bestId) end)
-									if okG and type(gr) == "table" and type(gr.choices) == "table" then
-										for _, ch in ipairs(gr.choices) do
-											if type(ch) == "table" and ch.Option == "vouch" then
-												pcall(function() kt:InvokeServer("option", bestId, "vouch") end)
-												vouchState.promoCheckedAt = 0
-												missionState.phoneNote = nil
-												break
-											end
-										end
+							vouchState.arrivedAt = vouchState.arrivedAt or now
+							if now - vouchState.arrivedAt >= 0.6 then -- the server needs to see us standing there
+								ClientCtx.SideQuests.askKaisen(bestId, function(choices, picked)
+									for _, choice in ipairs(choices) do
+										if choice.Option == "vouch" and not picked.vouch then return "vouch" end
 									end
-								end
-								task.wait(0.4)
-								vouchState.vouchBusy = false
-							end))
+								end, function(picked)
+									vouchState.arrivedAt = nil
+									vouchState.vouchTried[bestId] = os.clock() + (picked.vouch and 300 or 60)
+									if picked.vouch then
+										vouchState.promoCheckedAt = 0
+										vouchState.promoCache = nil
+										missionState.phoneNote = nil
+									end
+								end)
+							end
 							return
 						end
 					end
@@ -4228,8 +4274,10 @@ do (function()
 		end
 
 		-- 4. Out-of-combat Sustain: Auto Charge CE (with anti-stall timeout) & Auto Eat
-		local noCe = (LocalPlayer:GetAttribute("Energy") == "none")
-		if not noCe and getActivePickupCar() == nil then
+		-- Only skills spend it; quests that need a veil charge on their own
+		local usesCe = false
+		for _, on in pairs(S.farm.skills) do usesCe = usesCe or on == true end
+		if usesCe and LocalPlayer:GetAttribute("Energy") ~= "none" and getActivePickupCar() == nil then
 			local curCe = tonumber(myChar:GetAttribute("CursedEnergy") or LocalPlayer:GetAttribute("CursedEnergy")) or 100
 			local maxCe = math.max(tonumber(myChar:GetAttribute("MaxCursedEnergy") or LocalPlayer:GetAttribute("MaxCursedEnergy")) or 100, 1)
 			local ceRatio = curCe / maxCe
@@ -4237,7 +4285,7 @@ do (function()
 			if yieldNow or ceRatio >= 0.78 then
 				stopChargingCe()
 				sustainState.chargeStartedAt = 0
-			elseif ceRatio < 0.22 and not Movement.isLocalInCombat(myChar) and now >= (sustainState.chargeBackoffTo or 0) then
+			elseif (chargingCeNow or ceRatio < 0.22) and not Movement.isLocalInCombat(myChar) and now >= (sustainState.chargeBackoffTo or 0) then
 				if not chargingCeNow or (sustainState.chargeStartedAt or 0) == 0 then
 					sustainState.chargeStartedAt = now
 					sustainState.chargeStartCe = curCe
@@ -4306,22 +4354,23 @@ do (function()
 				end
 			end
 			if S.farm.autoPhoneJobs then
-				if stepPhoneJobs(myChar, myHrp, dt, now, true) then
+				-- Stay clocked in and do side quests until the phone rings
+				if stepPhoneJobs(myChar, myHrp, dt, now, not S.farm.autoClanQuests) then
 					Automation.queueNote = "Direct: Phone Jobs"
 					return
 				end
 			end
 			if S.farm.autoClanQuests then
-				local ranQ, rsn = stepClanAndQuests(myChar, myHrp, myHum, dt, now)
+				local ranQ, rsn = ClientCtx.SideQuests.step(myChar, myHrp, myHum, dt, now)
 				if ranQ then
-					Automation.queueNote = "Direct: Clan & Quests"
+					Automation.queueNote = "Direct: Side Quests"
 					return
 				elseif rsn then
 					skippedDirect[#skippedDirect + 1] = rsn
 				end
 			end
 
-			local aggroFoe, aHrp, aHp, aMax = scanNearestEnemy(myChar, myHrp.Position, 85, false, now)
+			local aggroFoe, aHrp, aHp, aMax = scanNearestEnemy(myChar, myHrp.Position, 85, "none", now)
 			if aggroFoe and aHrp then
 				Automation.activeTask = "Self-Defense"
 				Automation.queueNote = (#skippedDirect > 0) and (skippedDirect[1] .. " -> Clearing nearby foe") or "Direct: Clearing nearby foe"
@@ -4358,13 +4407,14 @@ do (function()
 					ran = stepWaveRaids(myChar, myHrp, myHum, dt, now)
 					if not ran then skipReason = "Raid not ready" end
 				elseif taskName == "Wanted Bounties" then
-					ran, skipReason = stepWantedBounties(myChar, myHrp, dt, now)
-				elseif taskName == "Clan & Quests" then
-					ran, skipReason = stepClanAndQuests(myChar, myHrp, myHum, dt, now)
+					ran, skipReason = ClientCtx.SideQuests.stepBounty(myChar, myHrp, myHum, dt, now)
+				elseif taskName == "Side Quests" or taskName == "Clan & Quests" then -- the old name lives on in saved configs
+					ran, skipReason = ClientCtx.SideQuests.step(myChar, myHrp, myHum, dt, now)
 				elseif taskName == "Cursed Grounds" then
+					Automation.activeTask = "Cursed Grounds"
 					ran, skipReason = stepCursedGrounds(myChar, myHrp, dt, now)
 				elseif taskName == "Nearby Enemies" then
-					local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, 750, false, now)
+					local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, 750, "none", now)
 					if foe and fHrp then
 						Automation.activeTask = "Nearby Enemies"
 						ran = engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
@@ -4397,7 +4447,7 @@ do (function()
 		end
 
 		-- Self-defense fallback: clear any aggroed enemy nearby while all queued tasks are on cooldown
-		local aggroFoe, aHrp, aHp, aMax = scanNearestEnemy(myChar, myHrp.Position, 85, false, now)
+		local aggroFoe, aHrp, aHp, aMax = scanNearestEnemy(myChar, myHrp.Position, 85, "none", now)
 		if aggroFoe and aHrp then
 			Automation.activeTask = "Self-Defense"
 			Automation.queueNote = (#skippedNotes > 0) and (skippedNotes[1] .. " -> Clearing nearby foe") or "Clearing nearby foe"

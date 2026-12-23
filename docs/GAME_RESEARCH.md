@@ -1,0 +1,299 @@
+# CALAMITY game research
+
+Place `92364864530407`, GameId `10771959469`, PlaceVersion 1328, 22 to 23 December 2026.
+
+Each fact has a source tag:
+- **[D]** read in the client dump (2,000+ scripts, v1328)
+- **[L]** measured live in the game
+- **[?]** not known, or lives on the server where we can't read it
+
+Numbers from `Config.luau` are the final values after its later overrides.
+
+## 1. What this changes for the rewrite
+
+1. **M1 timing data is not the problem.** The game ships its own hit times for 57 weapon swings. All 57 are in our catalog with the same value [D].
+2. **The parry engine loses hits to state and position.** Causes found so far [L]:
+   - a dash state that never clears, so the hub thinks it can't block
+   - facing away, since a guard only covers the front
+   - treating the whole stun as "can't act", when a short gap opens before the next M1
+   - lunging hits from 9 to 13 studs that the reach check throws away
+3. **A combo breaker is possible in two ways.** Guard in the stun gap (free), or the skill Burst (must be unlocked).
+4. **Insta-Kill depends on network ownership.** Execute covers enemies that get knocked down first. Beheading is a chance effect, so it can't be used as a reliable kill.
+5. **No client anti-cheat was found.** Checks run on the server, so the hub stays inside server limits and never touches unused remotes.
+
+## 2. Defense
+
+### Guard and parry [D] unless marked
+| Rule | Value |
+|---|---|
+| Parry window | 0.25 s from the press, measured live [L] |
+| Perfect window | first 0.10 s, only with Perfect Read |
+| Clean Read | +40% parry window |
+| Weave (Clean Read perk) | parries become dodges, attacker stunned 10% longer |
+| Hold the Line (Iron Guard perk) | three blocks in a row stagger the attacker for 0.6 s |
+| Walk speed while blocking | 30% |
+| Covered side | front only |
+
+One press starts the parry window, and holding after that is a normal block. A missed parry costs about 3.2 s. A successful parry resets the cooldown at once [L].
+
+### Dodge [D]
+- Invulnerable for 0.15 s, or 0.30 s on a perfect dodge.
+- A perfect dodge needs the dash within 0.14 s of a hit, from an attacker within 16 studs. It can repeat after 1.2 s.
+- In combat a dash has a 2 s cooldown, never under 1.4 s. Ghost Step adds a second charge.
+- The `Dashing` state normally lasts 0.45 to 0.85 s. Sometimes the server's "ended" message never arrives [L]. The game itself ignores it after 0.8 s.
+
+### Stun and M1 chains [L]
+One recorded chain: hit at 0.435 s, stun ends at 0.937 s, next hit at 0.953 s. That is a 16 ms gap. A press takes about 52 ms to show on the server, so it has to be sent before the stun ends.
+
+### Burst [D]
+Knocks everyone near you away. Works while stunned, but not while held, grabbed or knocked down. Needs Curse 20, Output 30 and 5 points, plus Second Breath (4) and Iron Guard (1): **10 points in total**.
+
+Measured on v1328 [L]:
+- It only works after a fresh join. Bought mid-session it did nothing in 41 presses, and worked on the first press after changing server.
+- It costs no cursed energy. Cooldown is 28.9 s and shows as `BurstCooldown`.
+- It starts 71 ms after the press and clears the stun at once. The wave comes 0.2 to 0.45 s later.
+- No attack landed during the wind-up in 8 of 8 uses.
+
+### Getting parried [L]
+In 7 raid recordings, 153 of our stuns came from an enemy parrying our punch and 59 from being hit. The stun lasts about 0.75 s. Idle enemies parried 5% of 3,173 punches, enemies in the middle of a swing 0 of 91.
+
+### Useful defense nodes [D]
+| Node | Cost | Effect |
+|---|---|---|
+| Clean Read | 1 | +40% parry window |
+| Iron Guard | 1 | 25% less guard wear |
+| Slip Step | 1 | 15% shorter dash cooldown |
+| Second Breath | 4 | posture returns twice as fast |
+| Kip-Up | 3 | 30% less time on the ground |
+| Counter Kick | 4 | counter stance |
+| Ghost Step | 5 | two dash charges |
+| Burst | 5 | combo breaker |
+| Perfect Read | 5 | perfect parry breaks guard |
+
+The test character owns Clean Read, Iron Guard, Second Breath and Burst.
+
+## 3. Attacks and the right answer
+
+### Weapon M1 [D]
+| Weapon | Hit time (s) | Reach or range (studs) |
+|---|---|---|
+| Fist, Feral | 0.35 | 7 |
+| Katana | 0.33 to 0.35 | 8 |
+| Tanto | 0.33 to 0.37 | 7 |
+| Staff | 0.30 to 0.37 | 8 |
+| Axe | 0.37 to 0.42 | 9 |
+| Playful Cloud | 0.32 to 0.42 | 9 |
+| Inverted Spear | 0.32 to 0.42 | 7 |
+| Kamutoke | 0.32 to 0.42 | 8.5 |
+| Rapier | 0.37 to 0.38 | 8.5 |
+| Split Soul | 0.37 to 0.38 | 9 |
+| Thousand Miles | 0.28 to 0.32 | 9.8 |
+| Glock | 0.22 to 0.35 | 72 |
+| Dual Pistols | 0.10 to 0.20 | 78 |
+| Bow | 0.23 | 140 |
+
+Fist measured live: 0.356 to 0.385 s, plus Fist critical at 0.487 s.
+
+Dual Pistols can hit 0.10 s after the animation starts. With ~50 ms RTT that leaves almost no time, so aim and distance have to be used as an early warning.
+
+### Skills that need a special answer [D]
+| Answer | Skills |
+|---|---|
+| Can't be parried, so dodge | Piercing Blood |
+| Can't be stopped by block or parry, so leave the line | World-Cutting Slash |
+| Block fails, parry works | Chains of Heaven, Shadow Swim's next hit |
+| Block fails, dash or parry works | Frame Rush, Frame Barrage, Afterimage Ring, Lapse Blue, Rika Crush |
+| Block fails, parry not stated | Aftershock, Rain Lightning, Drop Down Kick, Shade Step, Claw Slam, Pure Love |
+| Breaks guard | Drop Kick, Barrage Slam, Three Stroke, Rending Palm, long Piercing Ox, held Output Charge, big Uzumaki |
+| Second hit goes through guard | Divergent Fist, Cleave |
+| Don't hit them | Counter Kick, Moon Guard |
+
+Divergent Fist lands at about 0.88 s and again at 1.19 s [L].
+
+### Measured move timings [L]
+Seconds from the visual packet to the hit, from raid and open world recordings.
+
+| Move | Packet | Hit |
+|---|---|---|
+| Rush | Go (0.18 to 0.20 after Start) | flies straight at 70 studs/s, so distance decides |
+| Burst | Start | 0.41, **goes through an active parry** (6 of 6 hit), so dodge or leave 13 studs |
+| Air kick | Spin | 0.55 to 0.62 |
+| Charged Punch | Release (0.10 to 0.39 after Ready) | 0 to 0.43 by distance, reaches about 20 studs |
+| Rending Moon | Set | 0.62 |
+| Whirling Cut | Start | 0.50 |
+| Divergent Fist | Gather | 0.87, second hit 1.20 |
+| Drop Kick | Crouch | launches at 0.33, then flies |
+| Sprint slash | RunAttack 1 | 0.17 to 0.27, late ones up to 0.49. `Face` names the target, lands from up to 19 studs |
+| Batto Draw | Draw | 0.15 to 0.32, from 11 studs behind the start to 4 past the end, up to 11 studs sideways |
+
+A block press is active after 57 ms (median, 90 ms at the 90th percentile, about 1,800 presses). Of 217 enemy feints, 4 were followed by a hit within 1.2 s.
+
+### Ogi Zen'in [L]
+| Move | Hit after its first packet | Notes |
+|---|---|---|
+| Extend | 0.51 | straight line |
+| Draw | 0.74 to 0.79 | dash cut |
+| Full | 0.80 to 0.83 | radius 15 |
+| Thrust | 0.98 to 1.03 | glint shows about 0.70 before the hit |
+| Surge | 1.05 to 1.15 | radius 7, the next touch sets you on fire |
+| Burst | 0.41 | about 17 HP each, can't be parried |
+
+Burning takes about 2 HP every 0.4 s, close to 50 HP in total. After Surge his next swing (0.4 to 3.7 s later) breaks any block, while a parry works.
+
+### Blocking against "guard break" moves [L]
+142 recorded blocks led to one direct guard break. Guard mostly breaks because posture runs out (cap 82 on the test character).
+
+### Coverage of visual attack packets
+The hub has 146 packet specs and all still exist in v1328. The dump has 261 visual modules. The ones without a spec look like art, environment and after-hit effects by name. I opened nine of the unclear ones and found no attack warning that we miss.
+
+## 4. Enemies
+
+### AI by grade (4 to Special) [D]
+| | Curses | Curse users |
+|---|---|---|
+| Reaction time | 0.42 to 0.10 s | 0.40 s down to 0.21 s at Semi-Grade 1 |
+| Run speed | 22 to 37 | 22 to 30 at Semi-Grade 1 |
+| Aggro range | 90 | 100 |
+| Leash | 170 | 180 |
+| Base exp | 60 to 1,000 | 90 to 480 at Semi-Grade 1 |
+
+- Curses and curse users attack sorcerers. "Kaisen" sorcerers only fight back when provoked.
+- Vengeful curses have a 1.6% chance to appear and give 2 to 4 times the exp.
+- You must have dealt damage in the last 15 s to get kill credit.
+
+### Bosses [D]
+| Boss | Level | Place | Start |
+|---|---|---|---|
+| Choso | 40 | The Cave, (1271, 26, 2228) | mist gate |
+| Naoya | 42 | Zen'in Estate, (942, 99, -665) | challenge |
+| Hanami | 45 | Amber Woods, (-2855, 30, 524) | mist gate |
+| Jogo | 50 | Old Mine, (850, 30, -2404) | mist gate |
+| Toji | 50 | river, (-626, 4, -146) | challenge |
+| Mei Mei | 50 | Pale Wood, (1236, 39, -2886) | challenge |
+| Maki | 50 | Old Manor lake, (-1560, 27, -206) | challenge |
+| Yuta | 55 | south of Kagenuma, (152, 5, 2342) | challenge |
+| Ogi | 40 | wave 15 of the Ton Room raid | raid |
+| Mahoraga | - | Ten Shadows ritual | ritual |
+
+Special encounters: Giant Centipede (1,300 HP), Spider Mother (1,250 HP), Ice Serpent, Reaper Mantis.
+
+Only the fighter's party can join a challenge. The test character is level 40, so every boss except Choso and Ogi is above its recommended level. Exact server hit times for boss moves are unknown [?] and must be recorded.
+
+## 5. Damage and kills
+
+- One hit from a player can take at most 25% of your max health. Black Flash is capped at 35% and ultimates at 45% [D].
+- Bosses lose at most 20% from Black Flash and 30% from an ultimate [D].
+- Black Flash takes a share of max health: 65, 52, 44, 39, 35 and 26% from grade 4 to Special, 13% on a boss [D]. A normal punch with one took 166 of 1,066 HP off Ogi, against 3.5 on average [L].
+- PvP multipliers: physical 1.5, M1 1.25, technique 1.1 [D].
+
+### Ways to kill quickly
+| Method | How it works | Limits |
+|---|---|---|
+| Ownership kill | Sets the enemy's humanoid to dead while our client simulates it | Fails when the server or another player owns the enemy |
+| Execute (B) | Finishes an enemy that is knocked down | Config has `ExecuteFrom = 2`, so grade 4 probably dies without a down state [?] |
+| Finisher | 20% chance, 15 s cooldown | Can't be forced |
+| Black Flash | About 0.5 to 1% per punch at best. Spark, a perk of Perfect Read, gives 30% on the next hit after a Perfect parry | Once every 12 s. Counter Kick 4, Perfect Read 5, Spark 2 points. Not tested |
+| Beheading | 60% chance once the server allows it | Techniques never behead. Server decides [?] |
+| Jacob's Ladder | Kills any cursed spirit | Needs 200 output, 100% control and a 20 s charge |
+| Fuga | Kills at dead center | Needs a full Zone, blocked on missions |
+
+**What the live tests showed [L]:** the server owns enemy bodies by design, so the ownership kill doesn't work: 0 of 3,636 checks in a raid gave us control, knocked down and ragdolled enemies included. The working route is Execute: the enemy needs `KnockedDown = true` and you need to be within 5.2 studs. `Limp` is only the ragdoll of a heavy hit and also appears on healthy enemies. The hub skips a target after three refusals.
+
+## 6. Movement [D]
+- **Teleporting works [L].** Single jumps of 61, 183 and 1,926 studs were kept. After the long one the server let us kneel at the far shrine, which it only allows close by. Jumps inside missions work too. The ground has to stream in first, and safe zones can't be entered in combat.
+- Sprint is about 30 studs/s. Fast run reaches 42, momentum moves 80 to 110, and Nue flight 74 to 96.
+- `WallGuard` sweeps from the last position to the new one each physics step and pushes you back out of walls. This is one source of the "rubberband" feel.
+- `FloatFree` removes body movers when the server flags a stuck character, or for 15 s after Lapse Blue.
+- `MovementTell` tells the server when moves such as dashing, sliding or wall running start and stop.
+- Jump cooldown is 2.5 times longer in combat.
+
+## 7. Activities [D]
+| Activity | Notes |
+|---|---|
+| Missions | Body, crowd, curse user, escort and item jobs in 9 places |
+| Raids | Ton Room (15 waves, Ogi), Disciplinary Pit (endless), Cursed Warehouse (10 waves, Hanami). Up to 4 players |
+| Invasions | Enemies enter your mission. Bounty raises the chance |
+| World events | Town attack, ambush, abduction, clan raid. 120 to 320 yen |
+| Bounty | Hunters come after you from 2,500 yen |
+| Duels | 1v1, 2v2, 3v3. First to 3 rounds |
+| Jobs | Sorcerer, Executioner, Freelance, Contractor, Killer |
+
+Progression: max level 60, 17 stat points per level, six grades. The slot we test on has infinite lives, so dying costs no life [L].
+
+### What each activity pays [D] unless marked
+`Titan/Pay.luau` gives every activity as a share of one whole level, before scaling by level and rating.
+
+| Activity | Share of a level | Seen live [L] |
+|---|---|---|
+| Phone job | 0.95 | 17,659 XP at level 21 (S rating, item job), 24,015 at level 23 (Undercity, S rating) |
+| Story quest | 0.80 | 2,371 at level 10, 5,922 at level 16, 7,973 at level 24 |
+| Thread (missing person) | 0.80 | not tested |
+| Clan work | 0.70 | 4,139 for a delivery at level 19, done in about 10 s |
+| Bounty on an NPC | 0.40 | about 8,800 XP at level 29, in 30 s |
+| World event | 0.30 | not tested |
+| Curse user / curse kill | 0.13 / 0.065 | about 330 per curse at level 13 |
+| Task from Gojo or an NPC | 0.07 | not used |
+
+Bringing in a wanted person (3.0) and Underworld operations (2.2) pay more on paper. The hub leaves them out: they need a curse user route or target people.
+
+### Quest rules [L]
+- Story quests are taken with `StoryAct("talk", person)`, then the action named in the chosen answer, for example `StoryAct("quest", "ftent|ftent.take")`. A talk sent 0.1 s after a teleport is ignored, 0.6 s is enough.
+- Several story quests can be active at once. `StoryAct("track", id)` switches between them.
+- Clan work is refused while a story quest is active. Options in order: `cw_work`, `cw_work:take`, then `cw_give` at the recipient and `cw_report` at the giver. New work after 90 s.
+- Clan members stand at the estate or at the road posts in `Kaisen/Clans.luau`. Killed ones are gone for 8 to 12 minutes.
+- Standing at the last mark of a residue trail finishes that step.
+- A job call comes about 11 s after clocking in. The ride out takes about 27 s, the way back about 30 s, both set by the server.
+- Mission places list their hiding spots in `MissionKit.Spots` and `BossSpots`, each with a `Zone`. The job's `Stages[n].Zones` says which ones count now.
+
+- Bounties: `BountyTake("take", key)` next to a noticeboard (Kagenuma: 134.5, 0.2, 1177.5), up to three posters. Keys start with `n:` for NPCs and `p:` for players. The journal entry `bounty:taken:<key>` has the last seen position in `At`.
+- A quest curse carries its owner's id in `StoryQuestFoe`. Killing someone else's pays nothing.
+- Codex pages have XP that must be claimed: `Journal("claimall")`.
+
+### Mist gates [L]
+The gate model has `Center`, `Out` and `Boss` as attributes even while it isn't streamed in. The arena is on the `Out` side. Standing at `Center - Out * 5.5` and using the prompt starts the cutscene and the fight. From the arena side it only lets you out.
+
+| Boss | Gate center |
+|---|---|
+| Choso | (287, -126, 2781), HP 1,585 for one player |
+| Jogo | (850, 25, -2396) |
+| Hanami | (-2855, 24, 532) |
+
+### Attaching below a target [L]
+Fist damage per second by depth: 4 studs 3.9, 5 studs 9.9, 6 studs 5.0, 7 studs 2.1, 8 studs 1.9 (11 to 18 s each). No damage taken at any depth. With Auto Parry on it dealt 11.4 per second, with it off 7.8.
+
+## 8. Network and safety
+
+- Client input goes through a buffer packet called `Input` (name, down, extra).
+- The server drops input above about 8,000 virtual bytes a frame, roughly 10 raw remote calls.
+- Every Titan remote goes through `ServerScriptService.Systems.AntiCheat.Hook`. Its rules are server side [?].
+- No client script looks for executors, hooks or changed memory. `CopyGuard`, `LimpGuard`, `PixelTimeGuard` and `InputWatchdog` fire no remotes.
+
+### Remotes the hub must never call
+No game script calls these: `AdminCommand`, `SetLevel`, `GiveYen`, `SelectSlot`, `SaveSettings`, `GetProfile`, `ProfileChanged`. They may be old, admin only or bait. `AdminPanel` and Cmdr are staff tools, so they are off limits too.
+
+### Rules for the hub
+1. Send only inputs a player can send, in the same order.
+2. Keep speeds within what the game's own movement reaches.
+3. Wait at least 0.11 s on clash and chant keys.
+4. No hooks. Nothing on the client needs one, and a hook only adds risk.
+
+This lowers the risk but doesn't remove it. Server checks and player reports can't be seen from here.
+
+## 9. Strong mechanics worth testing later
+All from the game's own rules, none tested yet:
+- **Guard in the stun gap:** a parry between chained M1s resets its own cooldown.
+- **Clean Read:** the best value in the tree, +40% parry window for 1 point. Its Flowing Parry perk gives the dash back on every parry.
+- **Perfect Read:** each perfect parry breaks the enemy's guard. 166 of 298 recorded parries (56%) already landed in the first 0.1 s, before the hub aims for it [L].
+- **Chosen by the Sparks (Legendary trait):** Black Flash 1.5 times as likely. Unlocks Afterglow (4 times as likely for 6 s after one, until you get hit) and The Record [D].
+- **Toad, full summon:** pulls you out of a hit every few seconds.
+- **Shadow Swim:** can't be hit for up to 6 s, then the next hit is 30% harder and can't be blocked.
+- **Round Deer:** heals a quarter of max health and clears burning, poison and bleeding.
+- **Vengeful curses:** 2 to 4 times the exp, so the farm should pick them first.
+
+Toad, Round Deer and other shikigami must be tamed first.
+
+## 10. Still unknown
+- Real hitbox sizes, and hit times of every boss except Ogi. These need live recordings.
+- Whether the server allows a block during the last milliseconds of a stun.
+- What the server anti-cheat measures.
+- Whether Chosen by the Sparks also raises the 30% from Spark.

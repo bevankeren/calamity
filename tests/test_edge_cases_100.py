@@ -312,7 +312,7 @@ def _():
     c06 = CODE["06_parry_engine.lua"]
     assert "if #list >= 256 then" in c01
     assert "local function isConnStillAlive(c)" in c01
-    assert "__FluffyVisualPacketConn" in c06
+    assert "GameAdapter.connectVisualPacket(" in c06
     retained = sim_reg_conn_compaction(2000, active_window=40)
     assert retained < 256, f"Compaction failed to bound connection list across 2000 mob spawns: {retained}"
 
@@ -541,10 +541,13 @@ def _():
     assert 'GameAdapter.tapAction("Weapon")' in c09
 
 
-@case("EC-037", "Blocking enemies trigger Heavy / Critical guardbreak priority")
+@case("EC-037", "Critical only on an enemy we just parried; no punches while Feint is on cooldown")
 def _():
     c09 = CODE["09_automation_engine.lua"]
-    assert 'targetModel:GetAttribute("Blocking") == true' in c09
+    assert "if staggered and (now - lastHeavyAt)" in c09
+    assert "staggeredUntil[enemyInst] = os.clock()" in CODE["06_parry_engine.lua"]
+    assert "(staggered or not defState.feintCd) and (now - lastM1At)" in c09
+    assert 'feintCd = beh:HasCooldown("Feint")' in CODE["02_game_adapters.lua"]
     assert 'GameAdapter.tapAction("Critical")' in c09
 
 
@@ -573,7 +576,7 @@ def _():
 
 
 # === E. Downed Execution (Grip) & ProximityPrompt Loot (EC-041 .. EC-050) ===
-@case("EC-041", "Downed enemies (Limp / DownKill / Knocked) trigger close approach & Execute")
+@case("EC-041", "Downed enemies (KnockedDown) trigger close approach & Execute")
 def _():
     c09 = CODE["09_automation_engine.lua"]
     assert "local function isDownedExecuteTarget(model, curHp)" in c09
@@ -585,6 +588,8 @@ def _():
     c09 = CODE["09_automation_engine.lua"]
     assert 'if not curHp or curHp <= 0 or model:GetAttribute("Died") == true then' in c09
     assert "local ok, owned = pcall(isnetworkowner, hrp)" in c09
+    assert "if not okAge or recAge ~= 0 then return false end" in c09
+    assert 'model:GetAttribute("KnockedDown") == true' in c09 and "EXECUTE_REACH = 5.2" in c09
     assert "local effThreshold = isBoss and math.min(rawThreshold, 92) or rawThreshold" in c09
     assert "rec.restoreAt = now + 0.95" in c09
     assert "pcall(function() rec.hum.Health = rec.beforeHp end)" in c09
@@ -710,7 +715,7 @@ def _():
     assert "if not carrying and kind ~=" in c09
     assert "local allyScanR = allyNeedsUp and 26 or 32" in c09
     assert 'faction == "Ally"' in c09 and 'MissionEscort' in c09 and 'Assessor' in c09
-    assert "Escorting ally to exit" in c09 and "PathfindingService" in c09
+    assert "escortLegGoal(" in c09 and "ep.waiting = gap >" in c09 and "GAP_FETCH" in c09 and "PathfindingService" in c09
 
 
 @case("EC-059", "Co-op MissionWith attribute supported via myMissionRunId()")
@@ -887,8 +892,9 @@ def _():
     c09 = CODE["09_automation_engine.lua"]
     assert 'type(q.pr) == "table"' in c08
     assert "StoryHelper.findNearestGather" in c08
-    assert "stepClanAndQuests" in c09
-    assert "ClanWorkPrompt" in c09
+    c09b = CODE["09b_side_quests.lua"]
+    assert "stepStory = stepStoryQuest" in c09 and "kit.stepStory(" in c09b
+    assert "stepClanJob" in c09b and "stepClanOffer" in c09b
     assert 'if qKind == "gather" or qKind == "gather_stream" then' in c09
     assert 'if qKind == "veil" or qKind == "lower" then' in c09
 
@@ -906,11 +912,13 @@ def _():
     assert 'LocalPlayer:GetAttribute("MissionCover") ~= true' in c08
 
 
-@case("EC-086", "BountyBoard polling debounced (10s) and selects highest payout contract")
+@case("EC-086", "Bounties: NPC posters only, taken at the noticeboard with the arguments the game sends, best pay first")
 def _():
-    c09 = CODE["09_automation_engine.lua"]
-    assert "(now - lastBountyPollAt) >= 10.0" in c09
-    assert 'pcall(btRem.InvokeServer, btRem, tostring(bestId), "me")' in c09
+    c = CODE["09b_side_quests.lua"]
+    body = c[c.index("function Side.stepBounty("):c.index("function Side.step(")]
+    assert 'r.kind == "npc"' in body and '"take", row.key' in body
+    assert "(r.amount or 0) > (row.amount or 0)" in body
+    assert "stepWantedBounties" not in CODE["09_automation_engine.lua"]
 
 
 @case("EC-087", "Party BossRoom mist invite ({K='Ask'}) auto-accepted when Auto Farm is active")
@@ -1047,12 +1055,48 @@ def _():
     assert max_locals < 160, f"Scope near line {max_line} uses {max_locals} locals (must be < 160)"
 
 
+@case("EC-101", "No ipairs over a list whose entries can be missing (a nil first entry hid every mission prompt)")
+def _():
+    # FindFirstChild may return nil, and ipairs stops there. Wrap such lists in present(...)
+    hazard = re.compile(r"ipairs\(\{(?:(?!\}\)).)*?FindFirstChild\((?:(?!\}\)).)*?\}\)", re.S)
+    for name in ("09_automation_engine.lua", "09b_side_quests.lua"):
+        hits = [m.group(0)[:80] for m in hazard.finditer(CODE[name])]
+        assert not hits, f"{name}: {hits}"
+
+
+@case("EC-102", "Teleport travel waits for the ground, notices refusals and never runs in raids or while leading an ally")
+def _():
+    c08 = CODE["08_overlay_guards.lua"]
+    body = c08[c08.index("function Movement.tryTeleport("):c08.index("function Movement.stepTowardPoint(")]
+    for need in ('LocalPlayer:GetAttribute("InRaid") ~= nil', "walkOnly", "teleport.blockedUntil", "RequestStreamAroundAsync",
+                 "GameAdapter.SafeZone.At", "teleport.refused", "teleportPinMaxSec"):
+        assert need in body, f"tryTeleport lost {need}"
+    assert "teleport.pin = nil" in c08[c08.index("function Movement.stepTowardPoint("):], "pin must clear on respawn"
+    nav = CODE["09_automation_engine.lua"]
+    assert all(x in nav for x in ("opts.walk", "walk = true", "walk = speedOverride ~= nil")), "escort legs must stay on foot"
+
+
+@case("EC-103", "Side quests: clan work never overlaps a story quest, hunts run last, world bosses are left alone")
+def _():
+    c = CODE["09b_side_quests.lua"]
+    step = c[c.index("function Side.step("):]
+    assert step.index("pickQuest(") < step.index("stepOffer(") < step.index("if hunt then") < step.index("stepClanOffer(")
+    assert 'quest.k ~= "hunt"' in c and "BOSS_BACKOFF" in c and "stepEscape(" in step
+    assert 'onlyBosses == "none"' in CODE["09_automation_engine.lua"]
+
+
+@case("EC-104", "Default attach is 5 studs below the target, the depth with the best measured damage")
+def _():
+    c01 = CODE["01_core_state.lua"]
+    assert re.search(r'style\s*=\s*"Stay Below"', c01) and re.search(r"distance\s*=\s*5,", c01)
+
+
 def main() -> None:
-    if len(CASES) != 100:
-        print(f"[FAIL] Expected 100 registered edge cases, got {len(CASES)}")
+    if len(CASES) != 104:
+        print(f"[FAIL] Expected 104 registered edge cases, got {len(CASES)}")
         sys.exit(1)
 
-    expected_ids = [f"EC-{i:03d}" for i in range(1, 101)]
+    expected_ids = [f"EC-{i:03d}" for i in range(1, 105)]
     actual_ids = [cid for cid, _, _ in CASES]
     if actual_ids != expected_ids:
         print(f"[FAIL] Edge case ID sequence mismatch: {actual_ids}")
@@ -1068,9 +1112,9 @@ def main() -> None:
             sys.exit(1)
 
     max_locals, max_line = count_max_locals_per_scope(MAIN_TXT)
-    print(f"[PASS] {passed}/100 concrete CALAMITY edge cases verified (EC-001 .. EC-100)")
+    print(f"[PASS] {passed}/104 concrete CALAMITY edge cases verified (EC-001 .. EC-104)")
     print(f"[PASS] 10/10 QC & QoL standards verified (5 modular Automation sub-tabs, max scope locals = {max_locals}/200 @ line {max_line})")
-    print("[ALL 100 EDGE-CASE & 10 QC/QOL CHECKS PASSED]")
+    print("[ALL 104 EDGE-CASE & 10 QC/QOL CHECKS PASSED]")
 
 
 if __name__ == "__main__":

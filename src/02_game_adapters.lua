@@ -181,8 +181,20 @@ do
 		"Gripped", "AssassinationGrabbed", "HookShotGrabbed", "RepressGrabbed",
 		"LapseBlueHeld", "VoidStruck", "RikaBitten", "HeatedBurstHeld", "Spiked", "RitualHeld",
 		"PlayingDead",
-		"TrueStun", "Stun", "Guardbreak",
+		"Guardbreak",
 	}
+
+	-- Seconds of stun left as seen on this client; math.huge when the server gave no end time
+	local function stunSecondsLeft(beh)
+		local left = 0
+		for name, b in pairs(beh:GetAllBehaviors()) do
+			local tags = type(b.Tags) == "table" and b.Tags or {}
+			if name == "Stun" or name == "TrueStun" or table.find(tags, "Stun") or table.find(tags, "TrueStun") then
+				left = math.max(left, tonumber(b.LifeTime) or math.huge)
+			end
+		end
+		return left
+	end
 
 	local cachedOwnedNodes = nil
 	local cachedOwnedAt = 0
@@ -243,9 +255,11 @@ do
 		local blocking = GameAdapter.ourBlockHeld
 		local blockCd = false
 		local parryCd = false
+		local feintCd = false
 		local dashCd = false
 		local dashing = false
 		local inAction = false
+		local stunLeft = 0
 
 		if beh then
 			for _, bName in ipairs(INCAP_BEHAVIORS) do
@@ -257,10 +271,23 @@ do
 					end
 				end
 			end
-			if beh:HasTag("Stun") or beh:HasTag("TrueStun") or beh:HasTag("Ragdoll") then
+			if beh:HasTag("Ragdoll") then
 				stunned = true
 			end
-			if beh:GetBehavior("Dashing") ~= nil or beh:GetBehavior("PerfectDodge") ~= nil then
+			-- A press sent now arrives one round trip after the state we see, so in an M1 chain the guard
+			-- can go up in the gap between the end of the stun and the next hit
+			stunLeft = stunSecondsLeft(beh)
+			if stunLeft > ClientCtx.getWireRttMs() / 1000 - 0.005 then
+				stunned = true
+			end
+			-- The removal of "Dashing" sometimes never replicates; the game itself ignores it after 0.8 s (DynamicMovement AddOns)
+			if beh:GetBehavior("Dashing") == nil then
+				GameAdapter.dashSeenAt = nil
+			else
+				GameAdapter.dashSeenAt = GameAdapter.dashSeenAt or now
+				dashing = (now - GameAdapter.dashSeenAt) < 0.8
+			end
+			if beh:GetBehavior("PerfectDodge") ~= nil then
 				dashing = true
 			end
 			if beh:GetBehavior("Block") ~= nil or beh:GetBehavior("Blocking") ~= nil or beh:GetBehavior("Parry") ~= nil then
@@ -274,6 +301,7 @@ do
 			end
 			blockCd = beh:HasCooldown("Block")
 			parryCd = beh:HasCooldown("Parry")
+			feintCd = beh:HasCooldown("Feint")
 			local cdDashMain = beh:HasCooldown("Dash")
 			local cdDash1    = beh:HasCooldown("Dash1")
 			local cdDash2    = beh:HasCooldown("Dash2")
@@ -289,7 +317,7 @@ do
 		end
 
 		local stateAttr = tostring(ch:GetAttribute("state") or "")
-		if stateAttr == "Stun" or stateAttr == "Guardbreak" or stateAttr == "Ragdoll" then
+		if (stateAttr == "Stun" and stunLeft == 0) or stateAttr == "Guardbreak" or stateAttr == "Ragdoll" then
 			stunned = true
 		elseif stateAttr == "Block" then
 			blocking = true
@@ -318,10 +346,12 @@ do
 			ourBlockHeld = GameAdapter.ourBlockHeld,
 			ourBlockAge = GameAdapter.ourBlockHeld and (now - GameAdapter.ourBlockDownAt) or 999,
 			swinging    = swinging,
+			feintCd     = feintCd,
 			dashing     = dashing,
 			exhausted   = exhausted,
 			inAction    = inAction,
 			stunned     = stunned,
+			stunLeft    = stunLeft,
 			guardbroken = guardbroken,
 			posture     = tonumber(ch:GetAttribute("Posture")) or 0,
 			weapon      = tostring(ch:GetAttribute("Weapon") or "Fist"),
@@ -431,12 +461,39 @@ do
 		return false
 	end
 
+	-- The game's packet signal is a plain linked list: disconnecting a node twice, or one that is already
+	-- cut off, detaches every listener added later. Repair the tail before touching it, disconnect once.
+	function GameAdapter.connectVisualPacket(fn)
+		local signal = GameAdapter.VisualPacket and GameAdapter.VisualPacket.OnClientEvent
+		if not signal then return nil end
+		local function find(target)
+			local node = signal
+			for _ = 1, 256 do
+				if node.Next == target then return node end
+				node = node.Next
+				if node == signal then return nil end
+			end
+		end
+		signal.Previous = find(signal) or signal.Previous
+		local mine = signal:Connect(fn)
+		return {
+			Disconnect = function()
+				local before = mine and find(mine)
+				if before then
+					before.Next = mine.Next
+					mine.Next.Previous = before
+				end
+				mine = nil
+			end,
+		}
+	end
+
 	-- Edge-triggered Block Raise (Parry)
 	function GameAdapter.pressBlock(holdSec, needFeintFirst, opts)
 		GameAdapter.init()
 		local now = os.clock()
 		local effWin = (type(opts) == "table" and tonumber(opts.effParryWin)) or AC_LIMITS.guard.baseParryWindowSec
-		local maxHoldCap = math.clamp(effWin + 0.08, 0.34, 0.52)
+		local maxHoldCap = (type(opts) == "table" and opts.maxHold) or math.clamp(effWin + 0.08, 0.34, 0.52)
 		local targetHold = math.clamp(tonumber(holdSec) or 0.20, 0.14, maxHoldCap)
 		local isBlockBypass = (type(opts) == "table" and opts.blockBypass == true)
 		local isGuardOnly   = (type(opts) == "table" and opts.guardOnly == true)
@@ -537,7 +594,24 @@ do
 		elseif GameAdapter.EntityPacket and GameAdapter.EntityPacket.Input then
 			pcall(function() GameAdapter.EntityPacket.Input:Fire("Block", false, {}) end)
 		end
+		GameAdapter.releaseSentAt = now
 		return true
+	end
+
+	-- The server drops a release that arrives while we are stunned and keeps us blocking, which blocks
+	-- dodges and new parries. Send it again until the block is really gone.
+	function GameAdapter.confirmRelease(now)
+		if not GameAdapter.releaseSentAt or GameAdapter.ourBlockHeld then return end
+		local beh = GameAdapter.getLocalBehavior()
+		local since = now - GameAdapter.releaseSentAt
+		if not beh or beh:GetBehavior("Blocking") == nil then
+			if since > 0.4 then GameAdapter.releaseSentAt = nil end
+		elseif since > ClientCtx.getWireRttMs() / 1000 + 0.05
+			and not UserInputService:IsKeyDown(Enum.KeyCode.F) and allowPacketNow()
+		then
+			GameAdapter.releaseSentAt = now
+			pcall(function() GameAdapter.EntityPacket.Input:Fire("Block", false, {}) end)
+		end
 	end
 
 	-- Wall-checked Directional Roll Solver ("A" | "D" | "S" | "W")
@@ -674,7 +748,8 @@ do
 				task.delay(0.105, function()
 					if not isAliveEpoch() or GameAdapter.lastDashFireAt ~= myDashAt then return end
 					local behNow = GameAdapter.getLocalBehavior()
-					if behNow and behNow:GetBehavior("Dashing") == nil and behNow:GetBehavior("PerfectDodge") == nil then
+					local dashing = GameAdapter.dashSeenAt and os.clock() - GameAdapter.dashSeenAt < 0.8
+					if behNow and not dashing and behNow:GetBehavior("PerfectDodge") == nil then
 						if behNow:HasTag("Stun") or behNow:HasTag("TrueStun") or behNow:HasTag("Ragdoll") or behNow:GetBehavior("Guardbreak") ~= nil then
 							return
 						end
@@ -838,6 +913,15 @@ do
 			if matchedTool then break end
 		end
 		if not matchedTool or not isAbilityToolReady(matchedTool, true) then return false end
+		-- Not attacks: Veil eats the energy, and an untamed shikigami starts its taming boss fight
+		if matchedTool.Name == "Veil" then return false end
+		-- Burst is saved for the combo breaker
+		if matchedTool.Name == "Burst" and S.parry.enabled and S.parry.comboBreaker then return false end
+		if matchedTool:GetAttribute("WeaponClass") == "Ten Shadows"
+			and not table.find(tostring(LocalPlayer:GetAttribute("TamedShadows") or ""):split(","), matchedTool.Name)
+		then
+			return false
+		end
 		if triggerAbilityTool(matchedTool, targetPos) then
 			return true, matchedTool.Name
 		end

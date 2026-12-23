@@ -367,6 +367,20 @@ do (function()
 				{ "Projectiles & Skills", { "parryProjectiles", "parryAoE" } },
 			}, "Choose which enemies and attack types trigger automatic defense.")
 
+			gbParry:AddToggle("ParryAutoFace", {
+				Text    = "Face Attacker",
+				Default = S.parry.autoFace,
+				Tooltip = "Guard only covers the front, so this turns you toward the attack first.",
+				Callback = function(v) S.parry.autoFace = v end,
+			})
+
+			gbParry:AddToggle("ParryComboBreaker", {
+				Text    = "Combo Breaker",
+				Default = S.parry.comboBreaker,
+				Tooltip = "Uses Burst when you are stuck in a combo or your guard breaks. Needs the Burst skill, rejoin after learning it.",
+				Callback = function(v) S.parry.comboBreaker = v end,
+			})
+
 			gbParry:AddToggle("ParryShowHitboxes", {
 				Text    = "Show Attack Ranges",
 				Default = S.parry.showHitboxes,
@@ -389,7 +403,7 @@ do (function()
 			local tgInsta = gbInsta:AddToggle("InstaKillEnabled", {
 				Text    = "Insta Kill",
 				Default = S.farm.instaKill,
-				Tooltip = "Finishes nearby damaged enemies automatically. Nearby enemies glow green when ready to claim, or red until you move closer / hit them.",
+				Tooltip = "Kills damaged enemies your game controls (green). Red ones are run by the server, so they get finished once they're down.",
 				Callback = function(v)
 					S.farm.instaKill = v
 					if not v and InstaKill and type(InstaKill.reset) == "function" then
@@ -508,7 +522,7 @@ do (function()
 				"Phone Jobs",
 				"Raids",
 				"Wanted Bounties",
-				"Clan & Quests",
+				"Side Quests",
 				"Cursed Grounds",
 				"Nearby Enemies",
 				"None",
@@ -594,14 +608,14 @@ do (function()
 				Max      = 14,
 				Rounding = 0,
 				Suffix   = "m",
-				Tooltip  = "Preferred spacing or vertical offset from your target.",
+				Tooltip  = "Distance to your target. 5 hits fastest with Stay Below.",
 				Callback = function(v) S.farm.distance = v end,
 			})
 
 			gbCombat:AddToggle("FarmLowHpSafe", {
 				Text    = "Safe Retreat on Low HP",
 				Default = S.farm.lowHpSafe == true,
-				Tooltip = "Flies safely above combat and bandages when your HP drops under 25% until you recover above 55%. Off by default.",
+				Tooltip = "Hides underground below 35% HP and bandages until 70%. Side quests always retreat on their own.",
 				Callback = function(v) S.farm.lowHpSafe = v end,
 			})
 
@@ -655,6 +669,8 @@ do (function()
 				"Hanami",
 				"Toji Fushiguro",
 				"Yuta Okkotsu",
+				"Mei Mei",
+				"Maki Zen'in",
 			}, "Select which bosses to farm.")
 
 			gbBossCfg:AddToggle("FarmBossSkipRewardCd", {
@@ -756,15 +772,16 @@ do (function()
 			tgAutoJobs:AddKeyPicker("AutoJobsKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Phone Jobs" })
 
 			local tgAutoQuests = gbJobsCfg:AddToggle("FarmAutoClanQuests", {
-				Text    = "Auto Clan & Quests",
+				Text    = "Auto Side Quests",
 				Default = false,
-				Tooltip = "Complete active clan work and story quests.",
+				Tooltip = "Takes the best paid side quests, then bounties and clan work. Fastest XP.",
 				Callback = function(v)
 					S.farm.autoClanQuests = v
 					if not v then syncFarmStopCleanup() end
 				end,
 			})
 			ClientCtx.Toggles.FarmAutoClanQuests = tgAutoQuests
+			tgAutoQuests:AddKeyPicker("AutoQuestsKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Side Quests" })
 
 			gbJobsCfg:AddToggle("FarmJobWaitEnemies", {
 				Text    = "Clear Nearby While Waiting",
@@ -774,6 +791,7 @@ do (function()
 			})
 
 			ui.lblJobStatus = gbJobsLive:AddLabel("No active job", true)
+			ui.lblXpRate    = gbJobsLive:AddLabel("XP: 0", true)
 
 			-- 2E. STATS & SHRINES
 			local subStats = modAuto:AddSubTab("Stats & Shrines", "award", "Stat upgrades and shrines")
@@ -915,6 +933,14 @@ do (function()
 				end,
 			})
 
+			gbTravel:AddDropdown("MoveTravelMode", {
+				Text     = "Travel Mode",
+				Default  = S.move.travelMode,
+				Values   = { "Teleport", "Fly" },
+				Tooltip  = "Teleport jumps straight there. Fly is slower. Farms use this too.",
+				Callback = function(v) S.move.travelMode = v end,
+			})
+
 			gbTravel:AddSlider("MoveTravelSpeed", {
 				Text     = "Travel Speed",
 				Default  = Movement.getTravelSpeed(),
@@ -922,13 +948,13 @@ do (function()
 				Max      = Movement.getTravelSpeedLimit(),
 				Rounding = 0,
 				Suffix   = " st/s",
-				Tooltip  = "Travel speed kept safely inside normal flight limits.",
+				Tooltip  = "Used for short trips and when Travel Mode is Fly.",
 				Callback = function(v) Movement.setTravelSpeed(v) end,
 			})
 
 			gbTravel:AddButton({
 				Text    = "Go There",
-				Tooltip = "Starts smooth automatic travel to your chosen destination.",
+				Tooltip = "Travels to the chosen destination.",
 				Func    = function()
 					if Movement and type(Movement.startTravel) == "function" then
 						Movement.startTravel(Movement.getTravelTarget())
@@ -1139,7 +1165,7 @@ do (function()
 			gbSafe:AddToggle("UiAutoReexec", {
 				Text    = "Auto Reload on Teleport",
 				Default = S.ui.autoReexec,
-				Tooltip = "Reloads Fluffy automatically when switching servers or entering Ranked.",
+				Tooltip = "Reloads Fluffy with your settings when switching servers or entering Ranked. Always on for raids.",
 				Callback = function(v)
 					S.ui.autoReexec = v
 					if v and type(ClientCtx.setupAutoReexec) == "function" then
@@ -1250,7 +1276,11 @@ do (function()
 					SaveManager:SetIgnoreIndexes({ "MenuKeybind", "KeybindMenuOpen" })
 					SaveManager:SetFolder("Fluffy/Calamity")
 					SaveManager:BuildConfigSection(subAppear, "folder-cog")
-					-- Fresh start on every execute (no autoload)
+					-- Fresh start on every execute, except right after a teleport
+					if getgenv().__FluffyResume then
+						getgenv().__FluffyResume = nil
+						SaveManager:Load("Teleport")
+					end
 				end)
 			end
 		end
@@ -1300,6 +1330,8 @@ do (function()
 						setLbl(ui.lblFarmStatus, "Status: " .. tostring(Automation.status or "Idle"))
 						setLbl(ui.lblQueueNote, "Queue: " .. tostring(Automation.queueNote or "Idle"))
 						setLbl(ui.lblJobStatus, tostring(Automation.jobSummary or "No active job"))
+						local side = ClientCtx.SideQuests
+						setLbl(ui.lblXpRate, ("XP: %d earned · %dk per hour · %d quests"):format(side.xp, math.floor(side.xpPerHour() / 1000 + 0.5), side.done))
 						setLbl(ui.lblRaidStatus, "Status: " .. tostring(Automation.raidSummary or "Outside raid"))
 						local ast = Automation.stats
 						setLbl(ui.lblFarmStats, ("Session: %d Kills · %d Jobs · %d Loot · %d Pts"):format(

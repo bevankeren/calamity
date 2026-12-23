@@ -157,8 +157,8 @@ do
 			-- Do NOT pre-parry Index="Charge" (held up to 5s); trigger on Ready/Release only
 			branches = {
 				Charge  = { kind = "ignore" },
-				Ready   = { kind = "melee_tele", delay = 0.22, reach = 10.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
-				Release = { kind = "melee_tele", delay = 0.08, reach = 10.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				Ready   = { kind = "melee_tele", delay = 0.15, reach = 10.0, width = 7.5, shape = "lane", resp = "parry" },
+				Release = { kind = "melee_tele", delay = 0.30, diveSpeed = 90, reach = 22.0, width = 7.5, shape = "lane", resp = "parry" },
 				End     = { kind = "cancel" },
 				Hit     = { kind = "cancel" },
 			},
@@ -243,8 +243,8 @@ do
 		["Weapons/Katana/Heavy"] = {
 			kind = "melee_tele", src = "Katana:Heavy",
 			branches = {
-				Start  = { kind = "melee_tele", delay = 0.510, special = "katana_heavy", reach = 12.5, width = 11.0, shape = "lane", resp = "parry", guardbreak = true },
-				Step   = { kind = "melee_tele", delay = 0.16,  reach = 12.5, width = 11.0, shape = "lane", resp = "parry", guardbreak = true },
+				Start  = { kind = "melee_tele", delay = 0.59, special = "katana_heavy", reach = 18.0, width = 11.0, shape = "lane", resp = "parry", guardbreak = true },
+				Step   = { kind = "melee_tele", delay = 0.19,  reach = 18.0, width = 11.0, shape = "lane", resp = "parry", guardbreak = true },
 				Struck = { kind = "ignore" },
 			},
 		},
@@ -313,27 +313,28 @@ do
 				Struck = { kind = "ignore" },
 			},
 		},
+		-- Arrive is only the end of the dash: 10 recorded hits, 0.18 to 0.24 s, late ones up to 0.49 s
 		["Weapons/RunAttack"] = {
 			kind = "melee_tele", src = "Weapon:RunAttack",
 			branches = {
-				[1]      = { kind = "melee_tele", delay = 0.25, timeField = "Arrive", usePropsTime = true, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
-				_default = { kind = "melee_tele", delay = 0.25, timeField = "Arrive", usePropsTime = true, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
+				[1]      = { kind = "melee_tele", delay = 0.22, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
+				_default = { kind = "melee_tele", delay = 0.22, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
 				[2]      = { kind = "ignore" },
 			},
 		},
 		["Weapons/Fist/FistRun"] = {
 			kind = "melee_tele", src = "Fist:RunAttack",
 			branches = {
-				[1]      = { kind = "melee_tele", delay = 0.25, timeField = "Arrive", usePropsTime = true, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
-				_default = { kind = "melee_tele", delay = 0.25, timeField = "Arrive", usePropsTime = true, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
+				[1]      = { kind = "melee_tele", delay = 0.22, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
+				_default = { kind = "melee_tele", delay = 0.22, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
 				[2]      = { kind = "ignore" },
 			},
 		},
 		["Weapons/Feral/FistRun"] = {
 			kind = "melee_tele", src = "Feral:RunAttack",
 			branches = {
-				[1]      = { kind = "melee_tele", delay = 0.25, timeField = "Arrive", usePropsTime = true, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
-				_default = { kind = "melee_tele", delay = 0.25, timeField = "Arrive", usePropsTime = true, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
+				[1]      = { kind = "melee_tele", delay = 0.22, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
+				_default = { kind = "melee_tele", delay = 0.22, reach = 13.5, width = 7.5, shape = "lane", resp = "parry" },
 				[2]      = { kind = "ignore" },
 			},
 		},
@@ -341,8 +342,8 @@ do
 			kind = "melee_tele", src = "Fist:Aerial",
 			branches = {
 				Start    = { kind = "ignore" }, -- Midair hang/gather before dive; Spin signals actual dive!
-				Spin     = { kind = "melee_tele", delay = 0.28, timeField = "Flight", usePropsTime = true, diveSpeed = 82, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
-				_default = { kind = "melee_tele", delay = 0.28, timeField = "Flight", usePropsTime = true, diveSpeed = 82, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				Spin     = { kind = "melee_tele", delay = 0.28, timeField = "Flight", usePropsTime = true, diveSpeed = 82, kickDelay = 0.57, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
+				_default = { kind = "melee_tele", delay = 0.28, timeField = "Flight", usePropsTime = true, diveSpeed = 82, kickDelay = 0.57, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
 				Hit      = { kind = "cancel" },
 				Whiff    = { kind = "cancel" },
 			},
@@ -485,7 +486,8 @@ do
 			kind = "aoe", src = "Shrine:Cleave",
 			branches = {
 				[0] = { kind = "cancel" },
-				[1] = { kind = "aoe", delay = 0.24, radius = 12.0, resp = "parry" },
+				-- the dash through us starts at BlitzAt (0.27) and cuts when it ends
+				[1] = { kind = "melee_tele", delay = 0.43, reach = 30.0, width = 9.0, shape = "lane", resp = "parry" },
 				[2] = { kind = "melee_tele", delay = 0.15, usePropsTime = true, usePropsToAsCenter = true, reach = 14.0, width = 8.0, shape = "lane", resp = "parry" },
 				[3] = { kind = "aoe", delay = 0.2667, timeField = "Final", usePropsTime = true, radius = 12.0, onlyIfVictim = true, resp = "parry", guardbreak = true },
 				[5] = { kind = "ignore" }, -- killingBlow cosmetic
@@ -1124,9 +1126,11 @@ do
 		["Abilities/Katana/BattoDraw"] = {
 			kind = "melee_tele", src = "Katana:BattoDraw",
 			branches = {
-				Stance = { kind = "melee_tele", delay = 0.70, usePropsTime = true, reach = 18.0, width = 8.0, shape = "lane", resp = "parry" },
-				Set    = { kind = "melee_tele", delay = 0.24, reach = 18.0, width = 8.0, shape = "lane", resp = "parry" },
-				Draw   = { kind = "melee_tele", delay = 0.16, usePropsToAsCenter = true, reach = 18.0, width = 8.0, shape = "lane", resp = "parry" },
+				-- Time is only the stance; the cut runs From -> To and lands 0.30 s after Draw (recorded 5 of 5)
+				Stance = { kind = "ignore" },
+				Set    = { kind = "ignore" },
+				-- 10 recorded contacts: from 9 studs behind the start to 4 past the end, up to 9 to the side
+				Draw   = { kind = "melee_tele", delay = 0.30, useToRange = true, backReach = 11.0, reach = 20.0, width = 19.0, shape = "lane", resp = "parry" },
 				Open   = { kind = "ignore" },
 				Slide  = { kind = "cancel" },
 				Off    = { kind = "cancel" },
@@ -1135,7 +1139,7 @@ do
 		["Abilities/Katana/EveningMoon"] = {
 			kind = "projectile", src = "Katana:EveningMoon",
 			branches = {
-				Start = { kind = "projectile", isWindup = true, delay = 0.32, windupReach = 14, speed = 155, range = 65, radius = 5.5, resp = "parry" },
+				Start = { kind = "projectile", isWindup = true, delay = 0.40, windupReach = 26, speed = 155, range = 65, radius = 5.5, resp = "parry" },
 				Wave  = { kind = "projectile", isLaunch = true, speed = 155, range = 65, radius = 5.5, resp = "parry" },
 				Cut   = { kind = "ignore" },
 				End   = { kind = "cancel", cancelByIdOnly = true },
@@ -1145,11 +1149,11 @@ do
 		["Abilities/Katana/RendingMoon"] = {
 			kind = "melee_tele", src = "Katana:RendingMoon",
 			branches = {
-				Coil   = { kind = "melee_tele", delay = 0.60, usePropsTime = true, reach = 13.0, width = 13.0, shape = "circle", resp = "parry", guardbreak = true },
-				Set    = { kind = "melee_tele", delay = 0.18, reach = 13.0, width = 13.0, shape = "circle", resp = "parry", guardbreak = true },
-				Sweep  = { kind = "melee_tele", delay = 0.12, reach = 13.0, width = 13.0, shape = "circle", resp = "parry", guardbreak = true },
+				Coil   = { kind = "melee_tele", delay = 0.60, usePropsTime = true, reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
+				Set    = { kind = "melee_tele", delay = 0.62, reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
+				Sweep  = { kind = "melee_tele", delay = 0.19, reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
 				Hit    = { kind = "aoe", delay = 0.06, radius = 13.0, resp = "parry" },
-				Gash   = { kind = "melee_tele", delay = 0.14, reach = 18.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				Gash   = { kind = "melee_tele", delay = 0.14, reach = 18.0, width = 7.5, shape = "lane", resp = "parry" },
 				Struck = { kind = "ignore" },
 				Open   = { kind = "ignore" },
 				Off    = { kind = "cancel" },
@@ -1188,7 +1192,7 @@ do
 		["Abilities/Katana/ThreeStroke"] = {
 			kind = "melee_tele", src = "Katana:ThreeStroke",
 			branches = {
-				Start  = { kind = "melee_tele", delay = 0.38, reach = 12.5, width = 8.0, shape = "lane", resp = "parry" },
+				Start  = { kind = "melee_tele", delay = 0.50, reach = 12.5, width = 8.0, shape = "lane", resp = "parry" },
 				Stroke = { kind = "ignore" },
 				Struck = { kind = "ignore" },
 				Off    = { kind = "cancel" },
@@ -1197,7 +1201,7 @@ do
 		["Abilities/Katana/WhirlingCut"] = {
 			kind = "aoe", src = "Katana:WhirlingCut",
 			branches = {
-				Start  = { kind = "aoe", delay = 0.38, radius = 11.5, resp = "parry" },
+				Start  = { kind = "aoe", delay = 0.50, radius = 11.5, resp = "parry" },
 				Cut    = { kind = "ignore" },
 				Struck = { kind = "ignore" },
 				Off    = { kind = "cancel" },
@@ -1235,7 +1239,7 @@ do
 		["Abilities/Strength/DivergentFist"] = {
 			kind = "melee_tele", src = "Strength:DivergentFist",
 			branches = {
-				Gather = { kind = "melee_tele", delay = 0.36, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
+				Gather = { kind = "melee_tele", delay = 0.88, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
 				Whip   = { kind = "melee_tele", delay = 0.12, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
 				Land   = { kind = "ignore", special = "divergent_land" },
 				Second = { kind = "melee_tele", delay = 0.10, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", blockBypass = true, guardbreak = true },
@@ -1267,8 +1271,8 @@ do
 		["Abilities/Strength/DropKick"] = {
 			kind = "melee_tele", src = "Strength:DropKick",
 			branches = {
-				Crouch = { kind = "melee_tele", delay = 0.28, reach = 18.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
-				Launch = { kind = "melee_tele", delay = 0.22, reach = 18.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				Crouch = { kind = "melee_tele", delay = 0.28, rushLead = 0.33, reach = 40.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				Launch = { kind = "melee_tele", delay = 0.56, diveSpeed = 95, reach = 55.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
 				Impact = { kind = "cancel" },
 				Wall   = { kind = "cancel" },
 				Skid   = { kind = "cancel" },
@@ -1335,7 +1339,7 @@ do
 		["Abilities/Strength/AxeKick"] = {
 			kind = "melee_tele", src = "Strength:AxeKick",
 			branches = {
-				Start = { kind = "melee_tele", delay = 0.44, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				Start = { kind = "melee_tele", delay = 0.62, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
 				Rise  = { kind = "ignore" },
 				Hit   = { kind = "cancel" },
 				Off   = { kind = "cancel" },
@@ -1409,7 +1413,8 @@ do
 		["Abilities/Strength/RendingPalm"] = {
 			kind = "melee_tele", src = "Strength:RendingPalm",
 			branches = {
-				Charge = { kind = "melee_tele", delay = 0.45, usePropsTime = true, reach = 13.0, width = 10.0, shape = "cone", resp = "parry", guardbreak = true },
+				-- charge, dash, then the blow: measured 0.98 s after the start
+				Charge = { kind = "melee_tele", delay = 0.98, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
 				Dash   = { kind = "ignore" },
 				Blast  = { kind = "ignore" },
 				Off    = { kind = "cancel" },
@@ -1463,15 +1468,17 @@ do
 		["Abilities/General/Burst"] = {
 			kind = "aoe", src = "General:Burst",
 			branches = {
-				Start = { kind = "aoe", delay = 0.40, usePropsTime = true, radius = 13.0, resp = "parry" },
+				-- goes through an active parry: 6 of 6 recorded ones hit, 4 of them parried in time
+				Start = { kind = "aoe", delay = 0.40, usePropsTime = true, radius = 13.0, resp = "dodge", unparryable = true, leave = 0.45 },
 				Wave  = { kind = "cancel" },
 			},
 		},
 		["Abilities/General/Rush"] = {
 			kind = "melee_tele", src = "General:Rush",
 			branches = {
-				Start = { kind = "melee_tele", delay = 0.28, reach = 16.0, width = 7.5, shape = "lane", resp = "parry" },
-				Go    = { kind = "melee_tele", delay = 0.24, reach = 16.0, width = 7.5, shape = "lane", resp = "parry" },
+				-- 70 recorded: Go comes at 0.18 s and flies straight at 70 st/s for Time seconds
+				Start = { kind = "melee_tele", delay = 0.28, rushLead = 0.20, reach = 22.0, width = 7.5, shape = "lane", resp = "parry" },
+				Go    = { kind = "melee_tele", delay = 0.24, rushLead = 0.02, lockDir = true, reach = 22.0, width = 7.5, shape = "lane", resp = "parry" },
 				Catch = { kind = "cancel" },
 				Throw = { kind = "cancel" },
 				Wall  = { kind = "cancel" },
@@ -1525,18 +1532,19 @@ do
 		["Bosses/Ogi"] = {
 			kind = "melee_tele", src = "Boss_Ogi",
 			branches = {
-				DrawSet     = { kind = "melee_tele", delay = 0.34, reach = 16.0, width = 8.0, shape = "lane", resp = "parry" },
+				-- Every Set names its own windup in Time
+				DrawSet     = { kind = "melee_tele", delay = 0.34, usePropsTime = true, reach = 16.0, width = 8.0, shape = "lane", resp = "parry" },
 				Draw        = { kind = "melee_tele", delay = 0.14, useToRange = true, reach = 18.0, width = 8.0, shape = "lane", resp = "parry" },
-				ThrustSet   = { kind = "melee_tele", delay = 0.34, reach = 18.0, width = 7.0, shape = "lane", resp = "parry" },
-				ThrustGlint = { kind = "melee_tele", delay = 0.16, reach = 18.0, width = 7.0, shape = "lane", resp = "parry" },
+				ThrustSet   = { kind = "melee_tele", delay = 1.00, reach = 18.0, width = 7.0, shape = "lane", resp = "parry" },
+				ThrustGlint = { kind = "melee_tele", delay = 0.69, reach = 18.0, width = 7.0, shape = "lane", resp = "parry" },
 				Thrust      = { kind = "melee_tele", delay = 0.12, useToRange = true, reach = 18.0, width = 7.0, shape = "lane", resp = "parry" },
-				ExtendSet   = { kind = "ignore" },
+				ExtendSet   = { kind = "melee_tele", delay = 0.51, usePropsTime = true, reach = 20.0, width = 13.0, shape = "lane", resp = "parry" },
 				Extend      = { kind = "projectile", isLaunch = true, speed = 75, range = 17, radius = 6.5, resp = "parry", guardbreak = true },
 				ExtendEnd   = { kind = "cancel", cancelByIdOnly = true },
-				SurgeSet    = { kind = "aoe", delay = 0.32, radius = 8.5, resp = "parry" },
-				Surge       = { kind = "aoe", delay = 0.10, radius = 8.5, resp = "parry" },
-				FullSet     = { kind = "aoe", delay = 0.42, radius = 15.0, resp = "parry", guardbreak = true },
-				Full        = { kind = "aoe", delay = 0.10, radius = 15.0, resp = "parry", guardbreak = true },
+				SurgeSet    = { kind = "aoe", delay = 1.05, usePropsTime = true, radius = 8.5, resp = "dodge", leave = 2.6 }, -- keep the parry for the burning swing after it
+				Surge       = { kind = "aoe", delay = 0.10, radius = 8.5, resp = "dodge" },
+				FullSet     = { kind = "aoe", delay = 0.80, usePropsTime = true, radius = 15.0, resp = "parry" },
+				Full        = { kind = "aoe", delay = 0.10, radius = 15.0, resp = "parry" },
 				Open        = { kind = "ignore" },
 				ExtendCut   = { kind = "ignore" },
 				SurgeHit    = { kind = "ignore" },
@@ -1608,13 +1616,14 @@ do
 			kind = "aoe", src = "Curse:Beast",
 			-- Whitelist ONLY true pre-hit telegraphs & projectiles; ignore all post-hit / ambient / death / grab VFX!
 			branches = {
-				Rear    = { kind = "aoe", delay = 0.40, radius = 9.0, resp = "parry" },
+				-- the slam was only ever blocked, never parried (6 of 6 presses inside the window)
+				Rear    = { kind = "aoe", delay = 0.42, radius = 9.0, resp = "dodge" },
 				Lunge   = { kind = "melee_tele", delay = 0.14, reach = 13.0, width = 7.0, shape = "lane", resp = "parry" },
 				Dive    = { kind = "melee_tele", delay = 0.12, reach = 13.0, width = 7.0, shape = "lane", resp = "parry", aerialDive = true },
 				Crouch  = { kind = "aoe", delay = 0.76, radius = 8.5, resp = "parry" },
 				Leap    = { kind = "aoe", delay = 0.44, radius = 8.5, resp = "parry", aerialDive = true },
 				Windup  = { kind = "melee_tele", delay = 0.36, reach = 12.0, width = 7.5, shape = "lane", resp = "parry" },
-				Rush    = { kind = "projectile", isLaunch = true, speed = 62, range = 30, radius = 4.5, resp = "parry" },
+				Rush    = { kind = "ignore" }, -- only the run-up: the hit is the Bite 0.83 to 0.92 s later, which has its own animation
 				Spit    = { kind = "projectile", isLaunch = true, special = "from_to_proj", speed = 70, range = 45, radius = 3.5, resp = "parry" },
 				Web     = { kind = "projectile", isLaunch = true, special = "from_to_proj", speed = 80, range = 34, radius = 3.5, resp = "parry" },
 				Wave    = { kind = "projectile", isLaunch = true, special = "from_to_proj", speed = 100, range = 35, radius = 6.0, resp = "parry" },

@@ -455,8 +455,8 @@ def verify_geometry_and_timing() -> None:
         fail("03_anim_catalog.lua missing v1.2 Combat:AirKick deferFarProjectile=true & close reach=10.0")
     if "diveSpeed = 82" not in repl_src or "triggeredTracks" not in pe_src:
         fail("Missing v1.2 FistAerialDown diveSpeed=82 ETA or non-looped triggeredTracks re-ingest guard")
-    if "maxDeg = closeMelee and 130 or 105" not in ht_src or "minFwd = closeMelee and -2.0 or -1.2" not in ht_src:
-        fail("05_hitbox_trajectory.lua missing v2.4 closeMelee (130/-2.0) + rear-facing (>105 deg / fwd >= -1.2) lane filter")
+    if "maxDeg = closeMelee and (spec.turnsToMe and 180 or 150) or 105" not in ht_src or "local minFwd = -1.2" not in ht_src:
+        fail("05_hitbox_trajectory.lua missing closeMelee (150 deg, 180 for an NPC after us, measured live) + rear-facing (>105 deg / fwd >= -1.2) lane filter")
     if "math.min(curDistXZ, distXZ) <= 2.6 + pad * 0.25" not in ht_src:
         fail("05_hitbox_trajectory.lua missing v2.0 horizontal XZ point-blank overlap for Stay Below / Hover Above")
     if "canBlock" not in ga_src or "canGuardBlock" not in pe_src or "preFeintLead" not in pe_src or "feint_wait" not in pe_src:
@@ -465,6 +465,31 @@ def verify_geometry_and_timing() -> None:
         fail("Missing v2.1 multi-animator Beast binding (rec.animators) or rolling lagDt FPS compensation")
     if "lastM1FireAt" not in ga_src or "avoid_guardbreak" not in pe_src:
         fail("Missing v2.2 in-flight M1 swing prediction (lastM1FireAt) or anti-guardbreak block drop")
+    # Rush: predicted contact vs recorded (Go time, distance at Go, contact time), live v1328
+    rush = re.search(r"math\.max\(([\d.]+), \(\(myHrp\.Position - .*?\)\.Magnitude - (\d+)\) / (\d+)\)", pe_src)
+    floor, body, speed = (float(x) for x in rush.groups())
+    for go, dist, contact in [(.20, 14.8, .33), (.19, 6.3, .26), (.17, 8.4, .22), (.18, 9.4, .26), (.20, 13.4, .35), (.18, 5.6, .22), (.19, 18.8, .38), (.18, 7.9, .19)]:
+        assert abs(go + 0.02 + max(floor, (dist - body) / speed) - contact) <= 0.05, ("rush timing", dist)
+
+    # Batto Draw: every recorded contact (forward from the start, sideways, path length) lies inside the lane
+    back, width = (float(x) for x in re.search(r"backReach = ([\d.]+), reach = [\d.]+, width = ([\d.]+)", repl_src).groups())
+    for fwd, side, path in [(-3.8, 4.3, 8.0), (-0.7, 0, 13.2), (-0.4, 4.9, 34), (37.9, 8.3, 34), (25.1, 8.8, 34), (-9.0, 1.0, 34), (-8.1, 4.1, 10.2), (12.1, 0.2, 7.2), (3.3, 4.7, 34), (6.2, 2.4, 34), (-11.0, 7.5, 34), (4.5, 10.9, 34), (8.1, 0, 34)]:
+        assert -1.2 <= fwd + back <= path + back + 4 + 2 and side <= width / 2 + 0.75 + 0.9, ("batto draw", fwd, side)
+
+    # Sprint slash: landed from up to 19 studs on whoever Face names, so that player's lock range must cover it
+    if "props.Face == GameAdapter.getLocalCharacter()" not in pe_src:
+        fail("Sprint slash (Face) no longer locks onto its target")
+    assert float(re.search(r"\(th\.reach or 16\) \+ extraPad \+ 4, (\d+)\)", pe_src).group(1)) >= 19 + 2, "sprint slash lock range"
+
+    # Combo breaker: stunned with a hit coming, a chain or a broken guard; the farm must not spend Burst
+    burst = pe_src[pe_src.index("Burst works through stun"):][:900]
+    if ".stunned" not in burst or "candidates[1].eta > 0.06" not in burst or "comboHits or 0) >= 2" not in burst:
+        fail("Combo breaker lost one of its triggers")
+    if not re.search(r"GUARDBREAK\" then.{0,140}comboHits, engineState\.lastHitAt = 2, now", pe_src, re.S):
+        fail("A broken guard no longer triggers the combo breaker")
+    if 'matchedTool.Name == "Burst" and S.parry.enabled' not in ga_src:
+        fail("The farm rotation can spend Burst")
+
     if "local function instUid(" not in pe_src or '"ANIM:" .. trackUid' not in pe_src:
         fail("Missing v2.3 instUid() weak-key identity guard against tostring(AnimationTrack) == 'Animation' collision")
     if 'Throw          = { kind = "projectile", isLaunch = true,' not in repl_src or 'Fling          = { kind = "projectile", isLaunch = true,' not in repl_src:
@@ -555,9 +580,9 @@ def verify_bundles() -> None:
         if term in ui_code:
             fail(f"Technical/robotic term leaked in buyer UI (11_ui_builder.lua): {term}")
 
-    # Verify v3.2 release, clean cursor, zero em-dashes, no autoload, all toggles default OFF
-    if not re.search(r'Version\s*=\s*"3\.2"', main_txt):
-        fail("Bundle missing Version = 3.2")
+    # Verify v3.3 release, clean cursor, zero em-dashes, no autoload, all toggles default OFF
+    if not re.search(r'Version\s*=\s*"3\.3"', main_txt):
+        fail("Bundle missing Version = 3.3")
     if "—" in ui_code or "–" in ui_code:
         fail("11_ui_builder.lua must not contain em-dashes or en-dashes in UI copy")
     if "LoadAutoloadConfig" in ui_code:
@@ -575,7 +600,7 @@ def verify_bundles() -> None:
         fail("01_core_state.lua must NOT skip Library:Unload() on re-execution")
     if "prevLib.Signals" not in core_code or "Library.Signals" not in core_code:
         fail("01_core_state.lua must explicitly disconnect Library.Signals on unload/re-exec")
-    if "isConnStillAlive" not in core_code or "__FluffyVisualPacketConn" not in pe_code:
+    if "isConnStillAlive" not in core_code or "GameAdapter.connectVisualPacket(" not in pe_code:
         fail("01_core_state.lua / 06_parry_engine.lua missing VisualPacket custom Lua signal cleanup guard")
     if 'FindFirstChild("Debris")' in pe_code or "model.DescendantAdded" in pe_code:
         fail("06_parry_engine.lua must not deep-watch World.Debris or attach model.DescendantAdded")
@@ -651,12 +676,14 @@ def verify_bundles() -> None:
 
     # v3.0 regression checks: never poison Networker.Task thread identity in onVisualPacket,
     # never float upward in snapAboveFloor, and guard VeilWall + server rubberband loops in Auto Mission.
-    vp_fn = re.search(r'local function onVisualPacket\(packet\)(.*?)ENV\.__FluffyVisualPacketFns\[onVisualPacket\]', pe_code, re.S)
+    vp_fn = re.search(r'connectVisualPacket\(function\(packet\)(.*?)\n\tend\)\)', pe_code, re.S)
     if not vp_fn or "elevateThread" in vp_fn.group(1):
         fail("06_parry_engine.lua onVisualPacket must NOT call elevateThread() (poisons Networker.Task pool)")
     snap_fn = re.search(r'function Movement\.snapAboveFloor\((.*?)\n\tend', ov_code, re.S)
     if not snap_fn or "RespectCanCollide = true" not in snap_fn.group(1) or "if res and" not in snap_fn.group(1):
         fail("08_overlay_guards.lua snapAboveFloor must respect CanCollide and only lift when hitting solid geometry")
+    if "engineState.triggeredTracks[track] = nil\n\t\t\t\tlocal answered" not in pe_code:
+        fail("06_parry_engine.lua must treat a replayed track as a new swing (feint and swing in one instant)")
     auto_code = (ROOT / "src" / "09_automation_engine.lua").read_text(encoding="utf-8")
     if "isBlockedByMissionVeil" not in auto_code or "missionState.rbTrack" not in auto_code:
         fail("09_automation_engine.lua missing v3.0 VeilWall filter or rubberband blacklist guard")

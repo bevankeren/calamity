@@ -702,14 +702,17 @@ do (function()
 	local activeQuestPins = {}   -- array of { pos, title, sub, kind, color, isPrimary }
 	local activeTrailNodes = {}  -- array of Vector3 for 3D residue path
 
-	local function resolveQuestTargets(myPos)
+	-- onlyQuest limits the result to that one entry of the quest book
+	local function resolveQuestTargets(myPos, modeOverride, onlyQuest)
 		table.clear(activeQuestPins)
 		table.clear(activeTrailNodes)
 
-		local mode = S.quest.mode or "Active Quest & Mission"
+		local mode = modeOverride or S.quest.mode or "Active Quest & Mission"
+
+		if onlyQuest then mode = "Active Quest & Mission" end
 
 		-- 0. Waiting Mission Pickup Car (MissionPickup._cars -> exact Park.Position / PickupZone)
-		if mode ~= "Nearby Quest Givers" and MissionPickupMod and type(MissionPickupMod._cars) == "table" then
+		if not onlyQuest and mode ~= "Nearby Quest Givers" and MissionPickupMod and type(MissionPickupMod._cars) == "table" then
 			for _, car in pairs(MissionPickupMod._cars) do
 				if type(car) == "table" and car.mine == true and not car.boardAt and not car.leaving and not car.gone then
 					local parkPos = (car.pin and typeof(car.pin.base) == "Vector3" and car.pin.base)
@@ -732,7 +735,7 @@ do (function()
 		end
 
 		-- 1. Active Mission / Dungeon Targets (MissionMarkers.State().targets — verified v1301 schema)
-		if mode ~= "Nearby Quest Givers" and MissionMarkersMod and type(MissionMarkersMod.State) == "function" then
+		if not onlyQuest and mode ~= "Nearby Quest Givers" and MissionMarkersMod and type(MissionMarkersMod.State) == "function" then
 			local okSt, st = pcall(MissionMarkersMod.State)
 			if okSt and type(st) == "table" and st.on == true and type(st.targets) == "table" then
 				local missionCandidates = {}
@@ -768,15 +771,16 @@ do (function()
 		end
 
 		-- 1b. Active Clan Work objective / residue trail (PlayerScripts/ClanWork.luau)
-		if mode ~= "Nearby Quest Givers" and LocalPlayer:GetAttribute("ClanJob") ~= nil then
+		if not onlyQuest and mode ~= "Nearby Quest Givers" and LocalPlayer:GetAttribute("ClanJob") ~= nil then
 			local clanExtra = MissionMarkersMod and type(MissionMarkersMod.Extra) == "table" and MissionMarkersMod.Extra["clan_work"] or nil
 			local cPos = clanExtra and (getModelPos(clanExtra.model) or (typeof(clanExtra.base) == "Vector3" and clanExtra.base)) or nil
 			if not cPos then
 				local rawTrail = LocalPlayer:GetAttribute("ClanJobTrail")
 				if type(rawTrail) == "string" and rawTrail ~= "" then
 					local okT, pts = pcall(HttpService.JSONDecode, HttpService, rawTrail)
-					if okT and type(pts) == "table" and #pts > 0 then
-						cPos = vecFromArr(pts[#pts])
+					local marks = okT and type(pts) == "table" and pts.marks
+					if type(marks) == "table" and #marks > 0 then
+						cPos = vecFromArr(marks[#marks])
 					end
 				end
 			end
@@ -869,7 +873,7 @@ do (function()
 		if book and type(book.q) == "table" then
 			local orderedQuests = {}
 			for _, q in ipairs(book.q) do
-				if type(q) == "table" then
+				if type(q) == "table" and (not onlyQuest or q.id == onlyQuest) then
 					local isTracked = (tostring(q.id or "") == trackedId)
 					if mode ~= "Tracked Quest Only" or isTracked or trackedId == "" then
 						orderedQuests[#orderedQuests + 1] = { q = q, tracked = isTracked }
@@ -1055,7 +1059,7 @@ do (function()
 			end
 		end
 
-		if #activeQuestPins > 0 and mode ~= "All Active Quests" then
+		if onlyQuest or (#activeQuestPins > 0 and mode ~= "All Active Quests") then
 			return
 		end
 
@@ -1880,8 +1884,8 @@ do (function()
 		return (S.move.flyEnabled == true) or (Movement.tweenActive == true) or (Movement.permaEvading == true)
 	end
 
-	function Movement.resolvePrimaryQuestPin(myPos)
-		resolveQuestTargets(myPos or Vector3.zero)
+	function Movement.resolvePrimaryQuestPin(myPos, mode, onlyQuest)
+		resolveQuestTargets(myPos or Vector3.zero, mode, onlyQuest)
 		return activeQuestPins[1], activeQuestPins, activeTrailNodes
 	end
 
@@ -1890,10 +1894,84 @@ do (function()
 	Movement.resolveStoryRegionPos = StoryHelper.regionAnchor
 	Movement.getDecodedQuestBook   = getDecodedQuestBook
 
+	-- Teleport travel: jump once, then hold still until the ground has streamed in under us
+	local teleport = { pin = nil, from = nil, startedAt = 0, checkUntil = 0, refused = 0, blockedUntil = 0 }
+	Movement.teleport = teleport
+	local teleportRay = RaycastParams.new()
+	teleportRay.FilterType = Enum.RaycastFilterType.Exclude
+
+	function Movement.tryTeleport(ch, hrp, goalPos, walkOnly)
+		if teleport.pin then return true end
+		local limits = AC_LIMITS.movement
+		local now = os.clock()
+		if walkOnly or S.move.travelMode ~= "Teleport" or now < teleport.blockedUntil
+			or (now - teleport.startedAt) < limits.teleportGapSec
+			or (goalPos - hrp.Position).Magnitude < limits.teleportMinDist
+			or goalPos.Y < AC_LIMITS.automation.voidFloorY
+			or LocalPlayer:GetAttribute("InRaid") ~= nil
+		then
+			return false
+		end
+		if isLocalInCombat(ch) and GameAdapter.SafeZone and type(GameAdapter.SafeZone.At) == "function" then
+			local okSz, inSz = pcall(GameAdapter.SafeZone.At, goalPos)
+			if okSz and inSz == true then return false end
+		end
+		teleport.from = hrp.Position
+		teleport.pin = goalPos
+		teleport.startedAt = now
+		regTask(task.spawn(function()
+			pcall(LocalPlayer.RequestStreamAroundAsync, LocalPlayer, goalPos, 3)
+		end))
+		hrp.CFrame = hrp.CFrame.Rotation + goalPos
+		return true
+	end
+
+	-- Returns true while the jump still owns the character
+	local function stepTeleportPin(ch, hrp, now)
+		local limits = AC_LIMITS.movement
+		if teleport.pin then
+			local held = now - teleport.startedAt
+			teleportRay.FilterDescendantsInstances = { ch }
+			local grounded = Workspace:Raycast(teleport.pin + Vector3.new(0, 3, 0), Vector3.new(0, -150, 0), teleportRay) ~= nil
+			if held >= limits.teleportPinMaxSec or (held >= limits.teleportPinMinSec and grounded) then
+				teleport.landed = teleport.pin
+				teleport.pin = nil
+				teleport.checkUntil = now + 1.5
+			else
+				hrp.CFrame = hrp.CFrame.Rotation + teleport.pin
+			end
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+			softLandUntil = math.max(softLandUntil, now + 0.65)
+			return true
+		end
+		if teleport.checkUntil > 0 then
+			-- Back where we jumped from means the server refused it
+			if (hrp.Position - teleport.from).Magnitude < 20 and (hrp.Position - teleport.landed).Magnitude > 25 then
+				teleport.checkUntil = 0
+				teleport.refused = teleport.refused + 1
+				if teleport.refused >= 2 then
+					teleport.refused = 0
+					teleport.blockedUntil = now + limits.teleportRetrySec
+					ClientCtx.notify("Teleport Refused", "The server sent us back twice. Flying for a minute.", 4)
+				end
+			elseif now >= teleport.checkUntil then
+				teleport.checkUntil = 0
+				teleport.refused = 0
+			end
+		end
+		return false
+	end
+
 	-- Shared speed-clamped, void-floor-guarded CFrame stepper for Fast Travel & Auto Farm
-	function Movement.stepTowardPoint(ch, hrp, goalPos, reqSpeed, dt, liftClearance, lookTarget)
+	-- walkOnly keeps the trip on foot speed, for leading an ally who has to follow
+	function Movement.stepTowardPoint(ch, hrp, goalPos, reqSpeed, dt, liftClearance, lookTarget, walkOnly)
+		lookTarget = ParryEngine.getFacePoint() or lookTarget
 		if not ch or not hrp or typeof(goalPos) ~= "Vector3" then return false, 999 end
 		if isBlueFloatWindow(ch) or ch:GetAttribute("HeldAt") ~= nil then return false, 999 end
+		if Movement.tryTeleport(ch, hrp, goalPos, walkOnly) then
+			return false, (goalPos - hrp.Position).Magnitude
+		end
 		local voidFloor = (AC_LIMITS.automation and AC_LIMITS.automation.voidFloorY) or -180
 		local safeGoal = Vector3.new(goalPos.X, math.max(goalPos.Y, voidFloor), goalPos.Z)
 
@@ -1987,9 +2065,15 @@ do (function()
 				end
 
 				local spot = nil
-				if gateInst and gateInst:IsA("PVInstance") and b.Kind ~= "WorldBoss" then
+				-- A gate keeps its position in attributes even while unloaded. The arena is on its Out side and the
+				-- mist only starts the fight from the other one. The journal's Door can be far off (Choso's is the cave entrance)
+				local center, out = gateInst and gateInst:GetAttribute("Center"), gateInst and gateInst:GetAttribute("Out")
+				if typeof(center) == "Vector3" and typeof(out) == "Vector3" then
+					spot = center - out * 5.5
+				elseif gateInst and gateInst:IsA("PVInstance") and b.Kind ~= "WorldBoss" then
 					local okP, cf = pcall(gateInst.GetPivot, gateInst)
-					if okP and typeof(cf) == "CFrame" then spot = cf.Position end
+					-- A gate that isn't streamed in has no parts, and its pivot reads as the map origin
+					if okP and typeof(cf) == "CFrame" and cf.Position.Magnitude > 1 then spot = cf.Position end
 				end
 				if not spot and BossWhereMod then
 					local okW, res = pcall(BossWhereMod, b.Key)
@@ -2062,7 +2146,7 @@ do (function()
 	regConn(RunService.PreSimulation:Connect(function()
 		if not isAliveEpoch() then return end
 		local wantNoclip = (not ClientCtx.StaffPaused)
-			and (S.move.noclipEnabled or Movement.tweenActive or Movement.farmDriving or Movement.permaEvading)
+			and (S.move.noclipEnabled or Movement.tweenActive or Movement.farmDriving or Movement.permaEvading or teleport.pin ~= nil)
 		local ch, hrp = GameAdapter.getLocalCharacter()
 
 		if wantNoclip and ch then
@@ -2115,16 +2199,20 @@ do (function()
 
 		local ch, hrp, hum = GameAdapter.getLocalCharacter()
 		if not ch or not hrp or not hum then
+			teleport.pin = nil
+			teleport.checkUntil = 0
 			if Movement.tweenActive then
 				Movement.stopTween("Stopped (Respawning)")
 			end
 			return
 		end
 		if ch:GetAttribute("HeldAt") ~= nil or ch:GetAttribute("Died") or LocalPlayer:GetAttribute("InCutscene") == true then
+			teleport.pin = nil
 			return
 		end
 
 		local now = os.clock()
+		if stepTeleportPin(ch, hrp, now) then return end
 		local stepDt = math.clamp(dt, 0.001, 0.05)
 		local limits = AC_LIMITS.movement
 
@@ -2213,6 +2301,7 @@ do (function()
 			local flatVec = Vector3.new(goalPos.X - curPos.X, 0, goalPos.Z - curPos.Z)
 			local flatDist = flatVec.Magnitude
 			local totalDist = (goalPos - curPos).Magnitude
+			if Movement.tryTeleport(ch, hrp, goalPos) then return end
 
 			if totalDist <= 3.2 then
 				hrp.CFrame = hrp.CFrame.Rotation + goalPos
