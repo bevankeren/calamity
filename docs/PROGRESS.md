@@ -1,6 +1,6 @@
 # Calamity rework: progress and how to resume
 
-Updated 2026-12-23. Game version: PlaceVersion 1328. Hub version: 3.3.
+Updated 2026-12-23. Game version: PlaceVersion 1328. Hub version: 3.4.
 
 ## Status
 

@@ -3835,13 +3835,21 @@ do (function()
 			return true
 		end
 
-		-- 2F. Direct StorySearch remote fallback if StorySearch prop is ready
-		if qKind == "search" and qData and type(qData.pr) == "table" and type(qData.pr.sid) == "string" then
+		-- 2F. Clues and quest items are both taken with "search"; an item lying around carries its id itself
+		local searchId = qKind == "search" and qData and type(qData.pr) == "table" and qData.pr.sid or nil
+		local items = Workspace:FindFirstChild("StoryCarry")
+		for _, item in ipairs(items and items:GetChildren() or {}) do
+			local itemPos = item:GetAttribute("StoryOwner") == LocalPlayer.UserId and Movement.getModelPos(item)
+			if itemPos and (itemPos - pin.pos).Magnitude <= 16 then
+				searchId = item:GetAttribute("StorySid") or searchId
+			end
+		end
+		if type(searchId) == "string" then
 			local stAct = getRemote("StoryAct", "RemoteFunction")
 			if stAct and (now - lastPromptAt) >= 1.2 then
 				lastPromptAt = now
 				task.spawn(function()
-					pcall(stAct.InvokeServer, stAct, "search", qData.pr.sid)
+					pcall(stAct.InvokeServer, stAct, "search", searchId)
 				end)
 				Automation.status = "Searching: " .. tostring(pin.title or "quest clue")
 				return true
