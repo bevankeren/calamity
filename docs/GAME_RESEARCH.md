@@ -249,6 +249,14 @@ Bringing in a wanted person (3.0) and Underworld operations (2.2) pay more on pa
 - A quest curse carries its owner's id in `StoryQuestFoe`. Killing someone else's pays nothing.
 - Codex pages have XP that must be claimed: `Journal("claimall")`.
 
+### Special rerolls and rebirth [D] unless marked
+- `Specials.Config`: `RollsPerCurse = 20`, 3 free rolls. Odds: Mythic 0.5%, Legendary 4.5%, Rare 20%, Uncommon 25%, Common 50%. A player video says the reroll per 20 levels comes on perma death slots. Not confirmed by us [?].
+- Perma death: 3 lives, one back every 5 levels. The last death at Curse 20 or higher allows one rebirth, +1% EXP per level reached, up to 60%. The video says yen and items stay [?].
+- `Tengen` sends `"Life"` with `Reincarnate = "open" | "spent" | "low"`. The answer is `Tengen("Choose", "reincarnate")`. `"rest"` deletes the character.
+- Double EXP for 30 minutes costs 250,000 yen: `Store("yen", "DoubleExp")`. `Store("buy", ...)` is the Robux route.
+- Setting our own humanoid's health to 0 counts as a real death on the server. Yen and EXP stayed on an infinite lives slot [L].
+- EXP items: curse fragment 150, spirit core 700, special grade fragment 4,000 but it costs a third of your health.
+
 ### Mist gates [L]
 The gate model has `Center`, `Out` and `Boss` as attributes even while it isn't streamed in. The arena is on the `Out` side. Standing at `Center - Out * 5.5` and using the prompt starts the cutscene and the fight. From the arena side it only lets you out.
 

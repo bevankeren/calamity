@@ -371,7 +371,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "3.5",
+	Version            = "3.6",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -481,6 +481,8 @@ local S = {
 			["Maki Zen'in"]    = false,
 		},
 		bossSkipRewardCd = false, -- Optional: skip bosses still on BossPaid reward cooldown
+		rerollFarm        = false, -- One click: levels a character for special rerolls (09c)
+		rerollReincarnate = false, -- Consent for the part that can't be undone: ending the life at Curse 60
 		autoFood         = false, -- Optional: spend yen on food when hungry with nothing left to eat
 		jobWaitEnemies   = false, -- Optional: clear nearby enemies while waiting for Ijichi's next call
 		style            = "Stay Below", -- "Stay Behind" | "Stay Below" | "Hover Above" | "Circle Around"
@@ -782,7 +784,7 @@ function ClientCtx.setupAutoReexec()
 	local queued = false
 	regConn(LocalPlayer.OnTeleport:Connect(function()
 		-- A raid runs on its own server, so Auto Raid needs the hub there too
-		if not S.ui.autoReexec and not S.farm.autoRaid then return end
+		if not S.ui.autoReexec and not S.farm.autoRaid and not S.farm.rerollFarm then return end
 		pcall(function() ClientCtx.SaveManager:Save("Teleport") end)
 		if queued then return end -- this event fires several times per teleport
 		queued = pcall(qot, "getgenv().__FluffyResume = true pcall(function() " .. ClientCtx.reloadCode .. " end)")
@@ -797,6 +799,8 @@ function ClientCtx.Unload(opts)
 	S.qte.autoVeilChant = false
 	S.qte.autoMomentum = false
 	S.farm.enabled = false
+	S.farm.rerollFarm = false
+	S.farm.rerollReincarnate = false
 	S.farm.autoBoss = false
 	S.farm.autoRaid = false
 	S.farm.autoPhoneJobs = false

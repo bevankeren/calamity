@@ -1091,12 +1091,24 @@ def _():
     assert re.search(r'style\s*=\s*"Stay Below"', c01) and re.search(r"distance\s*=\s*5,", c01)
 
 
+@case("EC-105", "Reroll farm: rebirth needs its own consent, only yen is ever spent, and it never answers Tengen blindly")
+def _():
+    c = CODE["09c_reroll_farm.lua"]
+    assert "rerollReincarnate = false" in CODE["01_core_state.lua"]
+    assert 'FireServer, store, "yen", "DoubleExp"' in c and '"buy",' not in c, "never the Robux route"
+    choose = c[:c.index('"Choose", "reincarnate"')]
+    assert 'life.Reincarnate ~= "open"' in choose and "S.farm.rerollReincarnate then" in choose
+    assert '"Choose", "rest"' not in c, "deleting a character is the player's own choice"
+    decide = c[c.index("function Reroll.decide("):c.index("local function step()")]
+    assert decide.index("not state.perma") < decide.index("not state.mayEnd") < decide.index('return "end"')
+
+
 def main() -> None:
-    if len(CASES) != 104:
-        print(f"[FAIL] Expected 104 registered edge cases, got {len(CASES)}")
+    if len(CASES) != 105:
+        print(f"[FAIL] Expected 105 registered edge cases, got {len(CASES)}")
         sys.exit(1)
 
-    expected_ids = [f"EC-{i:03d}" for i in range(1, 105)]
+    expected_ids = [f"EC-{i:03d}" for i in range(1, 106)]
     actual_ids = [cid for cid, _, _ in CASES]
     if actual_ids != expected_ids:
         print(f"[FAIL] Edge case ID sequence mismatch: {actual_ids}")
@@ -1112,9 +1124,9 @@ def main() -> None:
             sys.exit(1)
 
     max_locals, max_line = count_max_locals_per_scope(MAIN_TXT)
-    print(f"[PASS] {passed}/104 concrete CALAMITY edge cases verified (EC-001 .. EC-104)")
+    print(f"[PASS] {passed}/105 concrete CALAMITY edge cases verified (EC-001 .. EC-105)")
     print(f"[PASS] 10/10 QC & QoL standards verified (5 modular Automation sub-tabs, max scope locals = {max_locals}/200 @ line {max_line})")
-    print("[ALL 104 EDGE-CASE & 10 QC/QOL CHECKS PASSED]")
+    print("[ALL 105 EDGE-CASE & 10 QC/QOL CHECKS PASSED]")
 
 
 if __name__ == "__main__":

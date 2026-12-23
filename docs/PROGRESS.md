@@ -1,6 +1,6 @@
 # Calamity rework: progress and how to resume
 
-Updated 2026-12-23. Game version: PlaceVersion 1328. Hub version: 3.5.
+Updated 2026-12-23. Game version: PlaceVersion 1328. Hub version: 3.6.
 
 ## Status
 
@@ -12,6 +12,7 @@ Updated 2026-12-23. Game version: PlaceVersion 1328. Hub version: 3.5.
 | Wanted Bounties | Rewritten, the old version could never take one | One finished, second one engaged |
 | Cursed Grounds | Rewritten, overworld places only | Finds and clears curses |
 | Stat points and grade vouches | Fixed | Points spent, promoted to Grade 3 |
+| Reroll Farm | New (`src/09c_reroll_farm.lua`), one click | Starting, choosing quests and stopping. The switch to raids, Double EXP and the rebirth are not tested: no perma death slot yet |
 | Food | Eats from the bag, Auto Buy Food is optional and off | Bought and ate live. Whether hunger 0 stops healing is not confirmed |
 | Auto Raid | Unchanged, gains from the new attach default | Disciplinary Pit: 17,143 XP in 132 s, health rose to full |
 | Boss Farm | Gate positions fixed, Mei Mei and Maki added | Choso only |
@@ -56,8 +57,9 @@ Raids on 2026-12-23, build before the last three fixes: 97 attacks defended, 38 
 2. Escort jobs: watch one with the new leg planning. The ally is never pulled along: 118 studs ahead was already too far, and they got knocked down.
 3. Threads (missing people) pay 0.8 of a level and aren't automated yet.
 4. World bosses with Boss Farm: Naoya 42, Hanami 45, Jogo 50, Toji 50, Mei Mei 50, Maki 50, Yuta 55. Then Ogi in the Ton Room.
-5. Curse Points: 73 unspent on the test character. Clean Read (+40% parry window, 1 point) is the best buy. **Nothing bought, needs the owner's yes.**
-6. Auto Parry checks with numbers: standing, strafing, sprinting, back turned, projectiles, several enemies, high ping.
+5. Reroll Farm on a perma death slot: watch the deaths, the Tengen answer and the Double EXP purchase. Check in the menu whether a reroll really arrives at Curse 20. If it also counts again after a rebirth, stopping at 20 may give more rerolls per hour than going to 60.
+6. Curse Points: 73 unspent on the test character. Clean Read (+40% parry window, 1 point) is the best buy. **Nothing bought, needs the owner's yes.**
+7. Auto Parry checks with numbers: standing, strafing, sprinting, back turned, projectiles, several enemies, high ping.
 
 If the game has updated since, compare a new dump first.
 

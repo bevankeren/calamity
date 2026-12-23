@@ -783,7 +783,7 @@ do (function()
 			ClientCtx.Toggles.FarmAutoClanQuests = tgAutoQuests
 			tgAutoQuests:AddKeyPicker("AutoQuestsKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Side Quests" })
 
-			gbJobsCfg:AddToggle("FarmAutoFood", {
+			ClientCtx.Toggles.FarmAutoFood = gbJobsCfg:AddToggle("FarmAutoFood", {
 				Text    = "Auto Buy Food",
 				Default = false,
 				Tooltip = "Buys rice balls (50 yen each) when you're hungry and have nothing left to eat. Food you carry is eaten either way.",
@@ -799,6 +799,27 @@ do (function()
 
 			ui.lblJobStatus = gbJobsLive:AddLabel("No active job", true)
 			ui.lblXpRate    = gbJobsLive:AddLabel("XP: 0", true)
+
+			local gbReroll = subJobs:AddGroupbox({
+				Side        = "Right",
+				Name        = "Reroll Farm",
+				IconName    = "refresh-cw",
+			})
+			local tgReroll = gbReroll:AddToggle("FarmReroll", {
+				Text    = "Reroll Farm",
+				Default = false,
+				Tooltip = "One click. Levels up with side quests, jobs and raids, and switches between them itself. A special reroll comes every 20 Curse levels on a perma death slot.",
+				Callback = function(v) S.farm.rerollFarm = v end,
+			})
+			ClientCtx.Toggles.FarmReroll = tgReroll
+			tgReroll:AddKeyPicker("RerollKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Reroll Farm" })
+			gbReroll:AddToggle("FarmRerollReincarnate", {
+				Text    = "Auto Reincarnate at 60",
+				Default = false,
+				Tooltip = "Can't be undone. Uses up every life at Curse 60 with 250,000 yen saved, then starts over at level 1. You lose your level and skill tree, and keep yen and items.",
+				Callback = function(v) S.farm.rerollReincarnate = v end,
+			})
+			ui.lblReroll = gbReroll:AddLabel("Status: Off", true)
 
 			-- 2E. STATS & SHRINES
 			local subStats = modAuto:AddSubTab("Stats & Shrines", "award", "Stat upgrades and shrines")
@@ -1339,6 +1360,7 @@ do (function()
 						setLbl(ui.lblJobStatus, tostring(Automation.jobSummary or "No active job"))
 						local side = ClientCtx.SideQuests
 						setLbl(ui.lblXpRate, ("XP: %d earned · %dk per hour · %d quests"):format(side.xp, math.floor(side.xpPerHour() / 1000 + 0.5), side.done))
+						setLbl(ui.lblReroll, "Status: " .. ClientCtx.RerollFarm.status)
 						setLbl(ui.lblRaidStatus, "Status: " .. tostring(Automation.raidSummary or "Outside raid"))
 						local ast = Automation.stats
 						setLbl(ui.lblFarmStats, ("Session: %d Kills · %d Jobs · %d Loot · %d Pts"):format(
