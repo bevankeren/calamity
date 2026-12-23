@@ -1220,7 +1220,8 @@ do (function()
 		end
 		local noCe = (LocalPlayer:GetAttribute("Energy") == "none")
 
-		local ordered = { tostring(S.farm.focusStat or "Strength") }
+		-- Intelligence adds 0.4% EXP per point (Stats.ExpGain), so the reroll farm fills it first
+		local ordered = { S.farm.rerollFarm and "Intelligence" or tostring(S.farm.focusStat or "Strength") }
 		for _, st in ipairs(STAT_CASCADE_ORDER) do
 			if st ~= ordered[1] then
 				ordered[#ordered + 1] = st
@@ -1228,7 +1229,7 @@ do (function()
 		end
 
 		for _, statName in ipairs(ordered) do
-			if not (noCe and (statName == "Intelligence" or statName == "Barrier")) then
+			if not (noCe and statName == "Barrier") then
 				local curVal = tonumber(LocalPlayer:GetAttribute(statName)) or 0
 				local thisCap = tonumber(LocalPlayer:GetAttribute(statName .. "Cap")) or globalCap
 				if thisCap > 0 and curVal < thisCap then
@@ -1327,6 +1328,7 @@ do (function()
 					end
 					Automation.stats.statsSpent = Automation.stats.statsSpent + (afterVal - beforeVal)
 				end
+				if ClientCtx.RerollFarm then ClientCtx.RerollFarm.learn() end
 				leaveShrineIfOwned()
 				shrineBusy = false
 			end))
@@ -3523,6 +3525,11 @@ do (function()
 		local carrying = (myChar:GetAttribute("CarryBox") ~= nil)
 			or (myChar:GetAttribute("MissionItem") ~= nil)
 			or (myChar:GetAttribute("Carrying") ~= nil)
+		-- The van stays marked after the body was dropped on the way, so the body comes first again
+		local bodyDropped = false
+		for _, t in ipairs(targets) do
+			if t.kind == "body" and t.own and not carrying then bodyDropped = true end
+		end
 
 		table.sort(targets, function(a, b)
 			local pa = MISSION_KIND_PRIORITY[a.kind] or 10
@@ -3530,6 +3537,9 @@ do (function()
 			if carrying then
 				if a.kind == "exit" then pa = 0 end
 				if b.kind == "exit" then pb = 0 end
+			elseif bodyDropped then
+				if a.kind == "exit" then pa = 99 end
+				if b.kind == "exit" then pb = 99 end
 			end
 			if pa ~= pb then return pa < pb end
 			if a.tracked ~= b.tracked then return a.tracked end
@@ -4319,6 +4329,9 @@ do (function()
 		end
 
 		if ClientCtx.SideQuests.stepFood(myChar, myHrp, dt, now, not RaidHelper.isActive() and not isInActiveMission() and getActivePickupCar() == nil) then
+			return
+		end
+		if not RaidHelper.isActive() and not isInActiveMission() and ClientCtx.RerollFarm.errand(myChar, myHrp, dt, now) then
 			return
 		end
 

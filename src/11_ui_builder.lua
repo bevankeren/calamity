@@ -808,7 +808,7 @@ do (function()
 			local tgReroll = gbReroll:AddToggle("FarmReroll", {
 				Text    = "Reroll Farm",
 				Default = false,
-				Tooltip = "One click. Levels up with side quests, jobs and raids, and switches between them itself. A special reroll comes every 20 Curse levels on a perma death slot.",
+				Tooltip = "One click. Map side quests to 40, Ton Room raid to 50, side quests to 60. Fills Intelligence first, learns Heavenly Restriction skills and buys a katana. A special reroll comes every 20 Curse levels.",
 				Callback = function(v) S.farm.rerollFarm = v end,
 			})
 			ClientCtx.Toggles.FarmReroll = tgReroll

@@ -176,6 +176,8 @@ do (function()
 		return false
 	end
 
+	Side.goTo = goTo
+
 	local function kaisenModel(match)
 		local world = Workspace:FindFirstChild("World")
 		local entities = world and world:FindFirstChild("Entities")
@@ -707,13 +709,14 @@ do (function()
 			return stepQuest(myChar, myHrp, myHum, quest, dt, now)
 		end
 		if stepOffer(myChar, myHrp, book.o or {}, dt, now) then return true end
-		if Side.stepBounty(myChar, myHrp, myHum, dt, now) then return true end
+		-- The reroll farm lives on map quests alone: bounties and clan work pay less for the same time
+		if not S.farm.rerollFarm and Side.stepBounty(myChar, myHrp, myHum, dt, now) then return true end
 		kit.setTask("Side Quests")
 		if hunt then
 			trackQuest(book, hunt, now)
 			return kit.stepStory(myChar, myHrp, myHum, dt, now, hunt.id)
 		end
-		if stepClanOffer(myChar, myHrp, dt, now) then return true end
+		if not S.farm.rerollFarm and stepClanOffer(myChar, myHrp, dt, now) then return true end
 		return false, "No side quest on offer"
 	end
 end)() end

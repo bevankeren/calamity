@@ -1095,7 +1095,8 @@ def _():
 def _():
     c = CODE["09c_reroll_farm.lua"]
     assert "rerollReincarnate = false" in CODE["01_core_state.lua"]
-    assert 'FireServer, store, "yen", "DoubleExp"' in c and '"buy",' not in c, "never the Robux route"
+    assert 'FireServer, store, "yen", "DoubleExp"' in c and "store:FireServer" not in c, "never the Robux route"
+    assert c.count("FireServer, store") == 1 and c.count('"buy"') - c.count('-- Paid with yen. "buy"') == c.count('InvokeServer("buy", "katana")')
     choose = c[:c.index('"Choose", "reincarnate"')]
     assert 'life.Reincarnate ~= "open"' in choose and "S.farm.rerollReincarnate then" in choose
     assert '"Choose", "rest"' not in c, "deleting a character is the player's own choice"
@@ -1103,12 +1104,23 @@ def _():
     assert decide.index("not state.perma") < decide.index("not state.mayEnd") < decide.index('return "end"')
 
 
+@case("EC-106", "Reroll farm follows the video: map quests without jobs, Intelligence first, and a dropped body beats the van")
+def _():
+    c = CODE["09c_reroll_farm.lua"]
+    plans = c[c.index("local PLANS = {"):c.index("local MANAGED")]
+    assert "PhoneJobs" not in plans, "no jobs in any stage"
+    assert 'S.farm.rerollFarm and "Intelligence"' in CODE["09_automation_engine.lua"]
+    side = CODE["09b_side_quests.lua"]
+    assert "not S.farm.rerollFarm and Side.stepBounty(" in side and "not S.farm.rerollFarm and stepClanOffer(" in side
+    assert "elseif bodyDropped then" in CODE["09_automation_engine.lua"]
+
+
 def main() -> None:
-    if len(CASES) != 105:
-        print(f"[FAIL] Expected 105 registered edge cases, got {len(CASES)}")
+    if len(CASES) != 106:
+        print(f"[FAIL] Expected 106 registered edge cases, got {len(CASES)}")
         sys.exit(1)
 
-    expected_ids = [f"EC-{i:03d}" for i in range(1, 106)]
+    expected_ids = [f"EC-{i:03d}" for i in range(1, 107)]
     actual_ids = [cid for cid, _, _ in CASES]
     if actual_ids != expected_ids:
         print(f"[FAIL] Edge case ID sequence mismatch: {actual_ids}")
@@ -1124,9 +1136,9 @@ def main() -> None:
             sys.exit(1)
 
     max_locals, max_line = count_max_locals_per_scope(MAIN_TXT)
-    print(f"[PASS] {passed}/105 concrete CALAMITY edge cases verified (EC-001 .. EC-105)")
+    print(f"[PASS] {passed}/106 concrete CALAMITY edge cases verified (EC-001 .. EC-106)")
     print(f"[PASS] 10/10 QC & QoL standards verified (5 modular Automation sub-tabs, max scope locals = {max_locals}/200 @ line {max_line})")
-    print("[ALL 105 EDGE-CASE & 10 QC/QOL CHECKS PASSED]")
+    print("[ALL 106 EDGE-CASE & 10 QC/QOL CHECKS PASSED]")
 
 
 if __name__ == "__main__":
