@@ -371,7 +371,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "3.9",
+	Version            = "4.1",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -412,7 +412,7 @@ local S = {
 		autoFace          = true,                  -- guard only covers the front, so turn to the attacker
 		respectCounters   = true,
 		pingComp          = true,
-		pingWeight        = 0.92,
+		pingWeight        = 1, -- a press parries best when it arrives 60 to 160 ms early at any ping. At 0.92 it came later the higher the ping
 		holdMs            = 195,
 		extraRange        = 2.2,
 		range             = 52,
@@ -461,7 +461,7 @@ local S = {
 		autoClanQuests     = false, -- Dedicated Auto Side Quests toggle (standalone without Priority Queue)
 		lowHpSafe          = false, -- Aerial safe retreat on <25% HP + Bandage (OFF by default, toggleable)
 		instaKill          = false,
-		instaKillThreshold = 85,  -- 5..100% HP threshold (capped <=92% on Bosses to guarantee drop credit)
+		instaKillThreshold = 100, -- 5..100% HP threshold. Bosses need one hit of ours first, for the kill credit
 		instaKillRange     = 120, -- 15..250m scan radius
 		priority = {
 			"Side Quests",
@@ -472,20 +472,28 @@ local S = {
 		},
 		bossTargets = {
 			["Choso"]          = true,
-			["Naoya Zenin"]    = true,
+			["Naoya Zenin"]    = false, -- his body is ours for 0.6 s only, Insta Kill misses him too often
 			["Jogo"]           = true,
 			["Hanami"]         = true,
 			["Toji Fushiguro"] = true,
 			["Yuta Okkotsu"]   = true,
-			["Mei Mei"]        = false,
-			["Maki Zen'in"]    = false,
+			["Mei Mei"]        = true,
+			["Maki Zen'in"]    = true,
+			["Hiromi Higuruma"]  = true,
+			["Megumi Fushiguro"] = true,
+			["Ryomen Sukuna"]    = true,
+			["Satoru Gojo"]      = false, -- only starts by talking to him, from Curse 50
 		},
+		bossStyle        = "Stay In Front", -- the same choices as style, for Boss Farm only
+		fastRespawn      = true,  -- press Continue right away, and don't lie around knocked down during Boss Farm
+		bossHop          = false, -- Optional: another server once every selected boss is down or taken
+		bossHopVersion   = 1339,  -- newest game version to hop to, 0 = any
 		bossSkipRewardCd = false, -- Optional: skip bosses still on BossPaid reward cooldown
 		rerollFarm        = false, -- One click: levels a character for special rerolls (09c)
 		rerollReincarnate = false, -- Consent for the part that can't be undone: ending the life at Curse 60
 		autoFood         = false, -- Optional: spend yen on food when hungry with nothing left to eat
 		jobWaitEnemies   = false, -- Optional: clear nearby enemies while waiting for Ijichi's next call
-		style            = "Stay Below", -- "Stay Behind" | "Stay Below" | "Hover Above" | "Circle Around"
+		style            = "Stay Below", -- "Stay In Front" | "Stay Behind" | "Stay Below" | "Hover Above" | "Circle Around"
 		distance         = 5,             -- 3..14 studs. Fist damage per second below a target on v1328: 4 = 3.9, 5 = 9.9, 6 = 5.0, 7 = 2.1, 8 = 1.9
 		skills           = {
 			["Slot 1"] = false,
@@ -784,7 +792,7 @@ function ClientCtx.setupAutoReexec()
 	local queued = false
 	regConn(LocalPlayer.OnTeleport:Connect(function()
 		-- A raid runs on its own server, so Auto Raid needs the hub there too
-		if not S.ui.autoReexec and not S.farm.autoRaid and not S.farm.rerollFarm then return end
+		if not S.ui.autoReexec and not S.farm.autoRaid and not S.farm.rerollFarm and not (S.farm.autoBoss and S.farm.bossHop) then return end
 		pcall(function() ClientCtx.SaveManager:Save("Teleport") end)
 		if queued then return end -- this event fires several times per teleport
 		queued = pcall(qot, "getgenv().__FluffyResume = true pcall(function() " .. ClientCtx.reloadCode .. " end)")

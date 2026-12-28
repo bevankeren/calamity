@@ -233,6 +233,85 @@ do (function()
 		return true
 	end
 
+	-- Hop through the game's own server list, the only one that says which version a server runs. Returns what it is doing.
+	-- maxVersion: the newest version we want, 0 for any
+	local VISITED_FILE, vHop = "Fluffy/calamity/visited_servers.json", nil
+	local function visitedServers()
+		local ok, list = pcall(function() return HttpService:JSONDecode(readfile(VISITED_FILE)) end)
+		local fresh = {}
+		for job, at in pairs(ok and type(list) == "table" and list or {}) do
+			if type(at) == "number" and os.time() - at < 420 then fresh[job] = at end -- most bosses are back after that
+		end
+		return fresh
+	end
+	function Guards.versionHop(maxVersion)
+		local now = os.clock()
+		if vHop then
+			if now < vHop.till then return vHop.status end
+			if vHop.conn then vHop.conn:Disconnect() end
+			vHop = nil
+		end
+		local titan = ReplicatedStorage:FindFirstChild("Titan")
+		local remotes = titan and titan:FindFirstChild("Remotes")
+		local remote = remotes and remotes:FindFirstChild("Servers")
+		if not remote then return "No server list here" end
+		maxVersion = tonumber(maxVersion) or 0
+		local hop = { status = "Looking for a server...", till = now + 12 }
+		vHop = hop
+		local queue, visited = nil, visitedServers()
+		visited[game.JobId] = os.time() + (ClientCtx.getPingMs() > 250 and 3600 or 0) -- not back to a slow one for an hour
+
+		local function joinNext()
+			if not isAliveEpoch() or vHop ~= hop then return end
+			local server = table.remove(queue, 1)
+			if not server then
+				hop.status, hop.till = "No free server found, trying again soon", os.clock() + 20
+				return
+			end
+			hop.job, visited[server.Job] = server.Job, os.time()
+			pcall(function()
+				if not isfolder("Fluffy") then makefolder("Fluffy") end
+				if not isfolder("Fluffy/calamity") then makefolder("Fluffy/calamity") end
+				writefile(VISITED_FILE, HttpService:JSONEncode(visited))
+			end)
+			hop.status, hop.till = ("Joining a v%d server (%d/%d)"):format(server.Version, server.Players, server.Max), os.clock() + 30
+			remote:FireServer("join", server.Job)
+		end
+
+		hop.conn = regConn(remote.OnClientEvent:Connect(function(kind, data)
+			if vHop ~= hop or type(data) ~= "table" then return end
+			if kind == "list" and not queue then
+				queue = {}
+				local mode
+				for _, s in pairs(data.Servers or {}) do if s.Here then mode = s.Mode end end
+				for _, s in pairs(data.Servers or {}) do
+					local version, players = tonumber(s.Version) or 0, tonumber(s.Players) or 0
+					if version > 0 and (maxVersion == 0 or version <= maxVersion) and not s.Private and not s.Here and not visited[s.Job]
+						and players >= 1 and players < (tonumber(s.Max) or 25) - 1 and (mode == nil or s.Mode == mode)
+					then
+						queue[#queue + 1] = s
+					end
+				end
+				table.sort(queue, function(a, b) return a.Players < b.Players end) -- fewer players, fewer bosses taken
+				while #queue > 12 do table.remove(queue) end
+				joinNext()
+			elseif kind == "hop" and queue and (data.Kind == "refused" or data.Kind == "failed") then
+				local why = tostring(data.Why)
+				if why == "full" or why == "gone" or why == "failed" then -- the list lags behind, old servers close all the time
+					hop.status, hop.till = "That server was " .. why .. ", next one...", os.clock() + 30
+					task.delay(why == "gone" and 1.5 or 4, joinNext)
+				else -- just out of a fight, or asked too soon: the server itself is fine
+					visited[hop.job] = nil
+					pcall(writefile, VISITED_FILE, HttpService:JSONEncode(visited))
+					if why == "busy" then GameAdapter.unstick() end
+					hop.status, hop.till = "Can't leave yet, trying again soon", os.clock() + (why == "busy" and 3 or 4)
+				end
+			end
+		end))
+		remote:FireServer("list")
+		return hop.status
+	end
+
 	function Guards.refreshStaffAction()
 		local count = 0
 		local names = {}
@@ -1916,12 +1995,21 @@ do (function()
 			local okSz, inSz = pcall(GameAdapter.SafeZone.At, goalPos)
 			if okSz and inSz == true then return false end
 		end
+		-- Let the place load first. Jumping into an unloaded one freezes the whole game with "Gameplay Paused"
+		local prep = teleport.prep
+		if not prep or (prep.goal - goalPos).Magnitude > 40 or now - prep.at > 12 then
+			prep = { goal = goalPos, at = now }
+			teleport.prep = prep
+			regTask(task.spawn(function()
+				pcall(LocalPlayer.RequestStreamAroundAsync, LocalPlayer, goalPos, 2)
+				prep.done = true
+			end))
+		end
+		if not prep.done and now - prep.at < 2 then return true end
+		teleport.prep = nil
 		teleport.from = hrp.Position
 		teleport.pin = goalPos
 		teleport.startedAt = now
-		regTask(task.spawn(function()
-			pcall(LocalPlayer.RequestStreamAroundAsync, LocalPlayer, goalPos, 3)
-		end))
 		hrp.CFrame = hrp.CFrame.Rotation + goalPos
 		return true
 	end
@@ -2078,6 +2166,11 @@ do (function()
 				if not spot and BossWhereMod then
 					local okW, res = pcall(BossWhereMod, b.Key)
 					if okW and typeof(res) == "Vector3" then spot = res end
+				end
+				-- The journal only knows the cave entrance, Megumi sits 270 studs further in
+				if not spot and key == "megumi" then
+					local seat = followWorkspacePath({ "Map", "Setup", "ChallengeGrounds", "Megumi" })
+					if typeof(seat) == "Vector3" then spot = seat end
 				end
 				if not spot and typeof(b.Door) == "Vector3" then spot = b.Door end
 				if not spot and typeof(gate) == "Vector3" then spot = gate end

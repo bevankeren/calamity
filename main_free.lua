@@ -371,7 +371,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "3.9",
+	Version            = "4.1",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -412,7 +412,7 @@ local S = {
 		autoFace          = true,                  -- guard only covers the front, so turn to the attacker
 		respectCounters   = true,
 		pingComp          = true,
-		pingWeight        = 0.92,
+		pingWeight        = 1, -- a press parries best when it arrives 60 to 160 ms early at any ping. At 0.92 it came later the higher the ping
 		holdMs            = 195,
 		extraRange        = 2.2,
 		range             = 52,
@@ -461,7 +461,7 @@ local S = {
 		autoClanQuests     = false, -- Dedicated Auto Side Quests toggle (standalone without Priority Queue)
 		lowHpSafe          = false, -- Aerial safe retreat on <25% HP + Bandage (OFF by default, toggleable)
 		instaKill          = false,
-		instaKillThreshold = 85,  -- 5..100% HP threshold (capped <=92% on Bosses to guarantee drop credit)
+		instaKillThreshold = 100, -- 5..100% HP threshold. Bosses need one hit of ours first, for the kill credit
 		instaKillRange     = 120, -- 15..250m scan radius
 		priority = {
 			"Side Quests",
@@ -472,20 +472,28 @@ local S = {
 		},
 		bossTargets = {
 			["Choso"]          = true,
-			["Naoya Zenin"]    = true,
+			["Naoya Zenin"]    = false, -- his body is ours for 0.6 s only, Insta Kill misses him too often
 			["Jogo"]           = true,
 			["Hanami"]         = true,
 			["Toji Fushiguro"] = true,
 			["Yuta Okkotsu"]   = true,
-			["Mei Mei"]        = false,
-			["Maki Zen'in"]    = false,
+			["Mei Mei"]        = true,
+			["Maki Zen'in"]    = true,
+			["Hiromi Higuruma"]  = true,
+			["Megumi Fushiguro"] = true,
+			["Ryomen Sukuna"]    = true,
+			["Satoru Gojo"]      = false, -- only starts by talking to him, from Curse 50
 		},
+		bossStyle        = "Stay In Front", -- the same choices as style, for Boss Farm only
+		fastRespawn      = true,  -- press Continue right away, and don't lie around knocked down during Boss Farm
+		bossHop          = false, -- Optional: another server once every selected boss is down or taken
+		bossHopVersion   = 1339,  -- newest game version to hop to, 0 = any
 		bossSkipRewardCd = false, -- Optional: skip bosses still on BossPaid reward cooldown
 		rerollFarm        = false, -- One click: levels a character for special rerolls (09c)
 		rerollReincarnate = false, -- Consent for the part that can't be undone: ending the life at Curse 60
 		autoFood         = false, -- Optional: spend yen on food when hungry with nothing left to eat
 		jobWaitEnemies   = false, -- Optional: clear nearby enemies while waiting for Ijichi's next call
-		style            = "Stay Below", -- "Stay Behind" | "Stay Below" | "Hover Above" | "Circle Around"
+		style            = "Stay Below", -- "Stay In Front" | "Stay Behind" | "Stay Below" | "Hover Above" | "Circle Around"
 		distance         = 5,             -- 3..14 studs. Fist damage per second below a target on v1328: 4 = 3.9, 5 = 9.9, 6 = 5.0, 7 = 2.1, 8 = 1.9
 		skills           = {
 			["Slot 1"] = false,
@@ -784,7 +792,7 @@ function ClientCtx.setupAutoReexec()
 	local queued = false
 	regConn(LocalPlayer.OnTeleport:Connect(function()
 		-- A raid runs on its own server, so Auto Raid needs the hub there too
-		if not S.ui.autoReexec and not S.farm.autoRaid and not S.farm.rerollFarm then return end
+		if not S.ui.autoReexec and not S.farm.autoRaid and not S.farm.rerollFarm and not (S.farm.autoBoss and S.farm.bossHop) then return end
 		pcall(function() ClientCtx.SaveManager:Save("Teleport") end)
 		if queued then return end -- this event fires several times per teleport
 		queued = pcall(qot, "getgenv().__FluffyResume = true pcall(function() " .. ClientCtx.reloadCode .. " end)")
@@ -870,6 +878,7 @@ local GameAdapter = {
 	ready = false,
 	EntityReplicator = nil,
 	EntityPacket = nil,
+	HealthPacket = nil,
 	VisualPacket = nil,
 	VirtualKeys = nil,
 	Guard = nil,
@@ -917,6 +926,7 @@ do
 		local titanDir = ReplicatedStorage:FindFirstChild("Titan")
 
 		GameAdapter.EntityPacket     = packets and tryRequire(packets:FindFirstChild("EntityPacket")) or nil
+		GameAdapter.HealthPacket     = packets and tryRequire(packets:FindFirstChild("HealthPacket")) or nil
 		GameAdapter.VisualPacket     = packets and tryRequire(packets:FindFirstChild("VisualPacket")) or nil
 		GameAdapter.EntityReplicator = replDir and tryRequire(replDir:FindFirstChild("EntityReplicator")) or nil
 		GameAdapter.VirtualKeys      = enumsDir and tryRequire(enumsDir:FindFirstChild("VirtualKeys")) or nil
@@ -1214,6 +1224,7 @@ do
 			dashing     = dashing,
 			exhausted   = exhausted,
 			inAction    = inAction,
+			doing       = beh and GameAdapter.behaviorNames(beh) or nil,
 			stunned     = stunned,
 			stunLeft    = stunLeft,
 			guardbroken = guardbroken,
@@ -1222,6 +1233,28 @@ do
 			hpPct       = math.floor((hum.Health / math.max(hum.MaxHealth, 1)) * 100 + 0.5),
 			moveSpeed   = math.floor(Vector3.new(hrp.AssemblyLinearVelocity.X, 0, hrp.AssemblyLinearVelocity.Z).Magnitude * 10 + 0.5) / 10,
 		}
+	end
+
+	-- The technique we are in the middle of, by the game's own name ("ReversalRedState"), or nil
+	function GameAdapter.castingState(beh)
+		local ok, found = pcall(function()
+			for name in pairs(beh and beh:GetAllBehaviors() or {}) do
+				name = tostring(name)
+				if name == "ChargingCE" or name:sub(-5) == "State" and name ~= "SprintState" then return name end
+			end
+		end)
+		return ok and found or nil
+	end
+
+	-- What we are doing, by the game's own names, for the log: a refused guard always has its reason here
+	function GameAdapter.behaviorNames(beh)
+		local ok, names = pcall(function()
+			local list = {}
+			for name in pairs(beh:GetAllBehaviors()) do list[#list + 1] = tostring(name) end
+			table.sort(list)
+			return table.concat(list, " ")
+		end)
+		return ok and names or nil
 	end
 
 	-- Compute effective Parry & Perfect Parry window for LocalPlayer based on owned SkillTree nodes & Heavenly Restriction
@@ -1275,6 +1308,9 @@ do
 
 	function GameAdapter.onParryOutcome(now)
 		GameAdapter.serverParryReadyAt = 0
+		if GameAdapter.ourBlockHeld and GameAdapter.ourBlockSoftReleaseAt then
+			GameAdapter.ourBlockReleaseAt = math.min(GameAdapter.ourBlockReleaseAt, GameAdapter.ourBlockSoftReleaseAt)
+		end
 		GameAdapter.lastPerfectParryConsumed = true
 		local owned = getOwnedSkillNodes()
 		if owned["def_read.flow"] == true or owned["ks_counter"] == true then
@@ -1395,7 +1431,8 @@ do
 		GameAdapter.lastBlockFireAt = now
 		GameAdapter.ourBlockHeld = true
 		GameAdapter.ourBlockDownAt = now
-		GameAdapter.ourBlockReleaseAt = now + targetHold
+		GameAdapter.ourBlockSoftReleaseAt = now + targetHold
+		GameAdapter.ourBlockReleaseAt = now + targetHold + (type(opts) == "table" and tonumber(opts.extraHold) or 0)
 
 		local vk = GameAdapter.VirtualKeys
 		if vk and type(vk.Press) == "function" then
@@ -1410,9 +1447,33 @@ do
 			return false, "no_adapter"
 		end
 
+		local myBlockAt = GameAdapter.ourBlockDownAt
+		-- While we cast or charge the server refuses a guard (Toji, 2 of 2 during Reversal Red). Stop the charge, and raise
+		-- the guard again the moment the cast is over if the hit is still to come
+		local casting = GameAdapter.castingState(GameAdapter.getLocalBehavior())
+		if casting then
+			if casting == "ChargingCE" and vk and type(vk.Press) == "function" then pcall(vk.Press, "Charge", false) end
+			GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, now + nextHitEta + 0.15)
+			task.spawn(function()
+				while isAliveEpoch() and GameAdapter.ourBlockHeld and GameAdapter.ourBlockDownAt == myBlockAt do
+					task.wait()
+					local beh = GameAdapter.getLocalBehavior()
+					if not beh or beh:GetBehavior("Parry") ~= nil or beh:GetBehavior("Blocking") ~= nil then return end
+					if not GameAdapter.castingState(beh) then
+						if os.clock() - myBlockAt < 0.105 then continue end -- the first press may still be on its way
+						if not allowPacketNow() then return end
+						GameAdapter.ourBlockDownAt = os.clock()
+						GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, os.clock() + 0.18)
+						if vk and type(vk.Press) == "function" then
+							pcall(vk.Press, "Block", false)
+							pcall(vk.Press, "Block", true)
+						end
+						return
+					end
+				end
+			end)
 		-- Server drops 0ms Feint+Block pulses while Swing is canceling (~100ms RTT); confirm & re-pulse once if dropped
-		if (needFeintFirst or wasSwinging) and S.parry.feintOwnSwing then
-			local myBlockAt = GameAdapter.ourBlockDownAt
+		elseif (needFeintFirst or wasSwinging) and S.parry.feintOwnSwing then
 			task.delay(0.105, function()
 				if not isAliveEpoch() then return end
 				if (not GameAdapter.ourBlockHeld) or GameAdapter.ourBlockDownAt ~= myBlockAt then return end
@@ -1469,12 +1530,28 @@ do
 		local beh = GameAdapter.getLocalBehavior()
 		local since = now - GameAdapter.releaseSentAt
 		if not beh or beh:GetBehavior("Blocking") == nil then
-			if since > 0.4 then GameAdapter.releaseSentAt = nil end
+			-- a block of ours can still arrive after its release, so keep an eye on it for a while
+			if since > 30 then GameAdapter.releaseSentAt = nil end
 		elseif since > ClientCtx.getWireRttMs() / 1000 + 0.05
 			and not UserInputService:IsKeyDown(Enum.KeyCode.F) and allowPacketNow()
 		then
 			GameAdapter.releaseSentAt = now
 			pcall(function() GameAdapter.EntityPacket.Input:Fire("Block", false, {}) end)
+		end
+	end
+
+	-- A guard or a dash the server never ended keeps us "busy": no weapon change, no server change
+	function GameAdapter.unstick()
+		local beh, ep = GameAdapter.getLocalBehavior(), GameAdapter.EntityPacket
+		if not beh or not ep or not ep.Input or GameAdapter.ourBlockHeld then return end
+		if beh:GetBehavior("Blocking") ~= nil and not UserInputService:IsKeyDown(Enum.KeyCode.F) then
+			pcall(function() ep.Input:Fire("Block", false, {}) end)
+		end
+		if beh:GetBehavior("Dashing") ~= nil then -- the next dash ends the old one
+			pcall(function() ep.Input:Fire("Dash", true, "W") end)
+			task.delay(0.06, function()
+				if isAliveEpoch() then pcall(function() ep.Input:Fire("Dash", false, "W") end) end
+			end)
 		end
 	end
 
@@ -1846,6 +1923,7 @@ end
 -- ============================================================================
 -- FLUFFY (CALAMITY) — 03 VERIFIED ANIMATION CATALOG (PlaceVersion 1321)
 -- Verified against live v1321 DataModel (892 instances / 653 unique IDs) + Titan.WeaponStats.K.HitAt
+-- Data only, no functions: the lookups live in 04b_catalog_lookup.lua. tools/check_catalog.py checks it.
 -- Coverage: 208 Attack IDs | 4 Counter Stances | 445 Non-Threat IDs (0 overlaps, 657 unique)
 -- ============================================================================
 local AnimCatalog = {}
@@ -1896,23 +1974,23 @@ AnimCatalog.ATTACKS = {
 	["90620047760829"] = { src = "Combat:AirKick", cat = "weapon_aerial", hitAt = 0.667, len = 1.8333, reach = 10.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true, deferFarProjectile = true },
 	["97166322724397"] = { src = "Combat:AssassinateAttacker", cat = "skill_grab", hitAt = 0.3, len = 1.4333, reach = 9.5, width = 7.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["118869594622349"] = { src = "Combat:ChokeGrab", cat = "skill_grab", hitAt = 0.28, len = 0.8333, reach = 8.5, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
-	["96976454821893"] = { src = "Curse_Centipede:Bite", cat = "curse", hitAt = 0.4, len = 1, reach = 9.5, width = 6.5, shape = "lane", resp = "parry" },
+	["96976454821893"] = { src = "Curse_Centipede:Bite", cat = "curse", hitAt = 0.4, len = 1, reach = 9.5, width = 6.5, shape = "lane", resp = "parry", maxUp = 4 }, -- logs 2026-12-28, PV1339-1345, 3 of 17 from above, 50 of 77 level
 	["93560530128633"] = { src = "Curse_Centipede:Rear", cat = "curse", hitAt = 0.95, len = 1.55, reach = 8.5, width = 8.5, shape = "circle", resp = "dodge" },
-	["131402032639334"] = { src = "Curse_Centipede:Thrash", cat = "curse", hitAt = 0.36, len = 1.4, reach = 8.0, width = 8.0, shape = "circle", resp = "parry", multiHits = { 0.7, 1.04 } },
-	["135198146086115"] = { src = "Curse_FlyHead:Bite", cat = "curse", hitAt = 0.44, len = 1, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
-	["111670069922598"] = { src = "Curse_Mantis:Combo", cat = "curse", hitAt = 0.36, len = 1.7, reach = 11.5, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.76, 1.18 } },
+	["131402032639334"] = { src = "Curse_Centipede:Thrash", cat = "curse", hitAt = 0.36, len = 1.4, reach = 8.0, width = 8.0, shape = "circle", resp = "parry", multiHits = { 0.7, 1.04 }, maxUp = 4 }, -- logs 2026-12-28, PV1339-1345, 1 of 13 from above
+	["135198146086115"] = { src = "Curse_FlyHead:Bite", cat = "curse", hitAt = 0.44, len = 1, reach = 11.5, width = 7.5, shape = "lane", resp = "parry", maxUp = 4 }, -- logs 2026-12-28, PV1339-1345, from 4+ studs above 21 of 318 presses met a hit, level 157 of 212
+	["111670069922598"] = { src = "Curse_Mantis:Combo", cat = "curse", hitAt = 0.36, len = 1.7, reach = 11.5, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.76, 1.18 }, lowYield = true }, -- logs 2026-12-28, PV1339-1345, 34 presses, 2 met a hit
 	["80170951145591"] = { src = "Curse_Mantis:Hurl", cat = "curse", hitAt = 0.4, len = 2.2, reach = 14.0, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["119988279398477"] = { src = "Curse_Mantis:Lunge", cat = "curse", hitAt = 0.72, len = 1.35, reach = 21.0, width = 7.5, shape = "lane", resp = "parry" },
 	["136115627456617"] = { src = "Curse_Mantis:Reap", cat = "curse", hitAt = 0.78, len = 1.7, reach = 18.0, width = 14.0, shape = "cone", resp = "parry", guardbreak = true },
-	["117130273344805"] = { src = "Curse_Mantis:Slash", cat = "curse", hitAt = 0.5, len = 1.1, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
+	["117130273344805"] = { src = "Curse_Mantis:Slash", cat = "curse", hitAt = 0.5, len = 1.1, reach = 11.5, width = 7.5, shape = "lane", resp = "parry", lowYield = true }, -- logs 2026-12-28, PV1339-1345, 51 presses level with it, 1 met a hit
 	-- Rat (Config.Rat): the client dump has no server hit timing for these, so hitAt is DERIVED, not verified.
 	-- Bite/Pounce/Frenzy use the engine's own dynamic-fallback ratio (clipLen * 0.42, clamped 0.22..0.54).
 	-- Breath uses the replicator's own mist window (Rat.luau: Time default 0.85, first damage tick Every = 0.2).
 	-- Reach/shape come from Config.Rat (Bite.Reach 1.8 / Max 4.5, Pounce.Radius 4.5, Frenzy.Max 4, Breath.Reach 11 / Angle 38).
-	["80059071345192"] = { src = "Curse_Rat:Bite", cat = "curse", hitAt = 0.48, len = 1.15, reach = 4.5, width = 6.0, shape = "lane", resp = "parry" },
+	["80059071345192"] = { src = "Curse_Rat:Bite", cat = "curse", hitAt = 0.48, len = 1.15, reach = 4.5, width = 6.0, shape = "lane", resp = "parry", maxUp = 4 }, -- logs 2026-12-28, PV1339-1345, 0 of 27 from above, 3 of 5 level
 	["136151473774924"] = { src = "Curse_Rat:Pounce", cat = "curse", hitAt = 0.54, len = 1.5, reach = 4.5, width = 4.5, shape = "circle", resp = "parry" },
-	["118324493442726"] = { src = "Curse_Rat:Breath", cat = "curse", hitAt = 0.20, len = 2.0, reach = 11.0, width = 11.172, shape = "cone", resp = "parry" },
-	["122106435046245"] = { src = "Curse_Rat:Frenzy", cat = "curse", hitAt = 0.54, len = 1.8, reach = 4.0, width = 4.0, shape = "circle", resp = "parry" },
+	["118324493442726"] = { src = "Curse_Rat:Breath", cat = "curse", hitAt = 0.75, len = 2.0, reach = 14.0, width = 11.172, shape = "cone", resp = "parry", multiHits = { 0.96, 1.18, 1.40 } }, -- logs 2026-12-28, PV1339-1345, n=18: four ticks, was 0.20 (Exhale marker 0.72)
+	["122106435046245"] = { src = "Curse_Rat:Frenzy", cat = "curse", hitAt = 0.36, len = 1.8, reach = 4.0, width = 4.0, shape = "circle", resp = "parry", multiHits = { 0.72, 1.10 }, maxUp = 4 }, -- logs 2026-12-28, PV1339-1345, n=12 and its three Bite markers, was 0.54
 	["76088161360647"] = { src = "Curse_Serpent:Bite", cat = "curse", hitAt = 0.49, len = 1.15, reach = 15.0, width = 7.5, shape = "lane", resp = "parry" },
 	["72335489310804"] = { src = "Curse_Serpent:Coil", cat = "curse", hitAt = 0.36, len = 2.24, reach = 11.5, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["121866472311028"] = { src = "Curse_Serpent:Spit", cat = "skill_ranged", hitAt = 0.5, len = 1.1, reach = 26.0, width = 6.0, shape = "ray", resp = "parry", deferProjectile = true },
@@ -1922,17 +2000,17 @@ AnimCatalog.ATTACKS = {
 	["118900049975677"] = { src = "Curse_Spider:Slam", cat = "curse", hitAt = 0.72, len = 1.6, reach = 15.0, width = 12.0, shape = "circle", resp = "parry", guardbreak = true },
 	["80726661054920"] = { src = "Curse_Spider:Spray", cat = "skill_ranged", hitAt = 0.6, len = 2, reach = 26.0, width = 7.5, shape = "ray", resp = "parry", deferProjectile = true, multiHits = { 1, 1.4 } },
 	["79639527463299"] = { src = "Curse_Spider:Web", cat = "skill_ranged", hitAt = 0.62, len = 1.3, reach = 34.0, width = 7.5, shape = "ray", resp = "parry", deferProjectile = true },
-	["70670447622331"] = { src = "DisasterFlames:FireBlast_Cast", cat = "skill_ranged", hitAt = 0.84, len = 1.5, reach = 12.0, width = 8.5, shape = "cone", resp = "parry", deferProjectile = true },
+	["70670447622331"] = { src = "DisasterFlames:FireBlast_Cast", cat = "skill_ranged", hitAt = 0.84, len = 1.5, reach = 12.0, width = 8.5, shape = "cone", resp = "parry", deferProjectile = true, lowYield = true }, -- logs 2026-12-28, PV1339-1345, 61 presses, 11 met a hit
 	["105885520781405"] = { src = "DisasterFlames:HeatedBurst", cat = "skill_melee", hitAt = 0.36, len = 1.2333, reach = 14.0, width = 9.0, shape = "lane", resp = "parry" },
 	["114956798738306"] = { src = "Domain:Disaster Flames:CoffinoftheIronMountain", cat = "domain", hitAt = 0.45, len = 0.8333, reach = 65.0, width = 65.0, shape = "circle", resp = "dodge", unparryable = true },
 	["89124265115072"] = { src = "Domain:Limitless:UnlimitedVoid", cat = "domain", hitAt = 0.3667, len = 0.6667, reach = 70.0, width = 70.0, shape = "circle", resp = "dodge", unparryable = true },
 	["88534068157670"] = { src = "Domain:Projection Sorcery:TimeCellMoonPalace", cat = "domain", hitAt = 0.1833, len = 0.3333, reach = 65.0, width = 65.0, shape = "circle", resp = "dodge", unparryable = true },
 	["92331929606114"] = { src = "Domain:Rika:AuthenticMutualLove", cat = "domain", hitAt = 0.45, len = 1.6667, reach = 65.0, width = 65.0, shape = "circle", resp = "dodge", unparryable = true },
 	["139865248758004"] = { src = "DualPistols:Critical", cat = "weapon_ranged", hitAt = 0.6, len = 1.25, reach = 78.0, width = 5.0, shape = "ray", resp = "parry", guardbreak = true, deferFarProjectile = true },
-	["109897397573410"] = { src = "DualPistols:M1_1", cat = "weapon_ranged", hitAt = 0.2, len = 0.85, reach = 78.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
-	["123941658087022"] = { src = "DualPistols:M1_2", cat = "weapon_ranged", hitAt = 0.2, len = 0.85, reach = 78.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
-	["132525400882417"] = { src = "DualPistols:M1_3", cat = "weapon_ranged", hitAt = 0.1, len = 0.7333, reach = 78.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
-	["95443048065332"] = { src = "DualPistols:M1_4", cat = "weapon_ranged", hitAt = 0.1, len = 0.7333, reach = 78.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
+	["109897397573410"] = { src = "DualPistols:M1_1", cat = "weapon_ranged", hitAt = 0.2, len = 0.85, reach = 78.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true, lowYield = true }, -- logs 2026-12-28, PV1339-1345, 34 presses, 4 met a hit
+	["123941658087022"] = { src = "DualPistols:M1_2", cat = "weapon_ranged", hitAt = 0.2, len = 0.85, reach = 78.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true, lowYield = true }, -- logs 2026-12-28, PV1339-1345, 28 presses, 0 met a hit
+	["132525400882417"] = { src = "DualPistols:M1_3", cat = "weapon_ranged", hitAt = 0.1, len = 0.7333, reach = 78.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true, lowYield = true }, -- logs 2026-12-28, PV1339-1345, 17 presses, 0 met a hit
+	["95443048065332"] = { src = "DualPistols:M1_4", cat = "weapon_ranged", hitAt = 0.1, len = 0.7333, reach = 78.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true, lowYield = true }, -- logs 2026-12-28, PV1339-1345, 13 presses, 1 met a hit
 	["98637520413602"] = { src = "Extinguishment:JudgementCross", cat = "skill_ranged", hitAt = 0.983, len = 1.4, reach = 22.0, width = 6.5, shape = "ray", resp = "parry", guardbreak = true, deferFarProjectile = true },
 	["76738655875828"] = { src = "Feral:M1_1", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
 	["131264225104702"] = { src = "Feral:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
@@ -1948,8 +2026,8 @@ AnimCatalog.ATTACKS = {
 	["98602345043730"] = { src = "General:TreeThrow", cat = "skill_ranged", hitAt = 1.25, len = 2.0833, reach = 18.0, width = 9.0, shape = "ray", resp = "parry", deferFarProjectile = true },
 	["94006091041374"] = { src = "Glock:DoubleShot", cat = "weapon_ranged", hitAt = 0.017, len = 1.1667, reach = 72.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true, multiHits = { 0.167 } },
 	["108196071946094"] = { src = "Glock:M1_1", cat = "weapon_ranged", hitAt = 0.2667, len = 0.4167, reach = 72.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
-	["99091954901506"] = { src = "Glock:M1_2", cat = "weapon_ranged", hitAt = 0.3167, len = 0.5, reach = 72.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
-	["72353314044400"] = { src = "Glock:M1_3", cat = "weapon_ranged", hitAt = 0.2167, len = 0.4667, reach = 72.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
+	["99091954901506"] = { src = "Glock:M1_2", cat = "weapon_ranged", hitAt = 0.3167, len = 0.5, reach = 72.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true, lowYield = true }, -- logs 2026-12-28, PV1339-1345, 30 presses, 0 met a hit, the aim lock covers it
+	["72353314044400"] = { src = "Glock:M1_3", cat = "weapon_ranged", hitAt = 0.2167, len = 0.4667, reach = 72.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true, lowYield = true }, -- logs 2026-12-28, PV1339-1345, 18 presses, 0 met a hit
 	["113098899713813"] = { src = "Glock:M1_4", cat = "weapon_ranged", hitAt = 0.35, len = 1.3167, reach = 72.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
 	-- InvertedSpear swings no longer exist as live Animation instances (the weapon now plays Tanto
 	-- clips), but these four IDs remain in Titan.WeaponStats.K.HitAt, so they stay cataloged.
@@ -1962,20 +2040,20 @@ AnimCatalog.ATTACKS = {
 	["73468041872357"] = { src = "Kamutoke:M1_2", cat = "weapon_m1", hitAt = 0.4, len = 0.6667, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["113674790364890"] = { src = "Kamutoke:M1_3", cat = "weapon_m1", hitAt = 0.4167, len = 0.7333, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["87054292547448"] = { src = "Kamutoke:M1_4", cat = "weapon_m1", hitAt = 0.3167, len = 0.6667, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
-	["81261803191208"] = { src = "Katana/Fist/Feral:Aerial", cat = "weapon_aerial", hitAt = 0.42, len = 1.2333, reach = 9.5, width = 7.0, shape = "lane", resp = "parry", aerialDive = true },
+	["81261803191208"] = { src = "Katana/Fist/Feral:Aerial", cat = "weapon_aerial", hitAt = 0.583, len = 1.2333, reach = 9.5, width = 7.0, shape = "lane", resp = "parry", aerialDive = true },
 	["127944602337005"] = { src = "Katana:BattoDraw", cat = "skill_melee", hitAt = 1.07, len = 1.3, reach = 18.0, width = 8.0, shape = "lane", resp = "parry", ignorePaused = true },
 	["123960549713219"] = { src = "Katana:Critical_Iai", cat = "weapon_heavy", hitAt = 0.645, len = 0.9333, reach = 18.0, width = 13.0, shape = "lane", resp = "parry", guardbreak = true },
 	["120284508523689"] = { src = "Katana:EveningMoon", cat = "skill_ranged", hitAt = 0.40, len = 0.7667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry", deferProjectile = true },
-	["97698435476800"] = { src = "Katana:FullMoon", cat = "skill_melee", hitAt = 0.4, len = 2.7833, reach = 12.0, width = 9.0, shape = "cone", resp = "parry", multiHits = { 0.78, 1.15, 1.52, 1.88, 2.22, 2.52, 2.74 } },
+	["97698435476800"] = { src = "Katana:FullMoon", cat = "skill_melee", hitAt = 0.217, len = 2.7833, reach = 12.0, width = 9.0, shape = "cone", resp = "parry", multiHits = { 0.5, 0.833, 1.467, 1.833, 2.133, 2.533 } },
 	["133980024879316"] = { src = "Katana:M1_1", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 8.2, width = 6.5, shape = "lane", resp = "parry" },
 	["138402579012853"] = { src = "Katana:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 8.2, width = 6.5, shape = "lane", resp = "parry" },
 	["106699847175089"] = { src = "Katana:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 8.2, width = 6.5, shape = "lane", resp = "parry" },
 	["114885965628069"] = { src = "Katana:M1_4", cat = "weapon_m1", hitAt = 0.3333, len = 0.75, reach = 8.2, width = 6.5, shape = "lane", resp = "parry" },
-	["122844540249568"] = { src = "Katana:MoonGuard_Cut", cat = "skill_melee", hitAt = 0.24, len = 1.0167, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
-	["105859478049882"] = { src = "Katana:RendingMoon", cat = "skill_melee", hitAt = 0.62, len = 1.69, reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
-	["75988948523640"] = { src = "Katana:RisingCut_Down", cat = "skill_melee", hitAt = 0.3, len = 0.7833, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
-	["92985618493313"] = { src = "Katana:RisingCut_Up", cat = "skill_melee", hitAt = 0.35, len = 1.4833, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
-	["95374094678404"] = { src = "Katana:RunAttack", cat = "weapon_skill", hitAt = 0.26, len = 0.6667, reach = 12.5, width = 7.5, shape = "lane", resp = "parry" },
+	["122844540249568"] = { src = "Katana:MoonGuard_Cut", cat = "skill_melee", hitAt = 0.333, len = 1.0167, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
+	["105859478049882"] = { src = "Katana:RendingMoon", cat = "skill_melee", hitAt = 0.757, len = 1.69, reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
+	["75988948523640"] = { src = "Katana:RisingCut_Down", cat = "skill_melee", hitAt = 0.583, len = 0.7833, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
+	["92985618493313"] = { src = "Katana:RisingCut_Up", cat = "skill_melee", hitAt = 0.533, len = 1.4833, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
+	["95374094678404"] = { src = "Katana:RunAttack", cat = "weapon_skill", hitAt = 0.206, len = 0.6667, reach = 12.5, width = 7.5, shape = "lane", resp = "parry" },
 	["139248688742108"] = { src = "Katana:ThreeStroke", cat = "skill_melee", hitAt = 0.5, len = 2.2167, reach = 12.5, width = 8.0, shape = "lane", resp = "parry", gbHitIndex = 3, multiHits = { 1.15, 1.74 } },
 	["73294739111751"] = { src = "Katana:WhirlingCut", cat = "skill_aoe", hitAt = 0.50, len = 1.5333, reach = 11.5, width = 11.5, shape = "circle", resp = "parry" },
 	["106425921163108"] = { src = "Limitless:LapseBlue_Cast", cat = "skill_ranged", hitAt = 0.38, len = 0.8333, reach = 22.0, width = 15.0, shape = "circle", resp = "parry", blockBypass = true, deferProjectile = true },
@@ -1991,8 +2069,8 @@ AnimCatalog.ATTACKS = {
 	["104617469471946"] = { src = "MahoragaBoss:MahoPummel1", cat = "boss", hitAt = 0.27, len = 0.6, reach = 12.5, width = 10.0, shape = "lane", resp = "parry" },
 	["114446753211494"] = { src = "MahoragaBoss:MahoPummel2", cat = "boss", hitAt = 0.27, len = 0.6, reach = 12.5, width = 10.0, shape = "lane", resp = "parry" },
 	["102827930558795"] = { src = "MahoragaBoss:MahoPummel3", cat = "boss", hitAt = 0.27, len = 0.6, reach = 12.5, width = 10.0, shape = "lane", resp = "parry" },
-	["121507358005351"] = { src = "MahoragaBoss:MahoStraight", cat = "boss", hitAt = 0.48, len = 1.2, reach = 15.0, width = 10.0, shape = "cone", resp = "parry", guardbreak = true },
-	["76853936056137"] = { src = "MahoragaBoss:MahoTwoStrike", cat = "boss", hitAt = 0.48, len = 1.3333, reach = 15.0, width = 10.0, shape = "cone", resp = "parry", guardbreak = true },
+	["121507358005351"] = { src = "MahoragaBoss:MahoStraight", cat = "boss", hitAt = 0.85, len = 1.2, reach = 15.0, width = 10.0, shape = "cone", resp = "parry", guardbreak = true },
+	["76853936056137"] = { src = "MahoragaBoss:MahoTwoStrike", cat = "boss", hitAt = 0.617, len = 1.3333, reach = 15.0, width = 10.0, shape = "cone", resp = "parry", guardbreak = true, multiHits = { 1 } },
 	["136263104302095"] = { src = "PlayfulCloud:Cloudburst", cat = "weapon_skill", hitAt = 0.615, len = 0.997, reach = 14.0, width = 8.5, shape = "lane", resp = "parry" },
 	["81177407930567"] = { src = "PlayfulCloud:Critical", cat = "weapon_heavy", hitAt = 0.9, len = 1.3333, reach = 11.5, width = 8.5, shape = "lane", resp = "parry", guardbreak = true },
 	["77614346729916"] = { src = "PlayfulCloud:M1_1", cat = "weapon_m1", hitAt = 0.4, len = 0.6333, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
@@ -2008,29 +2086,29 @@ AnimCatalog.ATTACKS = {
 	["72079164539979"] = { src = "Rapier:M1_4", cat = "weapon_m1", hitAt = 0.3833, len = 0.5833, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["85640313470286"] = { src = "Rika:Bite", cat = "shikigami", hitAt = 0.42, len = 1.7, reach = 14.5, width = 10.5, shape = "cone", resp = "parry" },
 	["86563523273790"] = { src = "Rika:Crush", cat = "shikigami_grab", hitAt = 0.58, len = 4, reach = 11.5, width = 11.5, shape = "circle", resp = "dodge", blockBypass = true, isGrab = true },
-	["77659350431887"] = { src = "Rika:Punch", cat = "shikigami", hitAt = 0.46, len = 1.5, reach = 15.0, width = 10.5, shape = "cone", resp = "parry", guardbreak = true },
+	["77659350431887"] = { src = "Rika:Punch", cat = "shikigami", hitAt = 0.55, len = 1.5, reach = 15.0, width = 10.5, shape = "cone", resp = "parry", guardbreak = true },
 	["103825188715510"] = { src = "Rika:PureLoveFire", cat = "shikigami", hitAt = 0.2, len = 0.5, reach = 150.0, width = 14.0, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true, deferProjectile = true },
 	["122809440545627"] = { src = "Shrine:Cleave", cat = "skill_melee", hitAt = 0.43, len = 0.6667, reach = 30.0, width = 9.0, shape = "lane", resp = "parry" },
 	["96562267312965"] = { src = "Shrine:WorldCuttingSlash_Cut", cat = "skill_beam", hitAt = 0.11, len = 0.9333, reach = 250.0, width = 9.0, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true },
 	["81370721796051"] = { src = "Shrine:WorldCuttingSlash_Palm", cat = "skill_beam", hitAt = 0.18, len = 0.3667, reach = 250.0, width = 9.0, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true },
 	["128163394794005"] = { src = "Skill:Blood Manipulation:BloodMeteorite:Air", cat = "skill_ranged", hitAt = 0.5, len = 1.2, reach = 12.0, width = 8.0, shape = "ray", resp = "parry", deferProjectile = true },
 	["126746562259797"] = { src = "Skill:Blood Manipulation:BloodMeteorite:Ground", cat = "skill_ranged", hitAt = 0.5, len = 2.1333, reach = 12.0, width = 8.0, shape = "ray", resp = "parry", deferProjectile = true },
-	["91082787959647"] = { src = "Skill:Blood Manipulation:SlicingExorcism:Left", cat = "skill_ranged", hitAt = 0.4253, len = 0.9667, reach = 12.0, width = 8.0, shape = "cone", resp = "parry", deferProjectile = true },
-	["112181677768985"] = { src = "Skill:Blood Manipulation:SlicingExorcism:Right", cat = "skill_ranged", hitAt = 0.4253, len = 0.9667, reach = 12.0, width = 8.0, shape = "cone", resp = "parry", deferProjectile = true },
+	["91082787959647"] = { src = "Skill:Blood Manipulation:SlicingExorcism:Left", cat = "skill_ranged", hitAt = 0.367, len = 0.9667, reach = 12.0, width = 8.0, shape = "cone", resp = "parry", deferProjectile = true },
+	["112181677768985"] = { src = "Skill:Blood Manipulation:SlicingExorcism:Right", cat = "skill_ranged", hitAt = 0.367, len = 0.9667, reach = 12.0, width = 8.0, shape = "cone", resp = "parry", deferProjectile = true },
 	["100503354532529"] = { src = "Skill:Blood Manipulation:Supernova:Release", cat = "skill_aoe", hitAt = 0.308, len = 0.7, reach = 54.0, width = 54.0, shape = "circle", resp = "parry", deferProjectile = true },
 	["101621385074622"] = { src = "Skill:Blood:Clench", cat = "skill_aoe", hitAt = 0.09, len = 0.8333, reach = 14.0, width = 14.0, shape = "circle", resp = "parry", deferProjectile = true },
 	["127539627394801"] = { src = "Skill:Discharge:ChargeGo", cat = "skill_melee", hitAt = 0.5, len = 1.3333, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["129748702049155"] = { src = "Skill:Discharge:ChargePunch", cat = "skill_melee", hitAt = 0.352, len = 0.8, reach = 10.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
 	["98618656145856"] = { src = "Skill:Discharge:SweepFire", cat = "skill_ranged", hitAt = 0.352, len = 0.8, reach = 12.0, width = 8.0, shape = "cone", resp = "parry", deferProjectile = true },
 	["84415753100361"] = { src = "Skill:FistStorm:Storm", cat = "skill_melee", hitAt = 0.08, len = 0.5, reach = 12.0, width = 8.0, shape = "lane", resp = "parry", looped = true, multiHits = { 0.2, 0.32, 0.44 } },
-	["118318963404802"] = { src = "Skill:HeavenlyForks:Throw", cat = "skill_ranged", hitAt = 0.4, len = 0.9167, reach = 18.0, width = 5.2, shape = "ray", resp = "parry", deferFarProjectile = true },
-	["80406198356392"] = { src = "Skill:Strength:BarrageSlam:AirReach", cat = "skill_grab", hitAt = 0.33, len = 0.75, reach = 12.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+	["118318963404802"] = { src = "Skill:HeavenlyForks:Throw", cat = "skill_ranged", hitAt = 0.4, len = 0.9167, reach = 18.0, width = 5.2, shape = "ray", resp = "parry", deferFarProjectile = true, lowYield = true }, -- logs 2026-12-28, PV1339-1345, 26 presses, 1 met a hit
+	["80406198356392"] = { src = "Skill:Strength:BarrageSlam:AirReach", cat = "skill_grab", hitAt = 0.217, len = 0.75, reach = 12.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["136128444001420"] = { src = "Skill:Strength:Flurry:Attempt", cat = "skill_melee", hitAt = 0.3887, len = 0.8833, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["90932812706545"] = { src = "Skill:Strength:Skyfall:Cast", cat = "skill_grab", hitAt = 0.5, len = 1.3167, reach = 14.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["89078348819435"] = { src = "Skill:Strength:Snapback:Down", cat = "skill_melee", hitAt = 0.3007, len = 0.6833, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["77923759256198"] = { src = "Skill:Strength:Snapback:Up", cat = "skill_melee", hitAt = 0.5, len = 1.8833, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
+	["77923759256198"] = { src = "Skill:Strength:Snapback:Up", cat = "skill_melee", hitAt = 0.717, len = 1.8833, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["120430629126992"] = { src = "Skill:Strength:StoneThrow:Air", cat = "skill_ranged", hitAt = 0.4253, len = 0.9667, reach = 14.0, width = 8.0, shape = "ray", resp = "parry", deferFarProjectile = true },
-	["106543684004018"] = { src = "Skill:Strength:StoneThrow:Ground", cat = "skill_ranged", hitAt = 0.5, len = 1.5167, reach = 14.0, width = 8.0, shape = "ray", resp = "parry", deferFarProjectile = true },
+	["106543684004018"] = { src = "Skill:Strength:StoneThrow:Ground", cat = "skill_ranged", hitAt = 1.483, len = 1.5167, reach = 14.0, width = 8.0, shape = "ray", resp = "parry", deferFarProjectile = true }, -- logs 2026-12-28, PV1339-1345, n=9 at 1.494, spread 0.09, Release marker 1.483, was 0.50
 	["79483357195706"] = { src = "Skill:Strength:Upkick:Attempt", cat = "skill_melee", hitAt = 0.35, len = 0.6667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["111428852379781"] = { src = "Skill:Technique Extinguishment:Flight", cat = "skill_melee", hitAt = 0.17, len = 1.2167, reach = 14.0, width = 8.0, shape = "lane", resp = "parry" },
 	["122677797309770"] = { src = "SplitSoul:Critical", cat = "weapon_heavy", hitAt = 0.5, len = 1.6833, reach = 11.5, width = 9.0, shape = "lane", resp = "parry", gbHitIndex = 2, multiHits = { 1.25 } },
@@ -2038,8 +2116,8 @@ AnimCatalog.ATTACKS = {
 	["95544096191559"] = { src = "SplitSoul:M1_2", cat = "weapon_m1", hitAt = 0.3833, len = 0.5833, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
 	["115384582499378"] = { src = "SplitSoul:M1_3", cat = "weapon_m1", hitAt = 0.3833, len = 0.5833, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
 	["139313562097224"] = { src = "SplitSoul:M1_4", cat = "weapon_m1", hitAt = 0.3667, len = 0.5833, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
-	["73729788843634"] = { src = "Staff:Aerial", cat = "weapon_aerial", hitAt = 0.3373, len = 0.7667, reach = 9.5, width = 7.0, shape = "lane", resp = "parry" },
-	["139548950640534"] = { src = "Staff:Critical", cat = "weapon_heavy", hitAt = 0.529, len = 1.15, reach = 10.5, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
+	["73729788843634"] = { src = "Staff:Aerial", cat = "weapon_aerial", hitAt = 0.65, len = 0.7667, reach = 9.5, width = 7.0, shape = "lane", resp = "parry" },
+	["139548950640534"] = { src = "Staff:Critical", cat = "weapon_heavy", hitAt = 0.467, len = 1.15, reach = 10.5, width = 8.0, shape = "lane", resp = "parry", guardbreak = true, multiHits = { 0.917 } },
 	["115682836985352"] = { src = "Staff:M1_1", cat = "weapon_m1", hitAt = 0.3, len = 0.8333, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["76666617193590"] = { src = "Staff:M1_2", cat = "weapon_m1", hitAt = 0.3, len = 0.6667, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["113845492952241"] = { src = "Staff:M1_3", cat = "weapon_m1", hitAt = 0.3167, len = 0.6667, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
@@ -2047,19 +2125,19 @@ AnimCatalog.ATTACKS = {
 	["98239683829908"] = { src = "Strength:Aftershock", cat = "skill_aoe", hitAt = 0.42, len = 1.1, reach = 13.0, width = 13.0, shape = "circle", resp = "parry", blockBypass = true, guardbreak = true },
 	["76277202144858"] = { src = "Strength:AxeKick", cat = "skill_melee", hitAt = 0.62, len = 1.1833, reach = 10.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
 	["137317973840654"] = { src = "Strength:BarrageSlam_Ground", cat = "skill_melee", hitAt = 0.34, len = 1.3167, reach = 11.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true, condFollowup = true, multiHits = { 0.60, 0.98 } },
-	["97654122824200"] = { src = "Strength:BulletBarrage", cat = "skill_melee", hitAt = 0.46, len = 1.4667, reach = 11.0, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.62, 0.75, 0.86, 1.0 } },
+	["97654122824200"] = { src = "Strength:BulletBarrage", cat = "skill_melee", hitAt = 0.46, len = 1.4667, reach = 11.0, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.62, 0.75, 0.86, 1.0 }, lowYield = true }, -- logs 2026-12-28, PV1339-1345, 16 presses, 0 met a hit
 	["119462565345744"] = { src = "Strength:CounterKick_Strike", cat = "skill_melee", hitAt = 0.25, len = 1.2667, reach = 10.0, width = 7.5, shape = "lane", resp = "parry" },
 	["109360387499163"] = { src = "Strength:CycloneSweep", cat = "skill_aoe", hitAt = 0.36, len = 4.9333, reach = 11.0, width = 11.0, shape = "circle", resp = "parry", multiHits = { 0.85, 1.35, 1.85 } },
 	["99551051517442"] = { src = "Strength:DivergentFist", cat = "skill_melee", hitAt = 0.87, len = 1.7833, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", gbHitIndex = 2, condFollowup = true, multiHits = { 1.20 } },
-	["121789281576826"] = { src = "Strength:DropDownKick_Reach", cat = "skill_grab", hitAt = 0.25, len = 0.5167, reach = 10.5, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+	["121789281576826"] = { src = "Strength:DropDownKick_Reach", cat = "skill_grab", hitAt = 0.167, len = 0.5167, reach = 10.5, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["106690391433275"] = { src = "Strength:HookShot", cat = "skill_grab", hitAt = 0.38, len = 1.3713, reach = 26.0, width = 5.5, shape = "ray", resp = "dodge", blockBypass = true, isGrab = true },
 	["71587061894286"] = { src = "Strength:Piledriver_Grab", cat = "skill_grab", hitAt = 0.3, len = 0.7667, reach = 9.0, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["120959111144107"] = { src = "Strength:RendingPalm", cat = "skill_melee", hitAt = 0.98, len = 1.4, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
-	["129561981541982"] = { src = "Strength:Repress_Grab", cat = "skill_grab", hitAt = 0.26, len = 0.65, reach = 9.0, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
-	["135303168185321"] = { src = "Strength:Suplex_Grab", cat = "skill_grab", hitAt = 0.34, len = 0.9833, reach = 9.0, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+	["129561981541982"] = { src = "Strength:Repress_Grab", cat = "skill_grab", hitAt = 0.433, len = 0.65, reach = 9.0, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+	["135303168185321"] = { src = "Strength:Suplex_Grab", cat = "skill_grab", hitAt = 0.583, len = 0.9833, reach = 9.0, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["129269403838253"] = { src = "Strength:TripleKick", cat = "skill_melee", hitAt = 0.45, len = 1.5833, reach = 11.0, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.7, 1.24 } },
 	["118770947216425"] = { src = "Strength:TurboCombo_Grab", cat = "skill_grab", hitAt = 0.34, len = 0.95, reach = 9.5, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
-	["121027865171941"] = { src = "Tanto:Aerial", cat = "weapon_aerial", hitAt = 0.2493, len = 0.5667, reach = 8.5, width = 7.0, shape = "lane", resp = "parry" },
+	["121027865171941"] = { src = "Tanto:Aerial", cat = "weapon_aerial", hitAt = 0.15, len = 0.5667, reach = 8.5, width = 7.0, shape = "lane", resp = "parry" },
 	["72773342431545"] = { src = "Tanto:BladeFlurry", cat = "skill_melee", hitAt = 0.083, len = 1.4833, reach = 9.5, width = 6.5, shape = "lane", resp = "parry", multiHits = { 0.233, 0.35, 0.454, 0.583, 0.683, 0.797, 0.915, 1.031 } },
 	["85365041191524"] = { src = "Tanto:Critical", cat = "weapon_heavy", hitAt = 0.99, len = 1.3833, reach = 9.5, width = 6.5, shape = "lane", resp = "parry", guardbreak = true },
 	["88092119912221"] = { src = "Tanto:M1_1", cat = "weapon_m1", hitAt = 0.3333, len = 0.75, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
@@ -2067,8 +2145,8 @@ AnimCatalog.ATTACKS = {
 	["129219825970806"] = { src = "Tanto:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
 	["97871419492813"] = { src = "Tanto:M1_4", cat = "weapon_m1", hitAt = 0.3667, len = 0.75, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
 	["91054245077721"] = { src = "Tanto:RunAttack", cat = "weapon_skill", hitAt = 0.3, len = 0.9, reach = 11.5, width = 7.0, shape = "lane", resp = "parry" },
-	["111715596474174"] = { src = "Tanto:ShadeStep", cat = "skill_melee", hitAt = 0.38, len = 1.1667, reach = 13.0, width = 13.0, shape = "circle", resp = "parry", blockBypass = true },
-	["87354563021450"] = { src = "Tanto:ViperFang", cat = "skill_melee", hitAt = 0.34, len = 0.9167, reach = 15.0, width = 6.5, shape = "lane", resp = "parry" },
+	["111715596474174"] = { src = "Tanto:ShadeStep", cat = "skill_melee", hitAt = 0.617, len = 1.1667, reach = 13.0, width = 13.0, shape = "circle", resp = "parry", blockBypass = true },
+	["87354563021450"] = { src = "Tanto:ViperFang", cat = "skill_melee", hitAt = 0.667, len = 0.9167, reach = 15.0, width = 6.5, shape = "lane", resp = "parry" },
 	["135819443788604"] = { src = "TenShadows_DivineDogWhite:Bite", cat = "shikigami", hitAt = 0.4, len = 1.45, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
 	["73108512174860"] = { src = "TenShadows_DivineDogWhite:Claw", cat = "shikigami", hitAt = 0.38, len = 1.15, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
 	["79138643787628"] = { src = "TenShadows_GreatSerpent:Emerge", cat = "shikigami", hitAt = 0.42, len = 1.8, reach = 7.0, width = 7.0, shape = "circle", resp = "dodge", blockBypass = true, isGrab = true },
@@ -2092,103 +2170,719 @@ AnimCatalog.ATTACKS = {
 	["125533154447488"] = { src = "ThousandMiles:M1_2", cat = "weapon_m1", hitAt = 0.3, len = 0.5833, reach = 9.8, width = 6.5, shape = "lane", resp = "parry" },
 	["101881527397162"] = { src = "ThousandMiles:M1_3", cat = "weapon_m1", hitAt = 0.3167, len = 0.5833, reach = 9.8, width = 6.5, shape = "lane", resp = "parry" },
 	["132824928477057"] = { src = "ThousandMiles:M1_4", cat = "weapon_m1", hitAt = 0.2833, len = 0.5833, reach = 9.8, width = 6.5, shape = "lane", resp = "parry" },
+	-- Higuruma and the two curses added after v1328. Hit times are the markers of the clips, the reach is an estimate
+	["121373331353410"] = { src = "Gavel:M1_1", cat = "weapon_m1", hitAt = 0.378, len = 0.67, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
+	["84764100490738"] = { src = "Gavel:M1_2", cat = "weapon_m1", hitAt = 0.356, len = 0.67, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
+	["106215025571590"] = { src = "Gavel:M1_3", cat = "weapon_m1", hitAt = 0.378, len = 0.67, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
+	["91134168872129"] = { src = "Gavel:M1_4", cat = "weapon_m1", hitAt = 0.356, len = 0.67, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
+	["75177506750807"] = { src = "Gavel:Critical", cat = "weapon_heavy", hitAt = 0.517, len = 1.3, reach = 11.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+	["100143195675005"] = { src = "Curse_Oculus:Pound", cat = "curse", hitAt = 1.1, len = 2.3, reach = 16.0, width = 16.0, shape = "circle", resp = "parry" },
+	["74939389957038"] = { src = "Curse_Oculus:Stomp", cat = "curse", hitAt = 1.033, len = 2, reach = 14.0, width = 14.0, shape = "circle", resp = "parry" },
+	["113988498931346"] = { src = "Curse_Oculus:Sweep", cat = "curse", hitAt = 0.933, len = 2.1, reach = 18.0, width = 16.0, shape = "cone", resp = "parry" },
+	["138867252148684"] = { src = "Curse_Oculus:Grab", cat = "curse", hitAt = 0.833, len = 3, reach = 14.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+	["123555454260336"] = { src = "Curse_Wish:Slam", cat = "curse", hitAt = 1, len = 2.8, reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
+	["131959733520579"] = { src = "Curse_Wish:Drop", cat = "curse", hitAt = 1, len = 2, reach = 12.0, width = 12.0, shape = "circle", resp = "parry" },
+	["102313950471357"] = { src = "Curse_Wish:Hop", cat = "curse", hitAt = 1, len = 1.75, reach = 9.0, width = 9.0, shape = "circle", resp = "parry" },
+	["85264139010972"] = { src = "Curse_Wish:Spin", cat = "curse", hitAt = 0.5, len = 2.5, reach = 10.0, width = 10.0, shape = "circle", resp = "parry" },
 }
 
 AnimCatalog.NON_THREATS = {
-	["125750702"] = true, ["178130996"] = true, ["180435571"] = true, ["180435792"] = true, ["180436334"] = true, ["182393478"] = true,
-	["70407922858251"] = true, ["70410213927914"] = true, ["70426971874495"] = true, ["70757391216916"] = true, ["71471008090973"] = true, ["71597558449829"] = true,
-	["71658344728201"] = true, ["71920311799966"] = true, ["72127080749532"] = true, ["72130815124433"] = true, ["72414414771613"] = true, ["72451567385152"] = true,
-	["72567858413968"] = true, ["72658989817106"] = true, ["72679704918800"] = true, ["72884106332819"] = true, ["73327517881347"] = true, ["73391271493495"] = true,
-	["73408097308194"] = true, ["73528631045107"] = true, ["73556261803582"] = true, ["73723561001670"] = true, ["73801069401066"] = true, ["73850143904115"] = true,
-	["73907750769680"] = true, ["74219597315786"] = true, ["74746847024017"] = true, ["74766512385588"] = true, ["74835347633773"] = true, ["75225935296436"] = true,
-	["75243844544764"] = true, ["75274311223418"] = true, ["75331713361605"] = true, ["75876393616546"] = true, ["75888844346788"] = true, ["76143040746420"] = true,
-	["76237752167611"] = true, ["76486070865896"] = true, ["76522996093114"] = true, ["77166948730993"] = true, ["77199095980086"] = true, ["77247280381848"] = true,
-	["77311107577518"] = true, ["77396126484638"] = true, ["77732522953273"] = true, ["77752578653392"] = true, ["78060339431733"] = true, ["78077552217835"] = true,
-	["78143091779610"] = true, ["78321845578481"] = true, ["78438174384512"] = true, ["78500234289424"] = true, ["78542892554104"] = true, ["78545768859673"] = true,
-	["78559498552337"] = true, ["78658936538268"] = true, ["78779296338944"] = true, ["78789755698468"] = true, ["78808100073041"] = true, ["78992265832806"] = true,
-	["79047253754946"] = true, ["79247633024566"] = true, ["79256709188535"] = true, ["79635741886060"] = true, ["79697924337517"] = true, ["79812812099470"] = true,
-	["80022839770862"] = true, ["80038282231457"] = true, ["80094788158867"] = true, ["80452368756792"] = true, ["80567499086562"] = true, ["80711178094164"] = true,
-	["80837918324341"] = true, ["80867825335132"] = true, ["81500908540160"] = true, ["81577373761077"] = true, ["81613384119927"] = true, ["81923692725296"] = true,
-	["82051671325992"] = true, ["82258550948777"] = true, ["82294863521911"] = true, ["82316516945211"] = true, ["82320347569738"] = true, ["82320422270247"] = true,
-	["82415332624459"] = true, ["82416919218535"] = true, ["82954847495000"] = true, ["82976539199649"] = true, ["83056247231203"] = true, ["83209451666259"] = true,
-	["83231657657097"] = true, ["83345429457978"] = true, ["83353006459813"] = true, ["83357116295868"] = true, ["83405281911211"] = true, ["83504401287283"] = true,
-	["83608383353481"] = true, ["83636799883997"] = true, ["84018839832389"] = true, ["84021366917658"] = true, ["84057834271944"] = true, ["84560647004307"] = true,
-	["84670561623019"] = true, ["84795287566677"] = true, ["84915786353783"] = true, ["85370473295003"] = true, ["85392798504124"] = true, ["85465448669222"] = true,
-	["85508361090568"] = true, ["85645665047200"] = true, ["85788109353002"] = true, ["85848388989248"] = true, ["86128271270418"] = true, ["86167128700257"] = true,
-	["86658178559568"] = true, ["86768044063096"] = true, ["87018022141338"] = true, ["87038462737423"] = true, ["87181873073057"] = true, ["87207182509972"] = true,
-	["87259159251266"] = true, ["87445390975509"] = true, ["87509608990378"] = true, ["87520473906888"] = true, ["87530198701970"] = true, ["87663477397524"] = true,
-	["87805866001437"] = true, ["87854309430673"] = true, ["87888222994154"] = true, ["87995152547345"] = true, ["88096542524116"] = true, ["88116609123540"] = true,
-	["88219957745868"] = true, ["88329405016931"] = true, ["88396214391803"] = true, ["88562662108424"] = true, ["88870234530372"] = true, ["88957272031510"] = true,
-	["89220896737959"] = true, ["89280642693589"] = true, ["89531245786112"] = true, ["89561803045470"] = true, ["89671969982463"] = true, ["89684382666790"] = true,
-	["89989105577386"] = true, ["89996450440907"] = true, ["90534581707621"] = true, ["90558356296323"] = true, ["90727788904801"] = true, ["90738854069202"] = true,
-	["90835234425225"] = true, ["90860672242410"] = true, ["91042732977904"] = true, ["91122606180297"] = true, ["91190600675220"] = true, ["91811454074427"] = true,
-	["91901887583151"] = true, ["92030556390567"] = true, ["92193341192402"] = true, ["92430818587899"] = true, ["92536123997056"] = true, ["92587040819267"] = true,
-	["92725747927087"] = true, ["93182199592574"] = true, ["93195892213126"] = true, ["93198963426429"] = true, ["93267439774789"] = true, ["93387942142722"] = true,
-	["93677277462544"] = true, ["94049653739502"] = true, ["94124478577365"] = true, ["94152850543407"] = true, ["94493950038319"] = true, ["94714333204722"] = true,
-	["94728672887478"] = true, ["94878328909543"] = true, ["95145679768681"] = true, ["95533173964177"] = true, ["95808532067360"] = true, ["95812051825153"] = true,
-	["96224085020011"] = true, ["96370851696401"] = true, ["96517919829074"] = true, ["96633256762545"] = true, ["97024067286271"] = true, ["97067259303164"] = true,
-	["97142409473056"] = true, ["97210036475701"] = true, ["97412861307652"] = true, ["97735399890563"] = true, ["97798826567533"] = true,
-	["97915014095554"] = true, ["97945566647681"] = true, ["98121277123313"] = true, ["98148120499526"] = true, ["98331428617514"] = true, ["98489548837779"] = true,
-	["98544795997236"] = true, ["98561405445607"] = true, ["98708007021294"] = true, ["98834975462297"] = true, ["98854823656789"] = true, ["99250154253323"] = true,
-	["99338593010325"] = true, ["99457644625425"] = true, ["99512108767369"] = true, ["99740522706102"] = true, ["100269004539194"] = true, ["100530369380229"] = true,
-	["100545601744408"] = true, ["100612258077180"] = true, ["100717120906707"] = true, ["100741727713421"] = true, ["101033327997463"] = true, ["101431236295481"] = true,
-	["101444907136166"] = true, ["101501543709383"] = true, ["101569656826584"] = true, ["101663743397002"] = true, ["101693337994491"] = true, ["102010880857797"] = true,
-	["102119050246024"] = true, ["102153179924415"] = true, ["102381642349287"] = true, ["102486710112035"] = true, ["102761340251984"] = true, ["102858563366739"] = true,
-	["102885835145242"] = true, ["103074731014569"] = true, ["103105073684347"] = true, ["103143836644784"] = true, ["103285661828663"] = true, ["103469325590665"] = true,
-	["103982517703822"] = true, ["104004929153300"] = true, ["104452043726989"] = true, ["104723255450851"] = true, ["104728673857087"] = true, ["104825492151517"] = true,
-	["104827472901816"] = true, ["104974811399101"] = true, ["105356269938209"] = true, ["105672449793024"] = true, ["105686687194041"] = true, ["105813829547459"] = true,
-	["105813934856903"] = true, ["105925196919825"] = true, ["106471716716626"] = true, ["106479636881492"] = true, ["106487120876757"] = true, ["107106125342968"] = true,
-	["107191670783845"] = true, ["107478671298702"] = true, ["107501987671688"] = true, ["107530416764102"] = true, ["107673700241387"] = true, ["107705219331338"] = true,
-	["107896533100855"] = true, ["107903817321448"] = true, ["107981609647343"] = true, ["108484082608609"] = true, ["108530289106945"] = true, ["109331073666215"] = true,
-	["109926577898680"] = true, ["109986516526267"] = true, ["110089357436898"] = true, ["110216964535412"] = true, ["110713960309043"] = true, ["110752709489911"] = true,
-	["111026474913779"] = true, ["111413179977913"] = true, ["111465124584626"] = true, ["112136198938450"] = true, ["112266621778968"] = true, ["112304446454886"] = true,
+	-- guessed from the weapon until now: 337 presses, 41 met anything, never a hit traced to one (logs 2026-12-28, PV1339-1345)
+	["124924534617148"] = true, ["82234268300392"] = true, ["109738321681706"] = true, ["80716234630050"] = true, ["104783582220834"] = true, ["139392092466314"] = true,
+	["100269004539194"] = true, ["100530369380229"] = true, ["100534411949165"] = true, ["100545601744408"] = true, ["100612258077180"] = true, ["100717120906707"] = true,
+	["100741727713421"] = true, ["101006444082186"] = true, ["101033327997463"] = true, ["101431236295481"] = true, ["101444907136166"] = true, ["101454193355298"] = true,
+	["101501543709383"] = true, ["101569656826584"] = true, ["101586349445957"] = true, ["101663743397002"] = true, ["101693337994491"] = true, ["101838871126905"] = true,
+	["102010880857797"] = true, ["102073752127411"] = true, ["102119050246024"] = true, ["102153179924415"] = true, ["102381642349287"] = true, ["102486710112035"] = true,
+	["102760289692405"] = true, ["102761340251984"] = true, ["102858563366739"] = true, ["102885835145242"] = true, ["103070551833849"] = true, ["103074731014569"] = true,
+	["103105073684347"] = true, ["103143836644784"] = true, ["103285661828663"] = true, ["103469325590665"] = true, ["103781175567840"] = true, ["103982517703822"] = true,
+	["104004929153300"] = true, ["104061510562066"] = true, ["104452043726989"] = true, ["104529141151589"] = true, ["104723255450851"] = true, ["104728673857087"] = true,
+	["104825492151517"] = true, ["104827472901816"] = true, ["104974811399101"] = true, ["105252886982652"] = true, ["105345488881947"] = true, ["105356269938209"] = true,
+	["105672449793024"] = true, ["105686687194041"] = true, ["105746844890752"] = true, ["105813829547459"] = true, ["105813934856903"] = true, ["105925196919825"] = true,
+	["106471716716626"] = true, ["106479636881492"] = true, ["106487120876757"] = true, ["106630794892563"] = true, ["106838818442866"] = true, ["107106125342968"] = true,
+	["107191670783845"] = true, ["107216218322119"] = true, ["107377626852742"] = true, ["107478671298702"] = true, ["107501987671688"] = true, ["107530416764102"] = true,
+	["107673700241387"] = true, ["107705219331338"] = true, ["107896533100855"] = true, ["107903817321448"] = true, ["107981609647343"] = true, ["108343748836085"] = true,
+	["108484082608609"] = true, ["108530289106945"] = true, ["108664552380991"] = true, ["109166792477890"] = true, ["109331073666215"] = true, ["109554979668131"] = true,
+	["109664905776123"] = true, ["109926577898680"] = true, ["109986516526267"] = true, ["110089357436898"] = true, ["110216964535412"] = true, ["110620568748549"] = true,
+	["110713960309043"] = true, ["110752709489911"] = true, ["111026474913779"] = true, ["111215050014920"] = true, ["111347491143060"] = true, ["111413179977913"] = true,
+	["111465124584626"] = true, ["111660256075053"] = true, ["112004300705915"] = true, ["112136198938450"] = true, ["112266621778968"] = true, ["112304446454886"] = true,
 	["112485258107228"] = true, ["112962909160983"] = true, ["112973293622044"] = true, ["113097940919176"] = true, ["113345083247298"] = true, ["113500459167898"] = true,
-	["113596712607663"] = true, ["113710741620518"] = true, ["114112922531206"] = true, ["114324525096011"] = true, ["114325805006744"] = true, ["114336529450363"] = true,
-	["114616953127710"] = true, ["114658676516813"] = true, ["114703275072884"] = true, ["114777601636615"] = true, ["114890595019337"] = true, ["115222539355944"] = true,
-	["115249161379118"] = true, ["98255353956174"] = true, ["77986657990940"] = true, ["138490788522311"] = true, ["115405946141092"] = true, ["115571350561409"] = true, ["116041758743250"] = true, ["116169272159352"] = true, ["116292581611588"] = true,
-	["116370420502282"] = true, ["116503661136017"] = true, ["116606079459552"] = true, ["117192478466832"] = true, ["117337659451272"] = true, ["117344502741754"] = true,
-	["117417354064594"] = true, ["117455428109461"] = true, ["117653543856042"] = true, ["118028966790288"] = true, ["118602772186579"] = true, ["118711501248639"] = true,
-	["118791030740049"] = true, ["118829269047388"] = true, ["118867591671225"] = true, ["119105382919692"] = true, ["119122498149106"] = true, ["119220356228137"] = true,
-	["119258021549712"] = true, ["119348422363657"] = true, ["119663791507656"] = true, ["119912045619505"] = true, ["120071070452239"] = true, ["120241677694880"] = true,
-	["120525568312195"] = true, ["120656823606496"] = true, ["120671512402143"] = true, ["120926619536009"] = true, ["121259932574169"] = true, ["121457605202280"] = true,
-	["122077815750244"] = true, ["122175515064103"] = true, ["122246199639572"] = true, ["122318016378103"] = true, ["122383869873409"] = true, ["122429883811000"] = true,
-	["122953822358350"] = true, ["123137085530179"] = true, ["123234862157544"] = true, ["123508955708537"] = true, ["123670188744693"] = true, ["123771255221900"] = true,
-	["123794488233872"] = true, ["123955995385106"] = true, ["124153387411425"] = true, ["124238685578112"] = true, ["124238820736527"] = true, ["124671988741370"] = true,
-	["124859002196023"] = true, ["125188794974665"] = true, ["125285908187042"] = true, ["125347999417010"] = true, ["125373647306263"] = true, ["125448510015738"] = true,
-	["125558079661990"] = true, ["126433267428965"] = true, ["126676868661234"] = true, ["126683632716299"] = true, ["126929719970131"] = true, ["126939571479375"] = true,
-	["127071821314105"] = true, ["127168349488891"] = true, ["127182424544565"] = true, ["127237560761562"] = true, ["127511284728416"] = true, ["127608154735511"] = true,
-	["127667565817701"] = true, ["128335826941842"] = true, ["128446270571514"] = true, ["128468810193450"] = true, ["128651791660563"] = true, ["128735067433307"] = true,
-	["128761621812687"] = true, ["128837933928838"] = true, ["128863971810497"] = true, ["128951628905364"] = true, ["129000457197925"] = true, ["129342698787460"] = true,
-	["129688440262110"] = true, ["129835446332642"] = true, ["130008976858836"] = true, ["130370472974966"] = true, ["130385706162698"] = true, ["130436045740704"] = true,
-	["130554425206747"] = true, ["130740901213258"] = true, ["131352859485424"] = true, ["131633233316490"] = true, ["131695487651885"] = true, ["131719995866421"] = true,
-	["131763981073730"] = true, ["131830779061263"] = true, ["132002833779057"] = true, ["132104409803780"] = true, ["132374813082023"] = true, ["132410199485006"] = true,
-	["132644771560628"] = true, ["132802777969228"] = true, ["133187200749674"] = true, ["133479605733989"] = true, ["133812012308513"] = true, ["134348674008087"] = true,
-	["134424916727567"] = true, ["134799690411107"] = true, ["134920144347293"] = true, ["135232962322373"] = true, ["135375169525786"] = true, ["135499808834326"] = true,
-	["135544960723629"] = true, ["135679017108326"] = true, ["135732303674929"] = true, ["136054454188333"] = true, ["136237015170785"] = true, ["136439712286133"] = true,
-	["136447817346949"] = true, ["136675542359254"] = true, ["136965506967755"] = true, ["137063077112136"] = true, ["137549113244819"] = true, ["137618445661686"] = true,
+	["113596712607663"] = true, ["113641258693581"] = true, ["113710741620518"] = true, ["114112922531206"] = true, ["114324525096011"] = true, ["114325805006744"] = true,
+	["114336529450363"] = true, ["114616953127710"] = true, ["114622578232749"] = true, ["114658676516813"] = true, ["114703275072884"] = true, ["114777601636615"] = true,
+	["114890595019337"] = true, ["115180932454847"] = true, ["115222539355944"] = true, ["115249161379118"] = true, ["115405946141092"] = true, ["115571350561409"] = true,
+	["115733446979961"] = true, ["115733560371548"] = true, ["115818754920365"] = true, ["116041758743250"] = true, ["116071574020855"] = true, ["116123331343971"] = true,
+	["116169272159352"] = true, ["116292581611588"] = true, ["116370420502282"] = true, ["116503661136017"] = true, ["116606079459552"] = true, ["116886457051553"] = true,
+	["117192478466832"] = true, ["117337659451272"] = true, ["117344502741754"] = true, ["117417354064594"] = true, ["117455428109461"] = true, ["117653543856042"] = true,
+	["118028966790288"] = true, ["118602772186579"] = true, ["118711501248639"] = true, ["118791030740049"] = true, ["118829269047388"] = true, ["118867591671225"] = true,
+	["119105382919692"] = true, ["119122498149106"] = true, ["119155169467479"] = true, ["119220356228137"] = true, ["119258021549712"] = true, ["119348422363657"] = true,
+	["119663791507656"] = true, ["119912045619505"] = true, ["120071070452239"] = true, ["120241677694880"] = true, ["120525568312195"] = true, ["120656823606496"] = true,
+	["120671512402143"] = true, ["120836831197273"] = true, ["120926619536009"] = true, ["121078989048383"] = true, ["121259932574169"] = true, ["121457605202280"] = true,
+	["121555916763047"] = true, ["122077815750244"] = true, ["122175515064103"] = true, ["122246199639572"] = true, ["122318016378103"] = true, ["122383869873409"] = true,
+	["122429883811000"] = true, ["122953822358350"] = true, ["123137085530179"] = true, ["123234862157544"] = true, ["123382033258785"] = true, ["123508955708537"] = true,
+	["123561966359605"] = true, ["123670188744693"] = true, ["123771255221900"] = true, ["123794488233872"] = true, ["123955995385106"] = true, ["124153387411425"] = true,
+	["124238685578112"] = true, ["124238820736527"] = true, ["124671988741370"] = true, ["124859002196023"] = true, ["125188794974665"] = true, ["125285908187042"] = true,
+	["125347999417010"] = true, ["125373647306263"] = true, ["125426156538275"] = true, ["125448510015738"] = true, ["125558079661990"] = true, ["125750702"] = true,
+	["126219281007263"] = true, ["126274576250162"] = true, ["126405319055599"] = true, ["126433267428965"] = true, ["126676868661234"] = true, ["126683632716299"] = true,
+	["126929719970131"] = true, ["126939571479375"] = true, ["126946112836056"] = true, ["126987553655207"] = true, ["127071821314105"] = true, ["127168349488891"] = true,
+	["127182424544565"] = true, ["127207042754112"] = true, ["127237560761562"] = true, ["127511284728416"] = true, ["127608154735511"] = true, ["127628430639174"] = true,
+	["127648708720168"] = true, ["127667565817701"] = true, ["128293568767146"] = true, ["128335826941842"] = true, ["128446270571514"] = true, ["128468810193450"] = true,
+	["128651791660563"] = true, ["128735067433307"] = true, ["128761621812687"] = true, ["128837933928838"] = true, ["128863971810497"] = true, ["128951628905364"] = true,
+	["129000457197925"] = true, ["129342698787460"] = true, ["129688440262110"] = true, ["129835446332642"] = true, ["129989669189295"] = true, ["130008976858836"] = true,
+	["130368461436494"] = true, ["130370472974966"] = true, ["130371561762211"] = true, ["130385706162698"] = true, ["130436045740704"] = true, ["130554425206747"] = true,
+	["130740901213258"] = true, ["130941508388943"] = true, ["131352859485424"] = true, ["131633233316490"] = true, ["131695487651885"] = true, ["131719995866421"] = true,
+	["131763981073730"] = true, ["131830779061263"] = true, ["131844316470479"] = true, ["132002833779057"] = true, ["132090067070418"] = true, ["132104409803780"] = true,
+	["132374813082023"] = true, ["132410199485006"] = true, ["132644771560628"] = true, ["132802777969228"] = true, ["132970770512359"] = true, ["133187200749674"] = true,
+	["133252755812980"] = true, ["133473466363640"] = true, ["133479605733989"] = true, ["133571223511084"] = true, ["133812012308513"] = true, ["134348674008087"] = true,
+	["134424916727567"] = true, ["134515826539619"] = true, ["134799690411107"] = true, ["134920144347293"] = true, ["135232962322373"] = true, ["135375169525786"] = true,
+	["135488276340869"] = true, ["135499808834326"] = true, ["135544960723629"] = true, ["135679017108326"] = true, ["135732303674929"] = true, ["135855674216504"] = true,
+	["136008768369164"] = true, ["136054454188333"] = true, ["136237015170785"] = true, ["136439712286133"] = true, ["136447817346949"] = true, ["136675542359254"] = true,
+	["136965506967755"] = true, ["137063077112136"] = true, ["137074449188661"] = true, ["137436886889195"] = true, ["137549113244819"] = true, ["137618445661686"] = true,
 	["137788053448623"] = true, ["137859586778281"] = true, ["137906063282057"] = true, ["137921134947301"] = true, ["138100703653625"] = true, ["138118622688747"] = true,
-	["138454587869751"] = true, ["138638362222561"] = true, ["138794555133769"] = true, ["138958340369198"] = true, ["139094537790782"] = true, ["139272583632242"] = true,
+	["138142931184608"] = true, ["138191653830525"] = true, ["138454587869751"] = true, ["138490788522311"] = true, ["138638362222561"] = true, ["138784663964585"] = true,
+	["138794555133769"] = true, ["138958340369198"] = true, ["139094537790782"] = true, ["139205563225219"] = true, ["139272583632242"] = true, ["139368683892643"] = true,
 	["139503710086460"] = true, ["139532254568755"] = true, ["139700320235631"] = true, ["140082182252230"] = true, ["140243150264077"] = true, ["140419329377074"] = true,
-	["140613693876129"] = true,
-	["138784663964585"] = true,
+	["140613693876129"] = true, ["140721789789132"] = true, ["178130996"] = true, ["180435571"] = true, ["180435792"] = true, ["180436334"] = true,
+	["182393478"] = true, ["70407922858251"] = true, ["70410213927914"] = true, ["70426971874495"] = true, ["70727795236169"] = true, ["70757391216916"] = true,
+	["70769960383235"] = true, ["71175833835228"] = true, ["71434476256019"] = true, ["71471008090973"] = true, ["71597558449829"] = true, ["71658344728201"] = true,
+	["71920311799966"] = true, ["72127080749532"] = true, ["72130815124433"] = true, ["72149313900643"] = true, ["72414414771613"] = true, ["72434655131118"] = true,
+	["72451567385152"] = true, ["72567858413968"] = true, ["72658989817106"] = true, ["72679704918800"] = true, ["72884106332819"] = true, ["73327517881347"] = true,
+	["73391271493495"] = true, ["73408097308194"] = true, ["73528631045107"] = true, ["73556261803582"] = true, ["73661528883126"] = true, ["73723561001670"] = true,
+	["73801069401066"] = true, ["73850143904115"] = true, ["73907750769680"] = true, ["74219597315786"] = true, ["74314323554597"] = true, ["74390020801157"] = true,
+	["74746847024017"] = true, ["74766512385588"] = true, ["74835347633773"] = true, ["75225935296436"] = true, ["75243844544764"] = true, ["75274311223418"] = true,
+	["75331713361605"] = true, ["75445622060747"] = true, ["75765098568510"] = true, ["75876393616546"] = true, ["75888844346788"] = true, ["76018646038602"] = true,
+	["76143040746420"] = true, ["76237752167611"] = true, ["76486070865896"] = true, ["76522996093114"] = true, ["76636080114011"] = true, ["77166948730993"] = true,
+	["77199095980086"] = true, ["77247280381848"] = true, ["77311107577518"] = true, ["77396126484638"] = true, ["77732522953273"] = true, ["77752578653392"] = true,
+	["77986657990940"] = true, ["78060339431733"] = true, ["78077552217835"] = true, ["78143091779610"] = true, ["78321845578481"] = true, ["78438174384512"] = true,
+	["78500234289424"] = true, ["78542892554104"] = true, ["78545768859673"] = true, ["78559498552337"] = true, ["78658936538268"] = true, ["78714117144630"] = true,
+	["78779296338944"] = true, ["78789755698468"] = true, ["78808100073041"] = true, ["78992265832806"] = true, ["79047253754946"] = true, ["79242670891192"] = true,
+	["79247633024566"] = true, ["79256709188535"] = true, ["79635741886060"] = true, ["79697924337517"] = true, ["79812812099470"] = true, ["79990722337000"] = true,
+	["80022839770862"] = true, ["80038282231457"] = true, ["80094788158867"] = true, ["80452368756792"] = true, ["80567499086562"] = true, ["80662325634132"] = true,
+	["80711178094164"] = true, ["80718576745439"] = true, ["80837918324341"] = true, ["80867825335132"] = true, ["81075355238440"] = true, ["81500908540160"] = true,
+	["81577373761077"] = true, ["81613384119927"] = true, ["81719532648454"] = true, ["81923692725296"] = true, ["81966985453439"] = true, ["82051671325992"] = true,
+	["82249833181529"] = true, ["82258550948777"] = true, ["82294863521911"] = true, ["82316516945211"] = true, ["82320347569738"] = true, ["82320422270247"] = true,
+	["82415332624459"] = true, ["82416919218535"] = true, ["82443936081813"] = true, ["82954847495000"] = true, ["82976539199649"] = true, ["83056247231203"] = true,
+	["83209451666259"] = true, ["83231657657097"] = true, ["83345429457978"] = true, ["83353006459813"] = true, ["83357116295868"] = true, ["83405281911211"] = true,
+	["83504401287283"] = true, ["83608383353481"] = true, ["83636799883997"] = true, ["84018839832389"] = true, ["84021366917658"] = true, ["84057834271944"] = true,
+	["84560647004307"] = true, ["84650850068128"] = true, ["84670561623019"] = true, ["84795287566677"] = true, ["84915786353783"] = true, ["85185256959860"] = true,
+	["85370473295003"] = true, ["85392798504124"] = true, ["85465448669222"] = true, ["85508361090568"] = true, ["85645665047200"] = true, ["85788109353002"] = true,
+	["85848388989248"] = true, ["85972965094060"] = true, ["86128271270418"] = true, ["86167128700257"] = true, ["86658178559568"] = true, ["86768044063096"] = true,
+	["87018022141338"] = true, ["87038462737423"] = true, ["87128851582502"] = true, ["87181873073057"] = true, ["87207182509972"] = true, ["87259159251266"] = true,
+	["87401951263825"] = true, ["87445390975509"] = true, ["87509608990378"] = true, ["87520473906888"] = true, ["87530198701970"] = true, ["87645178163680"] = true,
+	["87663477397524"] = true, ["87787377176428"] = true, ["87805866001437"] = true, ["87854309430673"] = true, ["87888222994154"] = true, ["87897455609582"] = true,
+	["87995152547345"] = true, ["88096542524116"] = true, ["88116609123540"] = true, ["88219957745868"] = true, ["88329405016931"] = true, ["88396214391803"] = true,
+	["88562662108424"] = true, ["88820057906509"] = true, ["88868547401704"] = true, ["88870234530372"] = true, ["88957272031510"] = true, ["89220896737959"] = true,
+	["89280642693589"] = true, ["89531245786112"] = true, ["89561803045470"] = true, ["89671969982463"] = true, ["89684382666790"] = true, ["89769684629820"] = true,
+	["89989105577386"] = true, ["89996450440907"] = true, ["90534581707621"] = true, ["90558356296323"] = true, ["90727788904801"] = true, ["90738854069202"] = true,
+	["90835234425225"] = true, ["90860672242410"] = true, ["90971471295897"] = true, ["91042732977904"] = true, ["91122606180297"] = true, ["91190600675220"] = true,
+	["91244772088209"] = true, ["91496046644265"] = true, ["91669435205395"] = true, ["91811454074427"] = true, ["91901887583151"] = true, ["91951709799688"] = true,
+	["92030556390567"] = true, ["92137835403796"] = true, ["92193341192402"] = true, ["92430818587899"] = true, ["92536123997056"] = true, ["92587040819267"] = true,
+	["92725747927087"] = true, ["92845024752827"] = true, ["93182199592574"] = true, ["93195892213126"] = true, ["93198963426429"] = true, ["93267439774789"] = true,
+	["93387942142722"] = true, ["93677277462544"] = true, ["94049653739502"] = true, ["94124478577365"] = true, ["94152850543407"] = true, ["94493950038319"] = true,
+	["94714333204722"] = true, ["94728672887478"] = true, ["94878328909543"] = true, ["95145679768681"] = true, ["95451885340933"] = true, ["95533173964177"] = true,
+	["95559005452659"] = true, ["95808532067360"] = true, ["95812051825153"] = true, ["95844985875810"] = true, ["96148175453639"] = true, ["96187811849117"] = true,
+	["96224085020011"] = true, ["96370851696401"] = true, ["96517919829074"] = true, ["96633256762545"] = true, ["97024067286271"] = true, ["97053945072874"] = true,
+	["97055603548285"] = true, ["97067259303164"] = true, ["97142409473056"] = true, ["97210036475701"] = true, ["97224979063538"] = true, ["97412861307652"] = true,
+	["97735399890563"] = true, ["97798826567533"] = true, ["97915014095554"] = true, ["97945566647681"] = true, ["98121277123313"] = true, ["98148120499526"] = true,
+	["98255353956174"] = true, ["98331428617514"] = true, ["98489548837779"] = true, ["98544795997236"] = true, ["98561405445607"] = true, ["98708007021294"] = true,
+	["98834975462297"] = true, ["98852706971446"] = true, ["98854823656789"] = true, ["99099237199931"] = true, ["99208209344131"] = true, ["99250154253323"] = true,
+	["99328007375744"] = true, ["99338593010325"] = true, ["99457644625425"] = true, ["99512108767369"] = true, ["99740522706102"] = true,
 }
 
-function AnimCatalog.extractId(animIdStr)
-	if type(animIdStr) ~= "string" then return nil end
-	return string.match(animIdStr, "%d+")
-end
+-- FLUFFY (CALAMITY) 04 DIAGNOSTICS: what the script saw and did, kept on disk and sent to the developer in batches.
+-- Shared between Beverly scripts: only the CONFIG block below belongs to one game.
+-- Disclosed on the Settings toggle and switched off there. Never records chat, other players' names, or anything secret.
+do (function()
+	local ClientCtx = ClientCtx or rawget(_G, "__ClientCtxNS")
+	local CONFIG = {
+		script = "Calamity",
+		folder = "Fluffy/Calamity",
+		-- A relay that commits each batch to a private GitHub repo (worker.js). "" keeps the logs on this device only.
+		-- Never paste a webhook or token here: anyone can read it from the script
+		endpoint = "https://fluffy-diagnostics.bevanalqa.workers.dev",
+	}
+	local Diag = { enabled = true, sent = 0, failed = 0, pending = 0 }
+	ClientCtx.Diag = Diag
 
-function AnimCatalog.getAttack(numId)
-	return numId and AnimCatalog.ATTACKS[numId] or nil
-end
+	local Players, HttpService = game:GetService("Players"), game:GetService("HttpService")
+	local RunService, UserInputService = game:GetService("RunService"), game:GetService("UserInputService")
+	local LocalPlayer = Players.LocalPlayer
+	local alive = ClientCtx.isAliveEpoch or ClientCtx.isAlive
+	local EVERY, CHECKPOINT, MAX_EVENTS, MAX_BYTES, KEEP_FILES, KEEP_UNSENT, PER_SECOND = 120, 30, 1500, 1800000, 30, 20, 40
 
-function AnimCatalog.getCounterStance(numId)
-	return numId and AnimCatalog.COUNTER_STANCES[numId] or nil
-end
+	--[[pure]]
+	-- One event kind going wild must not push everything else out of the buffer
+	local function allow(rates, name, now, limit)
+		local rate = rates[name]
+		if not rate or now - rate.at >= 1 then
+			rates[name] = { at = now, count = 1 }
+			return true
+		end
+		rate.count = rate.count + 1
+		return rate.count <= limit
+	end
+	-- A Discord webhook message with the log attached as a file
+	local function multipart(boundary, message, filename, content)
+		return table.concat({
+			"--" .. boundary,
+			"Content-Disposition: form-data; name=\"payload_json\"",
+			"Content-Type: application/json",
+			"",
+			message,
+			"--" .. boundary,
+			"Content-Disposition: form-data; name=\"files[0]\"; filename=\"" .. filename .. "\"",
+			"Content-Type: application/json",
+			"",
+			content,
+			"--" .. boundary .. "--",
+			"",
+		}, "\r\n")
+	end
+	-- Other players stay anonymous even where a name is part of a longer text. names: user names and ids, any word.
+	-- shown: display names, whole text only, because "Katana" can be a display name too
+	local function mask(text, names, shown)
+		if shown[text] then return "player" end
+		return (text:gsub("[%w_]+", names))
+	end
+	-- Whatever was logged comes out as something JSON can carry: short numbers, valid text, no loops
+	local function tidy(value, depth, names, shown)
+		local kind = type(value)
+		if kind == "number" then
+			if value ~= value or value == math.huge or value == -math.huge then return nil end
+			return math.floor(value * 1000 + 0.5) / 1000
+		end
+		if kind == "boolean" then return value end
+		if kind == "string" then
+			if not utf8.len(value) then value = value:gsub("[\128-\255]", "?") end
+			if #value > 600 then value = value:sub(1, 600):gsub("[\128-\255]+$", "") end
+			return names and mask(value, names, shown) or value
+		end
+		if kind ~= "table" then return value ~= nil and tostring(value) or nil end
+		depth = (depth or 0) + 1
+		if depth > 9 then return "..." end
+		local count, out = 0, {}
+		for _ in pairs(value) do count = count + 1 end
+		local list = count == #value -- holes or mixed keys would break the encoder
+		for k, v in pairs(value) do
+			if not list then
+				k = tostring(k)
+				if names then k = mask(k, names, shown) end
+			end
+			out[k] = tidy(v, depth, names, shown)
+		end
+		return out
+	end
+	--[[/pure]]
 
-function AnimCatalog.isNonThreat(numId)
-	return numId ~= nil and AnimCatalog.NON_THREATS[numId] == true
-end
+	local buffer, bytes, dropped, suppressed, part, worth, dirty = {}, 0, 0, 0, 0, false, false
+	local spent = 0 -- seconds the logger itself used since the last env record
+	local rates, tallies, inFlight = {}, {}, {}
+	local session = HttpService:GenerateGUID(false):sub(1, 8)
+	local started = os.clock()
+	local send = request or http_request
+	local prefs = CONFIG.folder .. "/diagnostics.json"
+	pcall(function() Diag.enabled = HttpService:JSONDecode(readfile(prefs)).off ~= true end)
+	Diag.hasEndpoint = CONFIG.endpoint:find("^https://") ~= nil
+
+	local names, shown = {}, {}
+	local function anonymous(player)
+		if player == LocalPlayer then return end
+		names[player.Name], names[tostring(player.UserId)], shown[player.DisplayName] = "player", "player", true
+	end
+	for _, player in ipairs(Players:GetPlayers()) do anonymous(player) end
+	ClientCtx.regConn(Players.PlayerAdded:Connect(anonymous))
+	shown[LocalPlayer.DisplayName] = nil
+
+	local dir, outbox = CONFIG.folder .. "/diag", CONFIG.folder .. "/outbox"
+	local canFile = type(writefile) == "function" and type(makefolder) == "function" and type(isfolder) == "function"
+	local canList = canFile and type(listfiles) == "function" and type(delfile) == "function" and type(isfile) == "function"
+
+	-- every file the logger owns, oldest first
+	local function files(folder)
+		local list = {}
+		if canList and isfolder(folder) then
+			for _, path in ipairs(listfiles(folder)) do
+				local name = tostring(path):match("[^/\\]+$")
+				if name then list[#list + 1] = name end
+			end
+		end
+		table.sort(list)
+		return list
+	end
+	local function remove(folder, name)
+		if canList and isfile(folder .. "/" .. name) then delfile(folder .. "/" .. name) end
+	end
+	local function keep(folder, name, content, limit)
+		if not canFile then return end
+		pcall(function()
+			if not isfolder("Fluffy") then makefolder("Fluffy") end
+			if not isfolder(CONFIG.folder) then makefolder(CONFIG.folder) end
+			if not isfolder(folder) then makefolder(folder) end
+			writefile(folder .. "/" .. name, content)
+			local list = files(folder)
+			for i = 1, #list - limit do remove(folder, list[i]) end
+		end)
+	end
+
+	local function header(number)
+		local executor
+		if type(identifyexecutor) == "function" then pcall(function() executor = identifyexecutor() end) end
+		local camera = workspace.CurrentCamera
+		return {
+			script = CONFIG.script, version = ClientCtx.Version, session = session, part = number,
+			user = { name = LocalPlayer.Name, display = LocalPlayer.DisplayName, id = LocalPlayer.UserId, age = LocalPlayer.AccountAge },
+			executor = executor, universe = game.GameId, place = game.PlaceId, placeVersion = game.PlaceVersion,
+			touch = UserInputService.TouchEnabled, keyboard = UserInputService.KeyboardEnabled,
+			viewport = camera and { camera.ViewportSize.X, camera.ViewportSize.Y },
+			utc = os.date("!%Y-%m-%dT%H:%M:%SZ"), uptime = os.clock() - started,
+		}
+	end
+
+	-- number: which batch of this session this is, what the analyzer tells copies apart by. Every event is text already,
+	-- so even a full batch costs no frame
+	local function encode(number)
+		local ok, head = pcall(HttpService.JSONEncode, HttpService, tidy(header(number)))
+		if not ok then Diag.lastError = tostring(head) return nil end
+		return ('{"header":%s,"dropped":%d,"suppressed":%d,"events":[%s]}'):format(head, dropped, suppressed, table.concat(buffer, ","))
+	end
+
+	-- event: a short name. data: a small flat table. important: true when the batch is worth sending
+	function Diag.log(event, data, important)
+		if not Diag.enabled or ClientCtx.Unloaded then return end
+		local now = os.clock()
+		if not allow(rates, event, now, PER_SECOND) then suppressed += 1 return end
+		data = data or {}
+		data.e, data.t = event, now - started
+		local ok, text = pcall(function() return HttpService:JSONEncode(tidy(data, 0, names, shown)) end)
+		if ok then
+			bytes += #text + 1
+			buffer[#buffer + 1] = text
+			-- the relay refuses more than 2 MB: the oldest go, a tenth at a time
+			if #buffer > MAX_EVENTS or bytes > MAX_BYTES then
+				local gone = math.max(#buffer // 10, 1)
+				for i = 1, gone do bytes -= #buffer[i] + 1 end
+				buffer = table.move(buffer, gone + 1, #buffer, 1, table.create(#buffer - gone))
+				dropped += gone
+			end
+			Diag.pending, dirty = #buffer, true
+			if important then worth = true end
+		else
+			Diag.lastError = tostring(text)
+		end
+		spent += os.clock() - now
+	end
+
+	-- things too frequent to log one by one, summed into the next env record
+	function Diag.tally(name, amount)
+		tallies[name] = (tallies[name] or 0) + (amount or 1)
+	end
+
+	-- A batch leaves the outbox only once the other side took it, so a failed send is tried again
+	local function post(name, content, note)
+		if not Diag.hasEndpoint or not send or inFlight[name] then return end
+		inFlight[name] = true
+		local boundary = "fluffy" .. session .. tostring(math.random(1000, 9999))
+		local message = HttpService:JSONEncode({
+			content = ("%s v%s, %s (%d), %s"):format(CONFIG.script, ClientCtx.Version, LocalPlayer.Name, LocalPlayer.UserId, note),
+		})
+		task.spawn(function() -- not registered: the last batch has to survive Unload
+			local ok, reply = pcall(send, {
+				Url = CONFIG.endpoint, Method = "POST",
+				Headers = { ["Content-Type"] = "multipart/form-data; boundary=" .. boundary },
+				Body = multipart(boundary, message, CONFIG.script .. "_" .. LocalPlayer.Name .. "_" .. name, content),
+			})
+			local status = ok and type(reply) == "table" and tonumber(reply.StatusCode) or 0
+			inFlight[name] = nil
+			if status >= 200 and status < 300 then
+				Diag.sent += 1
+				pcall(remove, outbox, name)
+			else
+				Diag.failed += 1
+			end
+		end)
+	end
+
+	-- batches from before: a failed send, or what was saved before a crash or kick
+	local function resend()
+		if not Diag.enabled or not Diag.hasEndpoint or not canList or type(readfile) ~= "function" then return end
+		local tried = 0
+		for _, name in ipairs(files(outbox)) do
+			if tried >= 2 then return end
+			if not inFlight[name] and not name:find(session, 1, true) then
+				tried += 1
+				local ok, content = pcall(readfile, outbox .. "/" .. name)
+				if ok and content then post(name, content, "resent") end
+			end
+		end
+	end
+
+	function Diag.flush()
+		if not Diag.enabled or #buffer == 0 or not worth then return end
+		part += 1
+		local content = encode(part)
+		if not content then return end
+		local events = #buffer
+		buffer, bytes, dropped, suppressed, worth, dirty, Diag.pending = {}, 0, 0, 0, false, false, 0
+		local name = ("%s_%s_%03d.json"):format(os.date("!%Y%m%d-%H%M%S"), session, part)
+		keep(dir, name, content, KEEP_FILES)
+		if Diag.hasEndpoint then
+			keep(outbox, name, content, KEEP_UNSENT)
+			post(name, content, events .. " events")
+		end
+		pcall(remove, outbox, "partial_" .. session .. ".json")
+	end
+
+	-- a crash or a kick runs no cleanup, so what is not sent yet is put on disk now and then
+	local function checkpoint()
+		if not Diag.enabled or not Diag.hasEndpoint or not dirty or not worth then return end
+		dirty = false
+		local content = encode(part + 1) -- the batch that would have gone out next
+		if content then keep(outbox, "partial_" .. session .. ".json", content, KEEP_UNSENT) end
+	end
+
+	function Diag.setEnabled(on)
+		Diag.enabled = on
+		if not on then
+			buffer, bytes, worth, dirty, Diag.pending = {}, 0, false, false, 0
+			pcall(function() for _, name in ipairs(files(outbox)) do remove(outbox, name) end end) -- nothing queued may still go out
+		end
+		pcall(function()
+			if not isfolder("Fluffy") then makefolder("Fluffy") end
+			if not isfolder(CONFIG.folder) then makefolder(CONFIG.folder) end
+			writefile(prefs, HttpService:JSONEncode({ off = not on }))
+		end)
+	end
+
+	-- One line for the menu, so it is always visible what happens with the data
+	function Diag.describe()
+		if not Diag.enabled then return "Diagnostics off" end
+		if not Diag.hasEndpoint then return ("Saved on this device, %d waiting"):format(Diag.pending) end
+		return ("Sent %d, failed %d, %d waiting"):format(Diag.sent, Diag.failed, Diag.pending)
+	end
+
+	-- For what the script catches with pcall: each distinct message once
+	local reported = {}
+	function Diag.error(where, text)
+		text = tostring(text)
+		if reported[where] == text then return end
+		reported[where] = text
+		Diag.log("error", { where = tostring(where), text = text }, true)
+	end
+
+	local function every(seconds, fn)
+		task.spawn(function()
+			while alive() do
+				task.wait(seconds)
+				if not alive() then return end
+				local ok, err = pcall(fn)
+				if not ok then Diag.lastError = tostring(err) end
+			end
+		end)
+	end
+	-- keeps a menu label up to date with describe()
+	function Diag.show(label)
+		every(5, function()
+			local text = Diag.describe()
+			if label.Text ~= text then label:SetText(text) end
+		end)
+	end
+	-- frame rate and ping, so a late press can be told apart from a slow machine
+	local frames, total, worst = 0, 0, 0
+	ClientCtx.regConn(RunService.Heartbeat:Connect(function(dt)
+		frames, total, worst = frames + 1, total + dt, math.max(worst, dt)
+	end))
+	local function ping()
+		local ok, value = pcall(function() return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue() end)
+		return ok and value or nil
+	end
+	-- SAMPLES: what is needed to correct a catalog. The moment we are hit or defend, every attacker near us is written
+	-- down with the clips it plays (AnimationId, how far into the clip) and where we stand seen from it. Damage and the
+	-- attacker's clip reach us after the same delay, so that position is the real hit time, whatever the ping.
+	-- While somebody is close, each attack is followed from its start: where we stood at the cast, when we entered and left
+	-- its catalog hitbox, and the way in between ("trail"). That tells a wrong hitbox from walking into a right one late.
+	-- An attack that passes its hit time without touching us is written down as "clear", one that stops before it as "cut"
+	-- (a feint): hits show how large a hitbox is at least, clears show where it ends.
+	-- ClientCtx.catalogEntry(id), when there is one, says what the catalog holds: a table, or the name of a list
+	local RADIUS, MAX_ATTACKERS, MAX_CLIPS, FLAT = 45, 6, 4, Vector3.new(1, 0, 1)
+	local quiet = { [Enum.AnimationPriority.Core] = true, [Enum.AnimationPriority.Idle] = true, [Enum.AnimationPriority.Movement] = true }
+	local cards, lastSample, lastLook, lastPress, lastHit, minGap = {}, -10, -10, nil, -10, 0.05
+	local function sincePress(now) return lastPress and now - lastPress end
+	-- what is known about a clip, read once
+	local function card(id, track)
+		local found = cards[id]
+		if found then return found end
+		local ok, entry = pcall(function() return ClientCtx.catalogEntry and ClientCtx.catalogEntry(id) end)
+		found = { hits = {} }
+		if ok and type(entry) == "table" then
+			found.known = { hitAt = entry.hitAt, multiHits = entry.multiHits, reach = entry.reach, width = entry.width, shape = entry.shape, name = entry.name or entry.src }
+			found.hits[1] = entry.hitAt
+			for _, at in ipairs(entry.multiHits or {}) do found.hits[#found.hits + 1] = at end
+		elseif ok then
+			found.known = entry
+		end
+		cards[id] = found
+		Diag.log("clip", { id = id, name = track.Animation:GetFullName(), len = track.Length, looped = track.Looped, priority = track.Priority.Name, known = found.known })
+		return found
+	end
+	local trails = setmetatable({}, { __mode = "k" })
+	-- the clips one attacker plays. Walking and idling only count when nothing else plays
+	local function clips(animator)
+		local loud, soft = {}, {}
+		for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+			local id = track.WeightCurrent > 0.05 and track.Animation and tostring(track.Animation.AnimationId):match("%d+")
+			if id then
+				local list = (quiet[track.Priority] or track.Looped) and soft or loud
+				if #list < MAX_CLIPS then
+					list[#list + 1] = { id = id, at = track.TimePosition, speed = track.Speed, len = track.Length, known = card(id, track).known, trail = trails[track] }
+				end
+			end
+		end
+		return #loud > 0 and loud or soft, #loud > 0
+	end
+	-- who could attack us. Looked up twice a second in a fight and every 2 s else, the list is shared by everything below
+	local near, nearAt = {}, -10
+	local homes = setmetatable({}, { __mode = "k" }) -- the folders characters live in, ours first
+	local function attackers(root)
+		if os.clock() - nearAt < (os.clock() - lastSample < 12 and 0.5 or 2) then return near end
+		nearAt = os.clock()
+		local params = OverlapParams.new()
+		params.FilterType, params.FilterDescendantsInstances, params.MaxParts = Enum.RaycastFilterType.Exclude, { LocalPlayer.Character }, 400
+		local seen, list = {}, {}
+		local function add(model)
+			seen[model] = true
+			local body = model:IsA("Model") and (model:FindFirstChildOfClass("Humanoid") or model:FindFirstChildOfClass("AnimationController"))
+			if not body or model.Name == LocalPlayer.Name then return false end
+			local animator, base = body:FindFirstChildOfClass("Animator"), model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+			if animator and base and #list < 24 then
+				list[#list + 1] = { who = Players:GetPlayerFromCharacter(model) and "player" or model.Name, model = model, body = body, animator = animator, base = base, scale = model:GetScale(), size = base.Size }
+				homes[model.Parent] = true
+			end
+			return true
+		end
+		for _, part in ipairs(workspace:GetPartBoundsInRadius(root.Position, RADIUS, params)) do
+			local model = part.Parent
+			while model and model ~= workspace and not seen[model] do
+				if add(model) then break end
+				model = model.Parent
+			end
+		end
+		-- a crowded map fills that query before it reaches everybody, so the folders of characters are read as well.
+		-- Some games put the rig that attacks inside the enemy's model
+		homes[LocalPlayer.Character.Parent] = true
+		for home in pairs(homes) do
+			local members = home:GetChildren()
+			for _, member in ipairs(#members <= 300 and members or {}) do
+				local base = member:IsA("Model") and member ~= LocalPlayer.Character and (member:FindFirstChild("HumanoidRootPart") or member.PrimaryPart)
+				if base and (base.Position - root.Position).Magnitude < RADIUS then
+					if not seen[member] then add(member) end
+					for _, inner in ipairs(member:GetDescendants()) do
+						if inner:IsA("Model") and not seen[inner] then add(inner) end
+					end
+				end
+			end
+		end
+		near = list
+		return near
+	end
+	-- a boss changes its timing with its phase: health left and whatever the game calls it on the model
+	local PHASE = { "phase", "stage", "enrag", "rage", "awaken", "mode", "form" }
+	local function condition(foe)
+		if not foe.model then return nil end
+		local out = {}
+		if foe.body:IsA("Humanoid") and foe.body.MaxHealth > 0 then out.hp = foe.body.Health / foe.body.MaxHealth end
+		for name, value in pairs(foe.model:GetAttributes()) do
+			local lower = name:lower()
+			for _, word in ipairs(PHASE) do
+				if lower:find(word, 1, true) and type(value) ~= "table" then out[name] = value break end
+			end
+		end
+		return out
+	end
+	-- the space between an attacker and us, in studs, seen from the attacker
+	local function space(foe, root)
+		local base = foe.base
+		local at, apart = base.CFrame:PointToObjectSpace(root.Position), (base.Position - root.Position) * FLAT
+		local drift = base.CFrame:VectorToObjectSpace(root.AssemblyLinearVelocity - base.AssemblyLinearVelocity)
+		return {
+			who = foe.who, scale = foe.scale, size = foe.size, dist = at.Magnitude, ahead = -at.Z, side = at.X, up = at.Y,
+			-- where the next moment takes us: with lag the server saw us a little further back along this
+			driftAhead = -drift.Z, driftSide = drift.X,
+			-- degrees between where we look and the attacker: a guard only covers the front
+			facing = apart.Magnitude > 0.1 and math.deg(math.acos(math.clamp((root.CFrame.LookVector * FLAT).Unit:Dot(apart.Unit), -1, 1))) or 0,
+		}
+	end
+	-- hit with nobody swinging: what moves or was put there around us, for areas and projectiles
+	local function suspects(root)
+		local params = OverlapParams.new()
+		params.FilterType, params.FilterDescendantsInstances, params.MaxParts = Enum.RaycastFilterType.Exclude, { LocalPlayer.Character }, 150
+		local list = {}
+		for _, part in ipairs(workspace:GetPartBoundsInRadius(root.Position, 14, params)) do
+			local speed = part.AssemblyLinearVelocity.Magnitude
+			if (speed > 5 or not part.CanCollide) and #list < 6 and part.Size.Magnitude < 200 then
+				list[#list + 1] = { name = part:GetFullName(), size = part.Size, dist = (part.Position - root.Position).Magnitude, speed = speed, anchored = part.Anchored }
+			end
+		end
+		return list
+	end
+	local function ourRoot()
+		local char = LocalPlayer.Character
+		return char and char:FindFirstChild("HumanoidRootPart")
+	end
+	function Diag.sample(outcome, extra)
+		local now = os.clock()
+		if not Diag.enabled or now - lastSample < minGap then return end -- one hit can be reported twice
+		if outcome == "hit" then -- by the health bar and by the server
+			if now - lastHit < 0.15 then return end
+			lastHit = now
+		end
+		lastSample = now
+		local ok, err = pcall(function()
+			local root = ourRoot()
+			if not root then return end
+			local list = {}
+			for _, foe in ipairs(attackers(root)) do
+				if foe.base.Parent and foe.animator.Parent then
+					local one = space(foe, root)
+					one.clips, one.attacking = clips(foe.animator)
+					one.state = condition(foe)
+					list[#list + 1] = one
+				end
+			end
+			-- those who attack first, then the closest
+			table.sort(list, function(a, b)
+				if a.attacking ~= b.attacking then return a.attacking end
+				return a.dist < b.dist
+			end)
+			for i = #list, MAX_ATTACKERS + 1, -1 do list[i] = nil end
+			local record = { outcome = outcome, attackers = list, ping = ping(), size = root.Size, sincePress = sincePress(now) }
+			if outcome == "hit" and not (list[1] and list[1].attacking) then record.parts = suspects(root) end
+			for key, value in pairs(extra or {}) do record[key] = value end
+			Diag.log("sample", record, true)
+		end)
+		if not ok then Diag.lastError = tostring(err) end
+		spent += os.clock() - now
+	end
+	-- Follows the attacks around us, 20 times a second while somebody is within RADIUS
+	local waiting, lastClip = {}, setmetatable({}, { __mode = "k" })
+	local function inside(known, one)
+		if type(known) ~= "table" or not known.reach then return nil end
+		if one.dist > known.reach + 1 then return false end
+		return known.shape == "circle" or one.ahead > -1 and math.abs(one.side) <= (known.width or known.reach) / 2 + 1
+	end
+	local function follow(foe, track, id, root, now)
+		local about, at, trail = card(id, track), track.TimePosition, trails[track]
+		if not trail or at < trail.last - 0.05 then
+			local before = lastClip[foe.animator]
+			trail = { id = id, who = foe.who, last = at, began = now - at / math.max(track.Speed, 0.05), held = 0, path = {}, slow = track.Speed, fast = track.Speed, after = before and now - before.when < 2 and before.id or nil }
+			trails[track], lastClip[foe.animator] = trail, { id = id, when = now }
+		end
+		-- a hold: the clip plays but stands still. took: real seconds since the cast, unlike the clip's own time
+		if trail.seen and at - trail.last < (now - trail.seen) * 0.1 then trail.held += now - trail.seen end
+		trail.took = now - trail.began
+		local one = space(foe, root)
+		local within = inside(about.known, one)
+		if not trail.cast then trail.cast = { at = at, dist = one.dist, ahead = one.ahead, side = one.side, inside = within } end
+		if within and not trail.within then trail.entered = at elseif trail.within and within == false then trail.left = at end
+		trail.within, trail.slow, trail.fast = within, math.min(trail.slow, track.Speed), math.max(trail.fast, track.Speed)
+		if #trail.path < 24 and at - (trail.path[#trail.path - 2] or -1) >= 0.1 then
+			trail.path[#trail.path + 1], trail.path[#trail.path + 2], trail.path[#trail.path + 3] = at, one.ahead, one.side
+		end
+		for n, hit in ipairs(about.hits) do
+			if trail.last < hit and at >= hit and at - hit < 0.15 and #waiting < 12 then
+				one.id, one.at, one.hit, one.seenAt, one.sincePress, one.inside = id, at, n, now, sincePress(now), within
+				waiting[#waiting + 1] = one
+			end
+		end
+		trail.last, trail.seen = at, now
+	end
+	local running = {} -- trails of clips that still play, to notice the ones that stop early
+	local function look()
+		local now = os.clock()
+		if not Diag.enabled or now - lastLook < minGap * 0.9 then return end
+		lastLook = now
+		local root = ourRoot()
+		if not root then return end
+		for i = #waiting, 1, -1 do
+			local one = waiting[i]
+			if math.abs(lastSample - one.seenAt) < 0.35 then table.remove(waiting, i) -- it did touch us, or we answered it
+			elseif now - one.seenAt > 0.35 then
+				table.remove(waiting, i)
+				one.seenAt = nil
+				Diag.log("clear", one)
+			end
+		end
+		for track, trail in pairs(running) do
+			if now - trail.seen > 0.12 then
+				running[track] = nil
+				local first = cards[trail.id] and cards[trail.id].hits[1]
+				if first and trail.last < first - 0.06 and not track.IsPlaying then
+					Diag.log("cut", { id = trail.id, who = trail.who, at = trail.last, hit = first, cast = trail.cast })
+				end
+			end
+		end
+		for _, foe in ipairs(attackers(root)) do
+			if foe.base.Parent and foe.animator.Parent and (foe.base.Position - root.Position).Magnitude < RADIUS then
+				for _, track in ipairs(foe.animator:GetPlayingAnimationTracks()) do
+					local id = not quiet[track.Priority] and not track.Looped and track.Animation and tostring(track.Animation.AnimationId):match("%d+")
+					if id and cards[id] and cards[id].known == "NON_THREATS" then id = nil end
+					if id then
+						follow(foe, track, id, root, now)
+						running[track] = trails[track]
+					end
+				end
+			end
+		end
+	end
+	-- call it when the script guards or dodges: an attack that then misses says nothing about its hitbox
+	function Diag.pressed()
+		lastPress = os.clock()
+	end
+	-- for scripts that name their events: what the server confirmed becomes a sample, DEF_* is our own press
+	local DEFENDED = { PARRY = "parry", PERFECT_PARRY = "parry", PERFECT_BLOCK = "parry", BLOCK = "block", PERFECT_DODGE = "dodge", EVADE = "dodge",
+		HIT = "hit", UNHANDLED_HIT = "hit", GUARD_BREAK = "hit", GUARDBREAK = "hit" }
+	function Diag.verdict(name)
+		name = tostring(name)
+		if name:sub(1, 4) == "DEF_" then Diag.pressed() end
+		if DEFENDED[name] then Diag.sample(DEFENDED[name]) end
+	end
+	local function watch(char)
+		local hum = char:WaitForChild("Humanoid", 10)
+		if not hum or not alive() then return end
+		local health = hum.Health
+		ClientCtx.regConn(hum.HealthChanged:Connect(function(new)
+			local lost = health - new
+			health = new
+			-- bleeding, burning and hunger take small bites
+			if lost > math.max(hum.MaxHealth * 0.015, 1) then Diag.sample("hit", { lost = lost, left = new, max = hum.MaxHealth }) end
+		end))
+	end
+	if LocalPlayer.Character then task.spawn(watch, LocalPlayer.Character) end
+	ClientCtx.regConn(LocalPlayer.CharacterAdded:Connect(watch))
+	every(15, function()
+		if frames > 0 then
+			-- the logger watches its own cost and takes fewer samples when it goes over 1% of the time
+			local share = spent / total
+			minGap = share > 0.01 and math.min(minGap * 2, 1) or math.max(minGap / 2, 0.05)
+			local record = { fps = frames / total, worstMs = worst * 1000, ping = ping(), combatRtt = tonumber(LocalPlayer:GetAttribute("CombatRTT")), loggerMs = spent * 1000, loggerPct = share * 100 }
+			spent = 0
+			if next(tallies) then record.tallies, tallies = tallies, {} end
+			Diag.log("env", record)
+			frames, total, worst = 0, 0, 0
+		end
+		for name, text in pairs(ClientCtx.errors or {}) do Diag.error(name, text) end
+	end)
+	every(0.05, function()
+		local from = os.clock()
+		look()
+		spent += os.clock() - from
+	end)
+	every(CHECKPOINT, checkpoint)
+	every(EVERY, function()
+		Diag.flush()
+		resend()
+	end)
+	task.delay(8, function() if alive() then pcall(resend) end end)
+	ClientCtx.regConn(LocalPlayer.OnTeleport:Connect(function() Diag.flush() end))
+	ClientCtx.regCleanup(Diag.flush)
+end)() end
 
 -- ============================================================================
 -- FLUFFY (CALAMITY) — 04 VISUALPACKET REPLICATOR & PROJECTILE CATALOG (v1321)
@@ -2196,141 +2890,12 @@ end
 -- to deterministic windups, 3D projectile trajectories, AoEs, counters & cancels.
 -- Supports per-Index `branches` & `byKind` dispatch so multi-mechanic modules
 -- never spawn phantom threats on non-attack/post-hit VFX indices.
+-- Data only, no functions: the lookups live in 04b_catalog_lookup.lua.
 -- ============================================================================
 local ReplicatorCatalog = {}
 ClientCtx.ReplicatorCatalog = ReplicatorCatalog
 
 do
-	local pathCache = setmetatable({}, { __mode = "k" })
-
-	function ReplicatorCatalog.keyOf(visualModule)
-		if typeof(visualModule) ~= "Instance" then return nil end
-		local cached = pathCache[visualModule]
-		if cached then return cached end
-		local full = visualModule:GetFullName()
-		local sub = full:match("Replicator%.(.+)$")
-		if not sub then return nil end
-		sub = sub:gsub("%.", "/")
-		sub = sub:gsub("/init$", "")
-		if not ReplicatorCatalog.SPECS[sub] then
-			local hyph = sub:gsub("%s+", "-")
-			if ReplicatorCatalog.SPECS[hyph] then
-				sub = hyph
-			end
-		end
-		pathCache[visualModule] = sub
-		return sub
-	end
-
-	-- Extract true attacker/caster Model from Props.
-	-- IMPORTANT: Check Caster & Attacker BEFORE Character because Shadows.luau
-	-- (Erupt/Clamp/Devour/Crush), SpearPierce.luau & Combat/Hits.luau pass the VICTIM in Character!
-	function ReplicatorCatalog.attackerOf(props)
-		if type(props) ~= "table" then return nil end
-		for _, k in ipairs({ "Caster", "Attacker", "Owner", "Character" }) do
-			local v = props[k]
-			if typeof(v) == "Instance" and v:IsA("Model") then
-				return v
-			end
-		end
-		local by = props.By
-		if typeof(by) == "Instance" and by:IsA("Model") then
-			return by
-		elseif type(by) == "number" then
-			local plr = Players:GetPlayerByUserId(by)
-			if plr and plr.Character then
-				return plr.Character
-			end
-		end
-		for _, k in ipairs({ "Body", "Model" }) do
-			local v = props[k]
-			if typeof(v) == "Instance" and v:IsA("Model") and v ~= props.Victim and v ~= props.Target then
-				return v
-			end
-		end
-		return nil
-	end
-
-	function ReplicatorCatalog.bodyOf(props)
-		if type(props) ~= "table" then return nil end
-		for _, k in ipairs({ "Body", "Model" }) do
-			local v = props[k]
-			if typeof(v) == "Instance" and v:IsA("Model") and v ~= props.Victim and v ~= props.Target then
-				return v
-			end
-		end
-		return nil
-	end
-
-	function ReplicatorCatalog.victimOf(props)
-		if type(props) ~= "table" then return nil end
-		for _, k in ipairs({ "Victim", "Target" }) do
-			local v = props[k]
-			if typeof(v) == "Instance" and v:IsA("Model") then
-				return v
-			end
-		end
-		-- When Caster/Attacker is explicitly set alongside Character, Character is often the victim
-		if (props.Caster ~= nil or props.Attacker ~= nil) and typeof(props.Character) == "Instance" and props.Character:IsA("Model") then
-			if props.Character ~= props.Caster and props.Character ~= props.Attacker then
-				return props.Character
-			end
-		end
-		return nil
-	end
-
-	function ReplicatorCatalog.isSelfAuthored(props, myChar, myUserId)
-		if type(props) ~= "table" then return false end
-		if type(props.By) == "number" and myUserId and props.By == myUserId then
-			return true
-		end
-		-- If explicit Caster/Attacker/Owner exists, judge authorship ONLY from those fields
-		-- (so Shadows Erupt/Clamp/Devour with Caster=Enemy, Character=LocalPlayer is NOT dropped!)
-		if props.Caster ~= nil or props.Attacker ~= nil or props.Owner ~= nil then
-			for _, k in ipairs({ "Caster", "Attacker", "Owner" }) do
-				if props[k] ~= nil and myChar and props[k] == myChar then
-					return true
-				end
-			end
-			return false
-		end
-		if props.Character ~= nil and myChar and props.Character == myChar then
-			return true
-		end
-		for _, k in ipairs({ "Body", "Model" }) do
-			local m = props[k]
-			if typeof(m) == "Instance" and m:IsA("Model") and myUserId then
-				if m:GetAttribute("SummonOf") == myUserId or m:GetAttribute("FullOf") == myUserId then
-					return true
-				end
-			end
-		end
-		return false
-	end
-
-	-- Universal cancel/fizzle/end check on Props
-	-- NOTE: Do NOT put [0] here because skills like BulletBarrage & Upkick use Index=0 as startup!
-	local UNIVERSAL_CANCEL_IDX = {
-		["Off"]     = true,
-		["Cancel"]  = true,
-		["Fizzle"]  = true,
-		["Feinted"] = true,
-		["Whiff"]   = true,
-		["Reset"]   = true,
-		["Stop"]    = true,
-		["Dud"]     = true,
-	}
-
-	function ReplicatorCatalog.isUniversalCancel(props)
-		if type(props) ~= "table" then return false end
-		if props.Cancel == true or props.Fizzled == true or props.Fizzle == true then return true end
-		local idx = props.Index
-		if idx ~= nil and UNIVERSAL_CANCEL_IDX[idx] == true then
-			return true
-		end
-		return false
-	end
-
 	-- Verified Replicator Specifications (100% audited against PlaceVersion 1321)
 	ReplicatorCatalog.SPECS = {
 		-- ====================================================================
@@ -2349,7 +2914,8 @@ do
 			-- Do NOT pre-parry Index="Charge" (held up to 5s); trigger on Ready/Release only
 			branches = {
 				Charge  = { kind = "ignore" },
-				Ready   = { kind = "melee_tele", delay = 0.15, reach = 10.0, width = 7.5, shape = "lane", resp = "parry" },
+				Ready   = { kind = "melee_tele", delay = 0.27, -- landed 0.14 s later than planned (n=72), was 0.15
+					 reach = 10.0, width = 7.5, shape = "lane", resp = "parry" },
 				Release = { kind = "melee_tele", delay = 0.30, diveSpeed = 90, reach = 22.0, width = 7.5, shape = "lane", resp = "parry" },
 				End     = { kind = "cancel" },
 				Hit     = { kind = "cancel" },
@@ -3129,7 +3695,7 @@ do
 				Erupt     = { kind = "aoe", delay = 0.20, radius = 7.0, resp = "dodge", blockBypass = true, isGrab = true },
 				Drop      = { kind = "aoe", delay = 0.80, usePropsTime = true, radius = 26.0, resp = "parry", guardbreak = true },
 				Spray     = { kind = "melee_tele", delay = 0.24, reach = 46.0, width = 16.0, shape = "cone", resp = "parry" },
-				Zone      = { kind = "aoe", delay = 0.80, usePropsTime = true, special = "shadows_zone", radius = 12.0, resp = "parry" },
+				Zone      = { kind = "aoe", delay = 0.80, usePropsTime = true, special = "shadows_zone", radius = 12.0, resp = "parry", lowYield = true }, -- 557 presses, 122 met a hit, mostly blocked
 				Lane      = { kind = "melee_tele", delay = 0.80, usePropsTime = true, reach = 90.0, width = 12.0, shape = "lane", resp = "dodge", guardbreak = true, preferLateral = true },
 				Launch    = { kind = "projectile", isLaunch = true, speed = 150, range = 80, radius = 5.0, resp = "parry" },
 				Sink      = { kind = "cancel" },
@@ -3331,7 +3897,7 @@ do
 		["Abilities/Katana/EveningMoon"] = {
 			kind = "projectile", src = "Katana:EveningMoon",
 			branches = {
-				Start = { kind = "projectile", isWindup = true, delay = 0.40, windupReach = 26, speed = 155, range = 65, radius = 5.5, resp = "parry" },
+				Start = { kind = "projectile", isWindup = true, delay = 0.40, windupReach = 26, speed = 155, range = 65, radius = 5.5, resp = "parry", lowYield = true }, -- 28 presses, 1 met a hit: the wave has its own packet
 				Wave  = { kind = "projectile", isLaunch = true, speed = 155, range = 65, radius = 5.5, resp = "parry" },
 				Cut   = { kind = "ignore" },
 				End   = { kind = "cancel", cancelByIdOnly = true },
@@ -3341,8 +3907,9 @@ do
 		["Abilities/Katana/RendingMoon"] = {
 			kind = "melee_tele", src = "Katana:RendingMoon",
 			branches = {
-				Coil   = { kind = "melee_tele", delay = 0.60, usePropsTime = true, reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
-				Set    = { kind = "melee_tele", delay = 0.62, reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
+				Coil   = { kind = "melee_tele", delay = 0.80, usePropsTime = true, reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
+				Set    = { kind = "melee_tele", delay = 0.66, -- hits after 0.68 s (6 of 9), was 0.62
+					 reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
 				Sweep  = { kind = "melee_tele", delay = 0.19, reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
 				Hit    = { kind = "aoe", delay = 0.06, radius = 13.0, resp = "parry" },
 				Gash   = { kind = "melee_tele", delay = 0.14, reach = 18.0, width = 7.5, shape = "lane", resp = "parry" },
@@ -3372,7 +3939,8 @@ do
 		["Abilities/Katana/RisingCut"] = {
 			kind = "melee_tele", src = "Katana:RisingCut",
 			branches = {
-				Start = { kind = "melee_tele", delay = 0.34, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
+				-- the clip says 0.533, hits came 0.55 s after this packet (n=8), was 0.34
+				Start = { kind = "melee_tele", delay = 0.533, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
 				Swing = { kind = "ignore" },
 				Rise  = { kind = "ignore" },
 				Over  = { kind = "ignore" },
@@ -3402,7 +3970,8 @@ do
 		["Abilities/Tanto/ViperFang"] = {
 			kind = "melee_tele", src = "Tanto:ViperFang",
 			branches = {
-				Start  = { kind = "melee_tele", delay = 0.34, reach = 15.0, width = 6.5, shape = "lane", resp = "parry" },
+				-- hits 0.71 s after this packet (n=8), clip marker 0.667, was 0.34: 3 of 51 presses met a hit
+				Start  = { kind = "melee_tele", delay = 0.68, reach = 15.0, width = 6.5, shape = "lane", resp = "parry" },
 				Lunge  = { kind = "melee_tele", delay = 0.17, reach = 18.0, width = 6.5, shape = "lane", resp = "parry" },
 				Thrust = { kind = "ignore" },
 				Bite   = { kind = "ignore" },
@@ -3463,7 +4032,8 @@ do
 		["Abilities/Strength/DropKick"] = {
 			kind = "melee_tele", src = "Strength:DropKick",
 			branches = {
-				Crouch = { kind = "melee_tele", delay = 0.28, rushLead = 0.33, reach = 40.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				-- hits 0.43 s after this packet (n=7), was 0.28
+				Crouch = { kind = "melee_tele", delay = 0.42, rushLead = 0.33, reach = 40.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
 				Launch = { kind = "melee_tele", delay = 0.56, diveSpeed = 95, reach = 55.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
 				Impact = { kind = "cancel" },
 				Wall   = { kind = "cancel" },
@@ -3755,6 +4325,37 @@ do
 				Stab   = { kind = "ignore" },
 			},
 		},
+		["Bosses/FingerBearer"] = {
+			kind = "aoe", src = "Boss_FingerBearer",
+			-- decompiled in v1339: Swell charges for Time seconds, then the blast covers Radius
+			branches = {
+				Gather = { kind = "ignore" },
+				Swell  = { kind = "aoe", delay = 1.0, usePropsTime = true, radius = 14.0, resp = "parry" },
+				Spears = { kind = "ignore" },
+				Blast  = { kind = "ignore" },
+				Claw   = { kind = "ignore" },
+			},
+		},
+		["Bosses/Yaga"] = {
+			kind = "aoe", src = "Boss_Yaga",
+			branches = {
+				Lob  = { kind = "aoe", delay = 0.6, usePropsTime = true, radius = 8.0, resp = "parry" },
+				Toss = { kind = "ignore" },
+			},
+		},
+		["Curses/Oculus"] = {
+			kind = "aoe", src = "Curse_Oculus",
+			-- decompiled in v1339: the rock flies from the hand to To in Time seconds
+			branches = {
+				Hurl     = { kind = "aoe", delay = 0.8, usePropsTime = true, usePropsToAsCenter = true, radius = 9.0, resp = "parry" },
+				Gaze     = { kind = "ignore" },
+				Shut     = { kind = "ignore" },
+				Burnt    = { kind = "ignore" },
+				Rip      = { kind = "ignore" },
+				DropRock = { kind = "ignore" },
+				Swept    = { kind = "ignore" },
+			},
+		},
 		["Bosses/Mahoraga"] = {
 			kind = "aoe", src = "Boss_Mahoraga:Strike",
 			branches = {
@@ -3810,11 +4411,13 @@ do
 			branches = {
 				-- the slam was only ever blocked, never parried (6 of 6 presses inside the window)
 				Rear    = { kind = "aoe", delay = 0.42, radius = 9.0, resp = "dodge" },
-				Lunge   = { kind = "melee_tele", delay = 0.14, reach = 13.0, width = 7.0, shape = "lane", resp = "parry" },
+				Lunge   = { kind = "melee_tele", delay = 0.35, -- hits after 0.37 s (6 of 6), was 0.14
+					 reach = 13.0, width = 7.0, shape = "lane", resp = "parry" },
 				Dive    = { kind = "melee_tele", delay = 0.12, reach = 13.0, width = 7.0, shape = "lane", resp = "parry", aerialDive = true },
 				Crouch  = { kind = "aoe", delay = 0.76, radius = 8.5, resp = "parry" },
 				Leap    = { kind = "aoe", delay = 0.44, radius = 8.5, resp = "parry", aerialDive = true },
-				Windup  = { kind = "melee_tele", delay = 0.36, reach = 12.0, width = 7.5, shape = "lane", resp = "parry" },
+				Windup  = { kind = "melee_tele", delay = 0.40, -- hits after 0.42 s (5 of 9), was 0.36
+					 reach = 12.0, width = 7.5, shape = "lane", resp = "parry" },
 				Rush    = { kind = "ignore" }, -- only the run-up: the hit is the Bite 0.83 to 0.92 s later, which has its own animation
 				Spit    = { kind = "projectile", isLaunch = true, special = "from_to_proj", speed = 70, range = 45, radius = 3.5, resp = "parry" },
 				Web     = { kind = "projectile", isLaunch = true, special = "from_to_proj", speed = 80, range = 34, radius = 3.5, resp = "parry" },
@@ -3920,6 +4523,163 @@ do
 			},
 		},
 	}
+end
+
+-- ============================================================================
+-- FLUFFY (CALAMITY): 04b CATALOG LOOKUP. Everything that reads 03_anim_catalog.lua and 04_replicator_catalog.lua
+-- ============================================================================
+function AnimCatalog.extractId(animIdStr)
+	if type(animIdStr) ~= "string" then return nil end
+	return string.match(animIdStr, "%d+")
+end
+
+function AnimCatalog.getAttack(numId)
+	return numId and AnimCatalog.ATTACKS[numId] or nil
+end
+
+function AnimCatalog.getCounterStance(numId)
+	return numId and AnimCatalog.COUNTER_STANCES[numId] or nil
+end
+
+function AnimCatalog.isNonThreat(numId)
+	return numId ~= nil and AnimCatalog.NON_THREATS[numId] == true
+end
+
+-- What the logger writes next to a measured clip
+function ClientCtx.catalogEntry(id)
+	return AnimCatalog.ATTACKS[id] or AnimCatalog.COUNTER_STANCES[id] and "COUNTER_STANCES" or AnimCatalog.NON_THREATS[id] and "NON_THREATS" or nil
+end
+
+do
+	local pathCache = setmetatable({}, { __mode = "k" })
+
+	function ReplicatorCatalog.keyOf(visualModule)
+		if typeof(visualModule) ~= "Instance" then return nil end
+		local cached = pathCache[visualModule]
+		if cached then return cached end
+		local full = visualModule:GetFullName()
+		local sub = full:match("Replicator%.(.+)$")
+		if not sub then return nil end
+		sub = sub:gsub("%.", "/")
+		sub = sub:gsub("/init$", "")
+		if not ReplicatorCatalog.SPECS[sub] then
+			local hyph = sub:gsub("%s+", "-")
+			if ReplicatorCatalog.SPECS[hyph] then
+				sub = hyph
+			end
+		end
+		pathCache[visualModule] = sub
+		return sub
+	end
+
+	-- Extract true attacker/caster Model from Props.
+	-- IMPORTANT: Check Caster & Attacker BEFORE Character because Shadows.luau
+	-- (Erupt/Clamp/Devour/Crush), SpearPierce.luau & Combat/Hits.luau pass the VICTIM in Character!
+	function ReplicatorCatalog.attackerOf(props)
+		if type(props) ~= "table" then return nil end
+		for _, k in ipairs({ "Caster", "Attacker", "Owner", "Character" }) do
+			local v = props[k]
+			if typeof(v) == "Instance" and v:IsA("Model") then
+				return v
+			end
+		end
+		local by = props.By
+		if typeof(by) == "Instance" and by:IsA("Model") then
+			return by
+		elseif type(by) == "number" then
+			local plr = Players:GetPlayerByUserId(by)
+			if plr and plr.Character then
+				return plr.Character
+			end
+		end
+		for _, k in ipairs({ "Body", "Model" }) do
+			local v = props[k]
+			if typeof(v) == "Instance" and v:IsA("Model") and v ~= props.Victim and v ~= props.Target then
+				return v
+			end
+		end
+		return nil
+	end
+
+	function ReplicatorCatalog.bodyOf(props)
+		if type(props) ~= "table" then return nil end
+		for _, k in ipairs({ "Body", "Model" }) do
+			local v = props[k]
+			if typeof(v) == "Instance" and v:IsA("Model") and v ~= props.Victim and v ~= props.Target then
+				return v
+			end
+		end
+		return nil
+	end
+
+	function ReplicatorCatalog.victimOf(props)
+		if type(props) ~= "table" then return nil end
+		for _, k in ipairs({ "Victim", "Target" }) do
+			local v = props[k]
+			if typeof(v) == "Instance" and v:IsA("Model") then
+				return v
+			end
+		end
+		-- When Caster/Attacker is explicitly set alongside Character, Character is often the victim
+		if (props.Caster ~= nil or props.Attacker ~= nil) and typeof(props.Character) == "Instance" and props.Character:IsA("Model") then
+			if props.Character ~= props.Caster and props.Character ~= props.Attacker then
+				return props.Character
+			end
+		end
+		return nil
+	end
+
+	function ReplicatorCatalog.isSelfAuthored(props, myChar, myUserId)
+		if type(props) ~= "table" then return false end
+		if type(props.By) == "number" and myUserId and props.By == myUserId then
+			return true
+		end
+		-- If explicit Caster/Attacker/Owner exists, judge authorship ONLY from those fields
+		-- (so Shadows Erupt/Clamp/Devour with Caster=Enemy, Character=LocalPlayer is NOT dropped!)
+		if props.Caster ~= nil or props.Attacker ~= nil or props.Owner ~= nil then
+			for _, k in ipairs({ "Caster", "Attacker", "Owner" }) do
+				if props[k] ~= nil and myChar and props[k] == myChar then
+					return true
+				end
+			end
+			return false
+		end
+		if props.Character ~= nil and myChar and props.Character == myChar then
+			return true
+		end
+		for _, k in ipairs({ "Body", "Model" }) do
+			local m = props[k]
+			if typeof(m) == "Instance" and m:IsA("Model") and myUserId then
+				if m:GetAttribute("SummonOf") == myUserId or m:GetAttribute("FullOf") == myUserId then
+					return true
+				end
+			end
+		end
+		return false
+	end
+
+	-- Universal cancel/fizzle/end check on Props
+	-- NOTE: Do NOT put [0] here because skills like BulletBarrage & Upkick use Index=0 as startup!
+	local UNIVERSAL_CANCEL_IDX = {
+		["Off"]     = true,
+		["Cancel"]  = true,
+		["Fizzle"]  = true,
+		["Feinted"] = true,
+		["Whiff"]   = true,
+		["Reset"]   = true,
+		["Stop"]    = true,
+		["Dud"]     = true,
+	}
+
+	function ReplicatorCatalog.isUniversalCancel(props)
+		if type(props) ~= "table" then return false end
+		if props.Cancel == true or props.Fizzled == true or props.Fizzle == true then return true end
+		local idx = props.Index
+		if idx ~= nil and UNIVERSAL_CANCEL_IDX[idx] == true then
+			return true
+		end
+		return false
+	end
 end
 
 -- ============================================================================
@@ -4343,7 +5103,7 @@ do
 	local MAX_HITS     = 6
 	local RING_SIZE    = 24
 	local MAX_SHIFT    = 0.18 -- a learned hit this close to a catalog hit is the same hit
-	local MAX_REACH    = 24
+	local MAX_STRETCH  = 3 -- studs a learned reach may go past the catalog
 	local SAVE_EVERY   = 30
 	local DIR          = "Fluffy"
 	local SUBDIR       = "Fluffy/calamity"
@@ -4386,8 +5146,9 @@ do
 		learned[animId] = findHits(s.t)
 		local far = table.clone(s.d)
 		table.sort(far)
-		-- second farthest: one freak sample must not stretch the reach
-		reaches[animId] = #far >= MIN_AGREE and math.min(far[#far - 1], MAX_REACH) or nil
+		-- the distance three of four hits came from. The farthest ones are us moving away on our own screen, and a reach
+		-- stretched by them spent parries on swings that never arrive (M1s from beyond 10 studs met a hit 28 of 371 times)
+		reaches[animId] = #far >= MIN_AGREE and far[math.ceil(#far * 0.75)] or nil
 	end
 
 	function HitLearn.addSample(animId, position, studs)
@@ -4419,7 +5180,9 @@ do
 		local track = swing.track
 		-- a parry stops the swing before its packet reaches us
 		local pos = track.IsPlaying and track.TimePosition or now - swing.startedAt
-		if pos > track.Length then return end
+		-- a clip that has run out rests on its last frame, so a hit seen there came from something else. M1s learned a second
+		-- hit at 0.75 s from that and spent 176 parries on it
+		if pos > track.Length - 0.04 then return end
 		local a, v = attacker:FindFirstChild("HumanoidRootPart"), victim and victim:FindFirstChild("HumanoidRootPart")
 		if pos < EARLIEST or not a or not v then return end
 		swing.lastHitAt = now
@@ -4427,7 +5190,41 @@ do
 	end
 
 	-- `listed`: catalog times, or nil for a clip the catalog does not know
-	function HitLearn.hitTimes(animId, listed)
+	-- What the clip itself says, for animations the catalog lacks. Most attacks carry a marker at the hit, moves like
+	-- Toji reaching for a weapon carry other markers and no hit. Returns the hit times, {} when it has markers but no
+	-- hit, false when the clip says nothing, nil while it is still loading
+	local HIT_MARKERS = { Hit = true, HitFrame = true, AttackFrame = true, FinalHit = true }
+	local clipHits = {}
+	function HitLearn.clipHitTimes(animId)
+		if clipHits[animId] ~= nil then
+			local known = clipHits[animId]
+			if type(known) ~= "number" then return known end
+			if os.clock() - known < 0.4 then return nil end
+			return false -- too slow this time, it is there for the next swing
+		end
+		clipHits[animId] = os.clock()
+		task.spawn(function()
+			ClientCtx.elevateThread()
+			local ok, clip = pcall(function()
+				return game:GetService("AnimationClipProvider"):GetAnimationClipAsync("rbxassetid://" .. animId)
+			end)
+			local times, any = {}, false
+			if ok and clip and clip:IsA("KeyframeSequence") then
+				for _, frame in ipairs(clip:GetKeyframes()) do
+					for _, marker in ipairs(frame:GetMarkers()) do
+						any = true
+						if HIT_MARKERS[marker.Name:match("^%a+")] then times[#times + 1] = frame.Time end
+					end
+				end
+				table.sort(times)
+			end
+			clipHits[animId] = any and times or false
+		end)
+		return nil
+	end
+
+	-- `single`: an M1 hits once, whatever else was seen near it
+	function HitLearn.hitTimes(animId, listed, single)
 		local seen = learned[animId]
 		if not seen or not listed then return seen or listed end
 		local out, used = {}, {}
@@ -4440,13 +5237,13 @@ do
 			out[i] = best and seen[best] or t
 		end
 		for j, s in ipairs(seen) do
-			if not used[j] then out[#out + 1] = s end
+			if not used[j] and not single then out[#out + 1] = s end
 		end
 		return out
 	end
 
 	function HitLearn.reach(animId, listed)
-		return math.max(listed, reaches[animId] or 0)
+		return math.clamp(reaches[animId] or 0, listed, listed + MAX_STRETCH)
 	end
 
 	function HitLearn.save()
@@ -4460,7 +5257,20 @@ do
 	end
 
 	local ok, stored = pcall(function()
-		return isfile(FILE) and HttpService:JSONDecode(readfile(FILE)) or {}
+		-- An AnimationId keeps its clip when the game updates, so what older versions taught still holds. Newest first
+		local files, all = {}, {}
+		for _, path in ipairs(type(listfiles) == "function" and isfolder(SUBDIR) and listfiles(SUBDIR) or { isfile(FILE) and FILE or nil }) do
+			local version = tonumber(tostring(path):match("hit_times_(%d+)%.json$"))
+			if version and version <= game.PlaceVersion then files[#files + 1] = { version = version, path = path } end
+		end
+		table.sort(files, function(a, b) return a.version > b.version end)
+		for _, file in ipairs(files) do
+			local read, old = pcall(function() return HttpService:JSONDecode(readfile(file.path)) end)
+			for animId, s in pairs(read and type(old) == "table" and old or {}) do
+				if type(s) == "table" and type(s.t) == "table" and (not all[animId] or #all[animId].t < MIN_AGREE) then all[animId] = s end
+			end
+		end
+		return all
 	end)
 	for animId, s in pairs(ok and type(stored) == "table" and stored or {}) do
 		if type(s) == "table" and type(s.t) == "table" and type(s.d) == "table" and #s.t == #s.d then
@@ -4596,6 +5406,13 @@ do
 		entry.clk  = math.floor(os.clock() * 1000 + 0.5) / 1000
 		entry.ts   = os.date("%H:%M:%S")
 		entry.ping = ClientCtx.getPingMs()
+		local Diag = ClientCtx.Diag
+		if Diag and Diag.enabled then
+			local copy, skipped = table.clone(entry), entry.kind == "SKIP"
+			copy.clk, copy.ts = nil, nil
+			Diag.log(skipped and "skip" or "defense", copy, not skipped)
+			Diag.verdict(entry.ev or entry.kind)
+		end
 		local logs = Telemetry.logs
 		logs[#logs + 1] = entry
 		if #logs > Telemetry.maxRetained then
@@ -4934,7 +5751,7 @@ do
 		cfg = cfg or S.parry
 		local pWin = tonumber(effParryWin) or AC_LIMITS.guard.baseParryWindowSec
 		local pingSec = (math.clamp(tonumber(pingMs) or 55, 0, 650)) / 1000
-		local pingCompSec = (cfg.pingComp ~= false) and (pingSec * (tonumber(cfg.pingWeight) or 0.92)) or 0
+		local pingCompSec = (cfg.pingComp ~= false) and (pingSec * (tonumber(cfg.pingWeight) or 1)) or 0
 		local leadSec = (tonumber(cfg.leadMs) or 18) / 1000
 		-- Zero extra pad at 45-60+ FPS; smooth EMA absorbs up to +45ms sustained low-FPS without GC-spike feint baits!
 		local dtPad = math.clamp(math.max(0, (tonumber(lagDt) or 0) - 0.022) * 0.90, 0, 0.045)
@@ -4971,6 +5788,12 @@ do
 		local mustDodge = (threat.unparryable == true)
 			or (threat.isGrab == true)
 			or (threat.resp == "dodge")
+
+		-- Some swings hardly ever reach us (one in ten or less in the logs). A parry that meets nothing costs 1.5 s in which
+		-- everything else can only be blocked, so those get a guard while the parry is recharging, never the parry itself
+		if threat.lowYield and not mustDodge and defState.canParry and not defState.ourBlockHeld then
+			return nil, "rarely lands"
+		end
 
 		local canGuardBlock = (defState.canBlock == true)
 			and (not threat.unparryable)
@@ -5253,14 +6076,17 @@ do
 			if not seen and (not isAction or clipLen < 0.26 or clipLen > 2.40) then
 				return
 			end
+			local marked = not seen and HitLearn.clipHitTimes(numId)
+			if not seen and (marked == nil or marked and #marked == 0) then return end -- asked again on the next sweep
 			local wName = tostring(model:GetAttribute("Weapon") or "Fist")
 			-- Never pull 72-140st firearm range for unmapped animations (prevents weapon swaps triggering from 70st!)
 			local wReach = AnimCatalog.WEAPON_REACH[wName] or 8.5
 			spec = {
 				src    = ("Dynamic:%s(%s)"):format(wName, numId),
 				cat    = "dynamic_action",
-				hitAt  = seen and seen[1] or math.clamp(clipLen * 0.42, 0.22, 0.54),
+				hitAt  = seen and seen[1] or marked and marked[1] or math.clamp(clipLen * 0.42, 0.22, 0.54),
 				len    = clipLen,
+				multiHits = marked and #marked > 1 and { table.unpack(marked, 2, 6) } or nil,
 				reach  = wReach + 1.5,
 				width  = 7.0,
 				shape  = "lane",
@@ -5357,7 +6183,7 @@ do
 				hitTimes[#hitTimes + 1] = mh
 			end
 		end
-		hitTimes = HitLearn.hitTimes(numId, hitTimes)
+		hitTimes = HitLearn.hitTimes(numId, hitTimes, spec.cat == "weapon_m1")
 
 		local trigMap = (not isLooped) and engineState.triggeredTracks[track] or nil
 		local trackUid = instUid(track)
@@ -5387,6 +6213,8 @@ do
 						looped             = (spec.looped == true) or (track.Looped == true),
 						condFollowup       = spec.condFollowup == true,
 						aerialDive         = spec.aerialDive == true,
+						lowYield           = spec.lowYield == true,
+						maxUp              = spec.maxUp,
 						hitTime            = now + remSec,
 						bornAt             = now,
 						src                = hitIdx > 1 and (spec.src .. "#H" .. hitIdx) or spec.src,
@@ -6134,6 +6962,7 @@ do
 			t0CompSec           = preElapsed,
 			hitTimeLockedByRepl = true,
 			aerialDive          = spec.aerialDive == true,
+			lowYield            = spec.lowYield == true,
 			groundOnly          = spec.groundOnly == true,
 			src                 = (subKey or props.Index) and ((spec.src or key) .. ":" .. tostring(subKey or props.Index)) or (spec.src or key),
 			reach               = reach,
@@ -6237,11 +7066,16 @@ do
 			if not S.parry.parryAoE or type(props.Points) ~= "table" then return true end
 			local tell = math.clamp(tonumber(props.Tell) or 0.40, 0.08, 1.8)
 			local step = math.clamp(tonumber(props.Step) or 0.04, 0.01, 0.35)
+			-- They run towards us one after the other and only the one below us hits. Answering all 17 took 64 casts about
+			-- 1,000 presses, 27 of them met a hit
+			local nearest, nearestAt, nearestDist = nil, nil, math.huge
 			for i, pt in ipairs(props.Points) do
 				local at = (typeof(pt) == "Vector3" and pt) or (type(pt) == "table" and typeof(pt.At) == "Vector3" and pt.At) or nil
-				if at then
-					spawnTimedThreat(key, spec, props, attacker, entityCat, at, Vector3.new(0, 0, -1), tell + (i - 1) * step, 8.5, 8.5, "circle", preElapsed, now, "Root" .. i)
-				end
+				local dist = at and (at - myHrp.Position).Magnitude
+				if dist and dist < nearestDist then nearest, nearestAt, nearestDist = i, at, dist end
+			end
+			if nearest then
+				spawnTimedThreat(key, spec, props, attacker, entityCat, nearestAt, Vector3.new(0, 0, -1), tell + (nearest - 1) * step, 8.5, 8.5, "circle", preElapsed, now, "Root")
 			end
 			return true
 		elseif sp == "plants_buds" then
@@ -6765,6 +7599,9 @@ do
 		end
 		if spec.snapLockon and attacker then
 			ParryEngine.activeThreats[("LOCK:%s:%s"):format(instUid(attacker), spec.snapLockon)] = nil
+			-- The shot arrives together with the hit its aim announced (5 of 5 on Toji), so that one was answered already
+			-- and another press would only waste the next parry
+			if now - (engineState.lastLockonBy[attacker] or 0) < 0.7 then return end
 		end
 
 		-- Special multi-object / custom prop dispatch
@@ -6886,6 +7723,7 @@ do
 						-- casters turn to us while charging: two live hits began with their back to us
 						lockedOnMe          = live and wReach > 24 and npcIsAfterMe(attacker),
 						src                 = (spec.src or key) .. ":Charge",
+						lowYield            = spec.lowYield == true,
 						reach               = math.max(wReach, 14),
 						width               = math.max((spec.radius or 4.5) * 2.2, 9.0),
 						shape               = (wReach > 24) and "cone" or "ray",
@@ -7099,6 +7937,7 @@ do
 				if spec.isGrab then existing.isGrab = true end
 				if spec.preferLateral then existing.preferLateral = true end
 				if spec.guardbreak then existing.guardbreak = true end
+				if spec.aerialDive then existing.aerialDive = true end
 				return
 			end
 
@@ -7147,6 +7986,8 @@ do
 				blockBypass = ref.blockBypass == true,
 				guardOnly   = isGuardOnly,
 				maxHold     = longHit and holdSec or nil,
+				-- A skill that lands later than planned still meets the guard. A parry lets go at the usual time
+				extraHold   = (not ref.blockBypass and not ref.guardbreak and not tostring(ref.src):find(":M1_", 1, true)) and 0.22 or 0,
 				wasSwinging = defState.swinging == true,
 				hitEta      = candidate.eta,
 				effParryWin = effParryWin,
@@ -7197,6 +8038,10 @@ do
 						weapon    = defState.weapon,
 						moveSpeed = defState.moveSpeed,
 						swinging  = defState.swinging,
+						doing     = defState.doing,
+						feintCd   = defState.feintCd,
+						ourGuard  = defState.ourBlockHeld,
+						above     = candidate.above and round1(candidate.above) or nil,
 					},
 				})
 				ParryEngine.lastAction = {
@@ -7266,6 +8111,10 @@ do
 						weapon    = defState.weapon,
 						moveSpeed = defState.moveSpeed,
 						swinging  = defState.swinging,
+						doing     = defState.doing,
+						feintCd   = defState.feintCd,
+						ourGuard  = defState.ourBlockHeld,
+						above     = candidate.above and round1(candidate.above) or nil,
 					},
 				})
 				ParryEngine.lastAction = {
@@ -7502,6 +8351,19 @@ do
 								end
 							end
 
+							-- A flying curse plays its bite while it still hovers 13 studs above. A parry spent on that costs 1.5 s of
+							-- cooldown, so wait until it comes down: the dive has its own packet
+							local above = origin.Y - myPos.Y
+							-- The same for any swing from high up: 52 of 647 presses met a hit from 7 studs above, two of three level with us
+							local tall = attHrp and math.max(1, attHrp.Size.Y / 2) or 1
+							local maxUp = math.max((th.maxUp or 7) * tall, th.maxDy or 0)
+							if inBox and th.shape == "lane" and not th.aerialDive and not th.lockedOnMe
+								and (above > maxUp or th.maxUp and above < -maxUp)
+							then
+								inBox = false
+							end
+							th.above = above
+
 							th.lastDist = curDist
 							th.lastInBox = inBox
 
@@ -7526,6 +8388,7 @@ do
 									facingDeg = facingDeg,
 									origin    = origin,
 									dir       = dir,
+									above     = above,
 								}
 							end
 						end
@@ -7601,8 +8464,10 @@ do
 
 		if S.parry.enabled and #candidates > 0 then
 			local defState = GameAdapter.getDefenseState()
-			local preFeintLead = math.clamp((pingMs / 1000) + 0.055, 0.115, 0.21)
-			local feintWaitFloor = math.max(0.055, pingCompSec * 0.78)
+			-- Parries during our own swing: 30%, once the feint has ended it 81%, with the feint still on its way 13%. So it goes
+			-- out as soon as the attack is seen, and the wait for it never makes the press late
+			local preFeintLead = math.clamp((pingMs / 1000) + 0.12, 0.18, 0.50)
+			local feintWaitFloor = math.max(0.055, pingCompSec + 0.045)
 			local turning = false
 			for i = 1, #candidates do
 				local bestCandidate = candidates[i]
@@ -7638,6 +8503,13 @@ do
 						turnToThreat(myHrp)
 					end
 					-- Layer A Proactive Pre-Feint: cancel own M1 swing ~115-210ms BEFORE trigger window so server clears Swing first!
+					-- While we charge cursed energy a guard is refused (17% parried), and letting go takes a round trip as well
+					if bestCandidate.effEta <= (winSec + preFeintLead) and now - (engineState.chargeCutAt or 0) > 0.25
+						and GameAdapter.castingState(GameAdapter.getLocalBehavior()) == "ChargingCE"
+					then
+						engineState.chargeCutAt = now
+						GameAdapter.setHoldAction("Charge", false)
+					end
 					if defState.swinging and S.parry.feintOwnSwing and bestCandidate.effEta <= (winSec + preFeintLead) and bestCandidate.eta >= -0.02 then
 						if (now - (GameAdapter.lastFeintFireAt or 0)) >= 0.24 then
 							GameAdapter.tapFeint()
@@ -7645,7 +8517,10 @@ do
 					end
 					-- ArenaLab v7 + live v1328 server_hit late-floor guard: do not burn whiff cooldown on an already-past hit
 					-- when our block isn't held and ping makes server arrival impossible.
-					if (action == "Parry" or action == "Block") and (not GameAdapter.ourBlockHeld) and bestCandidate.eta < -0.008 and pingMs >= 50 then
+					-- A press that would arrive 120 ms after the hit parried 8% and cost the cooldown for the next one
+					if (action == "Parry" or action == "Block") and (not GameAdapter.ourBlockHeld) and pingMs >= 50
+						and bestCandidate.eta < math.max(-0.008, pingMs / 1000 - 0.12)
+					then
 						ref.lastGateReason = "late_floor_skip"
 					elseif bestCandidate.effEta <= winSec and bestCandidate.eta >= -0.042 then
 						-- Wait briefly for in-flight Feint to replicate Swing=nil instead of burning a 0ms server-dropped Block/Dash
@@ -8343,6 +9218,85 @@ do (function()
 			end)
 		end)
 		return true
+	end
+
+	-- Hop through the game's own server list, the only one that says which version a server runs. Returns what it is doing.
+	-- maxVersion: the newest version we want, 0 for any
+	local VISITED_FILE, vHop = "Fluffy/calamity/visited_servers.json", nil
+	local function visitedServers()
+		local ok, list = pcall(function() return HttpService:JSONDecode(readfile(VISITED_FILE)) end)
+		local fresh = {}
+		for job, at in pairs(ok and type(list) == "table" and list or {}) do
+			if type(at) == "number" and os.time() - at < 420 then fresh[job] = at end -- most bosses are back after that
+		end
+		return fresh
+	end
+	function Guards.versionHop(maxVersion)
+		local now = os.clock()
+		if vHop then
+			if now < vHop.till then return vHop.status end
+			if vHop.conn then vHop.conn:Disconnect() end
+			vHop = nil
+		end
+		local titan = ReplicatedStorage:FindFirstChild("Titan")
+		local remotes = titan and titan:FindFirstChild("Remotes")
+		local remote = remotes and remotes:FindFirstChild("Servers")
+		if not remote then return "No server list here" end
+		maxVersion = tonumber(maxVersion) or 0
+		local hop = { status = "Looking for a server...", till = now + 12 }
+		vHop = hop
+		local queue, visited = nil, visitedServers()
+		visited[game.JobId] = os.time() + (ClientCtx.getPingMs() > 250 and 3600 or 0) -- not back to a slow one for an hour
+
+		local function joinNext()
+			if not isAliveEpoch() or vHop ~= hop then return end
+			local server = table.remove(queue, 1)
+			if not server then
+				hop.status, hop.till = "No free server found, trying again soon", os.clock() + 20
+				return
+			end
+			hop.job, visited[server.Job] = server.Job, os.time()
+			pcall(function()
+				if not isfolder("Fluffy") then makefolder("Fluffy") end
+				if not isfolder("Fluffy/calamity") then makefolder("Fluffy/calamity") end
+				writefile(VISITED_FILE, HttpService:JSONEncode(visited))
+			end)
+			hop.status, hop.till = ("Joining a v%d server (%d/%d)"):format(server.Version, server.Players, server.Max), os.clock() + 30
+			remote:FireServer("join", server.Job)
+		end
+
+		hop.conn = regConn(remote.OnClientEvent:Connect(function(kind, data)
+			if vHop ~= hop or type(data) ~= "table" then return end
+			if kind == "list" and not queue then
+				queue = {}
+				local mode
+				for _, s in pairs(data.Servers or {}) do if s.Here then mode = s.Mode end end
+				for _, s in pairs(data.Servers or {}) do
+					local version, players = tonumber(s.Version) or 0, tonumber(s.Players) or 0
+					if version > 0 and (maxVersion == 0 or version <= maxVersion) and not s.Private and not s.Here and not visited[s.Job]
+						and players >= 1 and players < (tonumber(s.Max) or 25) - 1 and (mode == nil or s.Mode == mode)
+					then
+						queue[#queue + 1] = s
+					end
+				end
+				table.sort(queue, function(a, b) return a.Players < b.Players end) -- fewer players, fewer bosses taken
+				while #queue > 12 do table.remove(queue) end
+				joinNext()
+			elseif kind == "hop" and queue and (data.Kind == "refused" or data.Kind == "failed") then
+				local why = tostring(data.Why)
+				if why == "full" or why == "gone" or why == "failed" then -- the list lags behind, old servers close all the time
+					hop.status, hop.till = "That server was " .. why .. ", next one...", os.clock() + 30
+					task.delay(why == "gone" and 1.5 or 4, joinNext)
+				else -- just out of a fight, or asked too soon: the server itself is fine
+					visited[hop.job] = nil
+					pcall(writefile, VISITED_FILE, HttpService:JSONEncode(visited))
+					if why == "busy" then GameAdapter.unstick() end
+					hop.status, hop.till = "Can't leave yet, trying again soon", os.clock() + (why == "busy" and 3 or 4)
+				end
+			end
+		end))
+		remote:FireServer("list")
+		return hop.status
 	end
 
 	function Guards.refreshStaffAction()
@@ -10028,12 +10982,21 @@ do (function()
 			local okSz, inSz = pcall(GameAdapter.SafeZone.At, goalPos)
 			if okSz and inSz == true then return false end
 		end
+		-- Let the place load first. Jumping into an unloaded one freezes the whole game with "Gameplay Paused"
+		local prep = teleport.prep
+		if not prep or (prep.goal - goalPos).Magnitude > 40 or now - prep.at > 12 then
+			prep = { goal = goalPos, at = now }
+			teleport.prep = prep
+			regTask(task.spawn(function()
+				pcall(LocalPlayer.RequestStreamAroundAsync, LocalPlayer, goalPos, 2)
+				prep.done = true
+			end))
+		end
+		if not prep.done and now - prep.at < 2 then return true end
+		teleport.prep = nil
 		teleport.from = hrp.Position
 		teleport.pin = goalPos
 		teleport.startedAt = now
-		regTask(task.spawn(function()
-			pcall(LocalPlayer.RequestStreamAroundAsync, LocalPlayer, goalPos, 3)
-		end))
 		hrp.CFrame = hrp.CFrame.Rotation + goalPos
 		return true
 	end
@@ -10190,6 +11153,11 @@ do (function()
 				if not spot and BossWhereMod then
 					local okW, res = pcall(BossWhereMod, b.Key)
 					if okW and typeof(res) == "Vector3" then spot = res end
+				end
+				-- The journal only knows the cave entrance, Megumi sits 270 studs further in
+				if not spot and key == "megumi" then
+					local seat = followWorkspacePath({ "Map", "Setup", "ChallengeGrounds", "Megumi" })
+					if typeof(seat) == "Vector3" then spot = seat end
 				end
 				if not spot and typeof(b.Door) == "Vector3" then spot = b.Door end
 				if not spot and typeof(gate) == "Vector3" then spot = gate end
@@ -12138,7 +13106,7 @@ do (function()
 			end
 		end))
 
-		-- Auto-confirm BossRoom invites & cutscenes (EC-087, EC-088)
+		-- Auto-confirm BossRoom invites (EC-087)
 		local bossRoomRem = getRemote("BossRoom", "RemoteEvent")
 		if bossRoomRem then
 			regConn(bossRoomRem.OnClientEvent:Connect(function(opts)
@@ -12152,15 +13120,9 @@ do (function()
 							end)
 						end
 					end)
-				elseif opts.K == "Cutscene" and opts.Id ~= nil then
-					task.delay(0.8, function()
-						if isAliveEpoch() and isFarmRunning() and not ClientCtx.StaffPaused then
-							pcall(function()
-								bossRoomRem:FireServer({ K = "Done", Id = opts.Id })
-							end)
-						end
-					end)
 				end
+				-- Never answer "Done" to a cutscene for the game: that starts the fight while the cutscene still holds us
+				-- for 4 s, exactly the seconds the boss's body is ours. The game says it itself once we can move
 			end))
 		end
 
@@ -13272,7 +14234,7 @@ do (function()
 
 		local myPos = myHrp.Position
 		local maxRange = math.clamp(tonumber(S.farm.instaKillRange) or 120, 15, 250)
-		local rawThreshold = math.clamp(tonumber(S.farm.instaKillThreshold) or 85, 5, 100)
+		local rawThreshold = math.clamp(tonumber(S.farm.instaKillThreshold) or 100, 5, 100)
 
 		local seen = {}
 		local pool = {}
@@ -13314,9 +14276,11 @@ do (function()
 					end
 					glowCandidates[#glowCandidates + 1] = { model = m, owned = owned, dist = dist }
 
-					local effThreshold = isBoss and math.min(rawThreshold, 92) or rawThreshold
+					-- A boss is anchored until the fight starts. Then whoever stands next to it runs its body, and one hit is
+					-- enough: Toji, Hanami and Maki died at 99.6 to 99.8% health, 15 to 40 ms after we owned and hurt them (v1339)
+					local effThreshold = rawThreshold
 					local hpPct = (curHp / math.max(maxHp, 1)) * 100
-					local damaged = (curHp < maxHp - 0.5)
+					local damaged = (curHp < maxHp - 0.1)
 					local thresholdMet = (not isBoss and rawThreshold >= 100) or (damaged and hpPct <= effThreshold)
 					local labelName = getPrettyEnemyName(m)
 
@@ -13399,6 +14363,36 @@ do (function()
 			or (("Ready · %d/%d owned · %d kills"):format(ownedNear, totalNear, InstaKill.kills))
 	end
 
+	-- A flat step in front of somebody, whatever way the body leans
+	local function frontOf(root, studs)
+		local look = root.CFrame.LookVector * Vector3.new(1, 0, 1)
+		look = look.Magnitude > 0.05 and look.Unit or Vector3.new(0, 0, -1)
+		return root.Position + look * studs + Vector3.new(0, 0.4, 0)
+	end
+
+	-- We run a boss's body only at the start of the fight, for 0.55 s on Naoya and about 3 s on Toji, and Insta Kill needs
+	-- one hit inside that time. So punch without a pause until the first one lands, already while the fight is starting
+	local lastOpenerAt = 0
+	local function swingOpener(myHrp, targetPos, now)
+		if now - lastOpenerAt < 0.16 then return end
+		lastOpenerAt, lastM1At = now, now
+		local dir = targetPos - myHrp.Position
+		GameAdapter.tapAction("M1", "Default", dir.Magnitude > 0.05 and dir.Unit or myHrp.CFrame.LookVector)
+	end
+
+	-- When the first punch of the weapon in hand lands, by our own catalog
+	local firstHitAt = {}
+	local function firstPunchSec(myChar)
+		local weapon = tostring(myChar:GetAttribute("Weapon") or "Fist")
+		if firstHitAt[weapon] == nil then
+			firstHitAt[weapon] = 0.35
+			for _, spec in pairs(ClientCtx.AnimCatalog.ATTACKS) do
+				if spec.src == weapon .. ":M1_1" then firstHitAt[weapon] = spec.hitAt end
+			end
+		end
+		return firstHitAt[weapon]
+	end
+
 	local function engageEnemy(myChar, myHrp, targetModel, targetHrp, curHp, maxHp, dt, now)
 		local lim = AC_LIMITS.automation
 
@@ -13422,6 +14416,36 @@ do (function()
 		end
 
 		stopChargingCe()
+
+		-- The first seconds of a boss fight belong to the first punch, before dodging or guarding
+		local opening = sustainState.bossOpening
+		if S.farm.instaKill and Automation.activeTask == "Boss Farm" and curHp >= maxHp - 0.1 and myChar:GetAttribute("HasWeapon") == true
+			and (targetHrp.Position - myHrp.Position).Magnitude <= 11.5
+		then
+			local myHum = myChar:FindFirstChildOfClass("Humanoid")
+			local myHp = myHum and myHum.Health or 0
+			if not opening or opening.name ~= targetModel.Name or now - opening.at > 30 then
+				opening = { name = targetModel.Name, at = now, hp = myHp }
+				sustainState.bossOpening = opening
+			end
+			-- Only until its first hit on us: from then on guarding matters more than the first punch
+			-- A body that is still ours can still be finished, for up to 4.5 s after a cutscene
+			local long = isEntityNetworkOwned(targetHrp) and 5 or 1.5 + ClientCtx.getPingMs() / 1000
+			if now - opening.at < long and myHp >= opening.hp - 0.5 then
+				swingOpener(myHrp, targetHrp.Position, now)
+				Movement.setFarmDriving(true)
+				Movement.stepTowardPoint(myChar, myHrp, frontOf(targetHrp, 3.2), S.move.tweenSpeed, dt, 0, targetHrp.Position)
+				Automation.status = ("Opening on %s..."):format(getPrettyEnemyName(targetModel))
+				return true
+			end
+		end
+		-- Of 23 fights Insta Kill hadn't won after 8 s, 20 ended with us dead, up to a minute later. Unless the boss is
+		-- really losing health, starting over is faster
+		if S.farm.instaKill and Automation.activeTask == "Boss Farm" and opening and opening.name == targetModel.Name
+			and now - opening.at > 9 and now - opening.at < 30 and curHp > maxHp * 0.9 and not isEntityNetworkOwned(targetHrp)
+		then
+			sustainState.giveUpAt = now
+		end
 
 		-- Step out of a burst or burning ground; guard and dash keep working on the way
 		local zone = ParryEngine.dangerZones[targetModel]
@@ -13451,7 +14475,8 @@ do (function()
 			return false
 		end
 		local distSetting = math.clamp(tonumber(S.farm.distance) or 6, 3, 14)
-		local style = tostring(S.farm.style or "Stay Below")
+		local bossFight = Automation.activeTask == "Boss Farm" and not S.farm.rerollFarm
+		local style = tostring(bossFight and S.farm.bossStyle or S.farm.style or "Stay Below")
 		local tCF = targetHrp.CFrame
 		local tPos = tCF.Position
 
@@ -13471,6 +14496,9 @@ do (function()
 				tPos.Z - backFlat.Z * 0.45
 			)
 			underneathActive = ((tPos - myHrp.Position).Magnitude <= distSetting + 10)
+		elseif style == "Stay In Front" then
+			dismountUnderneathIfNeeded(myChar, myHrp)
+			desiredPos = frontOf(targetHrp, math.min(distSetting, 4.5))
 		elseif style == "Hover Above" then
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			desiredPos = tPos + Vector3.new(0, math.clamp(distSetting, 5.0, 7.5), 0) -- EC-040
@@ -13538,6 +14566,10 @@ do (function()
 
 		-- Offensive actions (skills up to 26st, melee M1/Critical inside close range; clear of defense-yield and counter-stance)
 		if rawDist > 26 then return true end
+		if bossFight and S.farm.instaKill and curHp >= maxHp - 0.1 and rawDist <= 11.5 and myChar:GetAttribute("HasWeapon") == true then
+			swingOpener(myHrp, tPos, now)
+			return true
+		end
 		if yieldDef then return true end
 		if ParryEngine.isInCounterStance(targetModel, now) then -- EC-014
 			Automation.status = ("Waiting out %s's counter..."):format(enemyLabel)
@@ -13838,6 +14870,8 @@ do (function()
 		if not bt then return true end
 		local low = tostring(nameOrKey or ""):lower()
 		if low == "" then return false end
+		-- Gojo only takes a fight from level 50
+		if low:find("gojo", 1, true) and (tonumber(LocalPlayer:GetAttribute("Level")) or 1) < 50 then return false end
 		for label, on in pairs(bt) do
 			if on == true then
 				local lLow = tostring(label):lower()
@@ -13849,6 +14883,116 @@ do (function()
 					return true
 				end
 			end
+		end
+		return false
+	end
+
+	local BOSS_REST_SEC = 240 -- a boss we challenged stands there again sooner, but turns us down until then, won or lost
+	local bossState = { skipUntil = {}, restUntil = {}, restKey = nil, refused = 0, losses = {}, opener = nil, last = nil, killedAt = -100, endedAt = -100, started = nil, fight = nil }
+
+	local function bossKeyOf(m)
+		return tostring(m:GetAttribute("BossId") or m:GetAttribute("ChallengeBoss") or ""):lower()
+	end
+
+	-- Boss cutscenes take 6 to 10 s each. The game ends one once its camera clip has less than EndEarly left, so with a big
+	-- EndEarly it ends on its first frame, frees us and starts the fight the normal way
+	local cutscene = { short = { EndEarly = 99, Lead = 0, SoundWait = 0 }, knobs = nil, was = nil }
+	local function setShortCutscenes(on)
+		if on == (cutscene.was ~= nil) then return end
+		if not on then
+			for name, value in pairs(cutscene.was) do cutscene.knobs[name] = value end
+			cutscene.was = nil
+			return
+		end
+		if cutscene.knobs == nil then
+			cutscene.knobs = false
+			pcall(function()
+				local knobs = require(ReplicatedStorage.Utilities.Visuals.BossCutscene).Knobs
+				if type(knobs) == "table" and not table.isfrozen(knobs) and type(knobs.EndEarly) == "number" then cutscene.knobs = knobs end
+			end)
+		end
+		if not cutscene.knobs then return end
+		cutscene.was = {}
+		for name, value in pairs(cutscene.short) do cutscene.was[name], cutscene.knobs[name] = cutscene.knobs[name], value end
+	end
+	ClientCtx.Cleanups[#ClientCtx.Cleanups + 1] = function() setShortCutscenes(false) end
+
+	-- The death screen waits for Continue, and a knockdown leaves us lying for 9 s to get up with 1 HP. Both are cut short
+	-- with the game's own buttons. Only with endless lives, and the reset only while farming bosses
+	local respawnState = { char = nil, deadAt = -100, sentAt = -100, resetAt = -100 }
+	local function stepFastRespawn(now)
+		local ch = LocalPlayer.Character
+		if not S.farm.fastRespawn or not ch or LocalPlayer:GetAttribute("LifeMode") ~= "infinite"
+			or LocalPlayer:GetAttribute("InGoodwill") == true or LocalPlayer:GetAttribute("InCrucible") == true
+		then
+			return false
+		end
+		local hum = ch:FindFirstChildOfClass("Humanoid")
+		if ch:GetAttribute("Dead") == true or ch:GetAttribute("Died") or (hum and hum.Health <= 0) then
+			if respawnState.char ~= ch then
+				respawnState.char, respawnState.deadAt, respawnState.sentAt = ch, now, -100
+				local key = bossState.last and bossKeyOf(bossState.last)
+				if key then
+					bossState.losses[key] = (bossState.losses[key] or 0) + 1
+					if bossState.losses[key] >= 2 then -- twice in a row is enough, the others come first
+						bossState.losses[key], bossState.skipUntil[key] = nil, now + 180
+					end
+				end
+			end
+			if now - respawnState.deadAt > 0.3 and now - respawnState.sentAt > 2 then
+				respawnState.sentAt = now
+				local card = getRemote("DeathCard", "RemoteEvent")
+				if card then pcall(card.FireServer, card, "continue") end
+			end
+			return true, "Respawning..."
+		end
+		local giveUp = now - (sustainState.giveUpAt or -100) < 0.5
+		if S.farm.autoBoss and (giveUp or ch:GetAttribute("KnockedDown") == true) and not RaidHelper.isActive() then
+			if now - respawnState.resetAt > 1.5 then
+				respawnState.resetAt = now
+				local packet = GameAdapter.HealthPacket
+				if packet and packet.ResetRequest then pcall(function() packet.ResetRequest:Fire() end) end
+				-- turned down while in combat, so our own body ends it
+				if hum then
+					pcall(hum.ChangeState, hum, Enum.HumanoidStateType.Dead)
+					hum.Health = 0
+				end
+			end
+			return true, giveUp and "Not winning this one, starting over..." or "Knocked down, respawning..."
+		end
+		return false
+	end
+
+	-- "Mei Mei" and "meimei" are the same boss
+	local function bossWord(s) return (tostring(s or ""):lower():gsub("[^%a]", "")) end
+
+	-- A boss belongs to whoever challenged it, and only their party gets paid. Ours: the game wrote its name on us
+	-- (InBossFight = "Hanami"), or we just pressed the prompt for it. The body can stream out and back in, its name stays
+	local function isOurBossFight(m, now)
+		if bossState.fight == m.Name then return true end
+		local started = bossState.started
+		local ours = started and now < started.till and (started.key == bossKeyOf(m) or started.key == "megumi" and tostring(m:GetAttribute("Boss")) == "Mahoraga")
+		local fight = LocalPlayer:GetAttribute("InBossFight")
+		if not ours and fight ~= nil then ours = bossWord(fight) == bossWord(m:GetAttribute("Boss")) end
+		if ours then bossState.fight = m.Name end
+		return ours == true
+	end
+
+	-- Somebody else is on it: their InBossFight carries its name, which we see from anywhere, or its body is up and fighting
+	local function isBossBusy(key, name, now)
+		if bossWord(LocalPlayer:GetAttribute("InBossFight")) == bossWord(name) then return false end
+		local world = Workspace:FindFirstChild("World")
+		local ents = world and world:FindFirstChild("Entities")
+		for _, m in ipairs(ents and ents:GetChildren() or {}) do
+			if m:IsA("Model") and bossKeyOf(m) == key and m:GetAttribute("BossHeld") ~= true and m:GetAttribute("Slain") ~= true
+				and not isOurBossFight(m, now)
+			then
+				return true
+			end
+		end
+		for _, p in ipairs(Players:GetPlayers()) do
+			local fight = p ~= LocalPlayer and p:GetAttribute("InBossFight")
+			if fight and bossWord(fight) == bossWord(name) then return true end
 		end
 		return false
 	end
@@ -13867,10 +15011,11 @@ do (function()
 		end
 		for _, m in ipairs(candidates) do
 			local ok, hrp, curHp, maxHp, isBoss = isHostilePvETarget(m, myChar, true, now)
-			if ok and hrp and isBoss then
+			-- BossHeld: still waiting to be challenged, or behind the mist
+			if ok and hrp and isBoss and m:GetAttribute("BossHeld") ~= true then
 				local tag = tostring(m:GetAttribute("Boss") or m:GetAttribute("BossId") or m:GetAttribute("ChallengeBoss") or m.Name)
-				local isMammoth = (m:GetAttribute("Mammoth") ~= nil)
-				if isMammoth or isBossTargetEnabled(tag) then
+				-- Roaming monsters (Ice Serpent, Reaper Mantis) count as bosses too, but nobody picked them and one took 6 minutes
+				if (isBossTargetEnabled(tag) or tag == "Mahoraga") and isOurBossFight(m, now) then
 					local d = (hrp.Position - refPos).Magnitude
 					if d < bestDist then
 						bestDist = d
@@ -13885,12 +15030,219 @@ do (function()
 		return bestModel, bestHrp, bestHp, bestMaxHp
 	end
 
+	-- The boss that stands around until somebody challenges it
+	local function findWaitingBoss(key)
+		local world = Workspace:FindFirstChild("World")
+		local ents = world and world:FindFirstChild("Entities")
+		for _, m in ipairs(ents and ents:GetChildren() or {}) do
+			if m:IsA("Model") and m:GetAttribute("BossHeld") == true
+				and tostring(m:GetAttribute("ChallengeBoss") or ""):lower() == key
+			then
+				local root = GameAdapter.getModelRoot(m)
+				if root then return m, root end
+			end
+		end
+	end
+
+	-- What starts the fight: the boss's own prompt, the one on its gate or seat, else a challenge right next to us
+	local function findBossPrompt(entry, waiting, myPos)
+		local pr = findFirstEnabledPrompt(waiting, nil) or findFirstEnabledPrompt(entry.gate, nil)
+		if pr then return pr end
+		local world, map = Workspace:FindFirstChild("World"), Workspace:FindFirstChild("Map")
+		local setup = map and map:FindFirstChild("Setup")
+		local grounds = setup and setup:FindFirstChild("ChallengeGrounds")
+		local best, bestDist = nil, 16
+		for _, root in ipairs(present(world and world:FindFirstChild("Entities"), grounds)) do
+			for _, d in ipairs(root:GetDescendants()) do
+				if d:IsA("ProximityPrompt") and d.Enabled and d.ActionText:lower():find("challenge", 1, true) then
+					local at = Movement.getModelPos(d.Parent)
+					local dist = at and (at - myPos).Magnitude or math.huge
+					if dist < bestDist and os.clock() >= (promptBlacklist[d] or 0) then best, bestDist = d, dist end
+				end
+			end
+		end
+		return best
+	end
+
+	-- A beaten boss leaves a sealed remnant with the reward in it ("Break the seal", held for 1.2 s)
+	local function findRemnant(myPos, radius)
+		local best, bestPrompt, bestPos, bestDist, taken = nil, nil, nil, radius, false
+		for _, m in ipairs(CollectionService:GetTagged("BossRemnant")) do
+			taken = taken or m:GetAttribute("Took_" .. LocalPlayer.UserId) == true
+			if m:GetAttribute("Took_" .. LocalPlayer.UserId) ~= true and m:GetAttribute("Breaking") ~= true and m:GetAttribute("Fading") ~= true then
+				local pr = findFirstEnabledPrompt(m, nil)
+				local at = pr and (Movement.getModelPos(pr.Parent) or Movement.getModelPos(m))
+				local dist = at and (at - myPos).Magnitude or math.huge
+				if dist < bestDist then best, bestPrompt, bestPos, bestDist = m, pr, at, dist end
+			end
+		end
+		return best, bestPrompt, bestPos, bestDist, taken
+	end
+
+	-- Until when the game counts us as paid for this boss, a new value after every win
+	local function paidFor(m) return LocalPlayer:GetAttribute("BossPaid_" .. bossWord(m:GetAttribute("Boss"))) end
+
+	local function stepRemnant(myChar, myHrp, dt, now)
+		local last = bossState.last
+		-- "Slain" also marks a boss that beat us and left. Only a fight we were paid for has a remnant
+		local slain = last and last:GetAttribute("Slain") == true
+			and (now - respawnState.deadAt > 15 or paidFor(last) ~= bossState.paidBefore)
+		if last and (not last.Parent or slain or last:GetAttribute("Slain") == true or last:GetAttribute("Dead") == true) then
+			-- a body that is simply gone (we died, or it streamed out) leaves no remnant to wait for
+			bossState.last, bossState.killedAt, bossState.fight = nil, slain and now or bossState.killedAt, nil
+			bossState.endedAt = now
+			if bossState.restKey then bossState.restUntil[bossState.restKey], bossState.restKey = now + BOSS_REST_SEC, nil end
+			if slain then
+				bossState.losses[bossKeyOf(last)] = nil
+				bossState.wonAt, bossState.stalled = now, nil
+			end
+			local body = slain and GameAdapter.getModelRoot(last)
+			bossState.lootPos = body and body.Position or nil
+			if not bossState.started or bossState.started.key ~= "megumi" then bossState.started = nil end
+		end
+		local remnant, prompt, at, dist, taken = findRemnant(myHrp.Position, 160)
+		if taken then bossState.killedAt, bossState.lootPos = -100, nil end
+		-- One that won't open within 10 s isn't for us
+		if remnant and bossState.remnant ~= remnant then bossState.remnant, bossState.remnantAt = remnant, now end
+		if remnant and now - bossState.remnantAt < 10 then
+			Automation.activeTask = "Boss Farm"
+			dismountUnderneathIfNeeded(myChar, myHrp)
+			if dist > 7 then
+				Movement.setFarmDriving(true)
+				Movement.stepTowardPoint(myChar, myHrp, at + Vector3.new(0, 1.5, 3), S.move.tweenSpeed, dt, 0, at)
+			else
+				Movement.setFarmDriving(false)
+				triggerPromptSafe(prompt, now)
+			end
+			Automation.status = "Opening the boss remnant..."
+			return true
+		end
+		-- We went down with the boss: back from the respawn point for what it dropped
+		if bossState.lootPos and ((bossState.lootPos - myHrp.Position).Magnitude <= 60 or now - bossState.endedAt > 40) then
+			bossState.lootPos = nil -- one trip, no more
+		elseif bossState.lootPos and respawnState.deadAt > bossState.endedAt - 3 then
+			Automation.activeTask = "Boss Farm"
+			bossState.killedAt = now
+			Movement.setFarmDriving(true)
+			Movement.stepTowardPoint(myChar, myHrp, bossState.lootPos + Vector3.new(0, 3, 0), S.move.tweenSpeed, dt, 0)
+			Automation.status = "Going back for the boss remnant..."
+			return true
+		end
+		if now - bossState.killedAt < 5 then -- it takes a moment to appear
+			Automation.activeTask = "Boss Farm"
+			Movement.setFarmDriving(false)
+			Automation.status = "Waiting for the boss remnant..."
+			return true
+		end
+		return false
+	end
+
+	-- Every selected boss is down or taken: on to another server, unless one is back within 20 s
+	local function stepBossHop(now)
+		bossState.emptySince = bossState.emptySince or now
+		local soonest, name = math.huge, nil
+		for _, b in ipairs(Movement.getBossStatuses(false)) do
+			local wait = math.max(b.waitSec, (bossState.restUntil[b.key] or 0) - now)
+			if wait > 0 and (isBossTargetEnabled(b.name) or isBossTargetEnabled(b.key)) and wait < soonest then
+				soonest, name = wait, b.name
+			end
+		end
+		if soonest <= 20 then
+			bossState.emptySince = nil
+			return ("%s is back in %ds"):format(name, math.ceil(soonest))
+		end
+		if now - bossState.emptySince < 5 then return "Nothing left here, switching server soon" end
+		return Guards.versionHop(S.farm.bossHopVersion)
+	end
+
+	-- Gojo has no prompt to press, he wants to be asked: "Fight me for real." Nothing else he offers is ever answered,
+	-- one of his lines makes us leave the school
+	local gojoAsk = { busy = false, nextAt = 0, misses = 0, seenAt = -100 }
+	local function askGojo(now)
+		local remote = getRemote("StoryAct", "RemoteFunction")
+		if gojoAsk.busy or now < gojoAsk.nextAt or not remote then return end
+		gojoAsk.busy = true
+		regTask(task.spawn(function()
+			local ok, reply = pcall(remote.InvokeServer, remote, "talk", "gojo")
+			local extra = ok and type(reply) == "table" and type(reply.extra) == "table" and reply.extra or {}
+			local offered = false
+			for _, node in pairs(type(extra.nodes) == "table" and extra.nodes or {}) do
+				if type(node) == "table" and node.Then == "task:duel" then offered = true end
+			end
+			if offered then
+				task.wait(1)
+				if isAliveEpoch() and S.farm.autoBoss then
+					pcall(remote.InvokeServer, remote, "task", "gojo|duel")
+					local at = os.clock()
+					bossState.opener = { key = "gojo", name = "Satoru Gojo", at = at, slow = true }
+					bossState.started, bossState.fight = { key = "gojo", till = at + 60 }, nil
+				end
+			end
+			gojoAsk.misses = gojoAsk.misses + 1
+			gojoAsk.nextAt = os.clock() + (offered and 12 or 3)
+			gojoAsk.busy = false
+		end))
+	end
+
+	-- Whatever holds the farm up, it doesn't hold it for long: no win in 150 s means letting go of everything and moving on.
+	-- Returns a status while it is changing servers
+	local function stepStallGuard(now, on)
+		if not on or RaidHelper.isActive() then
+			bossState.wonAt = nil
+			return nil
+		end
+		bossState.wonAt = bossState.wonAt or now
+		if now - bossState.wonAt < 150 then return nil end
+		if LocalPlayer:GetAttribute("InBossFight") ~= nil then
+			if now - bossState.wonAt > 240 then sustainState.giveUpAt = now end -- no fight lasts this long, a fresh body ends it
+			return nil
+		end
+		if not bossState.stalled then
+			bossState.stalled = true
+			bossState.opener, bossState.last, bossState.started, bossState.swing, bossState.lootPos = nil, nil, nil, nil, nil
+			table.clear(targetBlacklist)
+			GameAdapter.unstick()
+			if S.farm.bossHop and ClientCtx.Diag then ClientCtx.Diag.log("stall", { status = tostring(Automation.status) }, true) end
+		end
+		if S.farm.bossHop then return Guards.versionHop(S.farm.bossHopVersion) end
+		bossState.wonAt, bossState.stalled = now, nil
+		return nil
+	end
+
 	local function stepBossFarm(myChar, myHrp, dt, now)
 		-- 1. Live spawned matching Boss entity in Workspace
 		local liveBoss, bHrp, bHp, bMax = findLiveSelectedBoss(myChar, myHrp.Position, now)
 		if liveBoss and bHrp then
 			Automation.activeTask = "Boss Farm"
+			bossState.refused = 0
+			if bossState.last ~= liveBoss then bossState.paidBefore = paidFor(liveBoss) end
+			bossState.last, bossState.opener = liveBoss, nil
+			gojoAsk.misses = 0
 			return engageEnemy(myChar, myHrp, liveBoss, bHrp, bHp, bMax, dt, now)
+		end
+		if stepRemnant(myChar, myHrp, dt, now) then return true end
+
+		-- Accepted, but the cutscene or the arena still holds the boss: don't wander off to the next one
+		local pressed = bossState.opener
+		if pressed and (LocalPlayer:GetAttribute("BossHold") == true and now - pressed.at < 40
+			and bossWord(LocalPlayer:GetAttribute("InBossFight")) == bossWord(pressed.name)
+			or pressed.slow and now - pressed.at < 15) -- Gojo takes us to his own place first
+		then
+			Automation.status = "Starting the fight with " .. pressed.name .. "..."
+			Automation.activeTask = "Boss Farm"
+			Movement.setFarmDriving(false)
+			return true
+		end
+
+		-- Started on a newer server than we want: leave first. With none to go to, the bosses here will do
+		if S.farm.bossHop and S.farm.bossHopVersion > 0 and game.PlaceVersion > S.farm.bossHopVersion then
+			local hopping = Guards.versionHop(S.farm.bossHopVersion)
+			if not hopping:find("^No ") then
+				Automation.activeTask = "Boss Farm"
+				Movement.setFarmDriving(false)
+				Automation.status = hopping
+				return true
+			end
 		end
 
 		-- 2. Global BossTimers check filtered by S.farm.bossTargets & S.farm.bossSkipRewardCd
@@ -13898,12 +15250,17 @@ do (function()
 		local skipRewardCd = (S.farm.bossSkipRewardCd == true)
 		local bestEntry, bestDist = nil, math.huge
 		local anySelected = false
+		local inCombat = Movement.isLocalInCombat(myChar)
 		for _, b in ipairs(bosses) do
 			if isBossTargetEnabled(b.name) or isBossTargetEnabled(b.key) then
 				anySelected = true
 				local rewardOk = (not skipRewardCd) or b.fullReward
-				if b.isUp and rewardOk and typeof(b.pos) == "Vector3" and b.pos.Magnitude >= 25 then
+				if b.isUp and rewardOk and typeof(b.pos) == "Vector3" and b.pos.Magnitude >= 25 and now >= math.max(bossState.skipUntil[b.key] or 0, bossState.restUntil[b.key] or 0)
+					and not isBossBusy(b.key, b.name, now)
+				then
 					local d = (b.pos - myHrp.Position).Magnitude
+					-- Gojo turns down anybody still in combat, and we can't jump into his safe zone then either
+					if b.key == "gojo" and inCombat then d = d + 1e6 end
 					if d < bestDist then
 						bestDist = d
 						bestEntry = b
@@ -13912,38 +15269,109 @@ do (function()
 			end
 		end
 		if not bestEntry then
-			return false, anySelected and "Bosses on cooldown" or "No bosses selected"
+			return false, anySelected and "Bosses busy or on cooldown" or "No bosses selected", anySelected
 		end
+		bossState.emptySince = nil
 
 		Automation.activeTask = "Boss Farm"
-		if bestDist > 9.5 then
+		if bestEntry.key ~= "gojo" or not inCombat then
+			bossState.calmSince = nil
+		else
+			bossState.calmSince = bossState.calmSince or now
+			if now - bossState.calmSince < 30 then
+				Movement.setFarmDriving(false)
+				Automation.status = "Waiting to be out of combat for Gojo..."
+				return true
+			end
+		end
+		-- Stand right in front of a boss that waits: whoever is closest when the fight starts gets to run its body
+		local waiting, wRoot = findWaitingBoss(bestEntry.key)
+		local goal = wRoot and frontOf(wRoot, 3.2) or bestEntry.pos + Vector3.new(0, 3.0, 0)
+		if wRoot then bestDist = (goal - myHrp.Position).Magnitude end
+		if bestDist > (wRoot and 2.5 or 9.5) then
 			sustainState.bossArrivedAt = nil
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			Movement.setFarmDriving(true)
-			Movement.stepTowardPoint(myChar, myHrp, bestEntry.pos + Vector3.new(0, 3.0, 0), S.move.tweenSpeed, dt, 26)
+			Movement.stepTowardPoint(myChar, myHrp, goal, S.move.tweenSpeed, dt, (wRoot and bestDist < 38) and 0 or 26, wRoot and wRoot.Position or nil)
 			Automation.status = ("Heading to %s (%dm)"):format(bestEntry.name, math.floor(bestDist + 0.5))
 			return true
 		end
 
 		dismountUnderneathIfNeeded(myChar, myHrp)
-		Movement.setFarmDriving(false)
-		-- Check Veil MistGate prompt OR WorldBoss challenge NPC prompt (Naoya / Toji / Yuta)
-		local pr = bestEntry.gate and findFirstEnabledPrompt(bestEntry.gate, nil) or nil
-		if not pr then
-			local world = Workspace:FindFirstChild("World")
-			local ents = world and world:FindFirstChild("Entities")
-			if ents then
-				for _, m in ipairs(ents:GetChildren()) do
-					local cb = tostring(m:GetAttribute("ChallengeBoss") or ""):lower()
-					if cb ~= "" and cb == bestEntry.key then
-						pr = findFirstEnabledPrompt(m, nil)
-						if pr then break end
-					end
+		-- Every swing carries us forward, past the boss, and the first punch of the fight went by its side. So stay put
+		-- right in front, facing it, until the fight starts
+		Movement.setFarmDriving(wRoot ~= nil)
+		if wRoot then Movement.stepTowardPoint(myChar, myHrp, goal, S.move.tweenSpeed, dt, 0, wRoot.Position) end
+		-- The weapon comes out before the fight, so the first punch isn't spent on drawing it
+		-- A guard or dash that never ended keeps it sheathed (103 s once): let go of those, and after 8 s fight without it
+		local sheathed = wRoot and myChar:GetAttribute("HasWeapon") ~= true
+		bossState.sheathedAt = sheathed and (bossState.sheathedAt or now) or nil
+		if sheathed and now - bossState.sheathedAt < 8 then
+			if now - lastUnsheatheAt >= 0.85 then
+				lastUnsheatheAt = now
+				if now - bossState.sheathedAt > 2 then GameAdapter.unstick() end
+				GameAdapter.tapAction("Weapon")
+			end
+			Automation.status = "Getting ready for " .. bestEntry.name .. "..."
+			return true
+		end
+		-- Accepted: the game wrote the boss's name on us. Some move to an arena first (Naoya, 3.5 s). No punch in between, a
+		-- swing still running when its body comes free would be the one that arrives too late
+		local opener = bossState.opener
+		local accepted = bossWord(LocalPlayer:GetAttribute("InBossFight")) == bossWord(bestEntry.name)
+		if opener and opener.key == bestEntry.key and now < opener.at + ((accepted or opener.slow) and 15 or math.max(1, 0.6 + ClientCtx.getPingMs() / 1000)) then
+			if opener.tapAt and now >= opener.tapAt and wRoot then -- a slow server: pressed first, the punch follows
+				opener.tapAt, lastM1At = nil, now
+				GameAdapter.tapAction("M1", "Default", (wRoot.Position - myHrp.Position).Unit)
+			end
+			Automation.status = "Starting the fight with " .. bestEntry.name .. "..."
+			return true
+		end
+		-- The server turns down a challenge while the last fight is still on us, up to 6 s after the kill
+		local stillOn = not accepted and (LocalPlayer:GetAttribute("InBossFight") ~= nil or LocalPlayer:GetAttribute("CombatTheme") == "ThemeBoss")
+		bossState.stillOnAt = stillOn and (bossState.stillOnAt or now) or nil
+		if stillOn and now - bossState.stillOnAt < 12 then
+			bossState.swing = nil
+			Automation.status = "Waiting for the last fight to end..."
+			return true
+		end
+		if bestEntry.key == "gojo" and gojoAsk.misses < 3 then
+			if now - gojoAsk.seenAt > 2 then gojoAsk.nextAt = math.max(gojoAsk.nextAt, now + 0.6) end -- too soon after a jump is "too far"
+			gojoAsk.seenAt = now
+			askGojo(now)
+			Automation.status = "Asking Gojo for a fight..."
+			return true
+		end
+		local pr = findBossPrompt(bestEntry, waiting, myHrp.Position)
+		if pr then
+			-- Swing first and press while the punch is on its way, so it lands just after the fight has started
+			-- The answer takes a round trip, so the slower the server the earlier the press
+			local pressAfter = firstPunchSec(myChar) - 0.08 - ClientCtx.getPingMs() / 1000
+			if wRoot and S.farm.instaKill and pressAfter > 0 then
+				local swing = bossState.swing
+				if not swing or swing.key ~= bestEntry.key or now - swing.at > 1.2 then
+					if now - lastM1At < 1 then return true end -- a fresh combo, so it is the first punch again
+					lastM1At = now
+					bossState.swing = { key = bestEntry.key, at = now }
+					GameAdapter.tapAction("M1", "Default", (wRoot.Position - myHrp.Position).Unit)
+					return true
+				elseif now - swing.at < pressAfter then
+					return true
 				end
 			end
-		end
-		if pr then
-			triggerPromptSafe(pr, now)
+			promptAttempts[pr] = nil -- the same prompt comes back with every respawn
+			if triggerPromptSafe(pr, now) then
+				bossState.swing = nil
+				bossState.restKey = wRoot and bestEntry.key or nil
+				bossState.refused = bossState.refused + 1
+				if bossState.refused > 4 then -- it won't have us now: let go of whatever holds us, and try the others first
+					bossState.refused, bossState.restKey, bossState.skipUntil[bestEntry.key] = 0, nil, now + 20
+					GameAdapter.unstick()
+					return true
+				end
+				bossState.opener = { key = bestEntry.key, name = bestEntry.name, at = now, tapAt = wRoot and S.farm.instaKill and pressAfter <= 0 and now - pressAfter or nil }
+				bossState.started, bossState.fight = { key = bestEntry.key, till = now + 40 }, nil -- a cutscene can come first
+			end
 			Automation.status = "Challenging " .. bestEntry.name .. "..."
 			return true
 		end
@@ -13952,7 +15380,11 @@ do (function()
 			Automation.status = "Waiting for " .. bestEntry.name
 			return true
 		end
-		return false, bestEntry.name .. " gate not ready"
+		-- Nothing to press here: on to the next one, and look again later
+		bossState.skipUntil[bestEntry.key] = now + 60
+		sustainState.bossArrivedAt = nil
+		gojoAsk.misses = 0
+		return false, bestEntry.name .. " can't be started now"
 	end
 
 	-- ========================================================================
@@ -15549,6 +16981,23 @@ do (function()
 			stepInstaKill(myChar, myHrp, now)
 		end
 
+		setShortCutscenes(farmOn and S.farm.autoBoss == true)
+		local stalled = stepStallGuard(now, farmOn and S.farm.autoBoss == true)
+		if stalled then
+			Movement.setFarmDriving(false)
+			stopChargingCe()
+			Automation.status = stalled
+			return
+		end
+		local gone, goneStatus = stepFastRespawn(now)
+		if gone and farmOn then
+			Movement.setFarmDriving(false)
+			stopChargingCe()
+			underneathActive = false
+			Automation.status = goneStatus
+			return
+		end
+
 		if not farmOn and not S.farm.autoStats then
 			if Movement.farmDriving or chargingCeNow or shrineKneelOwned or underneathActive then
 				haltAllAutomation("Idle")
@@ -15933,8 +17382,13 @@ do (function()
 		if not S.farm.enabled then
 			local skippedDirect = {}
 			if S.farm.autoBoss then
-				local ranB, rsn = stepBossFarm(myChar, myHrp, dt, now)
+				local ranB, rsn, allDown = stepBossFarm(myChar, myHrp, dt, now)
 				if ranB then
+					Automation.queueNote = "Direct: Boss Farm"
+					return
+				elseif allDown and S.farm.bossHop then
+					Automation.activeTask = "Boss Farm"
+					Automation.status = stepBossHop(now)
 					Automation.queueNote = "Direct: Boss Farm"
 					return
 				elseif rsn then
@@ -17332,7 +18786,7 @@ do (function()
 		S.parry.directionalRoll   = true
 		S.parry.respectCounters   = true
 		S.parry.pingComp          = true
-		S.parry.pingWeight        = 0.92
+		S.parry.pingWeight        = 1
 		S.parry.humanizerJitterMs = 10
 		S.parry.holdMs            = 195
 		S.parry.extraRange        = 4.2
@@ -17725,7 +19179,7 @@ do (function()
 				Max      = 100,
 				Rounding = 0,
 				Suffix   = "%",
-				Tooltip  = "Enemy HP percentage where Insta Kill finishes them off (bosses always require at least one hit for drop credit).",
+				Tooltip  = "Finishes enemies below this HP. At 100% a boss dies after your first hit, stand right next to it.",
 				Callback = function(v) S.farm.instaKillThreshold = v end,
 			})
 
@@ -17895,7 +19349,7 @@ do (function()
 			gbCombat:AddDropdown("FarmCombatStyle", {
 				Text    = "Combat Style",
 				Default = S.farm.style,
-				Values  = { "Stay Behind", "Stay Below", "Hover Above", "Circle Around" },
+				Values  = { "Stay In Front", "Stay Behind", "Stay Below", "Hover Above", "Circle Around" },
 				Tooltip = "Choose how your character positions during fights (Stay Below keeps you underneath enemies out of frontal swings).",
 				Callback = function(v)
 					S.farm.style = v
@@ -17966,16 +19420,47 @@ do (function()
 			ClientCtx.Toggles.FarmAutoBoss = tgAutoBoss
 			tgAutoBoss:AddKeyPicker("AutoBossKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Boss Farm" })
 
-			bindBooleanMap(gbBossCfg, "FarmBossTargets", "Target Bosses", S.farm.bossTargets, {
-				"Choso",
-				"Naoya Zenin",
-				"Jogo",
-				"Hanami",
-				"Toji Fushiguro",
-				"Yuta Okkotsu",
-				"Mei Mei",
-				"Maki Zen'in",
-			}, "Select which bosses to farm.")
+			-- By recommended level, then whatever the game's journal adds in a later update
+			local bossNames = {
+				"Choso", "Naoya Zenin", "Hanami", "Jogo", "Toji Fushiguro", "Mei Mei", "Maki Zen'in", "Hiromi Higuruma",
+				"Megumi Fushiguro", "Yuta Okkotsu", "Ryomen Sukuna", "Satoru Gojo",
+			}
+			pcall(function()
+				for _, b in ipairs(Movement.getBossStatuses(true)) do
+					if not table.find(bossNames, b.name) then bossNames[#bossNames + 1] = b.name end
+				end
+			end)
+			bindBooleanMap(gbBossCfg, "FarmBossTargets", "Target Bosses", S.farm.bossTargets, bossNames,
+				"Select which bosses to farm. Satoru Gojo is skipped below level 50.")
+
+			gbBossCfg:AddDropdown("FarmBossStyle", {
+				Text    = "Boss Position",
+				Default = S.farm.bossStyle,
+				Values  = { "Stay In Front", "Stay Behind", "Stay Below", "Hover Above", "Circle Around" },
+				Tooltip = "Where to stand in boss fights. In front works best with Insta Kill and Auto Parry.",
+				Callback = function(v) S.farm.bossStyle = v end,
+			})
+
+			gbBossCfg:AddToggle("FarmFastRespawn", {
+				Text    = "Fast Respawn",
+				Default = S.farm.fastRespawn,
+				Tooltip = "Presses Continue as soon as you die, and respawns right away when a boss knocks you down. Only with infinite lives.",
+				Callback = function(v) S.farm.fastRespawn = v end,
+			})
+			gbBossCfg:AddToggle("FarmBossHop", {
+				Text    = "Hop When All Are Down",
+				Default = S.farm.bossHop,
+				Tooltip = "Joins another server once every selected boss is down or taken, and keeps farming there.",
+				Callback = function(v)
+					S.farm.bossHop = v
+					if v then ClientCtx.setupAutoReexec() end
+				end,
+			})
+			gbBossCfg:AddInput("FarmBossHopVersion", {
+				Text = "Newest Server Version", Default = tostring(S.farm.bossHopVersion), Numeric = true, Finished = true, Placeholder = "0 = any",
+				Tooltip = "Only joins servers on this game version or older. Insta Kill works best on 1339. 0 joins any.",
+				Callback = function(v) S.farm.bossHopVersion = tonumber(v) or 0 end,
+			})
 
 			gbBossCfg:AddToggle("FarmBossSkipRewardCd", {
 				Text    = "Skip Reward Cooldown",
@@ -18569,6 +20054,16 @@ do (function()
 				end,
 			})
 
+			gbPerf:AddToggle("PerfDisable3d", {
+				Text    = "Turn Off 3D Rendering",
+				Default = false,
+				Tooltip = "Stops drawing the world. Much smoother on a slow PC while you're away.",
+				Callback = function(v)
+					S.perf.disable3d = v
+					ClientCtx.applyPerf()
+				end,
+			})
+
 			gbPerf:AddSlider("PerfFpsCap", {
 				Text     = "FPS Limit (0 = Uncapped)",
 				Default  = S.perf.fpsCap,
@@ -18582,6 +20077,12 @@ do (function()
 				end,
 			})
 
+			gbPerf:AddToggle("SendDiagnostics", {
+				Text = "Send Diagnostics", Default = ClientCtx.Diag.enabled,
+				Tooltip = "Combat timing, your username and device info, to fix parry timings. No chat, no other players' names.",
+				Callback = function(v) ClientCtx.Diag.setEnabled(v) end,
+			})
+			ClientCtx.Diag.show(gbPerf:AddLabel(ClientCtx.Diag.describe(), true))
 			gbPerf:AddButton({
 				Text  = "Close Script",
 				Risky = true,
@@ -18605,7 +20106,7 @@ do (function()
 				pcall(function()
 					SaveManager:SetLibrary(Library)
 					SaveManager:IgnoreThemeSettings()
-					SaveManager:SetIgnoreIndexes({ "MenuKeybind", "KeybindMenuOpen" })
+					SaveManager:SetIgnoreIndexes({ "MenuKeybind", "KeybindMenuOpen", "SendDiagnostics" })
 					SaveManager:SetFolder("Fluffy/Calamity")
 					SaveManager:BuildConfigSection(subAppear, "folder-cog")
 					-- Fresh start on every execute, except right after a teleport

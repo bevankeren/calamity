@@ -6,6 +6,7 @@ local GameAdapter = {
 	ready = false,
 	EntityReplicator = nil,
 	EntityPacket = nil,
+	HealthPacket = nil,
 	VisualPacket = nil,
 	VirtualKeys = nil,
 	Guard = nil,
@@ -53,6 +54,7 @@ do
 		local titanDir = ReplicatedStorage:FindFirstChild("Titan")
 
 		GameAdapter.EntityPacket     = packets and tryRequire(packets:FindFirstChild("EntityPacket")) or nil
+		GameAdapter.HealthPacket     = packets and tryRequire(packets:FindFirstChild("HealthPacket")) or nil
 		GameAdapter.VisualPacket     = packets and tryRequire(packets:FindFirstChild("VisualPacket")) or nil
 		GameAdapter.EntityReplicator = replDir and tryRequire(replDir:FindFirstChild("EntityReplicator")) or nil
 		GameAdapter.VirtualKeys      = enumsDir and tryRequire(enumsDir:FindFirstChild("VirtualKeys")) or nil
@@ -350,6 +352,7 @@ do
 			dashing     = dashing,
 			exhausted   = exhausted,
 			inAction    = inAction,
+			doing       = beh and GameAdapter.behaviorNames(beh) or nil,
 			stunned     = stunned,
 			stunLeft    = stunLeft,
 			guardbroken = guardbroken,
@@ -358,6 +361,28 @@ do
 			hpPct       = math.floor((hum.Health / math.max(hum.MaxHealth, 1)) * 100 + 0.5),
 			moveSpeed   = math.floor(Vector3.new(hrp.AssemblyLinearVelocity.X, 0, hrp.AssemblyLinearVelocity.Z).Magnitude * 10 + 0.5) / 10,
 		}
+	end
+
+	-- The technique we are in the middle of, by the game's own name ("ReversalRedState"), or nil
+	function GameAdapter.castingState(beh)
+		local ok, found = pcall(function()
+			for name in pairs(beh and beh:GetAllBehaviors() or {}) do
+				name = tostring(name)
+				if name == "ChargingCE" or name:sub(-5) == "State" and name ~= "SprintState" then return name end
+			end
+		end)
+		return ok and found or nil
+	end
+
+	-- What we are doing, by the game's own names, for the log: a refused guard always has its reason here
+	function GameAdapter.behaviorNames(beh)
+		local ok, names = pcall(function()
+			local list = {}
+			for name in pairs(beh:GetAllBehaviors()) do list[#list + 1] = tostring(name) end
+			table.sort(list)
+			return table.concat(list, " ")
+		end)
+		return ok and names or nil
 	end
 
 	-- Compute effective Parry & Perfect Parry window for LocalPlayer based on owned SkillTree nodes & Heavenly Restriction
@@ -411,6 +436,9 @@ do
 
 	function GameAdapter.onParryOutcome(now)
 		GameAdapter.serverParryReadyAt = 0
+		if GameAdapter.ourBlockHeld and GameAdapter.ourBlockSoftReleaseAt then
+			GameAdapter.ourBlockReleaseAt = math.min(GameAdapter.ourBlockReleaseAt, GameAdapter.ourBlockSoftReleaseAt)
+		end
 		GameAdapter.lastPerfectParryConsumed = true
 		local owned = getOwnedSkillNodes()
 		if owned["def_read.flow"] == true or owned["ks_counter"] == true then
@@ -531,7 +559,8 @@ do
 		GameAdapter.lastBlockFireAt = now
 		GameAdapter.ourBlockHeld = true
 		GameAdapter.ourBlockDownAt = now
-		GameAdapter.ourBlockReleaseAt = now + targetHold
+		GameAdapter.ourBlockSoftReleaseAt = now + targetHold
+		GameAdapter.ourBlockReleaseAt = now + targetHold + (type(opts) == "table" and tonumber(opts.extraHold) or 0)
 
 		local vk = GameAdapter.VirtualKeys
 		if vk and type(vk.Press) == "function" then
@@ -546,9 +575,33 @@ do
 			return false, "no_adapter"
 		end
 
+		local myBlockAt = GameAdapter.ourBlockDownAt
+		-- While we cast or charge the server refuses a guard (Toji, 2 of 2 during Reversal Red). Stop the charge, and raise
+		-- the guard again the moment the cast is over if the hit is still to come
+		local casting = GameAdapter.castingState(GameAdapter.getLocalBehavior())
+		if casting then
+			if casting == "ChargingCE" and vk and type(vk.Press) == "function" then pcall(vk.Press, "Charge", false) end
+			GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, now + nextHitEta + 0.15)
+			task.spawn(function()
+				while isAliveEpoch() and GameAdapter.ourBlockHeld and GameAdapter.ourBlockDownAt == myBlockAt do
+					task.wait()
+					local beh = GameAdapter.getLocalBehavior()
+					if not beh or beh:GetBehavior("Parry") ~= nil or beh:GetBehavior("Blocking") ~= nil then return end
+					if not GameAdapter.castingState(beh) then
+						if os.clock() - myBlockAt < 0.105 then continue end -- the first press may still be on its way
+						if not allowPacketNow() then return end
+						GameAdapter.ourBlockDownAt = os.clock()
+						GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, os.clock() + 0.18)
+						if vk and type(vk.Press) == "function" then
+							pcall(vk.Press, "Block", false)
+							pcall(vk.Press, "Block", true)
+						end
+						return
+					end
+				end
+			end)
 		-- Server drops 0ms Feint+Block pulses while Swing is canceling (~100ms RTT); confirm & re-pulse once if dropped
-		if (needFeintFirst or wasSwinging) and S.parry.feintOwnSwing then
-			local myBlockAt = GameAdapter.ourBlockDownAt
+		elseif (needFeintFirst or wasSwinging) and S.parry.feintOwnSwing then
 			task.delay(0.105, function()
 				if not isAliveEpoch() then return end
 				if (not GameAdapter.ourBlockHeld) or GameAdapter.ourBlockDownAt ~= myBlockAt then return end
@@ -605,12 +658,28 @@ do
 		local beh = GameAdapter.getLocalBehavior()
 		local since = now - GameAdapter.releaseSentAt
 		if not beh or beh:GetBehavior("Blocking") == nil then
-			if since > 0.4 then GameAdapter.releaseSentAt = nil end
+			-- a block of ours can still arrive after its release, so keep an eye on it for a while
+			if since > 30 then GameAdapter.releaseSentAt = nil end
 		elseif since > ClientCtx.getWireRttMs() / 1000 + 0.05
 			and not UserInputService:IsKeyDown(Enum.KeyCode.F) and allowPacketNow()
 		then
 			GameAdapter.releaseSentAt = now
 			pcall(function() GameAdapter.EntityPacket.Input:Fire("Block", false, {}) end)
+		end
+	end
+
+	-- A guard or a dash the server never ended keeps us "busy": no weapon change, no server change
+	function GameAdapter.unstick()
+		local beh, ep = GameAdapter.getLocalBehavior(), GameAdapter.EntityPacket
+		if not beh or not ep or not ep.Input or GameAdapter.ourBlockHeld then return end
+		if beh:GetBehavior("Blocking") ~= nil and not UserInputService:IsKeyDown(Enum.KeyCode.F) then
+			pcall(function() ep.Input:Fire("Block", false, {}) end)
+		end
+		if beh:GetBehavior("Dashing") ~= nil then -- the next dash ends the old one
+			pcall(function() ep.Input:Fire("Dash", true, "W") end)
+			task.delay(0.06, function()
+				if isAliveEpoch() then pcall(function() ep.Input:Fire("Dash", false, "W") end) end
+			end)
 		end
 	end
 

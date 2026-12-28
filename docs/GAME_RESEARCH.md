@@ -146,6 +146,15 @@ Burning takes about 2 HP every 0.4 s, close to 50 HP in total. After Surge his n
 ### Coverage of visual attack packets
 The hub has 146 packet specs and all still exist in v1328. The dump has 261 visual modules. The ones without a spec look like art, environment and after-hit effects by name. I opened nine of the unclear ones and found no attack warning that we miss.
 
+### What decides a parry (v1339 to v1341, 2026-12-28) [L] unless marked
+- A parry that meets nothing costs 1.5 s of cooldown, one that lands clears it at once. After a wasted one the next swings can only be blocked, each block fills posture, and at 82 the guard breaks. Both lost Toji fights went that way.
+- Of 973 M1 parries in 89 recordings 617 met no hit. From beyond 10 studs 28 of 371 did, from within 6 studs 158 of 209.
+- The clips carry the hit time as a marker (`Hit`, `HitFrame`, `AttackFrame`). 34 of 40 clips with both agree with the measured hits within 50 ms, the old catalog did for 31. All markers of our clips: `audits/v1341_hit_markers.json`. `Titan.WeaponStats.K.HitAt` holds the same for M1s.
+- `90971471295897` is `TojiReach`: he reaches for the next weapon. Not an attack.
+- Glock: the `Shot` packet arrives with the hit (5 of 5). Only `Target` warns, 0.22 to 0.32 s ahead.
+- Our guard came up 96% of the time after our own swing, 74% during it. While `ReversalRedState` is on it did not (0 of 4), `ChargingCE` 0 of 1.
+- Toji takes 25% of our health per hit, so four hits are a loss at any level.
+
 ## 4. Enemies
 
 ### AI by grade (4 to Special) [D]
@@ -314,3 +323,23 @@ Toad, Round Deer and other shikigami must be tamed first.
 - Whether the server allows a block during the last milliseconds of a stun.
 - What the server anti-cheat measures.
 - Whether Chosen by the Sparks also raises the 30% from Spark.
+
+## Boss fights: what the server allows (measured live on v1339, 28 Dec 2026)
+
+- **Challenge again:** a boss that waits to be challenged (Maki, Megumi, ...) turns us down until 240 s after our last fight with it ended, won or lost, even though it stands there again sooner. Mist gate bosses and Gojo have no such wait after a loss.
+- **Last fight still on us:** no challenge while `InBossFight` or `CombatTheme = "ThemeBoss"` is set on the player, up to 6 s after a kill.
+- **Cutscene bosses:** the fight starts with our `{K = "Done"}` on `BossRoom`. Sent early, the boss's body comes free while the game still holds us for about 4 s. The game sends it itself.
+- **Shorter cutscenes:** `require(Utilities.Visuals.BossCutscene).Knobs.EndEarly = 99` makes a cutscene end by itself after 0.24 s (6 to 10 s otherwise) in the right order: we are freed, then `Done`.
+- **Gojo:** `StoryAct:InvokeServer("talk", "gojo")`, then `("task", "gojo|duel")`, from Curse 50. The same talk offers leaving the school (`promo:st_leave`), never answer that.
+- **Megumi:** the journal gives the cave entrance, he sits at `Map.Setup.ChallengeGrounds.Megumi`, 270 studs further in.
+- **Knocked down:** 5 to 9 s on the ground, then up with 1 HP. `ResetRequest` is denied in combat. After a death the respawn takes 6 s (`RespawnSeconds`).
+- **Server change refused:** `calm` = just fought, `busy` = held by a guard or dash that never ended (send Block up, dash once), `gone` = the list is old.
+
+## What the first user logs say about parries (653 batches, 19 users, 28 Dec 2026)
+
+- **Best moment:** a press that reaches the server 60 to 160 ms before the hit parries 84 to 92%, at any ping. 0 to 40 ms: 48%. After the hit: 8 to 27%.
+- **Our own swing:** 30% parried, 67% hit. With the feint finished 81%, with the feint still on its way 13%. Charging cursed energy: 17%.
+- **Height:** from 7 studs above us 52 of 647 presses met a hit, level with us two of three. Flying heads already at 4 studs: 21 of 318.
+- **Clip times:** hits show up 25 ms after the marker of the clip (Fist M1: 0.350 against 0.375, n=1,452). A clip that ended rests on its last frame, a hit seen there belongs to something else.
+- **`JudgementCross` at 0.36 s** is Hanami holding the pose while her roots run, not a hit. **`Cleave:1`** hits 0.8 to 1.0 s later are the cuts after it caught us, not the contact.
+- Unanswered hits: 72% came from batches without a single press, where Auto Parry was off.

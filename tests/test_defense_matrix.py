@@ -156,7 +156,7 @@ def verify_anim_catalog() -> None:
         "122677797309770": 0.50,   # SplitSoul:Critical (+ DelayedHit 1.25)
         "81118066680964":  0.44,   # ThousandMiles:Critical (live Toji v1310: 0.435 normal, 0.491-0.513 charged + Lash)
         "72773342431545":  0.083,  # Tanto:BladeFlurry (live Toji v1310: Hit #1 lands on Blink at tPos=0.083)
-        "95374094678404":  0.26,   # Katana:RunAttack
+        "95374094678404":  0.206,  # Katana:RunAttack (18 of 24 hits measured, marker 0.183)
         "91054245077721":  0.30,   # Tanto:RunAttack
         "81091404480589":  0.145,  # BloodManipulation:BloodEdge
         "93560530128633":  0.95,   # Curse_Centipede:Rear
@@ -211,7 +211,7 @@ def verify_anim_catalog() -> None:
 # 2. Parse & Verify 04_replicator_catalog.lua
 # ---------------------------------------------------------------------------
 def verify_replicator_catalog() -> None:
-    text = (SRC / "04_replicator_catalog.lua").read_text(encoding="utf-8")
+    text = (SRC / "04_replicator_catalog.lua").read_text(encoding="utf-8") + (SRC / "04b_catalog_lookup.lua").read_text(encoding="utf-8")
     specs = []
     for m in re.finditer(r'\n\t\t\["([^"]+)"\]\s*=\s*\{', text):
         key = m.group(1)
@@ -580,9 +580,9 @@ def verify_bundles() -> None:
         if term in ui_code:
             fail(f"Technical/robotic term leaked in buyer UI (11_ui_builder.lua): {term}")
 
-    # Verify v3.9 release, clean cursor, zero em-dashes, no autoload, all toggles default OFF
-    if not re.search(r'Version\s*=\s*"3\.9"', main_txt):
-        fail("Bundle missing Version = 3.9")
+    # Verify v4.1 release, clean cursor, zero em-dashes, no autoload, all toggles default OFF
+    if not re.search(r'Version\s*=\s*"4.1"', main_txt):
+        fail("Bundle missing Version = 4.1")
     if "—" in ui_code or "–" in ui_code:
         fail("11_ui_builder.lua must not contain em-dashes or en-dashes in UI copy")
     if "LoadAutoloadConfig" in ui_code:

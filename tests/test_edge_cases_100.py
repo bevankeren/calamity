@@ -583,14 +583,14 @@ def _():
     assert 'GameAdapter.tapAction("Execute")' in c09
 
 
-@case("EC-042", "Zero-HP / Died models skip Execute; Insta Kill enforces isnetworkowner, <=92% Boss cap, 0.95s HP restore & Green/Red ownership chams")
+@case("EC-042", "Zero-HP / Died models skip Execute; Insta Kill enforces isnetworkowner, one hit before a boss, 0.95s HP restore & Green/Red ownership chams")
 def _():
     c09 = CODE["09_automation_engine.lua"]
     assert 'if not curHp or curHp <= 0 or model:GetAttribute("Died") == true then' in c09
     assert "local ok, owned = pcall(isnetworkowner, hrp)" in c09
     assert "if not okAge or recAge ~= 0 then return false end" in c09
     assert 'model:GetAttribute("KnockedDown") == true' in c09 and "EXECUTE_REACH = 5.2" in c09
-    assert "local effThreshold = isBoss and math.min(rawThreshold, 92) or rawThreshold" in c09
+    assert "math.min(rawThreshold, 92)" not in c09 and "(not isBoss and rawThreshold >= 100) or (damaged and hpPct <= effThreshold)" in c09
     assert "rec.restoreAt = now + 0.95" in c09
     assert "pcall(function() rec.hum.Health = rec.beforeHp end)" in c09
     assert "hum:ChangeState(Enum.HumanoidStateType.Dead)" in c09
@@ -926,9 +926,9 @@ def _():
     assert 'bossRoomRem:FireServer({ K = "Answer", Id = opts.Id, Yes = true })' in CODE["09_automation_engine.lua"]
 
 
-@case("EC-088", "BossRoom intro cutscene ({K='Cutscene'}) auto-completed cleanly ({K='Done'})")
+@case("EC-088", "BossRoom intro cutscene is left to the game: an early 'Done' starts the fight while we are still held")
 def _():
-    assert 'bossRoomRem:FireServer({ K = "Done", Id = opts.Id })' in CODE["09_automation_engine.lua"]
+    assert 'K = "Done"' not in CODE["09_automation_engine.lua"]
 
 
 @case("EC-089", "Challenge Boss teleport ({K='There'}) verifies floor raycast & <12st settle before 'Ready'")

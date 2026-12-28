@@ -1,0 +1,1027 @@
+{
+"100221521555535": {
+"clip": "PC_Light3",
+"markers": "Hit@0.417,End@0.517",
+"src": "PlayfulCloud:M1_3"
+},
+"100503354532529": {
+"clip": "SupernovaRelease",
+"markers": "Burst@0.150",
+"src": "Skill:Blood Manipulation:Supernova:Release"
+},
+"101621385074622": {
+"clip": "BindClench",
+"markers": "Clench@0.100",
+"src": "Skill:Blood:Clench"
+},
+"101881527397162": {
+"clip": "TM_Light3",
+"markers": "Hit@0.317,End@0.567",
+"src": "ThousandMiles:M1_3"
+},
+"102827930558795": {
+"clip": "MahoPummel3",
+"markers": "",
+"src": "MahoragaBoss:MahoPummel3"
+},
+"102943775686484": {
+"clip": "RapierBarrage",
+"markers": "",
+"src": "Rapier:Barrage"
+},
+"103825188715510": {
+"clip": "RikaPureLoveFire",
+"markers": "Fire@0.120",
+"src": "Rika:PureLoveFire"
+},
+"104617469471946": {
+"clip": "MahoPummel1",
+"markers": "",
+"src": "MahoragaBoss:MahoPummel1"
+},
+"105859478049882": {
+"clip": "RendingMoon",
+"markers": "Coil@0.150,Sweep@0.600,Hit@0.757,Closed@0.857",
+"src": "Katana:RendingMoon"
+},
+"105885520781405": {
+"clip": "KeyframeSequence",
+"markers": "",
+"src": "DisasterFlames:HeatedBurst"
+},
+"106425921163108": {
+"clip": "lapseblue",
+"markers": "",
+"src": "Limitless:LapseBlue_Cast"
+},
+"106543684004018": {
+"clip": "StoneThrow",
+"markers": "Kick@0.580,Wind@1.267,Release@1.483",
+"src": "Skill:Strength:StoneThrow:Ground"
+},
+"106690391433275": {
+"clip": "GrabAttempt",
+"markers": "Hit@0.394",
+"src": "Strength:HookShot"
+},
+"106699847175089": {
+"clip": "n 3",
+"markers": "Freeze@0.200,Hit@0.350,End@0.667",
+"src": "Katana:M1_3"
+},
+"106802717844798": {
+"clip": "SpiderPounce",
+"markers": "Crouch@0.100,Leap@0.420,Land@0.860",
+"src": "Curse_Spider:Pounce"
+},
+"108196071946094": {
+"clip": "GlockL1",
+"markers": "HitFrame@0.267,Hit@0.267,EndFrame@0.383",
+"src": "Glock:M1_1"
+},
+"109342123260986": {
+"clip": "reversalred",
+"markers": "",
+"src": "Limitless:ReversalRed_Cast"
+},
+"109360387499163": {
+"clip": "CycloneSweep",
+"markers": "HitStart@0.900,HitEnd@3.367,End@3.900",
+"src": "Strength:CycloneSweep"
+},
+"109897397573410": {
+"clip": "PistolsR1",
+"markers": "Aim@0.183,Hit@0.200",
+"src": "DualPistols:M1_1"
+},
+"110223524557044": {
+"clip": "RushStart",
+"markers": "Rush@0.067",
+"src": "General:Rush"
+},
+"111246535512635": {
+"clip": "MahoragaSlash",
+"markers": "Windup@0.067,Slash@0.633",
+"src": "TenShadows_Mahoraga:Slash"
+},
+"111428852379781": {
+"clip": "Fly",
+"markers": "",
+"src": "Skill:Technique Extinguishment:Flight"
+},
+"111670069922598": {
+"clip": "Combo",
+"markers": "Slash@0.360,Slash@0.760,Slash@1.180",
+"src": "Curse_Mantis:Combo"
+},
+"111715596474174": {
+"clip": "ShadeStep",
+"markers": "Teleport@0.467,AttackFrame@0.617,End@0.733",
+"src": "Tanto:ShadeStep"
+},
+"112181677768985": {
+"clip": "SlicingRight",
+"markers": "Whip@0.333,Hit@0.367",
+"src": "Skill:Blood Manipulation:SlicingExorcism:Right"
+},
+"113083274222386": {
+"clip": "PC_Light4",
+"markers": "Hit@0.317,End@0.417",
+"src": "PlayfulCloud:M1_4"
+},
+"113098899713813": {
+"clip": "GlockL4",
+"markers": "HitFrame@0.350,Hit@0.350,EndFrame@0.517",
+"src": "Glock:M1_4"
+},
+"113219861686838": {
+"clip": "MahoCut3",
+"markers": "",
+"src": "MahoragaBoss:MahoCut3"
+},
+"113221060146609": {
+"clip": "RapierL3",
+"markers": "Freeze@0.283,Spark@0.300,Hit@0.383,End@0.500",
+"src": "Rapier:M1_3"
+},
+"113674790364890": {
+"clip": "Kamutoke_Light3",
+"markers": "Spark@0.283,Freeze@0.383,Hit@0.417,End@0.517",
+"src": "Kamutoke:M1_3"
+},
+"113845492952241": {
+"clip": "StaffM1 3",
+"markers": "Spark@0.200,Hit@0.317",
+"src": "Staff:M1_3"
+},
+"114446753211494": {
+"clip": "MahoPummel2",
+"markers": "",
+"src": "MahoragaBoss:MahoPummel2"
+},
+"114885965628069": {
+"clip": "n 4",
+"markers": "Freeze@0.200,Hit@0.333,End@0.667",
+"src": "Katana:M1_4"
+},
+"114956798738306": {
+"clip": "Jogo",
+"markers": "",
+"src": "Domain:Disaster Flames:CoffinoftheIronMountain"
+},
+"115384582499378": {
+"clip": "SS_Light3",
+"markers": "Freeze@0.300,Spark@0.333,Hit@0.383,End@0.517",
+"src": "SplitSoul:M1_3"
+},
+"115682836985352": {
+"clip": "StaffM1 1",
+"markers": "Spark@0.183,Hit@0.300",
+"src": "Staff:M1_1"
+},
+"115817949566917": {
+"clip": "Kamutoke_Critical",
+"markers": "Hit@0.900",
+"src": "Kamutoke:Critical"
+},
+"116036214859348": {
+"clip": "RapierL1",
+"markers": "Freeze@0.267,Spark@0.283,Hit@0.367,End@0.517",
+"src": "Rapier:M1_1"
+},
+"116313779610588": {
+"clip": "AxeL1",
+"markers": "Spark@0.283,Freeze@0.317,Hit@0.383,End@0.467",
+"src": "Axe:M1_1"
+},
+"117130273344805": {
+"clip": "Slash",
+"markers": "Windup@0.100,Slash@0.500",
+"src": "Curse_Mantis:Slash"
+},
+"117263180337470": {
+"clip": "Feral 3",
+"markers": "Freeze@0.200,Hit@0.350,End@0.667",
+"src": "Feral:M1_3"
+},
+"118318963404802": {
+"clip": "startup",
+"markers": "",
+"src": "Skill:HeavenlyForks:Throw"
+},
+"118324493442726": {
+"clip": "Breath",
+"markers": "Exhale@0.720",
+"src": "Curse_Rat:Breath"
+},
+"118770947216425": {
+"clip": "TurboReach",
+"markers": "Hit@0.350",
+"src": "Strength:TurboCombo_Grab"
+},
+"118869594622349": {
+"clip": "ChokeGrab",
+"markers": "",
+"src": "Combat:ChokeGrab"
+},
+"118900049975677": {
+"clip": "Spider_Slam",
+"markers": "Rear@0.350,Slam@0.720",
+"src": "Curse_Spider:Slam"
+},
+"119462565345744": {
+"clip": "CounterKick",
+"markers": "Kick@0.317,Punch@0.717,Last@0.983",
+"src": "Strength:CounterKick_Strike"
+},
+"119988279398477": {
+"clip": "Lunge",
+"markers": "Lunge@0.380,Slash@0.720",
+"src": "Curse_Mantis:Lunge"
+},
+"120213390088274": {
+"clip": "Discharge",
+"markers": "Charge@0.120,Discharge@1.250",
+"src": "TenShadows_Nue:Discharge"
+},
+"120284508523689": {
+"clip": "EveningMoon",
+"markers": "AttackFrame@0.383,End@0.583",
+"src": "Katana:EveningMoon"
+},
+"120430629126992": {
+"clip": "StoneThrowAir",
+"markers": "",
+"src": "Skill:Strength:StoneThrow:Air"
+},
+"120771316739288": {
+"clip": "Kamutoke_Light1",
+"markers": "Spark@0.267,Freeze@0.333,Hit@0.400,End@0.500",
+"src": "InvertedSpear:M1_1"
+},
+"120959111144107": {
+"clip": "RendingPalm",
+"markers": "Teleport@0.450,Explode@0.917,End@1.283",
+"src": "Strength:RendingPalm"
+},
+"121027865171941": {
+"clip": "TantoAerial",
+"markers": "Hit@0.050",
+"src": "Tanto:Aerial"
+},
+"121211124182369": {
+"clip": "MahoHeavy",
+"markers": "",
+"src": "MahoragaBoss:MahoHeavy"
+},
+"121507358005351": {
+"clip": "MahoStraight",
+"markers": "Hit@0.850",
+"src": "MahoragaBoss:MahoStraight"
+},
+"121789281576826": {
+"clip": "DropDownReach",
+"markers": "Hit@0.167",
+"src": "Strength:DropDownKick_Reach"
+},
+"121866472311028": {
+"clip": "CurseSerpentSpit",
+"markers": "Spit@0.500",
+"src": "Curse_Serpent:Spit"
+},
+"122106435046245": {
+"clip": "Frenzy",
+"markers": "Bite@1.100,Bite@0.360,Bite@0.720",
+"src": "Curse_Rat:Frenzy"
+},
+"122448811740656": {
+"clip": "new 1",
+"markers": "Freeze@0.200,Hit@0.350,End@0.667",
+"src": "Fist:M1_1"
+},
+"122677797309770": {
+"clip": "SS_Critical",
+"markers": "Coil@0.000,Sweep@0.467,Hit@0.500,Rise@0.750,Chop@1.233,DelayedHit@1.250",
+"src": "SplitSoul:Critical"
+},
+"122809440545627": {
+"clip": "dismantleblitz",
+"markers": "",
+"src": "Shrine:Cleave"
+},
+"122816426994403": {
+"clip": "Dive",
+"markers": "Dive@0.380,Strike@1.120",
+"src": "TenShadows_Nue:Dive"
+},
+"122844540249568": {
+"clip": "MoonGuardCut",
+"markers": "Hit@0.333,End@0.483,Hit@1.017",
+"src": "Katana:MoonGuard_Cut"
+},
+"123140303330874": {
+"clip": "ClawSlam",
+"markers": "Rise@0.133,Coil@0.413,Whip@0.667,Catch@0.800,Bite@0.812,Ground@0.850,Drag@0.900,Heave@1.500,Slam@1.633,Land@1.645",
+"src": "Axe:ClawSlam"
+},
+"123212570763147": {
+"clip": "RapierL2",
+"markers": "Freeze@0.267,Spark@0.283,Hit@0.367,End@0.500",
+"src": "Rapier:M1_2"
+},
+"123273141313804": {
+"clip": "MahoCut2",
+"markers": "",
+"src": "MahoragaBoss:MahoCut2"
+},
+"123941658087022": {
+"clip": "PistolsL1",
+"markers": "Aim@0.183,Hit@0.200",
+"src": "DualPistols:M1_2"
+},
+"123960549713219": {
+"clip": "KatanaHeavy",
+"markers": "Coil@0.100,Glint@0.300,Step@0.450,Hit@0.617,Through@0.650",
+"src": "Katana:Critical_Iai"
+},
+"124266843606231": {
+"clip": "MahoragaCombo",
+"markers": "Hit@0.467,Hit@1.067,Hit@1.733",
+"src": "TenShadows_Mahoraga:Combo"
+},
+"124437396182610": {
+"clip": "MahoLungeHit",
+"markers": "",
+"src": "MahoragaBoss:MahoLungeHit"
+},
+"124516460444724": {
+"clip": "Imported Animation Clip",
+"markers": "Leap@0.317,Hit@0.450",
+"src": "Fist:Critical"
+},
+"124525089567846": {
+"clip": "BindThrow",
+"markers": "Throw@0.300",
+"src": "BloodManipulation:CrimsonBinding_Throw"
+},
+"125533154447488": {
+"clip": "TM_Light2",
+"markers": "Hit@0.300,End@0.567",
+"src": "ThousandMiles:M1_2"
+},
+"126746562259797": {
+"clip": "BloodMeteorite",
+"markers": "Spin@0.053,Shot@0.322,Shot@0.622,Shot@0.900,Shot@1.178,Shot@1.456,Shot@1.733,Shot@2.011",
+"src": "Skill:Blood Manipulation:BloodMeteorite:Ground"
+},
+"127539627394801": {
+"clip": "ChargeGo",
+"markers": "Burst@0.067",
+"src": "Skill:Discharge:ChargeGo"
+},
+"127944602337005": {
+"clip": "BattoDraw",
+"markers": "Start@0.433,Teleport@0.767,AttackFrame@0.833,End@1.183",
+"src": "Katana:BattoDraw"
+},
+"128163394794005": {
+"clip": "BloodMeteoriteAir",
+"markers": "Shot@0.200,Shot@0.417,Shot@0.567,Shot@0.717,Shot@0.867,Out@1.100",
+"src": "Skill:Blood Manipulation:BloodMeteorite:Air"
+},
+"129219825970806": {
+"clip": "Tanto3",
+"markers": "Spark@0.217,Hit@0.350",
+"src": "Tanto:M1_3"
+},
+"129269403838253": {
+"clip": "TripleKick",
+"markers": "Hit@0.450,Hit@0.667,Hit@1.233,SkillEnd@1.483",
+"src": "Strength:TripleKick"
+},
+"129561981541982": {
+"clip": "lethal start",
+"markers": "Hit@0.433",
+"src": "Strength:Repress_Grab"
+},
+"129748702049155": {
+"clip": "ChargePunch",
+"markers": "Blow@0.133",
+"src": "Skill:Discharge:ChargePunch"
+},
+"130756703515500": {
+"clip": "PointBlank",
+"markers": "Palm@0.767",
+"src": "Limitless:ReversalRed_PointBlank"
+},
+"131264225104702": {
+"clip": "Feral 2",
+"markers": "Freeze@0.200,Hit@0.350,End@0.667",
+"src": "Feral:M1_2"
+},
+"131402032639334": {
+"clip": "CurseCentipedeThrash",
+"markers": "Hit@0.360,Hit@0.700,Hit@1.040",
+"src": "Curse_Centipede:Thrash"
+},
+"132525400882417": {
+"clip": "PistolsR2",
+"markers": "Aim@0.083,Hit@0.100",
+"src": "DualPistols:M1_3"
+},
+"132824928477057": {
+"clip": "TM_Light4",
+"markers": "Hit@0.283,End@0.567",
+"src": "ThousandMiles:M1_4"
+},
+"133885005498321": {
+"clip": "AxeL2",
+"markers": "Spark@0.267,Freeze@0.317,Hit@0.367,End@0.450",
+"src": "Axe:M1_2"
+},
+"133980024879316": {
+"clip": "n 1",
+"markers": "Freeze@0.200,Hit@0.350,End@0.667",
+"src": "Katana:M1_1"
+},
+"134802543745542": {
+"clip": "new 3",
+"markers": "Freeze@0.200,Hit@0.350,End@0.667",
+"src": "Fist:M1_3"
+},
+"135179130211230": {
+"clip": "Kamutoke_Light2",
+"markers": "Spark@0.267,Freeze@0.300,Hit@0.400,End@0.500",
+"src": "InvertedSpear:M1_2"
+},
+"135198146086115": {
+"clip": "FlyHeadBite",
+"markers": "Dive@0.320,Bite@0.440",
+"src": "Curse_FlyHead:Bite"
+},
+"135303168185321": {
+"clip": "SuplexReach",
+"markers": "Start@0.067,AttackFrame@0.583",
+"src": "Strength:Suplex_Grab"
+},
+"135819443788604": {
+"clip": "Bite",
+"markers": "Lunge@0.250,Bite@0.400",
+"src": "TenShadows_DivineDogWhite:Bite"
+},
+"136115627456617": {
+"clip": "Reap",
+"markers": "Windup@0.150,Reap@0.780",
+"src": "Curse_Mantis:Reap"
+},
+"136128444001420": {
+"clip": "FlurryAttempt",
+"markers": "Hit@0.383",
+"src": "Skill:Strength:Flurry:Attempt"
+},
+"136151473774924": {
+"clip": "Pounce",
+"markers": "Leap@0.400,Land@0.860",
+"src": "Curse_Rat:Pounce"
+},
+"136263104302095": {
+"clip": "Cloudburst",
+"markers": "",
+"src": "PlayfulCloud:Cloudburst"
+},
+"137317973840654": {
+"clip": "BarrageSlam",
+"markers": "Start@0.117,Hit@0.250,Hit@0.350,Hit@0.617,Hit@0.700,Hit@0.767,Hit@0.850,Hit@0.883,FinalHit@0.950,Landed@1.000",
+"src": "Strength:BarrageSlam_Ground"
+},
+"138402579012853": {
+"clip": "n 2",
+"markers": "Freeze@0.200,Hit@0.350,End@0.667",
+"src": "Katana:M1_2"
+},
+"139248688742108": {
+"clip": "ThreeStroke",
+"markers": "AttackFrame@0.483,AttackFrame@1.133,AttackFrame@1.700,End@1.783",
+"src": "Katana:ThreeStroke"
+},
+"139313562097224": {
+"clip": "SS_Light4",
+"markers": "Freeze@0.183,Spark@0.233,Hit@0.367,End@0.483",
+"src": "SplitSoul:M1_4"
+},
+"139548950640534": {
+"clip": "StaffM2",
+"markers": "Hit@0.467,Hit@0.917",
+"src": "Staff:Critical"
+},
+"139865248758004": {
+"clip": "PistolsHeavy",
+"markers": "Aim@0.533,Hit@0.600",
+"src": "DualPistols:Critical"
+},
+"70565915183174": {
+"clip": "Ram",
+"markers": "Hit@0.340,Toss@0.660",
+"src": "TenShadows_PiercingOx:Ram"
+},
+"70670447622331": {
+"clip": "divineflame",
+"markers": "",
+"src": "DisasterFlames:FireBlast_Cast"
+},
+"71587061894286": {
+"clip": "PiledriverReach",
+"markers": "GrabFrame@0.433,End@0.767",
+"src": "Strength:Piledriver_Grab"
+},
+"71690179335431": {
+"clip": "Strike",
+"markers": "Lunge@0.640,Bite@0.800",
+"src": "TenShadows_GreatSerpent:Strike"
+},
+"71781271565367": {
+"clip": "GojoSnatch",
+"markers": "",
+"src": "Limitless:VoidSnatch"
+},
+"71947828970155": {
+"clip": "Stomp",
+"markers": "Rear@0.317,Stomp@1.300",
+"src": "TenShadows_MaxElephant:Stomp"
+},
+"72079164539979": {
+"clip": "RapierL4",
+"markers": "Freeze@0.250,Spark@0.283,Hit@0.383,End@0.533",
+"src": "Rapier:M1_4"
+},
+"72335489310804": {
+"clip": "CurseSerpentCoil",
+"markers": "Lunge@0.220,Catch@0.360,Squeeze@0.960,Squeeze@1.260,Release@1.520",
+"src": "Curse_Serpent:Coil"
+},
+"72353314044400": {
+"clip": "GlockL3",
+"markers": "HitFrame@0.217,Hit@0.217,EndFrame@0.333",
+"src": "Glock:M1_3"
+},
+"72773342431545": {
+"clip": "BladeFlurry",
+"markers": "Teleport@0.067,Hit1@0.217,End@1.200",
+"src": "Tanto:BladeFlurry"
+},
+"73108512174860": {
+"clip": "Claw",
+"markers": "Swipe@0.300,Hit@0.380",
+"src": "TenShadows_DivineDogWhite:Claw"
+},
+"73294739111751": {
+"clip": "WhirlingCut",
+"markers": "Hit@0.500,End@1.533",
+"src": "Katana:WhirlingCut"
+},
+"73468041872357": {
+"clip": "Kamutoke_Light2",
+"markers": "Spark@0.267,Freeze@0.300,Hit@0.400,End@0.500",
+"src": "Kamutoke:M1_2"
+},
+"73729788843634": {
+"clip": "Imported Animation Clip",
+"markers": "Hit@0.650,Down@0.600,Swing@0.150",
+"src": "Staff:Aerial"
+},
+"73748227483477": {
+"clip": "Spray",
+"markers": "Raise@0.300,Flood@0.850,Stop@2.350",
+"src": "TenShadows_MaxElephant:Spray"
+},
+"74491875660286": {
+"clip": "Grab",
+"markers": "Lunge@0.640,Bite@0.800,Lift@1.400,Slam@2.240",
+"src": "TenShadows_GreatSerpent:Grab"
+},
+"74769367821449": {
+"clip": "SpiderBite",
+"markers": "Lunge@0.360,Bite@0.500",
+"src": "Curse_Spider:Bite"
+},
+"75398465664293": {
+"clip": "RapierHeavy2",
+"markers": "Coil@0.000,Glint@0.200,Step@0.300,Cut@0.383,End@0.450",
+"src": "Rapier:Critical"
+},
+"75988948523640": {
+"clip": "RisingCutDown",
+"markers": "Hit@0.583,End@0.750",
+"src": "Katana:RisingCut_Down"
+},
+"76088161360647": {
+"clip": "CurseSerpentBite",
+"markers": "Lunge@0.340,Bite@0.490",
+"src": "Curse_Serpent:Bite"
+},
+"76277202144858": {
+"clip": "AxeKick",
+"markers": "Spin@0.117,Kick@0.333,Hit@0.600,SkillEnd@0.883",
+"src": "Strength:AxeKick"
+},
+"76378206596976": {
+"clip": "Burst",
+"markers": "Burst@0.467",
+"src": "General:Burst"
+},
+"76666617193590": {
+"clip": "StaffM1 2",
+"markers": "Spark@0.233,Hit@0.300",
+"src": "Staff:M1_2"
+},
+"76738655875828": {
+"clip": "Feral 1",
+"markers": "Freeze@0.200,Hit@0.350,End@0.667",
+"src": "Feral:M1_1"
+},
+"76853936056137": {
+"clip": "MahoTwoStrike",
+"markers": "Hit@0.617,Hit@1.000",
+"src": "MahoragaBoss:MahoTwoStrike"
+},
+"77073120802806": {
+"clip": "MahoCut1",
+"markers": "",
+"src": "MahoragaBoss:MahoCut1"
+},
+"77614346729916": {
+"clip": "PC_Light1",
+"markers": "Hit@0.400,End@0.500",
+"src": "PlayfulCloud:M1_1"
+},
+"77659350431887": {
+"clip": "RikaPunch",
+"markers": "Windup@0.250,Hit@0.550",
+"src": "Rika:Punch"
+},
+"77923759256198": {
+"clip": "SnapbackUp",
+"markers": "Hit@0.717,SkillEnd@1.300",
+"src": "Skill:Strength:Snapback:Up"
+},
+"77951591304368": {
+"clip": "Spit",
+"markers": "Spit@0.400",
+"src": "TenShadows_Toad:Spit"
+},
+"79138643787628": {
+"clip": "Emerge",
+"markers": "Erupt@0.420,Rise@1.060",
+"src": "TenShadows_GreatSerpent:Emerge"
+},
+"79149957583697": {
+"clip": "Feral 4",
+"markers": "Freeze@0.200,Hit@0.350,End@0.667",
+"src": "Feral:M1_4"
+},
+"79203493319419": {
+"clip": "AxeL4",
+"markers": "Freeze@0.333,Spark@0.333,Hit@0.417,End@0.517",
+"src": "Axe:M1_4"
+},
+"79483357195706": {
+"clip": "Upkick Attempt",
+"markers": "Hit@0.350",
+"src": "Skill:Strength:Upkick:Attempt"
+},
+"79550318979253": {
+"clip": "SS_Light1",
+"markers": "Freeze@0.200,Spark@0.250,Hit@0.383,End@0.517",
+"src": "SplitSoul:M1_1"
+},
+"79639527463299": {
+"clip": "SpiderWeb",
+"markers": "Spit@0.620",
+"src": "Curse_Spider:Web"
+},
+"80059071345192": {
+"clip": "Bite",
+"markers": "Bite@0.480",
+"src": "Curse_Rat:Bite"
+},
+"80158729694011": {
+"clip": "CurseSerpentWhip",
+"markers": "Whip@0.642",
+"src": "Curse_Serpent:Whip"
+},
+"80170951145591": {
+"clip": "Hurl",
+"markers": "Grab@0.400,Lift@0.950,Throw@1.350",
+"src": "Curse_Mantis:Hurl"
+},
+"80406198356392": {
+"clip": "BarrageSlamAirReach",
+"markers": "Hit@0.217",
+"src": "Skill:Strength:BarrageSlam:AirReach"
+},
+"80726661054920": {
+"clip": "Spider_Spray",
+"markers": "Spit@0.600,Spit@1.000,Spit@1.400",
+"src": "Curse_Spider:Spray"
+},
+"80941111839435": {
+"clip": "MahoLunge",
+"markers": "",
+"src": "MahoragaBoss:MahoLunge"
+},
+"80946242063844": {
+"clip": "Kamutoke_Light4",
+"markers": "Freeze@0.167,Spark@0.183,Hit@0.317,End@0.417",
+"src": "InvertedSpear:M1_4"
+},
+"81091404480589": {
+"clip": "BloodEdge",
+"markers": "",
+"src": "BloodManipulation:BloodEdge"
+},
+"81118066680964": {
+"clip": "TM_Critical",
+"markers": "Hit@0.383,Hit@0.817,End@1.050",
+"src": "ThousandMiles:Critical"
+},
+"81177407930567": {
+"clip": "PC_Critical",
+"markers": "Hit@0.900",
+"src": "PlayfulCloud:Critical"
+},
+"81261803191208": {
+"clip": "Automatic Save",
+"markers": "Spin@0.167,Spin2@0.317,Hit@0.583",
+"src": "Katana/Fist/Feral:Aerial"
+},
+"81370721796051": {
+"clip": "WCSPalm",
+"markers": "Palm@0.167",
+"src": "Shrine:WorldCuttingSlash_Palm"
+},
+"82525914579892": {
+"clip": "RoundDeerRepel",
+"markers": "Rear@0.450,Burst@1.140",
+"src": "TenShadows_RoundDeer:Repel"
+},
+"83079488772165": {
+"clip": "StaffM1 4",
+"markers": "Spark@0.233,Hit@0.367",
+"src": "Staff:M1_4"
+},
+"84415753100361": {
+"clip": "Basic barrage",
+"markers": "",
+"src": "Skill:FistStorm:Storm"
+},
+"84480899035485": {
+"clip": "new 4",
+"markers": "Freeze@0.200,Hit@0.350,End@0.667",
+"src": "Fist:M1_4"
+},
+"85167536180124": {
+"clip": "PiercingBlood",
+"markers": "Press@0.150,Fire@0.600,Land@1.083",
+"src": "BloodManipulation:PiercingBlood"
+},
+"85179806198173": {
+"clip": "AxeHeavy",
+"markers": "Coil@0.250,Lift@0.467,Glint@0.700,Hit@0.817,End@0.883",
+"src": "Axe:Critical"
+},
+"85365041191524": {
+"clip": "TantoCritical",
+"markers": "DashFrame@0.550,Hit@1.000",
+"src": "Tanto:Critical"
+},
+"85640313470286": {
+"clip": "RikaBite",
+"markers": "Lunge@0.140,Bite@0.420,Release@0.950",
+"src": "Rika:Bite"
+},
+"85837361060590": {
+"clip": "AxeL3",
+"markers": "Freeze@0.317,Spark@0.317,Hit@0.417,End@0.633",
+"src": "Axe:M1_3"
+},
+"86316413570798": {
+"clip": "Kamutoke_Light3",
+"markers": "Spark@0.283,Freeze@0.383,Hit@0.417,End@0.517",
+"src": "InvertedSpear:M1_3"
+},
+"86563523273790": {
+"clip": "RikaCrush",
+"markers": "Reach@0.200,Grab@0.580,Lift@0.950,Squeeze1@1.300,Squeeze2@1.750,Squeeze3@2.200,Crush@2.650,Release@3.100",
+"src": "Rika:Crush"
+},
+"87054292547448": {
+"clip": "Kamutoke_Light4",
+"markers": "Freeze@0.167,Spark@0.183,Hit@0.317,End@0.417",
+"src": "Kamutoke:M1_4"
+},
+"87354563021450": {
+"clip": "ViperFang",
+"markers": "AttackFrame@0.667,End@0.767",
+"src": "Tanto:ViperFang"
+},
+"87843886115166": {
+"clip": "TwinStreams",
+"markers": "Whip@0.300,Hit@0.367",
+"src": "BloodManipulation:TwinStreams"
+},
+"87976492209737": {
+"clip": "Kamutoke_Light1",
+"markers": "Spark@0.267,Freeze@0.333,Hit@0.400,End@0.500",
+"src": "Kamutoke:M1_1"
+},
+"88092119912221": {
+"clip": "Tanto1",
+"markers": "Spark@0.200,Hit@0.333",
+"src": "Tanto:M1_1"
+},
+"88534068157670": {
+"clip": "time cell moon",
+"markers": "",
+"src": "Domain:Projection Sorcery:TimeCellMoonPalace"
+},
+"89078348819435": {
+"clip": "SnapbackDown",
+"markers": "PullFast@0.583,Slam@0.667",
+"src": "Skill:Strength:Snapback:Down"
+},
+"89124265115072": {
+"clip": "unlimitedvoid",
+"markers": "",
+"src": "Domain:Limitless:UnlimitedVoid"
+},
+"89780506142823": {
+"clip": "Grab",
+"markers": "Lash@0.240,Catch@0.480,Reel@0.600,Hold@1.200",
+"src": "TenShadows_Toad:Grab"
+},
+"90620047760829": {
+"clip": "AirKick",
+"markers": "",
+"src": "Combat:AirKick"
+},
+"90904254724634": {
+"clip": "new 2",
+"markers": "Freeze@0.200,Hit@0.350,End@0.667",
+"src": "Fist:M1_2"
+},
+"90932812706545": {
+"clip": "Skyfall",
+"markers": "Teleport@0.317,Teleport2@0.550,Slam@1.067,End@1.317",
+"src": "Skill:Strength:Skyfall:Cast"
+},
+"91054245077721": {
+"clip": "TantoRunAttack",
+"markers": "Hit@0.333",
+"src": "Tanto:RunAttack"
+},
+"91082787959647": {
+"clip": "SlicingLeft",
+"markers": "Whip@0.333,Hit@0.367",
+"src": "Skill:Blood Manipulation:SlicingExorcism:Left"
+},
+"91689246956989": {
+"clip": "TM_Light1",
+"markers": "Hit@0.317,End@0.567",
+"src": "ThousandMiles:M1_1"
+},
+"92322175447312": {
+"clip": "Lash",
+"markers": "Lash@0.240,Hit@0.360,Back@0.620",
+"src": "TenShadows_Toad:Lash"
+},
+"92331929606114": {
+"clip": "Yutas domain",
+"markers": "",
+"src": "Domain:Rika:AuthenticMutualLove"
+},
+"92432336078269": {
+"clip": "PC_Light2",
+"markers": "Hit@0.400,End@0.500",
+"src": "PlayfulCloud:M1_2"
+},
+"92492392140504": {
+"clip": "PSFramePunch",
+"markers": "",
+"src": "Projection:FrameRush_Punch"
+},
+"92985618493313": {
+"clip": "RisingCutUp",
+"markers": "Hit@0.533",
+"src": "Katana:RisingCut_Up"
+},
+"93560530128633": {
+"clip": "CurseCentipedeRear",
+"markers": "Rear@0.550,Slam@0.950",
+"src": "Curse_Centipede:Rear"
+},
+"93580845880082": {
+"clip": "BowShot",
+"markers": "Full@0.200,Hit@0.233,End@0.483",
+"src": "Bow:Shot"
+},
+"94006091041374": {
+"clip": "GlockDoubleShot",
+"markers": "",
+"src": "Glock:DoubleShot"
+},
+"95374094678404": {
+"clip": "Running_Attack",
+"markers": "Hit@0.183",
+"src": "Katana:RunAttack"
+},
+"95443048065332": {
+"clip": "PistolsL2",
+"markers": "Aim@0.083,Hit@0.100",
+"src": "DualPistols:M1_4"
+},
+"95544096191559": {
+"clip": "SS_Light2",
+"markers": "Freeze@0.200,Spark@0.250,Hit@0.383,End@0.500",
+"src": "SplitSoul:M1_2"
+},
+"96309154337605": {
+"clip": "Kick",
+"markers": "Kick@0.200,Land@0.360",
+"src": "TenShadows_Rabbit:Kick"
+},
+"96562267312965": {
+"clip": "WCSCut",
+"markers": "Cut@0.100",
+"src": "Shrine:WorldCuttingSlash_Cut"
+},
+"96976454821893": {
+"clip": "CurseCentipedeBite",
+"markers": "Lunge@0.260,Bite@0.400",
+"src": "Curse_Centipede:Bite"
+},
+"97159266591450": {
+"clip": "Tanto2",
+"markers": "Spark@0.217,Hit@0.350",
+"src": "Tanto:M1_2"
+},
+"97166322724397": {
+"clip": "grab",
+"markers": "Grabbed@0.417,Ended@1.333",
+"src": "Combat:AssassinateAttacker"
+},
+"97306678859152": {
+"clip": "ThrowSqueeze",
+"markers": "",
+"src": "BloodManipulation:CrimsonBinding_Squeeze"
+},
+"97654122824200": {
+"clip": "Kick Barrage",
+"markers": "Hit@0.467,Hit@0.583,Hit@0.700,Hit@0.833,FinalHit@0.950",
+"src": "Strength:BulletBarrage"
+},
+"97698435476800": {
+"clip": "FullMoon",
+"markers": "Hit@0.217,Hit@0.500,Hit@0.833,Hit@1.467,Hit@1.833,Hit@2.133,Hit@2.533,End@2.717",
+"src": "Katana:FullMoon"
+},
+"97871419492813": {
+"clip": "Tanto4",
+"markers": "Spark@0.233,Hit@0.367",
+"src": "Tanto:M1_4"
+},
+"98239683829908": {
+"clip": "Aftershock",
+"markers": "Teleport@0.367,End@1.033",
+"src": "Strength:Aftershock"
+},
+"98602345043730": {
+"clip": "TreeThrow",
+"markers": "Grab@0.333,Release@1.250",
+"src": "General:TreeThrow"
+},
+"98618656145856": {
+"clip": "SweepFire",
+"markers": "Fire@0.067",
+"src": "Skill:Discharge:SweepFire"
+},
+"98637520413602": {
+"clip": "Uproot",
+"markers": "Dig@0.283,Tear@0.417,Swing@0.950,Release@0.983",
+"src": "Extinguishment:JudgementCross"
+},
+"99091954901506": {
+"clip": "GlockL2",
+"markers": "HitFrame@0.317,Hit@0.317,EndFrame@0.433",
+"src": "Glock:M1_2"
+},
+"99551051517442": {
+"clip": "DivergentFist",
+"markers": "Step@0.750,Hit@0.850,Second@1.183",
+"src": "Strength:DivergentFist"
+},
+"99880351401811": {
+"clip": "MahoragaPunch",
+"markers": "Windup@0.067,Hit@0.667",
+"src": "TenShadows_Mahoraga:Punch"
+}
+}

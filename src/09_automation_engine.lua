@@ -572,7 +572,7 @@ do (function()
 			end
 		end))
 
-		-- Auto-confirm BossRoom invites & cutscenes (EC-087, EC-088)
+		-- Auto-confirm BossRoom invites (EC-087)
 		local bossRoomRem = getRemote("BossRoom", "RemoteEvent")
 		if bossRoomRem then
 			regConn(bossRoomRem.OnClientEvent:Connect(function(opts)
@@ -586,15 +586,9 @@ do (function()
 							end)
 						end
 					end)
-				elseif opts.K == "Cutscene" and opts.Id ~= nil then
-					task.delay(0.8, function()
-						if isAliveEpoch() and isFarmRunning() and not ClientCtx.StaffPaused then
-							pcall(function()
-								bossRoomRem:FireServer({ K = "Done", Id = opts.Id })
-							end)
-						end
-					end)
 				end
+				-- Never answer "Done" to a cutscene for the game: that starts the fight while the cutscene still holds us
+				-- for 4 s, exactly the seconds the boss's body is ours. The game says it itself once we can move
 			end))
 		end
 
@@ -1706,7 +1700,7 @@ do (function()
 
 		local myPos = myHrp.Position
 		local maxRange = math.clamp(tonumber(S.farm.instaKillRange) or 120, 15, 250)
-		local rawThreshold = math.clamp(tonumber(S.farm.instaKillThreshold) or 85, 5, 100)
+		local rawThreshold = math.clamp(tonumber(S.farm.instaKillThreshold) or 100, 5, 100)
 
 		local seen = {}
 		local pool = {}
@@ -1748,9 +1742,11 @@ do (function()
 					end
 					glowCandidates[#glowCandidates + 1] = { model = m, owned = owned, dist = dist }
 
-					local effThreshold = isBoss and math.min(rawThreshold, 92) or rawThreshold
+					-- A boss is anchored until the fight starts. Then whoever stands next to it runs its body, and one hit is
+					-- enough: Toji, Hanami and Maki died at 99.6 to 99.8% health, 15 to 40 ms after we owned and hurt them (v1339)
+					local effThreshold = rawThreshold
 					local hpPct = (curHp / math.max(maxHp, 1)) * 100
-					local damaged = (curHp < maxHp - 0.5)
+					local damaged = (curHp < maxHp - 0.1)
 					local thresholdMet = (not isBoss and rawThreshold >= 100) or (damaged and hpPct <= effThreshold)
 					local labelName = getPrettyEnemyName(m)
 
@@ -1833,6 +1829,36 @@ do (function()
 			or (("Ready · %d/%d owned · %d kills"):format(ownedNear, totalNear, InstaKill.kills))
 	end
 
+	-- A flat step in front of somebody, whatever way the body leans
+	local function frontOf(root, studs)
+		local look = root.CFrame.LookVector * Vector3.new(1, 0, 1)
+		look = look.Magnitude > 0.05 and look.Unit or Vector3.new(0, 0, -1)
+		return root.Position + look * studs + Vector3.new(0, 0.4, 0)
+	end
+
+	-- We run a boss's body only at the start of the fight, for 0.55 s on Naoya and about 3 s on Toji, and Insta Kill needs
+	-- one hit inside that time. So punch without a pause until the first one lands, already while the fight is starting
+	local lastOpenerAt = 0
+	local function swingOpener(myHrp, targetPos, now)
+		if now - lastOpenerAt < 0.16 then return end
+		lastOpenerAt, lastM1At = now, now
+		local dir = targetPos - myHrp.Position
+		GameAdapter.tapAction("M1", "Default", dir.Magnitude > 0.05 and dir.Unit or myHrp.CFrame.LookVector)
+	end
+
+	-- When the first punch of the weapon in hand lands, by our own catalog
+	local firstHitAt = {}
+	local function firstPunchSec(myChar)
+		local weapon = tostring(myChar:GetAttribute("Weapon") or "Fist")
+		if firstHitAt[weapon] == nil then
+			firstHitAt[weapon] = 0.35
+			for _, spec in pairs(ClientCtx.AnimCatalog.ATTACKS) do
+				if spec.src == weapon .. ":M1_1" then firstHitAt[weapon] = spec.hitAt end
+			end
+		end
+		return firstHitAt[weapon]
+	end
+
 	local function engageEnemy(myChar, myHrp, targetModel, targetHrp, curHp, maxHp, dt, now)
 		local lim = AC_LIMITS.automation
 
@@ -1856,6 +1882,36 @@ do (function()
 		end
 
 		stopChargingCe()
+
+		-- The first seconds of a boss fight belong to the first punch, before dodging or guarding
+		local opening = sustainState.bossOpening
+		if S.farm.instaKill and Automation.activeTask == "Boss Farm" and curHp >= maxHp - 0.1 and myChar:GetAttribute("HasWeapon") == true
+			and (targetHrp.Position - myHrp.Position).Magnitude <= 11.5
+		then
+			local myHum = myChar:FindFirstChildOfClass("Humanoid")
+			local myHp = myHum and myHum.Health or 0
+			if not opening or opening.name ~= targetModel.Name or now - opening.at > 30 then
+				opening = { name = targetModel.Name, at = now, hp = myHp }
+				sustainState.bossOpening = opening
+			end
+			-- Only until its first hit on us: from then on guarding matters more than the first punch
+			-- A body that is still ours can still be finished, for up to 4.5 s after a cutscene
+			local long = isEntityNetworkOwned(targetHrp) and 5 or 1.5 + ClientCtx.getPingMs() / 1000
+			if now - opening.at < long and myHp >= opening.hp - 0.5 then
+				swingOpener(myHrp, targetHrp.Position, now)
+				Movement.setFarmDriving(true)
+				Movement.stepTowardPoint(myChar, myHrp, frontOf(targetHrp, 3.2), S.move.tweenSpeed, dt, 0, targetHrp.Position)
+				Automation.status = ("Opening on %s..."):format(getPrettyEnemyName(targetModel))
+				return true
+			end
+		end
+		-- Of 23 fights Insta Kill hadn't won after 8 s, 20 ended with us dead, up to a minute later. Unless the boss is
+		-- really losing health, starting over is faster
+		if S.farm.instaKill and Automation.activeTask == "Boss Farm" and opening and opening.name == targetModel.Name
+			and now - opening.at > 9 and now - opening.at < 30 and curHp > maxHp * 0.9 and not isEntityNetworkOwned(targetHrp)
+		then
+			sustainState.giveUpAt = now
+		end
 
 		-- Step out of a burst or burning ground; guard and dash keep working on the way
 		local zone = ParryEngine.dangerZones[targetModel]
@@ -1885,7 +1941,8 @@ do (function()
 			return false
 		end
 		local distSetting = math.clamp(tonumber(S.farm.distance) or 6, 3, 14)
-		local style = tostring(S.farm.style or "Stay Below")
+		local bossFight = Automation.activeTask == "Boss Farm" and not S.farm.rerollFarm
+		local style = tostring(bossFight and S.farm.bossStyle or S.farm.style or "Stay Below")
 		local tCF = targetHrp.CFrame
 		local tPos = tCF.Position
 
@@ -1905,6 +1962,9 @@ do (function()
 				tPos.Z - backFlat.Z * 0.45
 			)
 			underneathActive = ((tPos - myHrp.Position).Magnitude <= distSetting + 10)
+		elseif style == "Stay In Front" then
+			dismountUnderneathIfNeeded(myChar, myHrp)
+			desiredPos = frontOf(targetHrp, math.min(distSetting, 4.5))
 		elseif style == "Hover Above" then
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			desiredPos = tPos + Vector3.new(0, math.clamp(distSetting, 5.0, 7.5), 0) -- EC-040
@@ -1972,6 +2032,10 @@ do (function()
 
 		-- Offensive actions (skills up to 26st, melee M1/Critical inside close range; clear of defense-yield and counter-stance)
 		if rawDist > 26 then return true end
+		if bossFight and S.farm.instaKill and curHp >= maxHp - 0.1 and rawDist <= 11.5 and myChar:GetAttribute("HasWeapon") == true then
+			swingOpener(myHrp, tPos, now)
+			return true
+		end
 		if yieldDef then return true end
 		if ParryEngine.isInCounterStance(targetModel, now) then -- EC-014
 			Automation.status = ("Waiting out %s's counter..."):format(enemyLabel)
@@ -2272,6 +2336,8 @@ do (function()
 		if not bt then return true end
 		local low = tostring(nameOrKey or ""):lower()
 		if low == "" then return false end
+		-- Gojo only takes a fight from level 50
+		if low:find("gojo", 1, true) and (tonumber(LocalPlayer:GetAttribute("Level")) or 1) < 50 then return false end
 		for label, on in pairs(bt) do
 			if on == true then
 				local lLow = tostring(label):lower()
@@ -2283,6 +2349,116 @@ do (function()
 					return true
 				end
 			end
+		end
+		return false
+	end
+
+	local BOSS_REST_SEC = 240 -- a boss we challenged stands there again sooner, but turns us down until then, won or lost
+	local bossState = { skipUntil = {}, restUntil = {}, restKey = nil, refused = 0, losses = {}, opener = nil, last = nil, killedAt = -100, endedAt = -100, started = nil, fight = nil }
+
+	local function bossKeyOf(m)
+		return tostring(m:GetAttribute("BossId") or m:GetAttribute("ChallengeBoss") or ""):lower()
+	end
+
+	-- Boss cutscenes take 6 to 10 s each. The game ends one once its camera clip has less than EndEarly left, so with a big
+	-- EndEarly it ends on its first frame, frees us and starts the fight the normal way
+	local cutscene = { short = { EndEarly = 99, Lead = 0, SoundWait = 0 }, knobs = nil, was = nil }
+	local function setShortCutscenes(on)
+		if on == (cutscene.was ~= nil) then return end
+		if not on then
+			for name, value in pairs(cutscene.was) do cutscene.knobs[name] = value end
+			cutscene.was = nil
+			return
+		end
+		if cutscene.knobs == nil then
+			cutscene.knobs = false
+			pcall(function()
+				local knobs = require(ReplicatedStorage.Utilities.Visuals.BossCutscene).Knobs
+				if type(knobs) == "table" and not table.isfrozen(knobs) and type(knobs.EndEarly) == "number" then cutscene.knobs = knobs end
+			end)
+		end
+		if not cutscene.knobs then return end
+		cutscene.was = {}
+		for name, value in pairs(cutscene.short) do cutscene.was[name], cutscene.knobs[name] = cutscene.knobs[name], value end
+	end
+	ClientCtx.Cleanups[#ClientCtx.Cleanups + 1] = function() setShortCutscenes(false) end
+
+	-- The death screen waits for Continue, and a knockdown leaves us lying for 9 s to get up with 1 HP. Both are cut short
+	-- with the game's own buttons. Only with endless lives, and the reset only while farming bosses
+	local respawnState = { char = nil, deadAt = -100, sentAt = -100, resetAt = -100 }
+	local function stepFastRespawn(now)
+		local ch = LocalPlayer.Character
+		if not S.farm.fastRespawn or not ch or LocalPlayer:GetAttribute("LifeMode") ~= "infinite"
+			or LocalPlayer:GetAttribute("InGoodwill") == true or LocalPlayer:GetAttribute("InCrucible") == true
+		then
+			return false
+		end
+		local hum = ch:FindFirstChildOfClass("Humanoid")
+		if ch:GetAttribute("Dead") == true or ch:GetAttribute("Died") or (hum and hum.Health <= 0) then
+			if respawnState.char ~= ch then
+				respawnState.char, respawnState.deadAt, respawnState.sentAt = ch, now, -100
+				local key = bossState.last and bossKeyOf(bossState.last)
+				if key then
+					bossState.losses[key] = (bossState.losses[key] or 0) + 1
+					if bossState.losses[key] >= 2 then -- twice in a row is enough, the others come first
+						bossState.losses[key], bossState.skipUntil[key] = nil, now + 180
+					end
+				end
+			end
+			if now - respawnState.deadAt > 0.3 and now - respawnState.sentAt > 2 then
+				respawnState.sentAt = now
+				local card = getRemote("DeathCard", "RemoteEvent")
+				if card then pcall(card.FireServer, card, "continue") end
+			end
+			return true, "Respawning..."
+		end
+		local giveUp = now - (sustainState.giveUpAt or -100) < 0.5
+		if S.farm.autoBoss and (giveUp or ch:GetAttribute("KnockedDown") == true) and not RaidHelper.isActive() then
+			if now - respawnState.resetAt > 1.5 then
+				respawnState.resetAt = now
+				local packet = GameAdapter.HealthPacket
+				if packet and packet.ResetRequest then pcall(function() packet.ResetRequest:Fire() end) end
+				-- turned down while in combat, so our own body ends it
+				if hum then
+					pcall(hum.ChangeState, hum, Enum.HumanoidStateType.Dead)
+					hum.Health = 0
+				end
+			end
+			return true, giveUp and "Not winning this one, starting over..." or "Knocked down, respawning..."
+		end
+		return false
+	end
+
+	-- "Mei Mei" and "meimei" are the same boss
+	local function bossWord(s) return (tostring(s or ""):lower():gsub("[^%a]", "")) end
+
+	-- A boss belongs to whoever challenged it, and only their party gets paid. Ours: the game wrote its name on us
+	-- (InBossFight = "Hanami"), or we just pressed the prompt for it. The body can stream out and back in, its name stays
+	local function isOurBossFight(m, now)
+		if bossState.fight == m.Name then return true end
+		local started = bossState.started
+		local ours = started and now < started.till and (started.key == bossKeyOf(m) or started.key == "megumi" and tostring(m:GetAttribute("Boss")) == "Mahoraga")
+		local fight = LocalPlayer:GetAttribute("InBossFight")
+		if not ours and fight ~= nil then ours = bossWord(fight) == bossWord(m:GetAttribute("Boss")) end
+		if ours then bossState.fight = m.Name end
+		return ours == true
+	end
+
+	-- Somebody else is on it: their InBossFight carries its name, which we see from anywhere, or its body is up and fighting
+	local function isBossBusy(key, name, now)
+		if bossWord(LocalPlayer:GetAttribute("InBossFight")) == bossWord(name) then return false end
+		local world = Workspace:FindFirstChild("World")
+		local ents = world and world:FindFirstChild("Entities")
+		for _, m in ipairs(ents and ents:GetChildren() or {}) do
+			if m:IsA("Model") and bossKeyOf(m) == key and m:GetAttribute("BossHeld") ~= true and m:GetAttribute("Slain") ~= true
+				and not isOurBossFight(m, now)
+			then
+				return true
+			end
+		end
+		for _, p in ipairs(Players:GetPlayers()) do
+			local fight = p ~= LocalPlayer and p:GetAttribute("InBossFight")
+			if fight and bossWord(fight) == bossWord(name) then return true end
 		end
 		return false
 	end
@@ -2301,10 +2477,11 @@ do (function()
 		end
 		for _, m in ipairs(candidates) do
 			local ok, hrp, curHp, maxHp, isBoss = isHostilePvETarget(m, myChar, true, now)
-			if ok and hrp and isBoss then
+			-- BossHeld: still waiting to be challenged, or behind the mist
+			if ok and hrp and isBoss and m:GetAttribute("BossHeld") ~= true then
 				local tag = tostring(m:GetAttribute("Boss") or m:GetAttribute("BossId") or m:GetAttribute("ChallengeBoss") or m.Name)
-				local isMammoth = (m:GetAttribute("Mammoth") ~= nil)
-				if isMammoth or isBossTargetEnabled(tag) then
+				-- Roaming monsters (Ice Serpent, Reaper Mantis) count as bosses too, but nobody picked them and one took 6 minutes
+				if (isBossTargetEnabled(tag) or tag == "Mahoraga") and isOurBossFight(m, now) then
 					local d = (hrp.Position - refPos).Magnitude
 					if d < bestDist then
 						bestDist = d
@@ -2319,12 +2496,219 @@ do (function()
 		return bestModel, bestHrp, bestHp, bestMaxHp
 	end
 
+	-- The boss that stands around until somebody challenges it
+	local function findWaitingBoss(key)
+		local world = Workspace:FindFirstChild("World")
+		local ents = world and world:FindFirstChild("Entities")
+		for _, m in ipairs(ents and ents:GetChildren() or {}) do
+			if m:IsA("Model") and m:GetAttribute("BossHeld") == true
+				and tostring(m:GetAttribute("ChallengeBoss") or ""):lower() == key
+			then
+				local root = GameAdapter.getModelRoot(m)
+				if root then return m, root end
+			end
+		end
+	end
+
+	-- What starts the fight: the boss's own prompt, the one on its gate or seat, else a challenge right next to us
+	local function findBossPrompt(entry, waiting, myPos)
+		local pr = findFirstEnabledPrompt(waiting, nil) or findFirstEnabledPrompt(entry.gate, nil)
+		if pr then return pr end
+		local world, map = Workspace:FindFirstChild("World"), Workspace:FindFirstChild("Map")
+		local setup = map and map:FindFirstChild("Setup")
+		local grounds = setup and setup:FindFirstChild("ChallengeGrounds")
+		local best, bestDist = nil, 16
+		for _, root in ipairs(present(world and world:FindFirstChild("Entities"), grounds)) do
+			for _, d in ipairs(root:GetDescendants()) do
+				if d:IsA("ProximityPrompt") and d.Enabled and d.ActionText:lower():find("challenge", 1, true) then
+					local at = Movement.getModelPos(d.Parent)
+					local dist = at and (at - myPos).Magnitude or math.huge
+					if dist < bestDist and os.clock() >= (promptBlacklist[d] or 0) then best, bestDist = d, dist end
+				end
+			end
+		end
+		return best
+	end
+
+	-- A beaten boss leaves a sealed remnant with the reward in it ("Break the seal", held for 1.2 s)
+	local function findRemnant(myPos, radius)
+		local best, bestPrompt, bestPos, bestDist, taken = nil, nil, nil, radius, false
+		for _, m in ipairs(CollectionService:GetTagged("BossRemnant")) do
+			taken = taken or m:GetAttribute("Took_" .. LocalPlayer.UserId) == true
+			if m:GetAttribute("Took_" .. LocalPlayer.UserId) ~= true and m:GetAttribute("Breaking") ~= true and m:GetAttribute("Fading") ~= true then
+				local pr = findFirstEnabledPrompt(m, nil)
+				local at = pr and (Movement.getModelPos(pr.Parent) or Movement.getModelPos(m))
+				local dist = at and (at - myPos).Magnitude or math.huge
+				if dist < bestDist then best, bestPrompt, bestPos, bestDist = m, pr, at, dist end
+			end
+		end
+		return best, bestPrompt, bestPos, bestDist, taken
+	end
+
+	-- Until when the game counts us as paid for this boss, a new value after every win
+	local function paidFor(m) return LocalPlayer:GetAttribute("BossPaid_" .. bossWord(m:GetAttribute("Boss"))) end
+
+	local function stepRemnant(myChar, myHrp, dt, now)
+		local last = bossState.last
+		-- "Slain" also marks a boss that beat us and left. Only a fight we were paid for has a remnant
+		local slain = last and last:GetAttribute("Slain") == true
+			and (now - respawnState.deadAt > 15 or paidFor(last) ~= bossState.paidBefore)
+		if last and (not last.Parent or slain or last:GetAttribute("Slain") == true or last:GetAttribute("Dead") == true) then
+			-- a body that is simply gone (we died, or it streamed out) leaves no remnant to wait for
+			bossState.last, bossState.killedAt, bossState.fight = nil, slain and now or bossState.killedAt, nil
+			bossState.endedAt = now
+			if bossState.restKey then bossState.restUntil[bossState.restKey], bossState.restKey = now + BOSS_REST_SEC, nil end
+			if slain then
+				bossState.losses[bossKeyOf(last)] = nil
+				bossState.wonAt, bossState.stalled = now, nil
+			end
+			local body = slain and GameAdapter.getModelRoot(last)
+			bossState.lootPos = body and body.Position or nil
+			if not bossState.started or bossState.started.key ~= "megumi" then bossState.started = nil end
+		end
+		local remnant, prompt, at, dist, taken = findRemnant(myHrp.Position, 160)
+		if taken then bossState.killedAt, bossState.lootPos = -100, nil end
+		-- One that won't open within 10 s isn't for us
+		if remnant and bossState.remnant ~= remnant then bossState.remnant, bossState.remnantAt = remnant, now end
+		if remnant and now - bossState.remnantAt < 10 then
+			Automation.activeTask = "Boss Farm"
+			dismountUnderneathIfNeeded(myChar, myHrp)
+			if dist > 7 then
+				Movement.setFarmDriving(true)
+				Movement.stepTowardPoint(myChar, myHrp, at + Vector3.new(0, 1.5, 3), S.move.tweenSpeed, dt, 0, at)
+			else
+				Movement.setFarmDriving(false)
+				triggerPromptSafe(prompt, now)
+			end
+			Automation.status = "Opening the boss remnant..."
+			return true
+		end
+		-- We went down with the boss: back from the respawn point for what it dropped
+		if bossState.lootPos and ((bossState.lootPos - myHrp.Position).Magnitude <= 60 or now - bossState.endedAt > 40) then
+			bossState.lootPos = nil -- one trip, no more
+		elseif bossState.lootPos and respawnState.deadAt > bossState.endedAt - 3 then
+			Automation.activeTask = "Boss Farm"
+			bossState.killedAt = now
+			Movement.setFarmDriving(true)
+			Movement.stepTowardPoint(myChar, myHrp, bossState.lootPos + Vector3.new(0, 3, 0), S.move.tweenSpeed, dt, 0)
+			Automation.status = "Going back for the boss remnant..."
+			return true
+		end
+		if now - bossState.killedAt < 5 then -- it takes a moment to appear
+			Automation.activeTask = "Boss Farm"
+			Movement.setFarmDriving(false)
+			Automation.status = "Waiting for the boss remnant..."
+			return true
+		end
+		return false
+	end
+
+	-- Every selected boss is down or taken: on to another server, unless one is back within 20 s
+	local function stepBossHop(now)
+		bossState.emptySince = bossState.emptySince or now
+		local soonest, name = math.huge, nil
+		for _, b in ipairs(Movement.getBossStatuses(false)) do
+			local wait = math.max(b.waitSec, (bossState.restUntil[b.key] or 0) - now)
+			if wait > 0 and (isBossTargetEnabled(b.name) or isBossTargetEnabled(b.key)) and wait < soonest then
+				soonest, name = wait, b.name
+			end
+		end
+		if soonest <= 20 then
+			bossState.emptySince = nil
+			return ("%s is back in %ds"):format(name, math.ceil(soonest))
+		end
+		if now - bossState.emptySince < 5 then return "Nothing left here, switching server soon" end
+		return Guards.versionHop(S.farm.bossHopVersion)
+	end
+
+	-- Gojo has no prompt to press, he wants to be asked: "Fight me for real." Nothing else he offers is ever answered,
+	-- one of his lines makes us leave the school
+	local gojoAsk = { busy = false, nextAt = 0, misses = 0, seenAt = -100 }
+	local function askGojo(now)
+		local remote = getRemote("StoryAct", "RemoteFunction")
+		if gojoAsk.busy or now < gojoAsk.nextAt or not remote then return end
+		gojoAsk.busy = true
+		regTask(task.spawn(function()
+			local ok, reply = pcall(remote.InvokeServer, remote, "talk", "gojo")
+			local extra = ok and type(reply) == "table" and type(reply.extra) == "table" and reply.extra or {}
+			local offered = false
+			for _, node in pairs(type(extra.nodes) == "table" and extra.nodes or {}) do
+				if type(node) == "table" and node.Then == "task:duel" then offered = true end
+			end
+			if offered then
+				task.wait(1)
+				if isAliveEpoch() and S.farm.autoBoss then
+					pcall(remote.InvokeServer, remote, "task", "gojo|duel")
+					local at = os.clock()
+					bossState.opener = { key = "gojo", name = "Satoru Gojo", at = at, slow = true }
+					bossState.started, bossState.fight = { key = "gojo", till = at + 60 }, nil
+				end
+			end
+			gojoAsk.misses = gojoAsk.misses + 1
+			gojoAsk.nextAt = os.clock() + (offered and 12 or 3)
+			gojoAsk.busy = false
+		end))
+	end
+
+	-- Whatever holds the farm up, it doesn't hold it for long: no win in 150 s means letting go of everything and moving on.
+	-- Returns a status while it is changing servers
+	local function stepStallGuard(now, on)
+		if not on or RaidHelper.isActive() then
+			bossState.wonAt = nil
+			return nil
+		end
+		bossState.wonAt = bossState.wonAt or now
+		if now - bossState.wonAt < 150 then return nil end
+		if LocalPlayer:GetAttribute("InBossFight") ~= nil then
+			if now - bossState.wonAt > 240 then sustainState.giveUpAt = now end -- no fight lasts this long, a fresh body ends it
+			return nil
+		end
+		if not bossState.stalled then
+			bossState.stalled = true
+			bossState.opener, bossState.last, bossState.started, bossState.swing, bossState.lootPos = nil, nil, nil, nil, nil
+			table.clear(targetBlacklist)
+			GameAdapter.unstick()
+			if S.farm.bossHop and ClientCtx.Diag then ClientCtx.Diag.log("stall", { status = tostring(Automation.status) }, true) end
+		end
+		if S.farm.bossHop then return Guards.versionHop(S.farm.bossHopVersion) end
+		bossState.wonAt, bossState.stalled = now, nil
+		return nil
+	end
+
 	local function stepBossFarm(myChar, myHrp, dt, now)
 		-- 1. Live spawned matching Boss entity in Workspace
 		local liveBoss, bHrp, bHp, bMax = findLiveSelectedBoss(myChar, myHrp.Position, now)
 		if liveBoss and bHrp then
 			Automation.activeTask = "Boss Farm"
+			bossState.refused = 0
+			if bossState.last ~= liveBoss then bossState.paidBefore = paidFor(liveBoss) end
+			bossState.last, bossState.opener = liveBoss, nil
+			gojoAsk.misses = 0
 			return engageEnemy(myChar, myHrp, liveBoss, bHrp, bHp, bMax, dt, now)
+		end
+		if stepRemnant(myChar, myHrp, dt, now) then return true end
+
+		-- Accepted, but the cutscene or the arena still holds the boss: don't wander off to the next one
+		local pressed = bossState.opener
+		if pressed and (LocalPlayer:GetAttribute("BossHold") == true and now - pressed.at < 40
+			and bossWord(LocalPlayer:GetAttribute("InBossFight")) == bossWord(pressed.name)
+			or pressed.slow and now - pressed.at < 15) -- Gojo takes us to his own place first
+		then
+			Automation.status = "Starting the fight with " .. pressed.name .. "..."
+			Automation.activeTask = "Boss Farm"
+			Movement.setFarmDriving(false)
+			return true
+		end
+
+		-- Started on a newer server than we want: leave first. With none to go to, the bosses here will do
+		if S.farm.bossHop and S.farm.bossHopVersion > 0 and game.PlaceVersion > S.farm.bossHopVersion then
+			local hopping = Guards.versionHop(S.farm.bossHopVersion)
+			if not hopping:find("^No ") then
+				Automation.activeTask = "Boss Farm"
+				Movement.setFarmDriving(false)
+				Automation.status = hopping
+				return true
+			end
 		end
 
 		-- 2. Global BossTimers check filtered by S.farm.bossTargets & S.farm.bossSkipRewardCd
@@ -2332,12 +2716,17 @@ do (function()
 		local skipRewardCd = (S.farm.bossSkipRewardCd == true)
 		local bestEntry, bestDist = nil, math.huge
 		local anySelected = false
+		local inCombat = Movement.isLocalInCombat(myChar)
 		for _, b in ipairs(bosses) do
 			if isBossTargetEnabled(b.name) or isBossTargetEnabled(b.key) then
 				anySelected = true
 				local rewardOk = (not skipRewardCd) or b.fullReward
-				if b.isUp and rewardOk and typeof(b.pos) == "Vector3" and b.pos.Magnitude >= 25 then
+				if b.isUp and rewardOk and typeof(b.pos) == "Vector3" and b.pos.Magnitude >= 25 and now >= math.max(bossState.skipUntil[b.key] or 0, bossState.restUntil[b.key] or 0)
+					and not isBossBusy(b.key, b.name, now)
+				then
 					local d = (b.pos - myHrp.Position).Magnitude
+					-- Gojo turns down anybody still in combat, and we can't jump into his safe zone then either
+					if b.key == "gojo" and inCombat then d = d + 1e6 end
 					if d < bestDist then
 						bestDist = d
 						bestEntry = b
@@ -2346,38 +2735,109 @@ do (function()
 			end
 		end
 		if not bestEntry then
-			return false, anySelected and "Bosses on cooldown" or "No bosses selected"
+			return false, anySelected and "Bosses busy or on cooldown" or "No bosses selected", anySelected
 		end
+		bossState.emptySince = nil
 
 		Automation.activeTask = "Boss Farm"
-		if bestDist > 9.5 then
+		if bestEntry.key ~= "gojo" or not inCombat then
+			bossState.calmSince = nil
+		else
+			bossState.calmSince = bossState.calmSince or now
+			if now - bossState.calmSince < 30 then
+				Movement.setFarmDriving(false)
+				Automation.status = "Waiting to be out of combat for Gojo..."
+				return true
+			end
+		end
+		-- Stand right in front of a boss that waits: whoever is closest when the fight starts gets to run its body
+		local waiting, wRoot = findWaitingBoss(bestEntry.key)
+		local goal = wRoot and frontOf(wRoot, 3.2) or bestEntry.pos + Vector3.new(0, 3.0, 0)
+		if wRoot then bestDist = (goal - myHrp.Position).Magnitude end
+		if bestDist > (wRoot and 2.5 or 9.5) then
 			sustainState.bossArrivedAt = nil
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			Movement.setFarmDriving(true)
-			Movement.stepTowardPoint(myChar, myHrp, bestEntry.pos + Vector3.new(0, 3.0, 0), S.move.tweenSpeed, dt, 26)
+			Movement.stepTowardPoint(myChar, myHrp, goal, S.move.tweenSpeed, dt, (wRoot and bestDist < 38) and 0 or 26, wRoot and wRoot.Position or nil)
 			Automation.status = ("Heading to %s (%dm)"):format(bestEntry.name, math.floor(bestDist + 0.5))
 			return true
 		end
 
 		dismountUnderneathIfNeeded(myChar, myHrp)
-		Movement.setFarmDriving(false)
-		-- Check Veil MistGate prompt OR WorldBoss challenge NPC prompt (Naoya / Toji / Yuta)
-		local pr = bestEntry.gate and findFirstEnabledPrompt(bestEntry.gate, nil) or nil
-		if not pr then
-			local world = Workspace:FindFirstChild("World")
-			local ents = world and world:FindFirstChild("Entities")
-			if ents then
-				for _, m in ipairs(ents:GetChildren()) do
-					local cb = tostring(m:GetAttribute("ChallengeBoss") or ""):lower()
-					if cb ~= "" and cb == bestEntry.key then
-						pr = findFirstEnabledPrompt(m, nil)
-						if pr then break end
-					end
+		-- Every swing carries us forward, past the boss, and the first punch of the fight went by its side. So stay put
+		-- right in front, facing it, until the fight starts
+		Movement.setFarmDriving(wRoot ~= nil)
+		if wRoot then Movement.stepTowardPoint(myChar, myHrp, goal, S.move.tweenSpeed, dt, 0, wRoot.Position) end
+		-- The weapon comes out before the fight, so the first punch isn't spent on drawing it
+		-- A guard or dash that never ended keeps it sheathed (103 s once): let go of those, and after 8 s fight without it
+		local sheathed = wRoot and myChar:GetAttribute("HasWeapon") ~= true
+		bossState.sheathedAt = sheathed and (bossState.sheathedAt or now) or nil
+		if sheathed and now - bossState.sheathedAt < 8 then
+			if now - lastUnsheatheAt >= 0.85 then
+				lastUnsheatheAt = now
+				if now - bossState.sheathedAt > 2 then GameAdapter.unstick() end
+				GameAdapter.tapAction("Weapon")
+			end
+			Automation.status = "Getting ready for " .. bestEntry.name .. "..."
+			return true
+		end
+		-- Accepted: the game wrote the boss's name on us. Some move to an arena first (Naoya, 3.5 s). No punch in between, a
+		-- swing still running when its body comes free would be the one that arrives too late
+		local opener = bossState.opener
+		local accepted = bossWord(LocalPlayer:GetAttribute("InBossFight")) == bossWord(bestEntry.name)
+		if opener and opener.key == bestEntry.key and now < opener.at + ((accepted or opener.slow) and 15 or math.max(1, 0.6 + ClientCtx.getPingMs() / 1000)) then
+			if opener.tapAt and now >= opener.tapAt and wRoot then -- a slow server: pressed first, the punch follows
+				opener.tapAt, lastM1At = nil, now
+				GameAdapter.tapAction("M1", "Default", (wRoot.Position - myHrp.Position).Unit)
+			end
+			Automation.status = "Starting the fight with " .. bestEntry.name .. "..."
+			return true
+		end
+		-- The server turns down a challenge while the last fight is still on us, up to 6 s after the kill
+		local stillOn = not accepted and (LocalPlayer:GetAttribute("InBossFight") ~= nil or LocalPlayer:GetAttribute("CombatTheme") == "ThemeBoss")
+		bossState.stillOnAt = stillOn and (bossState.stillOnAt or now) or nil
+		if stillOn and now - bossState.stillOnAt < 12 then
+			bossState.swing = nil
+			Automation.status = "Waiting for the last fight to end..."
+			return true
+		end
+		if bestEntry.key == "gojo" and gojoAsk.misses < 3 then
+			if now - gojoAsk.seenAt > 2 then gojoAsk.nextAt = math.max(gojoAsk.nextAt, now + 0.6) end -- too soon after a jump is "too far"
+			gojoAsk.seenAt = now
+			askGojo(now)
+			Automation.status = "Asking Gojo for a fight..."
+			return true
+		end
+		local pr = findBossPrompt(bestEntry, waiting, myHrp.Position)
+		if pr then
+			-- Swing first and press while the punch is on its way, so it lands just after the fight has started
+			-- The answer takes a round trip, so the slower the server the earlier the press
+			local pressAfter = firstPunchSec(myChar) - 0.08 - ClientCtx.getPingMs() / 1000
+			if wRoot and S.farm.instaKill and pressAfter > 0 then
+				local swing = bossState.swing
+				if not swing or swing.key ~= bestEntry.key or now - swing.at > 1.2 then
+					if now - lastM1At < 1 then return true end -- a fresh combo, so it is the first punch again
+					lastM1At = now
+					bossState.swing = { key = bestEntry.key, at = now }
+					GameAdapter.tapAction("M1", "Default", (wRoot.Position - myHrp.Position).Unit)
+					return true
+				elseif now - swing.at < pressAfter then
+					return true
 				end
 			end
-		end
-		if pr then
-			triggerPromptSafe(pr, now)
+			promptAttempts[pr] = nil -- the same prompt comes back with every respawn
+			if triggerPromptSafe(pr, now) then
+				bossState.swing = nil
+				bossState.restKey = wRoot and bestEntry.key or nil
+				bossState.refused = bossState.refused + 1
+				if bossState.refused > 4 then -- it won't have us now: let go of whatever holds us, and try the others first
+					bossState.refused, bossState.restKey, bossState.skipUntil[bestEntry.key] = 0, nil, now + 20
+					GameAdapter.unstick()
+					return true
+				end
+				bossState.opener = { key = bestEntry.key, name = bestEntry.name, at = now, tapAt = wRoot and S.farm.instaKill and pressAfter <= 0 and now - pressAfter or nil }
+				bossState.started, bossState.fight = { key = bestEntry.key, till = now + 40 }, nil -- a cutscene can come first
+			end
 			Automation.status = "Challenging " .. bestEntry.name .. "..."
 			return true
 		end
@@ -2386,7 +2846,11 @@ do (function()
 			Automation.status = "Waiting for " .. bestEntry.name
 			return true
 		end
-		return false, bestEntry.name .. " gate not ready"
+		-- Nothing to press here: on to the next one, and look again later
+		bossState.skipUntil[bestEntry.key] = now + 60
+		sustainState.bossArrivedAt = nil
+		gojoAsk.misses = 0
+		return false, bestEntry.name .. " can't be started now"
 	end
 
 	-- ========================================================================
@@ -3983,6 +4447,23 @@ do (function()
 			stepInstaKill(myChar, myHrp, now)
 		end
 
+		setShortCutscenes(farmOn and S.farm.autoBoss == true)
+		local stalled = stepStallGuard(now, farmOn and S.farm.autoBoss == true)
+		if stalled then
+			Movement.setFarmDriving(false)
+			stopChargingCe()
+			Automation.status = stalled
+			return
+		end
+		local gone, goneStatus = stepFastRespawn(now)
+		if gone and farmOn then
+			Movement.setFarmDriving(false)
+			stopChargingCe()
+			underneathActive = false
+			Automation.status = goneStatus
+			return
+		end
+
 		if not farmOn and not S.farm.autoStats then
 			if Movement.farmDriving or chargingCeNow or shrineKneelOwned or underneathActive then
 				haltAllAutomation("Idle")
@@ -4367,8 +4848,13 @@ do (function()
 		if not S.farm.enabled then
 			local skippedDirect = {}
 			if S.farm.autoBoss then
-				local ranB, rsn = stepBossFarm(myChar, myHrp, dt, now)
+				local ranB, rsn, allDown = stepBossFarm(myChar, myHrp, dt, now)
 				if ranB then
+					Automation.queueNote = "Direct: Boss Farm"
+					return
+				elseif allDown and S.farm.bossHop then
+					Automation.activeTask = "Boss Farm"
+					Automation.status = stepBossHop(now)
 					Automation.queueNote = "Direct: Boss Farm"
 					return
 				elseif rsn then

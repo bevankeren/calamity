@@ -25,7 +25,7 @@ do
 	local MAX_HITS     = 6
 	local RING_SIZE    = 24
 	local MAX_SHIFT    = 0.18 -- a learned hit this close to a catalog hit is the same hit
-	local MAX_REACH    = 24
+	local MAX_STRETCH  = 3 -- studs a learned reach may go past the catalog
 	local SAVE_EVERY   = 30
 	local DIR          = "Fluffy"
 	local SUBDIR       = "Fluffy/calamity"
@@ -68,8 +68,9 @@ do
 		learned[animId] = findHits(s.t)
 		local far = table.clone(s.d)
 		table.sort(far)
-		-- second farthest: one freak sample must not stretch the reach
-		reaches[animId] = #far >= MIN_AGREE and math.min(far[#far - 1], MAX_REACH) or nil
+		-- the distance three of four hits came from. The farthest ones are us moving away on our own screen, and a reach
+		-- stretched by them spent parries on swings that never arrive (M1s from beyond 10 studs met a hit 28 of 371 times)
+		reaches[animId] = #far >= MIN_AGREE and far[math.ceil(#far * 0.75)] or nil
 	end
 
 	function HitLearn.addSample(animId, position, studs)
@@ -101,7 +102,9 @@ do
 		local track = swing.track
 		-- a parry stops the swing before its packet reaches us
 		local pos = track.IsPlaying and track.TimePosition or now - swing.startedAt
-		if pos > track.Length then return end
+		-- a clip that has run out rests on its last frame, so a hit seen there came from something else. M1s learned a second
+		-- hit at 0.75 s from that and spent 176 parries on it
+		if pos > track.Length - 0.04 then return end
 		local a, v = attacker:FindFirstChild("HumanoidRootPart"), victim and victim:FindFirstChild("HumanoidRootPart")
 		if pos < EARLIEST or not a or not v then return end
 		swing.lastHitAt = now
@@ -109,7 +112,41 @@ do
 	end
 
 	-- `listed`: catalog times, or nil for a clip the catalog does not know
-	function HitLearn.hitTimes(animId, listed)
+	-- What the clip itself says, for animations the catalog lacks. Most attacks carry a marker at the hit, moves like
+	-- Toji reaching for a weapon carry other markers and no hit. Returns the hit times, {} when it has markers but no
+	-- hit, false when the clip says nothing, nil while it is still loading
+	local HIT_MARKERS = { Hit = true, HitFrame = true, AttackFrame = true, FinalHit = true }
+	local clipHits = {}
+	function HitLearn.clipHitTimes(animId)
+		if clipHits[animId] ~= nil then
+			local known = clipHits[animId]
+			if type(known) ~= "number" then return known end
+			if os.clock() - known < 0.4 then return nil end
+			return false -- too slow this time, it is there for the next swing
+		end
+		clipHits[animId] = os.clock()
+		task.spawn(function()
+			ClientCtx.elevateThread()
+			local ok, clip = pcall(function()
+				return game:GetService("AnimationClipProvider"):GetAnimationClipAsync("rbxassetid://" .. animId)
+			end)
+			local times, any = {}, false
+			if ok and clip and clip:IsA("KeyframeSequence") then
+				for _, frame in ipairs(clip:GetKeyframes()) do
+					for _, marker in ipairs(frame:GetMarkers()) do
+						any = true
+						if HIT_MARKERS[marker.Name:match("^%a+")] then times[#times + 1] = frame.Time end
+					end
+				end
+				table.sort(times)
+			end
+			clipHits[animId] = any and times or false
+		end)
+		return nil
+	end
+
+	-- `single`: an M1 hits once, whatever else was seen near it
+	function HitLearn.hitTimes(animId, listed, single)
 		local seen = learned[animId]
 		if not seen or not listed then return seen or listed end
 		local out, used = {}, {}
@@ -122,13 +159,13 @@ do
 			out[i] = best and seen[best] or t
 		end
 		for j, s in ipairs(seen) do
-			if not used[j] then out[#out + 1] = s end
+			if not used[j] and not single then out[#out + 1] = s end
 		end
 		return out
 	end
 
 	function HitLearn.reach(animId, listed)
-		return math.max(listed, reaches[animId] or 0)
+		return math.clamp(reaches[animId] or 0, listed, listed + MAX_STRETCH)
 	end
 
 	function HitLearn.save()
@@ -142,7 +179,20 @@ do
 	end
 
 	local ok, stored = pcall(function()
-		return isfile(FILE) and HttpService:JSONDecode(readfile(FILE)) or {}
+		-- An AnimationId keeps its clip when the game updates, so what older versions taught still holds. Newest first
+		local files, all = {}, {}
+		for _, path in ipairs(type(listfiles) == "function" and isfolder(SUBDIR) and listfiles(SUBDIR) or { isfile(FILE) and FILE or nil }) do
+			local version = tonumber(tostring(path):match("hit_times_(%d+)%.json$"))
+			if version and version <= game.PlaceVersion then files[#files + 1] = { version = version, path = path } end
+		end
+		table.sort(files, function(a, b) return a.version > b.version end)
+		for _, file in ipairs(files) do
+			local read, old = pcall(function() return HttpService:JSONDecode(readfile(file.path)) end)
+			for animId, s in pairs(read and type(old) == "table" and old or {}) do
+				if type(s) == "table" and type(s.t) == "table" and (not all[animId] or #all[animId].t < MIN_AGREE) then all[animId] = s end
+			end
+		end
+		return all
 	end)
 	for animId, s in pairs(ok and type(stored) == "table" and stored or {}) do
 		if type(s) == "table" and type(s.t) == "table" and type(s.d) == "table" and #s.t == #s.d then

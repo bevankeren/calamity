@@ -4,141 +4,12 @@
 -- to deterministic windups, 3D projectile trajectories, AoEs, counters & cancels.
 -- Supports per-Index `branches` & `byKind` dispatch so multi-mechanic modules
 -- never spawn phantom threats on non-attack/post-hit VFX indices.
+-- Data only, no functions: the lookups live in 04b_catalog_lookup.lua.
 -- ============================================================================
 local ReplicatorCatalog = {}
 ClientCtx.ReplicatorCatalog = ReplicatorCatalog
 
 do
-	local pathCache = setmetatable({}, { __mode = "k" })
-
-	function ReplicatorCatalog.keyOf(visualModule)
-		if typeof(visualModule) ~= "Instance" then return nil end
-		local cached = pathCache[visualModule]
-		if cached then return cached end
-		local full = visualModule:GetFullName()
-		local sub = full:match("Replicator%.(.+)$")
-		if not sub then return nil end
-		sub = sub:gsub("%.", "/")
-		sub = sub:gsub("/init$", "")
-		if not ReplicatorCatalog.SPECS[sub] then
-			local hyph = sub:gsub("%s+", "-")
-			if ReplicatorCatalog.SPECS[hyph] then
-				sub = hyph
-			end
-		end
-		pathCache[visualModule] = sub
-		return sub
-	end
-
-	-- Extract true attacker/caster Model from Props.
-	-- IMPORTANT: Check Caster & Attacker BEFORE Character because Shadows.luau
-	-- (Erupt/Clamp/Devour/Crush), SpearPierce.luau & Combat/Hits.luau pass the VICTIM in Character!
-	function ReplicatorCatalog.attackerOf(props)
-		if type(props) ~= "table" then return nil end
-		for _, k in ipairs({ "Caster", "Attacker", "Owner", "Character" }) do
-			local v = props[k]
-			if typeof(v) == "Instance" and v:IsA("Model") then
-				return v
-			end
-		end
-		local by = props.By
-		if typeof(by) == "Instance" and by:IsA("Model") then
-			return by
-		elseif type(by) == "number" then
-			local plr = Players:GetPlayerByUserId(by)
-			if plr and plr.Character then
-				return plr.Character
-			end
-		end
-		for _, k in ipairs({ "Body", "Model" }) do
-			local v = props[k]
-			if typeof(v) == "Instance" and v:IsA("Model") and v ~= props.Victim and v ~= props.Target then
-				return v
-			end
-		end
-		return nil
-	end
-
-	function ReplicatorCatalog.bodyOf(props)
-		if type(props) ~= "table" then return nil end
-		for _, k in ipairs({ "Body", "Model" }) do
-			local v = props[k]
-			if typeof(v) == "Instance" and v:IsA("Model") and v ~= props.Victim and v ~= props.Target then
-				return v
-			end
-		end
-		return nil
-	end
-
-	function ReplicatorCatalog.victimOf(props)
-		if type(props) ~= "table" then return nil end
-		for _, k in ipairs({ "Victim", "Target" }) do
-			local v = props[k]
-			if typeof(v) == "Instance" and v:IsA("Model") then
-				return v
-			end
-		end
-		-- When Caster/Attacker is explicitly set alongside Character, Character is often the victim
-		if (props.Caster ~= nil or props.Attacker ~= nil) and typeof(props.Character) == "Instance" and props.Character:IsA("Model") then
-			if props.Character ~= props.Caster and props.Character ~= props.Attacker then
-				return props.Character
-			end
-		end
-		return nil
-	end
-
-	function ReplicatorCatalog.isSelfAuthored(props, myChar, myUserId)
-		if type(props) ~= "table" then return false end
-		if type(props.By) == "number" and myUserId and props.By == myUserId then
-			return true
-		end
-		-- If explicit Caster/Attacker/Owner exists, judge authorship ONLY from those fields
-		-- (so Shadows Erupt/Clamp/Devour with Caster=Enemy, Character=LocalPlayer is NOT dropped!)
-		if props.Caster ~= nil or props.Attacker ~= nil or props.Owner ~= nil then
-			for _, k in ipairs({ "Caster", "Attacker", "Owner" }) do
-				if props[k] ~= nil and myChar and props[k] == myChar then
-					return true
-				end
-			end
-			return false
-		end
-		if props.Character ~= nil and myChar and props.Character == myChar then
-			return true
-		end
-		for _, k in ipairs({ "Body", "Model" }) do
-			local m = props[k]
-			if typeof(m) == "Instance" and m:IsA("Model") and myUserId then
-				if m:GetAttribute("SummonOf") == myUserId or m:GetAttribute("FullOf") == myUserId then
-					return true
-				end
-			end
-		end
-		return false
-	end
-
-	-- Universal cancel/fizzle/end check on Props
-	-- NOTE: Do NOT put [0] here because skills like BulletBarrage & Upkick use Index=0 as startup!
-	local UNIVERSAL_CANCEL_IDX = {
-		["Off"]     = true,
-		["Cancel"]  = true,
-		["Fizzle"]  = true,
-		["Feinted"] = true,
-		["Whiff"]   = true,
-		["Reset"]   = true,
-		["Stop"]    = true,
-		["Dud"]     = true,
-	}
-
-	function ReplicatorCatalog.isUniversalCancel(props)
-		if type(props) ~= "table" then return false end
-		if props.Cancel == true or props.Fizzled == true or props.Fizzle == true then return true end
-		local idx = props.Index
-		if idx ~= nil and UNIVERSAL_CANCEL_IDX[idx] == true then
-			return true
-		end
-		return false
-	end
-
 	-- Verified Replicator Specifications (100% audited against PlaceVersion 1321)
 	ReplicatorCatalog.SPECS = {
 		-- ====================================================================
@@ -157,7 +28,8 @@ do
 			-- Do NOT pre-parry Index="Charge" (held up to 5s); trigger on Ready/Release only
 			branches = {
 				Charge  = { kind = "ignore" },
-				Ready   = { kind = "melee_tele", delay = 0.15, reach = 10.0, width = 7.5, shape = "lane", resp = "parry" },
+				Ready   = { kind = "melee_tele", delay = 0.27, -- landed 0.14 s later than planned (n=72), was 0.15
+					 reach = 10.0, width = 7.5, shape = "lane", resp = "parry" },
 				Release = { kind = "melee_tele", delay = 0.30, diveSpeed = 90, reach = 22.0, width = 7.5, shape = "lane", resp = "parry" },
 				End     = { kind = "cancel" },
 				Hit     = { kind = "cancel" },
@@ -937,7 +809,7 @@ do
 				Erupt     = { kind = "aoe", delay = 0.20, radius = 7.0, resp = "dodge", blockBypass = true, isGrab = true },
 				Drop      = { kind = "aoe", delay = 0.80, usePropsTime = true, radius = 26.0, resp = "parry", guardbreak = true },
 				Spray     = { kind = "melee_tele", delay = 0.24, reach = 46.0, width = 16.0, shape = "cone", resp = "parry" },
-				Zone      = { kind = "aoe", delay = 0.80, usePropsTime = true, special = "shadows_zone", radius = 12.0, resp = "parry" },
+				Zone      = { kind = "aoe", delay = 0.80, usePropsTime = true, special = "shadows_zone", radius = 12.0, resp = "parry", lowYield = true }, -- 557 presses, 122 met a hit, mostly blocked
 				Lane      = { kind = "melee_tele", delay = 0.80, usePropsTime = true, reach = 90.0, width = 12.0, shape = "lane", resp = "dodge", guardbreak = true, preferLateral = true },
 				Launch    = { kind = "projectile", isLaunch = true, speed = 150, range = 80, radius = 5.0, resp = "parry" },
 				Sink      = { kind = "cancel" },
@@ -1139,7 +1011,7 @@ do
 		["Abilities/Katana/EveningMoon"] = {
 			kind = "projectile", src = "Katana:EveningMoon",
 			branches = {
-				Start = { kind = "projectile", isWindup = true, delay = 0.40, windupReach = 26, speed = 155, range = 65, radius = 5.5, resp = "parry" },
+				Start = { kind = "projectile", isWindup = true, delay = 0.40, windupReach = 26, speed = 155, range = 65, radius = 5.5, resp = "parry", lowYield = true }, -- 28 presses, 1 met a hit: the wave has its own packet
 				Wave  = { kind = "projectile", isLaunch = true, speed = 155, range = 65, radius = 5.5, resp = "parry" },
 				Cut   = { kind = "ignore" },
 				End   = { kind = "cancel", cancelByIdOnly = true },
@@ -1149,8 +1021,9 @@ do
 		["Abilities/Katana/RendingMoon"] = {
 			kind = "melee_tele", src = "Katana:RendingMoon",
 			branches = {
-				Coil   = { kind = "melee_tele", delay = 0.60, usePropsTime = true, reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
-				Set    = { kind = "melee_tele", delay = 0.62, reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
+				Coil   = { kind = "melee_tele", delay = 0.80, usePropsTime = true, reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
+				Set    = { kind = "melee_tele", delay = 0.66, -- hits after 0.68 s (6 of 9), was 0.62
+					 reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
 				Sweep  = { kind = "melee_tele", delay = 0.19, reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
 				Hit    = { kind = "aoe", delay = 0.06, radius = 13.0, resp = "parry" },
 				Gash   = { kind = "melee_tele", delay = 0.14, reach = 18.0, width = 7.5, shape = "lane", resp = "parry" },
@@ -1180,7 +1053,8 @@ do
 		["Abilities/Katana/RisingCut"] = {
 			kind = "melee_tele", src = "Katana:RisingCut",
 			branches = {
-				Start = { kind = "melee_tele", delay = 0.34, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
+				-- the clip says 0.533, hits came 0.55 s after this packet (n=8), was 0.34
+				Start = { kind = "melee_tele", delay = 0.533, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
 				Swing = { kind = "ignore" },
 				Rise  = { kind = "ignore" },
 				Over  = { kind = "ignore" },
@@ -1210,7 +1084,8 @@ do
 		["Abilities/Tanto/ViperFang"] = {
 			kind = "melee_tele", src = "Tanto:ViperFang",
 			branches = {
-				Start  = { kind = "melee_tele", delay = 0.34, reach = 15.0, width = 6.5, shape = "lane", resp = "parry" },
+				-- hits 0.71 s after this packet (n=8), clip marker 0.667, was 0.34: 3 of 51 presses met a hit
+				Start  = { kind = "melee_tele", delay = 0.68, reach = 15.0, width = 6.5, shape = "lane", resp = "parry" },
 				Lunge  = { kind = "melee_tele", delay = 0.17, reach = 18.0, width = 6.5, shape = "lane", resp = "parry" },
 				Thrust = { kind = "ignore" },
 				Bite   = { kind = "ignore" },
@@ -1271,7 +1146,8 @@ do
 		["Abilities/Strength/DropKick"] = {
 			kind = "melee_tele", src = "Strength:DropKick",
 			branches = {
-				Crouch = { kind = "melee_tele", delay = 0.28, rushLead = 0.33, reach = 40.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				-- hits 0.43 s after this packet (n=7), was 0.28
+				Crouch = { kind = "melee_tele", delay = 0.42, rushLead = 0.33, reach = 40.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
 				Launch = { kind = "melee_tele", delay = 0.56, diveSpeed = 95, reach = 55.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
 				Impact = { kind = "cancel" },
 				Wall   = { kind = "cancel" },
@@ -1563,6 +1439,37 @@ do
 				Stab   = { kind = "ignore" },
 			},
 		},
+		["Bosses/FingerBearer"] = {
+			kind = "aoe", src = "Boss_FingerBearer",
+			-- decompiled in v1339: Swell charges for Time seconds, then the blast covers Radius
+			branches = {
+				Gather = { kind = "ignore" },
+				Swell  = { kind = "aoe", delay = 1.0, usePropsTime = true, radius = 14.0, resp = "parry" },
+				Spears = { kind = "ignore" },
+				Blast  = { kind = "ignore" },
+				Claw   = { kind = "ignore" },
+			},
+		},
+		["Bosses/Yaga"] = {
+			kind = "aoe", src = "Boss_Yaga",
+			branches = {
+				Lob  = { kind = "aoe", delay = 0.6, usePropsTime = true, radius = 8.0, resp = "parry" },
+				Toss = { kind = "ignore" },
+			},
+		},
+		["Curses/Oculus"] = {
+			kind = "aoe", src = "Curse_Oculus",
+			-- decompiled in v1339: the rock flies from the hand to To in Time seconds
+			branches = {
+				Hurl     = { kind = "aoe", delay = 0.8, usePropsTime = true, usePropsToAsCenter = true, radius = 9.0, resp = "parry" },
+				Gaze     = { kind = "ignore" },
+				Shut     = { kind = "ignore" },
+				Burnt    = { kind = "ignore" },
+				Rip      = { kind = "ignore" },
+				DropRock = { kind = "ignore" },
+				Swept    = { kind = "ignore" },
+			},
+		},
 		["Bosses/Mahoraga"] = {
 			kind = "aoe", src = "Boss_Mahoraga:Strike",
 			branches = {
@@ -1618,11 +1525,13 @@ do
 			branches = {
 				-- the slam was only ever blocked, never parried (6 of 6 presses inside the window)
 				Rear    = { kind = "aoe", delay = 0.42, radius = 9.0, resp = "dodge" },
-				Lunge   = { kind = "melee_tele", delay = 0.14, reach = 13.0, width = 7.0, shape = "lane", resp = "parry" },
+				Lunge   = { kind = "melee_tele", delay = 0.35, -- hits after 0.37 s (6 of 6), was 0.14
+					 reach = 13.0, width = 7.0, shape = "lane", resp = "parry" },
 				Dive    = { kind = "melee_tele", delay = 0.12, reach = 13.0, width = 7.0, shape = "lane", resp = "parry", aerialDive = true },
 				Crouch  = { kind = "aoe", delay = 0.76, radius = 8.5, resp = "parry" },
 				Leap    = { kind = "aoe", delay = 0.44, radius = 8.5, resp = "parry", aerialDive = true },
-				Windup  = { kind = "melee_tele", delay = 0.36, reach = 12.0, width = 7.5, shape = "lane", resp = "parry" },
+				Windup  = { kind = "melee_tele", delay = 0.40, -- hits after 0.42 s (5 of 9), was 0.36
+					 reach = 12.0, width = 7.5, shape = "lane", resp = "parry" },
 				Rush    = { kind = "ignore" }, -- only the run-up: the hit is the Bite 0.83 to 0.92 s later, which has its own animation
 				Spit    = { kind = "projectile", isLaunch = true, special = "from_to_proj", speed = 70, range = 45, radius = 3.5, resp = "parry" },
 				Web     = { kind = "projectile", isLaunch = true, special = "from_to_proj", speed = 80, range = 34, radius = 3.5, resp = "parry" },

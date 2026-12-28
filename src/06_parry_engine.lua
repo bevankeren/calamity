@@ -111,6 +111,13 @@ do
 		entry.clk  = math.floor(os.clock() * 1000 + 0.5) / 1000
 		entry.ts   = os.date("%H:%M:%S")
 		entry.ping = ClientCtx.getPingMs()
+		local Diag = ClientCtx.Diag
+		if Diag and Diag.enabled then
+			local copy, skipped = table.clone(entry), entry.kind == "SKIP"
+			copy.clk, copy.ts = nil, nil
+			Diag.log(skipped and "skip" or "defense", copy, not skipped)
+			Diag.verdict(entry.ev or entry.kind)
+		end
 		local logs = Telemetry.logs
 		logs[#logs + 1] = entry
 		if #logs > Telemetry.maxRetained then
@@ -449,7 +456,7 @@ do
 		cfg = cfg or S.parry
 		local pWin = tonumber(effParryWin) or AC_LIMITS.guard.baseParryWindowSec
 		local pingSec = (math.clamp(tonumber(pingMs) or 55, 0, 650)) / 1000
-		local pingCompSec = (cfg.pingComp ~= false) and (pingSec * (tonumber(cfg.pingWeight) or 0.92)) or 0
+		local pingCompSec = (cfg.pingComp ~= false) and (pingSec * (tonumber(cfg.pingWeight) or 1)) or 0
 		local leadSec = (tonumber(cfg.leadMs) or 18) / 1000
 		-- Zero extra pad at 45-60+ FPS; smooth EMA absorbs up to +45ms sustained low-FPS without GC-spike feint baits!
 		local dtPad = math.clamp(math.max(0, (tonumber(lagDt) or 0) - 0.022) * 0.90, 0, 0.045)
@@ -486,6 +493,12 @@ do
 		local mustDodge = (threat.unparryable == true)
 			or (threat.isGrab == true)
 			or (threat.resp == "dodge")
+
+		-- Some swings hardly ever reach us (one in ten or less in the logs). A parry that meets nothing costs 1.5 s in which
+		-- everything else can only be blocked, so those get a guard while the parry is recharging, never the parry itself
+		if threat.lowYield and not mustDodge and defState.canParry and not defState.ourBlockHeld then
+			return nil, "rarely lands"
+		end
 
 		local canGuardBlock = (defState.canBlock == true)
 			and (not threat.unparryable)
@@ -768,14 +781,17 @@ do
 			if not seen and (not isAction or clipLen < 0.26 or clipLen > 2.40) then
 				return
 			end
+			local marked = not seen and HitLearn.clipHitTimes(numId)
+			if not seen and (marked == nil or marked and #marked == 0) then return end -- asked again on the next sweep
 			local wName = tostring(model:GetAttribute("Weapon") or "Fist")
 			-- Never pull 72-140st firearm range for unmapped animations (prevents weapon swaps triggering from 70st!)
 			local wReach = AnimCatalog.WEAPON_REACH[wName] or 8.5
 			spec = {
 				src    = ("Dynamic:%s(%s)"):format(wName, numId),
 				cat    = "dynamic_action",
-				hitAt  = seen and seen[1] or math.clamp(clipLen * 0.42, 0.22, 0.54),
+				hitAt  = seen and seen[1] or marked and marked[1] or math.clamp(clipLen * 0.42, 0.22, 0.54),
 				len    = clipLen,
+				multiHits = marked and #marked > 1 and { table.unpack(marked, 2, 6) } or nil,
 				reach  = wReach + 1.5,
 				width  = 7.0,
 				shape  = "lane",
@@ -872,7 +888,7 @@ do
 				hitTimes[#hitTimes + 1] = mh
 			end
 		end
-		hitTimes = HitLearn.hitTimes(numId, hitTimes)
+		hitTimes = HitLearn.hitTimes(numId, hitTimes, spec.cat == "weapon_m1")
 
 		local trigMap = (not isLooped) and engineState.triggeredTracks[track] or nil
 		local trackUid = instUid(track)
@@ -902,6 +918,8 @@ do
 						looped             = (spec.looped == true) or (track.Looped == true),
 						condFollowup       = spec.condFollowup == true,
 						aerialDive         = spec.aerialDive == true,
+						lowYield           = spec.lowYield == true,
+						maxUp              = spec.maxUp,
 						hitTime            = now + remSec,
 						bornAt             = now,
 						src                = hitIdx > 1 and (spec.src .. "#H" .. hitIdx) or spec.src,
@@ -1649,6 +1667,7 @@ do
 			t0CompSec           = preElapsed,
 			hitTimeLockedByRepl = true,
 			aerialDive          = spec.aerialDive == true,
+			lowYield            = spec.lowYield == true,
 			groundOnly          = spec.groundOnly == true,
 			src                 = (subKey or props.Index) and ((spec.src or key) .. ":" .. tostring(subKey or props.Index)) or (spec.src or key),
 			reach               = reach,
@@ -1752,11 +1771,16 @@ do
 			if not S.parry.parryAoE or type(props.Points) ~= "table" then return true end
 			local tell = math.clamp(tonumber(props.Tell) or 0.40, 0.08, 1.8)
 			local step = math.clamp(tonumber(props.Step) or 0.04, 0.01, 0.35)
+			-- They run towards us one after the other and only the one below us hits. Answering all 17 took 64 casts about
+			-- 1,000 presses, 27 of them met a hit
+			local nearest, nearestAt, nearestDist = nil, nil, math.huge
 			for i, pt in ipairs(props.Points) do
 				local at = (typeof(pt) == "Vector3" and pt) or (type(pt) == "table" and typeof(pt.At) == "Vector3" and pt.At) or nil
-				if at then
-					spawnTimedThreat(key, spec, props, attacker, entityCat, at, Vector3.new(0, 0, -1), tell + (i - 1) * step, 8.5, 8.5, "circle", preElapsed, now, "Root" .. i)
-				end
+				local dist = at and (at - myHrp.Position).Magnitude
+				if dist and dist < nearestDist then nearest, nearestAt, nearestDist = i, at, dist end
+			end
+			if nearest then
+				spawnTimedThreat(key, spec, props, attacker, entityCat, nearestAt, Vector3.new(0, 0, -1), tell + (nearest - 1) * step, 8.5, 8.5, "circle", preElapsed, now, "Root")
 			end
 			return true
 		elseif sp == "plants_buds" then
@@ -2280,6 +2304,9 @@ do
 		end
 		if spec.snapLockon and attacker then
 			ParryEngine.activeThreats[("LOCK:%s:%s"):format(instUid(attacker), spec.snapLockon)] = nil
+			-- The shot arrives together with the hit its aim announced (5 of 5 on Toji), so that one was answered already
+			-- and another press would only waste the next parry
+			if now - (engineState.lastLockonBy[attacker] or 0) < 0.7 then return end
 		end
 
 		-- Special multi-object / custom prop dispatch
@@ -2401,6 +2428,7 @@ do
 						-- casters turn to us while charging: two live hits began with their back to us
 						lockedOnMe          = live and wReach > 24 and npcIsAfterMe(attacker),
 						src                 = (spec.src or key) .. ":Charge",
+						lowYield            = spec.lowYield == true,
 						reach               = math.max(wReach, 14),
 						width               = math.max((spec.radius or 4.5) * 2.2, 9.0),
 						shape               = (wReach > 24) and "cone" or "ray",
@@ -2614,6 +2642,7 @@ do
 				if spec.isGrab then existing.isGrab = true end
 				if spec.preferLateral then existing.preferLateral = true end
 				if spec.guardbreak then existing.guardbreak = true end
+				if spec.aerialDive then existing.aerialDive = true end
 				return
 			end
 
@@ -2662,6 +2691,8 @@ do
 				blockBypass = ref.blockBypass == true,
 				guardOnly   = isGuardOnly,
 				maxHold     = longHit and holdSec or nil,
+				-- A skill that lands later than planned still meets the guard. A parry lets go at the usual time
+				extraHold   = (not ref.blockBypass and not ref.guardbreak and not tostring(ref.src):find(":M1_", 1, true)) and 0.22 or 0,
 				wasSwinging = defState.swinging == true,
 				hitEta      = candidate.eta,
 				effParryWin = effParryWin,
@@ -2712,6 +2743,10 @@ do
 						weapon    = defState.weapon,
 						moveSpeed = defState.moveSpeed,
 						swinging  = defState.swinging,
+						doing     = defState.doing,
+						feintCd   = defState.feintCd,
+						ourGuard  = defState.ourBlockHeld,
+						above     = candidate.above and round1(candidate.above) or nil,
 					},
 				})
 				ParryEngine.lastAction = {
@@ -2781,6 +2816,10 @@ do
 						weapon    = defState.weapon,
 						moveSpeed = defState.moveSpeed,
 						swinging  = defState.swinging,
+						doing     = defState.doing,
+						feintCd   = defState.feintCd,
+						ourGuard  = defState.ourBlockHeld,
+						above     = candidate.above and round1(candidate.above) or nil,
 					},
 				})
 				ParryEngine.lastAction = {
@@ -3017,6 +3056,19 @@ do
 								end
 							end
 
+							-- A flying curse plays its bite while it still hovers 13 studs above. A parry spent on that costs 1.5 s of
+							-- cooldown, so wait until it comes down: the dive has its own packet
+							local above = origin.Y - myPos.Y
+							-- The same for any swing from high up: 52 of 647 presses met a hit from 7 studs above, two of three level with us
+							local tall = attHrp and math.max(1, attHrp.Size.Y / 2) or 1
+							local maxUp = math.max((th.maxUp or 7) * tall, th.maxDy or 0)
+							if inBox and th.shape == "lane" and not th.aerialDive and not th.lockedOnMe
+								and (above > maxUp or th.maxUp and above < -maxUp)
+							then
+								inBox = false
+							end
+							th.above = above
+
 							th.lastDist = curDist
 							th.lastInBox = inBox
 
@@ -3041,6 +3093,7 @@ do
 									facingDeg = facingDeg,
 									origin    = origin,
 									dir       = dir,
+									above     = above,
 								}
 							end
 						end
@@ -3116,8 +3169,10 @@ do
 
 		if S.parry.enabled and #candidates > 0 then
 			local defState = GameAdapter.getDefenseState()
-			local preFeintLead = math.clamp((pingMs / 1000) + 0.055, 0.115, 0.21)
-			local feintWaitFloor = math.max(0.055, pingCompSec * 0.78)
+			-- Parries during our own swing: 30%, once the feint has ended it 81%, with the feint still on its way 13%. So it goes
+			-- out as soon as the attack is seen, and the wait for it never makes the press late
+			local preFeintLead = math.clamp((pingMs / 1000) + 0.12, 0.18, 0.50)
+			local feintWaitFloor = math.max(0.055, pingCompSec + 0.045)
 			local turning = false
 			for i = 1, #candidates do
 				local bestCandidate = candidates[i]
@@ -3153,6 +3208,13 @@ do
 						turnToThreat(myHrp)
 					end
 					-- Layer A Proactive Pre-Feint: cancel own M1 swing ~115-210ms BEFORE trigger window so server clears Swing first!
+					-- While we charge cursed energy a guard is refused (17% parried), and letting go takes a round trip as well
+					if bestCandidate.effEta <= (winSec + preFeintLead) and now - (engineState.chargeCutAt or 0) > 0.25
+						and GameAdapter.castingState(GameAdapter.getLocalBehavior()) == "ChargingCE"
+					then
+						engineState.chargeCutAt = now
+						GameAdapter.setHoldAction("Charge", false)
+					end
 					if defState.swinging and S.parry.feintOwnSwing and bestCandidate.effEta <= (winSec + preFeintLead) and bestCandidate.eta >= -0.02 then
 						if (now - (GameAdapter.lastFeintFireAt or 0)) >= 0.24 then
 							GameAdapter.tapFeint()
@@ -3160,7 +3222,10 @@ do
 					end
 					-- ArenaLab v7 + live v1328 server_hit late-floor guard: do not burn whiff cooldown on an already-past hit
 					-- when our block isn't held and ping makes server arrival impossible.
-					if (action == "Parry" or action == "Block") and (not GameAdapter.ourBlockHeld) and bestCandidate.eta < -0.008 and pingMs >= 50 then
+					-- A press that would arrive 120 ms after the hit parried 8% and cost the cooldown for the next one
+					if (action == "Parry" or action == "Block") and (not GameAdapter.ourBlockHeld) and pingMs >= 50
+						and bestCandidate.eta < math.max(-0.008, pingMs / 1000 - 0.12)
+					then
 						ref.lastGateReason = "late_floor_skip"
 					elseif bestCandidate.effEta <= winSec and bestCandidate.eta >= -0.042 then
 						-- Wait briefly for in-flight Feint to replicate Swing=nil instead of burning a 0ms server-dropped Block/Dash

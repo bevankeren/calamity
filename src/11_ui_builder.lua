@@ -28,7 +28,7 @@ do (function()
 		S.parry.directionalRoll   = true
 		S.parry.respectCounters   = true
 		S.parry.pingComp          = true
-		S.parry.pingWeight        = 0.92
+		S.parry.pingWeight        = 1
 		S.parry.humanizerJitterMs = 10
 		S.parry.holdMs            = 195
 		S.parry.extraRange        = 4.2
@@ -421,7 +421,7 @@ do (function()
 				Max      = 100,
 				Rounding = 0,
 				Suffix   = "%",
-				Tooltip  = "Enemy HP percentage where Insta Kill finishes them off (bosses always require at least one hit for drop credit).",
+				Tooltip  = "Finishes enemies below this HP. At 100% a boss dies after your first hit, stand right next to it.",
 				Callback = function(v) S.farm.instaKillThreshold = v end,
 			})
 
@@ -591,7 +591,7 @@ do (function()
 			gbCombat:AddDropdown("FarmCombatStyle", {
 				Text    = "Combat Style",
 				Default = S.farm.style,
-				Values  = { "Stay Behind", "Stay Below", "Hover Above", "Circle Around" },
+				Values  = { "Stay In Front", "Stay Behind", "Stay Below", "Hover Above", "Circle Around" },
 				Tooltip = "Choose how your character positions during fights (Stay Below keeps you underneath enemies out of frontal swings).",
 				Callback = function(v)
 					S.farm.style = v
@@ -662,16 +662,47 @@ do (function()
 			ClientCtx.Toggles.FarmAutoBoss = tgAutoBoss
 			tgAutoBoss:AddKeyPicker("AutoBossKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Boss Farm" })
 
-			bindBooleanMap(gbBossCfg, "FarmBossTargets", "Target Bosses", S.farm.bossTargets, {
-				"Choso",
-				"Naoya Zenin",
-				"Jogo",
-				"Hanami",
-				"Toji Fushiguro",
-				"Yuta Okkotsu",
-				"Mei Mei",
-				"Maki Zen'in",
-			}, "Select which bosses to farm.")
+			-- By recommended level, then whatever the game's journal adds in a later update
+			local bossNames = {
+				"Choso", "Naoya Zenin", "Hanami", "Jogo", "Toji Fushiguro", "Mei Mei", "Maki Zen'in", "Hiromi Higuruma",
+				"Megumi Fushiguro", "Yuta Okkotsu", "Ryomen Sukuna", "Satoru Gojo",
+			}
+			pcall(function()
+				for _, b in ipairs(Movement.getBossStatuses(true)) do
+					if not table.find(bossNames, b.name) then bossNames[#bossNames + 1] = b.name end
+				end
+			end)
+			bindBooleanMap(gbBossCfg, "FarmBossTargets", "Target Bosses", S.farm.bossTargets, bossNames,
+				"Select which bosses to farm. Satoru Gojo is skipped below level 50.")
+
+			gbBossCfg:AddDropdown("FarmBossStyle", {
+				Text    = "Boss Position",
+				Default = S.farm.bossStyle,
+				Values  = { "Stay In Front", "Stay Behind", "Stay Below", "Hover Above", "Circle Around" },
+				Tooltip = "Where to stand in boss fights. In front works best with Insta Kill and Auto Parry.",
+				Callback = function(v) S.farm.bossStyle = v end,
+			})
+
+			gbBossCfg:AddToggle("FarmFastRespawn", {
+				Text    = "Fast Respawn",
+				Default = S.farm.fastRespawn,
+				Tooltip = "Presses Continue as soon as you die, and respawns right away when a boss knocks you down. Only with infinite lives.",
+				Callback = function(v) S.farm.fastRespawn = v end,
+			})
+			gbBossCfg:AddToggle("FarmBossHop", {
+				Text    = "Hop When All Are Down",
+				Default = S.farm.bossHop,
+				Tooltip = "Joins another server once every selected boss is down or taken, and keeps farming there.",
+				Callback = function(v)
+					S.farm.bossHop = v
+					if v then ClientCtx.setupAutoReexec() end
+				end,
+			})
+			gbBossCfg:AddInput("FarmBossHopVersion", {
+				Text = "Newest Server Version", Default = tostring(S.farm.bossHopVersion), Numeric = true, Finished = true, Placeholder = "0 = any",
+				Tooltip = "Only joins servers on this game version or older. Insta Kill works best on 1339. 0 joins any.",
+				Callback = function(v) S.farm.bossHopVersion = tonumber(v) or 0 end,
+			})
 
 			gbBossCfg:AddToggle("FarmBossSkipRewardCd", {
 				Text    = "Skip Reward Cooldown",
@@ -1265,6 +1296,16 @@ do (function()
 				end,
 			})
 
+			gbPerf:AddToggle("PerfDisable3d", {
+				Text    = "Turn Off 3D Rendering",
+				Default = false,
+				Tooltip = "Stops drawing the world. Much smoother on a slow PC while you're away.",
+				Callback = function(v)
+					S.perf.disable3d = v
+					ClientCtx.applyPerf()
+				end,
+			})
+
 			gbPerf:AddSlider("PerfFpsCap", {
 				Text     = "FPS Limit (0 = Uncapped)",
 				Default  = S.perf.fpsCap,
@@ -1278,6 +1319,12 @@ do (function()
 				end,
 			})
 
+			gbPerf:AddToggle("SendDiagnostics", {
+				Text = "Send Diagnostics", Default = ClientCtx.Diag.enabled,
+				Tooltip = "Combat timing, your username and device info, to fix parry timings. No chat, no other players' names.",
+				Callback = function(v) ClientCtx.Diag.setEnabled(v) end,
+			})
+			ClientCtx.Diag.show(gbPerf:AddLabel(ClientCtx.Diag.describe(), true))
 			gbPerf:AddButton({
 				Text  = "Close Script",
 				Risky = true,
@@ -1301,7 +1348,7 @@ do (function()
 				pcall(function()
 					SaveManager:SetLibrary(Library)
 					SaveManager:IgnoreThemeSettings()
-					SaveManager:SetIgnoreIndexes({ "MenuKeybind", "KeybindMenuOpen" })
+					SaveManager:SetIgnoreIndexes({ "MenuKeybind", "KeybindMenuOpen", "SendDiagnostics" })
 					SaveManager:SetFolder("Fluffy/Calamity")
 					SaveManager:BuildConfigSection(subAppear, "folder-cog")
 					-- Fresh start on every execute, except right after a teleport
