@@ -380,7 +380,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "4.7",
+	Version            = "4.8",
 	Edition            = "Premium", -- build.ps1 writes "Free" into main_free.lua and leaves out every [premium] part
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -19761,7 +19761,7 @@ do (function()
 		{ "follow the marks", "marks" }, { "raise your fists", "fists" },
 		{ "air combos", "air" }, { "stay behind your guard", "guard" }, { "blocking", "guard" }, { "parrying", "parry" },
 		{ "dashing", "dash" }, { "perfect dodge", "dash" }, { "m1 holding", "hold" },
-		{ "a critical goes", "critical" }, { "pick it up", "pickup" }, { "pick up what", "pickup" },
+		{ "a critical goes", "critical" }, { "pick it up", "pickup" }, { "pick up what", "pickup" }, { "take it", "pickup" },
 		{ "open your menu", "menu" }, { "click inventory", "menu" }, { "to charge", "charge" }, { "cursed energy", "charge" },
 		{ "talk to them", "talk" }, { "kneel at", "kneel" }, { "to the shrine", "kneel" }, { "criticals", "punch" },
 		{ "strike", "punch" }, { "in a row", "punch" }, { "exorcise it", "punch" }, { "keep going", "punch" },
@@ -20170,6 +20170,8 @@ do (function()
 				if act then
 					Tutor.status = ("Tutorial: %s (%d s)"):format(act, os.clock() - since)
 					DO[act](text)
+				elseif os.clock() - stuckAt > 6 and stuckAt < math.huge and line ~= "" and usePrompt(12) then
+					Tutor.status = "Tutorial: trying what is in front of us" -- a sentence we don't know, and something to use right here
 				elseif pin then
 					follow(pin, 8, nil)
 				else
@@ -20410,6 +20412,11 @@ do (function()
 		return "skill"
 	end
 
+	-- Five minutes at most, a job that hangs must not hold up everything else
+	function Kaitun.midJob(stage, job, seconds)
+		return job ~= nil and seconds < 300 and (stage == "skill" or stage == "harden" or stage == "farm")
+	end
+
 	local function number(name) return tonumber(LocalPlayer:GetAttribute(name)) or 0 end
 	-- At level 3 the points only fill part of Defense. The first bosses bring the rest, then one more trip fills it
 	function Kaitun.needsDefense(have, cap, points) return cap > have and points >= cap - have end
@@ -20512,6 +20519,7 @@ do (function()
 	}
 	local function step(now)
 		local stage = Kaitun.decide(Kaitun.look())
+		if Kaitun.jobbed and LocalPlayer:GetAttribute("MissionCallId") == nil then Kaitun.jobbed, Kaitun.stage = nil, nil end
 		if stage ~= Kaitun.stage then
 			Kaitun.stage, Kaitun.since = stage, now
 			if ENTER[stage] then ENTER[stage]() end
@@ -20528,13 +20536,16 @@ do (function()
 				switch("FarmAutoPhoneJobs", not quests)
 				switch("FarmAutoClanQuests", quests)
 			end
+		elseif Kaitun.midJob(stage, LocalPlayer:GetAttribute("MissionCallId"), now - Kaitun.since) then
+			-- Level 3 comes in the middle of a job. Its place can be shut off from the map with the shrines, and the server
+			-- lets nobody change servers from there (both seen live). So the job gets finished first
+			switch("FarmAutoClanQuests", false)
+			switch("FarmAutoPhoneJobs", true)
+			Kaitun.status, Kaitun.jobbed = "Finishing the job first", true
 		elseif stage == "skill" or stage == "harden" then
 			switch("FarmAutoClanQuests", false)
 			switch("FarmAutoPhoneJobs", false)
 			if not Movement.isLocalInCombat(LocalPlayer.Character) or now - Kaitun.since > 25 then Kaitun.learn() end
-		elseif stage == "farm" and LocalPlayer:GetAttribute("MissionCallId") ~= nil and now - Kaitun.since < 90 then
-			-- Level 3 often comes in the middle of a job. Its rest isn't worth the time, and another server ends it
-			Kaitun.status = "Leaving the job. " .. ClientCtx.Guards.versionHop(S.farm.bossHopVersion)
 		end
 	end
 

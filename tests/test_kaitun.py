@@ -92,6 +92,7 @@ TOUCH = [
     ("People  -  5 of 7 Someone's hiding down here. TAP Talk to them. Talk to them", "talk"),
     ("The shrine  -  6 of 7 A shrine. TAP Kneel at it. Kneel at the shrine", "kneel"),
 ]
+TOUCH += [("Fighting  -  3 of 7 A sorcerer who didn't make it. Their blade's still here. TAP Take it.", "pickup")]  # stuck there on a phone
 for text, want in TOUCH:
     assert g.Tutor.pick(text.lower()) == want, (text, g.Tutor.pick(text.lower()), want)
 for text, want in {
@@ -123,6 +124,10 @@ assert decide(life=None) == "perma", "not known is not infinite"
 assert decide() == "level" and decide(level=2) == "level" and decide(level=3) == "skill"
 assert decide(level=2, energy="none") == "level" and decide(level=3, energy="none") == "skill", "Hook Shot asks for no Output there"
 assert decide(owned=True, harden=True) == "harden" and decide(level=2, harden=True) == "level", "Hook Shot first"
+rt.execute(cut("	function Kaitun.midJob(", "\n	end\n"))
+job = g.Kaitun.midJob
+assert job("skill", "forest", 10) and job("farm", "forest", 10) and job("harden", "forest", 299)
+assert not job("skill", None, 10) and not job("skill", "forest", 301) and not job("level", "forest", 10) and not job("tutorial", "forest", 1)
 rt.execute(cut("	function Kaitun.needsDefense(", " end\n"))
 need = g.Kaitun.needsDefense
 assert need(36, 50, 14) and not need(36, 50, 13) and not need(50, 50, 900) and need(50, 100, 60), "one trip that fills it, not one per level"
