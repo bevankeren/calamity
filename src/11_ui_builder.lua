@@ -264,6 +264,19 @@ do (function()
 
 		local ui = {}
 
+		-- Every part of the menu is built on its own: one that fails used to leave all the tabs after it empty,
+		-- and only the console knew why
+		local failedParts = {}
+		local function section(name, build)
+			local ok, err = xpcall(build, function(e)
+				return debug and debug.traceback and debug.traceback(tostring(e), 2) or tostring(e)
+			end)
+			if ok then return end
+			failedParts[#failedParts + 1] = name
+			warn("[Fluffy Calamity UI ERROR] " .. name .. ": " .. tostring(err))
+			pcall(function() ClientCtx.Diag.error("menu: " .. name, err) end)
+		end
+
 		-- ====================================================================
 		-- 5 CLEAN TOP-LEVEL TABS (COMBAT · AUTOMATION · MOVEMENT · VISUALS · SETTINGS)
 		-- ====================================================================
@@ -296,7 +309,7 @@ do (function()
 		-- ====================================================================
 		-- TAB 1: COMBAT (LEFT: AUTO PARRY | RIGHT: AUTO MINIGAMES & COMBAT LOG)
 		-- ====================================================================
-		do
+		section("Combat", function()
 			local gbParry = tabCombat:AddGroupbox({
 				Side        = "Left",
 				Name        = "Auto Parry",
@@ -403,7 +416,7 @@ do (function()
 			local tgInsta = gbInsta:AddToggle("InstaKillEnabled", {
 				Text    = "Insta Kill",
 				Default = S.farm.instaKill,
-				Tooltip = "Kills damaged enemies your game controls (green). Red ones are run by the server, so they get finished once they're down.",
+				Tooltip = "Kills damaged enemies your game controls (green). Red ones are run by the server, so they get finished once they're down. Bosses: own Hook Shot and fight with your fists for the best result.",
 				Callback = function(v)
 					S.farm.instaKill = v
 					if not v and InstaKill and type(InstaKill.reset) == "function" then
@@ -413,6 +426,14 @@ do (function()
 			})
 			ClientCtx.Toggles.InstaKillEnabled = tgInsta
 			tgInsta:AddKeyPicker("InstaKillKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Insta Kill" })
+
+			gbInsta:AddDropdown("InstaKillMethod", {
+				Text     = "Boss Method",
+				Values   = { "Auto", "Grab", "Punch" },
+				Default  = S.farm.instaKillMethod,
+				Tooltip  = "Grab holds the boss so a high ping matters less, it needs Hook Shot and your fists. Punch works with any weapon. Auto picks the better one.",
+				Callback = function(v) S.farm.instaKillMethod = v end,
+			})
 
 			gbInsta:AddSlider("InstaKillThreshold", {
 				Text     = "HP Threshold",
@@ -511,12 +532,12 @@ do (function()
 					notify("Log Cleared", "Session counters and combat log reset.", 2.5)
 				end,
 			})
-		end
+		end)
 
 		-- ====================================================================
 		-- TAB 2: AUTOMATION (5 MODULAR SUB-TABS: PRIORITY QUEUE · BOSSES · RAIDS · JOBS · STATS)
 		-- ====================================================================
-		do
+		section("Automation", function()
 			local PRIORITY_OPTIONS = {
 				"Boss Farm",
 				"Phone Jobs",
@@ -545,7 +566,7 @@ do (function()
 
 			local function syncFarmStopCleanup()
 				local anyOn = (Automation and type(Automation.isFarmRunning) == "function" and Automation.isFarmRunning())
-					or S.farm.enabled or S.farm.autoBoss or S.farm.autoRaid or S.farm.autoPhoneJobs or S.farm.autoClanQuests
+					or S.farm.enabled or S.farm.autoBoss or S.farm.autoRaid or S.farm.autoPhoneJobs or S.farm.autoClanQuests or S.farm.autoHeavenly
 				if not anyOn then
 					if Automation and type(Automation.dismountUnderneath) == "function" then
 						Automation.dismountUnderneath()
@@ -636,6 +657,7 @@ do (function()
 			ui.lblFarmStats  = gbCombat:AddLabel("Session: 0 Kills · 0 Jobs · 0 Loot · 0 Pts", true)
 
 			-- 2B. BOSS FARM
+			section("Boss Farm", function()
 			local subBoss = modAuto:AddSubTab("Boss Farm", "skull", "Boss farming and server timers")
 			local gbBossCfg = subBoss:AddGroupbox({
 				Side        = "Left",
@@ -700,7 +722,7 @@ do (function()
 			})
 			gbBossCfg:AddInput("FarmBossHopVersion", {
 				Text = "Newest Server Version", Default = tostring(S.farm.bossHopVersion), Numeric = true, Finished = true, Placeholder = "0 = any",
-				Tooltip = "Only joins servers on this game version or older. Insta Kill works best on 1339. 0 joins any.",
+				Tooltip = "Only joins servers on this game version or older. 0 joins any, and so does a version with no servers left.",
 				Callback = function(v) S.farm.bossHopVersion = tonumber(v) or 0 end,
 			})
 
@@ -714,8 +736,10 @@ do (function()
 			ui.lblBossTimers = gbBossLive:AddLabel("Checking timers...", true)
 			gbBossLive:AddDivider("Bosses")
 			ui.lblBossBoard  = gbBossLive:AddLabel("Scanning...", true)
+			end)
 
 			-- 2C. RAIDS
+			section("Raids", function()
 			local subRaid = modAuto:AddSubTab("Raids", "swords", "Wave raids and auto skip")
 			local gbRaidCfg = subRaid:AddGroupbox({
 				Side        = "Left",
@@ -774,8 +798,10 @@ do (function()
 			})
 
 			ui.lblRaidStatus = gbRaidLive:AddLabel("Status: Outside raid", true)
+			end)
 
 			-- 2D. JOBS & QUESTS
+			section("Jobs & Quests", function()
 			local subJobs = modAuto:AddSubTab("Jobs & Quests", "phone", "Phone jobs, clan work, quests")
 			local gbJobsCfg = subJobs:AddGroupbox({
 				Side        = "Left",
@@ -814,6 +840,16 @@ do (function()
 			ClientCtx.Toggles.FarmAutoClanQuests = tgAutoQuests
 			tgAutoQuests:AddKeyPicker("AutoQuestsKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Side Quests" })
 
+			ClientCtx.Toggles.FarmAutoHeavenly = gbJobsCfg:AddToggle("FarmAutoHeavenly", {
+				Text    = "Auto Heavenly Restriction",
+				Default = false,
+				Tooltip = "Plays all 4 Half a Restriction chapters. Maki path, level 25 to 40. Ends with the Ton Room and Naoya, so fill your stats first. When it's done your cursed energy is gone for good.",
+				Callback = function(v)
+					S.farm.autoHeavenly = v
+					if not v then syncFarmStopCleanup() end
+				end,
+			})
+
 			ClientCtx.Toggles.FarmAutoFood = gbJobsCfg:AddToggle("FarmAutoFood", {
 				Text    = "Auto Buy Food",
 				Default = false,
@@ -851,8 +887,10 @@ do (function()
 				Callback = function(v) S.farm.rerollReincarnate = v end,
 			})
 			ui.lblReroll = gbReroll:AddLabel("Status: Off", true)
+			end)
 
 			-- 2E. STATS & SHRINES
+			section("Stats & Shrines", function()
 			local subStats = modAuto:AddSubTab("Stats & Shrines", "award", "Stat upgrades and shrines")
 			local gbStatCfg = subStats:AddGroupbox({
 				Side        = "Left",
@@ -904,12 +942,13 @@ do (function()
 					end
 				end,
 			})
-		end
+			end)
+		end)
 
 		-- ====================================================================
 		-- TAB 3: MOVEMENT (LEFT: FLIGHT & SPEED | RIGHT: FAST TRAVEL)
 		-- ====================================================================
-		do
+		section("Movement", function()
 			local movLimits = AC_LIMITS.movement
 			local gbMove = tabMovement:AddGroupbox({
 				Side        = "Left",
@@ -975,9 +1014,11 @@ do (function()
 				Callback = function(v) S.move.walkSpeed = v end,
 			})
 
-			local initDestList = (Movement and type(Movement.refreshDestinations) == "function")
-				and Movement.refreshDestinations()
-				or { "[Quest] Current Objective" }
+			local okDest, initDestList = pcall(Movement.refreshDestinations)
+			if not okDest then
+				pcall(function() ClientCtx.Diag.error("destinations", initDestList) end)
+				initDestList = { "[Quest] Current Objective" }
+			end
 
 			local ddDest = gbTravel:AddDropdown("MoveTravelTarget", {
 				Text       = "Destination",
@@ -1050,12 +1091,12 @@ do (function()
 
 			gbTravel:AddDivider("Travel Status")
 			ui.lblTravelStatus = gbTravel:AddLabel("Status: Idle", true)
-		end
+		end)
 
 		-- ====================================================================
 		-- TAB 4: VISUALS (LEFT: QUEST HELPER & BRIGHTNESS | RIGHT: ESP)
 		-- ====================================================================
-		do
+		section("Visuals", function()
 			local gbQuest = tabVisuals:AddGroupbox({
 				Side        = "Left",
 				Name        = "Quest Helper",
@@ -1162,12 +1203,12 @@ do (function()
 				Suffix   = "m",
 				Callback = function(v) S.esp.maxDistance = v end,
 			})
-		end
+		end)
 
 		-- ====================================================================
 		-- TAB 5A: SETTINGS -> GENERAL
 		-- ====================================================================
-		do
+		section("Settings", function()
 			local tabGen = modSettings:AddSubTab("General", "sliders", "Safety, alerts, FPS")
 			local gbSafe = tabGen:AddGroupbox({
 				Side        = "Left",
@@ -1330,12 +1371,12 @@ do (function()
 				Risky = true,
 				Func  = function() ClientCtx.Unload() end,
 			})
-		end
+		end)
 
 		-- ====================================================================
 		-- TAB 5B: SETTINGS -> THEMES & CONFIGS
 		-- ====================================================================
-		do
+		section("Themes & Configs", function()
 			local subAppear = modSettings:AddSubTab("Themes & Configs", "palette", "Themes and saved configs")
 			if ThemeManager then
 				pcall(function()
@@ -1351,13 +1392,21 @@ do (function()
 					SaveManager:SetIgnoreIndexes({ "MenuKeybind", "KeybindMenuOpen", "SendDiagnostics" })
 					SaveManager:SetFolder("Fluffy/Calamity")
 					SaveManager:BuildConfigSection(subAppear, "folder-cog")
-					-- Fresh start on every execute, except right after a teleport
-					if getgenv().__FluffyResume then
-						getgenv().__FluffyResume = nil
-						SaveManager:Load("Teleport")
-					end
 				end)
 			end
+		end)
+
+		-- After a teleport the settings from before it, else the config picked as autoload, else a fresh start
+		if SaveManager then
+			local ok, err = pcall(function()
+				local resumed = getgenv().__FluffyResume and SaveManager:Load("Teleport")
+				getgenv().__FluffyResume = nil
+				if not resumed then SaveManager:LoadAutoloadConfig() end
+			end)
+			if not ok then pcall(function() ClientCtx.Diag.error("autoload", err) end) end
+		end
+		if #failedParts > 0 then
+			notify("Menu Incomplete", "These parts didn't load: " .. table.concat(failedParts, ", ") .. ". Close the script and run it again.", 10)
 		end
 
 		applyHideName(S.ui.hideName)
@@ -1471,6 +1520,7 @@ do (function()
 						if S.farm.autoRaid then activeTags[#activeTags + 1] = "Raid" end
 						if S.farm.autoPhoneJobs then activeTags[#activeTags + 1] = "Jobs" end
 						if S.farm.autoClanQuests then activeTags[#activeTags + 1] = "Quests" end
+						if S.farm.autoHeavenly then activeTags[#activeTags + 1] = "Heavenly" end
 					end
 					if S.qte.autoClash or S.qte.autoVeilChant or S.qte.autoMomentum then
 						activeTags[#activeTags + 1] = "Clash"
@@ -1521,5 +1571,6 @@ do (function()
 	if not okUI then
 		_G.__ClientUIErr = errUI
 		warn("[Fluffy Calamity UI ERROR] " .. tostring(errUI))
+		pcall(function() ClientCtx.Diag.error("menu", errUI) end)
 	end
 end)() end

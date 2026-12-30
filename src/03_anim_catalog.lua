@@ -46,7 +46,7 @@ AnimCatalog.ATTACKS = {
 	["81091404480589"] = { src = "BloodManipulation:BloodEdge", cat = "skill_melee", hitAt = 0.145, len = 1.4333, reach = 12.0, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.488, 0.905 } },
 	["97306678859152"] = { src = "BloodManipulation:CrimsonBinding_Squeeze", cat = "skill_ranged", hitAt = 0.45, len = 2.0667, reach = 22.0, width = 7.0, shape = "ray", resp = "parry", deferProjectile = true },
 	["124525089567846"] = { src = "BloodManipulation:CrimsonBinding_Throw", cat = "skill_ranged", hitAt = 0.3, len = 1.7333, reach = 24.0, width = 7.0, shape = "ray", resp = "parry", deferProjectile = true },
-	["85167536180124"] = { src = "BloodManipulation:PiercingBlood", cat = "skill_beam", hitAt = 0.96, len = 1.4667, reach = 200.0, width = 6.5, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true },
+	["85167536180124"] = { src = "BloodManipulation:PiercingBlood", cat = "skill_beam", hitAt = 0.60, len = 1.4667, reach = 200.0, width = 6.5, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true }, -- logs 2026-12-29, PV1339-1347, n=35, 11 users (was 0.96)
 	["87843886115166"] = { src = "BloodManipulation:TwinStreams", cat = "skill_ranged", hitAt = 0.367, len = 0.9667, reach = 18.0, width = 9.0, shape = "cone", resp = "parry", deferFarProjectile = true },
 	["93580845880082"] = { src = "Bow:Shot", cat = "weapon_ranged", hitAt = 0.2333, len = 0.4833, reach = 18.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
 	["90620047760829"] = { src = "Combat:AirKick", cat = "weapon_aerial", hitAt = 0.667, len = 1.8333, reach = 10.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true, deferFarProjectile = true },
@@ -66,15 +66,15 @@ AnimCatalog.ATTACKS = {
 	-- Breath uses the replicator's own mist window (Rat.luau: Time default 0.85, first damage tick Every = 0.2).
 	-- Reach/shape come from Config.Rat (Bite.Reach 1.8 / Max 4.5, Pounce.Radius 4.5, Frenzy.Max 4, Breath.Reach 11 / Angle 38).
 	["80059071345192"] = { src = "Curse_Rat:Bite", cat = "curse", hitAt = 0.48, len = 1.15, reach = 4.5, width = 6.0, shape = "lane", resp = "parry", maxUp = 4 }, -- logs 2026-12-28, PV1339-1345, 0 of 27 from above, 3 of 5 level
-	["136151473774924"] = { src = "Curse_Rat:Pounce", cat = "curse", hitAt = 0.54, len = 1.5, reach = 4.5, width = 4.5, shape = "circle", resp = "parry" },
-	["118324493442726"] = { src = "Curse_Rat:Breath", cat = "curse", hitAt = 0.75, len = 2.0, reach = 14.0, width = 11.172, shape = "cone", resp = "parry", multiHits = { 0.96, 1.18, 1.40 } }, -- logs 2026-12-28, PV1339-1345, n=18: four ticks, was 0.20 (Exhale marker 0.72)
+	["136151473774924"] = { src = "Curse_Rat:Pounce", cat = "curse", hitAt = 0.89, len = 1.5, reach = 4.5, width = 4.5, shape = "circle", resp = "parry" }, -- logs 2026-12-29, PV1339-1347, n=151, 22 users (was 0.54)
+	["118324493442726"] = { src = "Curse_Rat:Breath", cat = "curse", hitAt = 0.75, len = 2.0, reach = 14.0, width = 11.172, shape = "cone", resp = "dodge", unparryable = true, multiHits = { 0.96, 1.18, 1.40 } }, -- 36 guards on time, 36 hits, 14 users; logs 2026-12-28, PV1339-1345, n=18: four ticks, was 0.20 (Exhale marker 0.72)
 	["122106435046245"] = { src = "Curse_Rat:Frenzy", cat = "curse", hitAt = 0.36, len = 1.8, reach = 4.0, width = 4.0, shape = "circle", resp = "parry", multiHits = { 0.72, 1.10 }, maxUp = 4 }, -- logs 2026-12-28, PV1339-1345, n=12 and its three Bite markers, was 0.54
 	["76088161360647"] = { src = "Curse_Serpent:Bite", cat = "curse", hitAt = 0.49, len = 1.15, reach = 15.0, width = 7.5, shape = "lane", resp = "parry" },
 	["72335489310804"] = { src = "Curse_Serpent:Coil", cat = "curse", hitAt = 0.36, len = 2.24, reach = 11.5, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["121866472311028"] = { src = "Curse_Serpent:Spit", cat = "skill_ranged", hitAt = 0.5, len = 1.1, reach = 26.0, width = 6.0, shape = "ray", resp = "parry", deferProjectile = true },
-	["80158729694011"] = { src = "Curse_Serpent:Whip", cat = "curse", hitAt = 0.64, len = 1.35, reach = 18.0, width = 7.0, shape = "lane", resp = "parry" },
+	["80158729694011"] = { src = "Curse_Serpent:Whip", cat = "curse", hitAt = 0.64, len = 1.35, reach = 18.0, width = 7.0, shape = "lane", resp = "block" }, -- logs 2026-12-29: 0 parried, 52 blocked, 22 hits
 	["74769367821449"] = { src = "Curse_Spider:Bite", cat = "curse", hitAt = 0.5, len = 1.05, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
-	["106802717844798"] = { src = "Curse_Spider:Pounce", cat = "curse", hitAt = 0.86, len = 1.35, reach = 8.5, width = 8.5, shape = "circle", resp = "parry" },
+	["106802717844798"] = { src = "Curse_Spider:Pounce", cat = "curse", hitAt = 0.86, len = 1.35, reach = 8.5, width = 8.5, shape = "circle", resp = "block" }, -- logs 2026-12-29: 0 parried, 13 blocked, 7 hits
 	["118900049975677"] = { src = "Curse_Spider:Slam", cat = "curse", hitAt = 0.72, len = 1.6, reach = 15.0, width = 12.0, shape = "circle", resp = "parry", guardbreak = true },
 	["80726661054920"] = { src = "Curse_Spider:Spray", cat = "skill_ranged", hitAt = 0.6, len = 2, reach = 26.0, width = 7.5, shape = "ray", resp = "parry", deferProjectile = true, multiHits = { 1, 1.4 } },
 	["79639527463299"] = { src = "Curse_Spider:Web", cat = "skill_ranged", hitAt = 0.62, len = 1.3, reach = 34.0, width = 7.5, shape = "ray", resp = "parry", deferProjectile = true },
@@ -119,7 +119,7 @@ AnimCatalog.ATTACKS = {
 	["113674790364890"] = { src = "Kamutoke:M1_3", cat = "weapon_m1", hitAt = 0.4167, len = 0.7333, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["87054292547448"] = { src = "Kamutoke:M1_4", cat = "weapon_m1", hitAt = 0.3167, len = 0.6667, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["81261803191208"] = { src = "Katana/Fist/Feral:Aerial", cat = "weapon_aerial", hitAt = 0.583, len = 1.2333, reach = 9.5, width = 7.0, shape = "lane", resp = "parry", aerialDive = true },
-	["127944602337005"] = { src = "Katana:BattoDraw", cat = "skill_melee", hitAt = 1.07, len = 1.3, reach = 18.0, width = 8.0, shape = "lane", resp = "parry", ignorePaused = true },
+	["127944602337005"] = { src = "Katana:BattoDraw", cat = "skill_melee", hitAt = 1.07, len = 1.3, reach = 18.0, width = 8.0, shape = "lane", resp = "dodge", guardbreak = true, ignorePaused = true }, -- logs 2026-12-29: 1 parried of 18, 8 broken guards
 	["123960549713219"] = { src = "Katana:Critical_Iai", cat = "weapon_heavy", hitAt = 0.645, len = 0.9333, reach = 18.0, width = 13.0, shape = "lane", resp = "parry", guardbreak = true },
 	["120284508523689"] = { src = "Katana:EveningMoon", cat = "skill_ranged", hitAt = 0.40, len = 0.7667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry", deferProjectile = true },
 	["97698435476800"] = { src = "Katana:FullMoon", cat = "skill_melee", hitAt = 0.217, len = 2.7833, reach = 12.0, width = 9.0, shape = "cone", resp = "parry", multiHits = { 0.5, 0.833, 1.467, 1.833, 2.133, 2.533 } },

@@ -399,6 +399,11 @@ do (function()
 		if not foe.model then return nil end
 		local out = {}
 		if foe.body:IsA("Humanoid") and foe.body.MaxHealth > 0 then out.hp = foe.body.Health / foe.body.MaxHealth end
+		-- the models of this game are named by a random id, so a boss is only known by its attribute
+		if foe.who ~= "player" then
+			local boss = foe.model:GetAttribute("Boss") or foe.model:GetAttribute("BossId")
+			if type(boss) == "string" then out.boss = boss end
+		end
 		for name, value in pairs(foe.model:GetAttributes()) do
 			local lower = name:lower()
 			for _, word in ipairs(PHASE) do

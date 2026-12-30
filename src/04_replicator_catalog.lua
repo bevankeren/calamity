@@ -486,7 +486,7 @@ do
 			windupIdx = { [1] = 0.84 }, windupReach = 24, launchIdx = { [2] = true },
 			-- Never cancel live projectiles on [8] (lodged linger) or [7] (ignite)
 			endIdx = { [0] = true, [3] = true },
-			speed = 135, range = 110, radius = 8.5, resp = "parry",
+			speed = 135, range = 110, radius = 8.5, resp = "block", -- logs 2026-12-29: 0 parried, 29 blocked
 		},
 		["Abilities/Disaster-Flames/EmberInsects"] = {
 			kind = "projectile", src = "DisasterFlames:EmberInsects",
@@ -558,7 +558,7 @@ do
 				Seed      = { kind = "aoe", delay = 0.50, usePropsTime = true, usePropsToAsCenter = true, radius = 8.0, resp = "parry" },
 				Guard     = { kind = "counter", duration = 1.4 },
 				GuardEnd  = { kind = "counter", clear = true },
-				Answer    = { kind = "aoe", delay = 0.15, radius = 9.0, resp = "parry" },
+				Answer    = { kind = "aoe", delay = 0.15, radius = 9.0, resp = "block" }, -- logs 2026-12-29: 0 parried, 69 blocked
 				SeaCharge = { kind = "ignore" }, -- 1.9s charge before SeaLock/SeaFire
 				SeaLock   = { kind = "beam", delay = 0.60, range = 100, width = 7.5, resp = "dodge", preferLateral = true },
 				SeaFire   = { kind = "beam", delay = 0.05, range = 100, width = 7.2, resp = "dodge", preferLateral = true },

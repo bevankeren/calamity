@@ -371,7 +371,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "4.1",
+	Version            = "4.3",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -459,10 +459,12 @@ local S = {
 		autoRaid           = false, -- Dedicated Auto Raid toggle (standalone without Priority Queue)
 		autoPhoneJobs      = false, -- Dedicated Auto Phone Jobs toggle (standalone without Priority Queue)
 		autoClanQuests     = false, -- Dedicated Auto Side Quests toggle (standalone without Priority Queue)
+		autoHeavenly       = false, -- "Half a Restriction", the four chapters that finish a Heavenly Restriction
 		lowHpSafe          = false, -- Aerial safe retreat on <25% HP + Bandage (OFF by default, toggleable)
 		instaKill          = false,
 		instaKillThreshold = 100, -- 5..100% HP threshold. Bosses need one hit of ours first, for the kill credit
 		instaKillRange     = 120, -- 15..250m scan radius
+		instaKillMethod    = "Auto", -- bosses: "Auto" | "Grab" | "Punch"
 		priority = {
 			"Side Quests",
 			"Phone Jobs",
@@ -472,7 +474,7 @@ local S = {
 		},
 		bossTargets = {
 			["Choso"]          = true,
-			["Naoya Zenin"]    = false, -- his body is ours for 0.6 s only, Insta Kill misses him too often
+			["Naoya Zenin"]    = true,
 			["Jogo"]           = true,
 			["Hanami"]         = true,
 			["Toji Fushiguro"] = true,
@@ -487,7 +489,7 @@ local S = {
 		bossStyle        = "Stay In Front", -- the same choices as style, for Boss Farm only
 		fastRespawn      = true,  -- press Continue right away, and don't lie around knocked down during Boss Farm
 		bossHop          = false, -- Optional: another server once every selected boss is down or taken
-		bossHopVersion   = 1339,  -- newest game version to hop to, 0 = any
+		bossHopVersion   = 0,     -- newest game version to hop to, 0 = any
 		bossSkipRewardCd = false, -- Optional: skip bosses still on BossPaid reward cooldown
 		rerollFarm        = false, -- One click: levels a character for special rerolls (09c)
 		rerollReincarnate = false, -- Consent for the part that can't be undone: ending the life at Curse 60
@@ -791,8 +793,8 @@ function ClientCtx.setupAutoReexec()
 	autoReexecQueued = true
 	local queued = false
 	regConn(LocalPlayer.OnTeleport:Connect(function()
-		-- A raid runs on its own server, so Auto Raid needs the hub there too
-		if not S.ui.autoReexec and not S.farm.autoRaid and not S.farm.rerollFarm and not (S.farm.autoBoss and S.farm.bossHop) then return end
+		-- A raid runs on its own server, so whatever starts one needs the hub there too
+		if not S.ui.autoReexec and not S.farm.autoRaid and not S.farm.autoHeavenly and not S.farm.rerollFarm and not (S.farm.autoBoss and S.farm.bossHop) then return end
 		pcall(function() ClientCtx.SaveManager:Save("Teleport") end)
 		if queued then return end -- this event fires several times per teleport
 		queued = pcall(qot, "getgenv().__FluffyResume = true pcall(function() " .. ClientCtx.reloadCode .. " end)")
@@ -813,6 +815,7 @@ function ClientCtx.Unload(opts)
 	S.farm.autoRaid = false
 	S.farm.autoPhoneJobs = false
 	S.farm.autoClanQuests = false
+	S.farm.autoHeavenly = false
 	S.farm.instaKill = false
 	S.farm.autoStats = false
 	S.quest.enabled = false

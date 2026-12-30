@@ -282,8 +282,14 @@ do (function()
 			if vHop ~= hop or type(data) ~= "table" then return end
 			if kind == "list" and not queue then
 				queue = {}
-				local mode
-				for _, s in pairs(data.Servers or {}) do if s.Here then mode = s.Mode end end
+				local mode, oldest
+				for _, s in pairs(data.Servers or {}) do
+					local version = tonumber(s.Version) or 0
+					if s.Here then mode = s.Mode end
+					if version > 0 then oldest = math.min(oldest or version, version) end
+				end
+				-- The last v1339 server closed in December 2026, and whoever still asks for one would wait forever
+				if oldest and maxVersion > 0 and oldest > maxVersion then maxVersion, Guards.oldServersGone = 0, true end
 				for _, s in pairs(data.Servers or {}) do
 					local version, players = tonumber(s.Version) or 0, tonumber(s.Players) or 0
 					if version > 0 and (maxVersion == 0 or version <= maxVersion) and not s.Private and not s.Here and not visited[s.Job]

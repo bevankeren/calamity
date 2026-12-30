@@ -8,6 +8,7 @@
 --   Side.talk()       hold a story conversation and pick the answer that moves the quest on
 --   Side.askKaisen()  the same for the wandering NPCs, who hand out clan work
 --   Side.stepBounty() take a wanted poster and hunt that NPC down
+--   Side.stepHeavenly() "Half a Restriction", the four chapters that finish a Heavenly Restriction
 --
 -- The server refuses clan work while a story quest is active, so only one runs at a time.
 -- ============================================================================
@@ -552,6 +553,7 @@ do (function()
 	local eatAt       = 0
 	local bagEmpty    = false
 	local eating      = false
+	local buyingAt    = nil
 
 	-- UseItem answers true, or false and "none" when we don't carry it
 	local function eatFromBag()
@@ -594,6 +596,9 @@ do (function()
 			eatAt = now + 45
 			eatFromBag()
 		end
+		-- Stay at the counter until the shop has answered. The boss farm walked off after a frame, the shop said "far", and we
+		-- crossed the map to the next one
+		if busy and buyingAt and now - buyingAt < 5 then return true end
 		if not (bagEmpty and free and S.farm.autoFood) or eating or busy then return false end
 		if (tonumber(LocalPlayer:GetAttribute("Yen")) or 0) < BUY_COUNT * 50 then return false end
 		local shop, pin = nearestShop(myHrp.Position)
@@ -604,7 +609,7 @@ do (function()
 			if m:GetAttribute("Shop") == shop and m:IsDescendantOf(Workspace) then keeper = m end
 		end
 		if not keeper then
-			if goTo(myChar, myHrp, pin, 12, dt, "Getting food") then
+			if goTo(myChar, myHrp, pin, 18, dt, "Getting food") then -- at 12 it hovered around the edge and never arrived
 				shopSince = shopSince or now
 				if now - shopSince > 8 then -- nobody behind the counter
 					shopSince = nil
@@ -619,7 +624,7 @@ do (function()
 			local remote = kit.remote("FoodShop", "RemoteFunction")
 			if not remote then return false end
 			kit.setStatus("Buying food")
-			busy = true
+			busy, buyingAt = true, now
 			regTask(task.spawn(function()
 				task.wait(1.5) -- right after arriving the shop answers "far"
 				local ok, reply = pcall(remote.InvokeServer, remote, "buy", shop, "onigiri", BUY_COUNT)
@@ -716,6 +721,83 @@ do (function()
 		journal.askedAt = now
 		pcall(remote.FireServer, remote, "open")
 		task.delay(1.5, function() pcall(remote.FireServer, remote, "close") end)
+	end
+
+	-- ---------------------------------------------------------------- Heavenly Restriction
+
+	-- Titan/Awakening.luau: awk1 to awk4, for the Maki path only. The journal hands out each chapter and takes the report,
+	-- so nobody from the clan has to be found
+	local HEAVENLY_GATES = { 25, 30, 35, 40 }
+	local ACT_EVERY      = 6
+	local actAt          = -math.huge
+	Side.lastChapter     = 4 -- set lower to stop before the end
+
+	-- Presses the journal's own button on a chapter ("Take it", "Send word"). True once pressed
+	local function pressJournal(now)
+		askJournal(now, ACT_EVERY)
+		if now - actAt < ACT_EVERY then return false end
+		for _, entry in ipairs(journal.entries) do
+			local act = type(entry) == "table" and entry.Act
+			local chapter = act and tonumber(tostring(entry.Id):match("awk([1-4])$"))
+			if type(act) == "table" and type(act.Verb) == "string" and chapter and chapter <= Side.lastChapter then
+				local remote = kit.remote("Journal", "RemoteEvent")
+				if not remote then return false end
+				actAt = now
+				pcall(remote.FireServer, remote, "act", act.Verb, entry.Id)
+				journal.entries = {} -- old now, the next list says what came of it
+				return true
+			end
+		end
+		return false
+	end
+
+	function Side.stepHeavenly(myChar, myHrp, myHum, dt, now)
+		if LocalPlayer:GetAttribute("Awakened") == true then
+			local toggle = ClientCtx.Toggles.FarmAutoHeavenly
+			if toggle then toggle:SetValue(false) end
+			ClientCtx.notify("Heavenly Restriction", "It's complete.", 6)
+			return false, "Heavenly Restriction complete"
+		end
+		if LocalPlayer:GetAttribute("Path") ~= "Maki" then return false, "Heavenly Restriction needs the Maki path" end
+		if kit.holding(now) then
+			Movement.setFarmDriving(false)
+			return true
+		end
+		kit.setTask("Heavenly Restriction")
+		-- Running from Naoya would throw the fight away
+		if LocalPlayer:GetAttribute("InBossFight") == nil
+			and (stepEscape(myChar, myHrp, myHum, dt, now) or stepRest(myChar, myHrp, myHum, now))
+		then
+			return true
+		end
+		if busy then return true end
+
+		local book = decode("QuestBook") or {}
+		for _, quest in ipairs(book.q or {}) do
+			local chapter = type(quest) == "table" and tonumber(tostring(quest.id):match("^awk([1-4])$"))
+			if chapter and chapter <= Side.lastChapter then
+				if quest.k == "report" then
+					Movement.setFarmDriving(false)
+					kit.setStatus("Sending word to the Zen'in")
+					pressJournal(now)
+					return true
+				end
+				trackQuest(book, quest, now)
+				local ran, why = kit.stepStory(myChar, myHrp, myHum, dt, now, quest.id)
+				if not ran then kit.setStatus(why or ("Waiting on " .. tostring(quest.ti))) end
+				return true
+			end
+		end
+
+		Movement.setFarmDriving(false)
+		if pressJournal(now) then
+			kit.setStatus("Taking the next chapter")
+			return true
+		end
+		local level = tonumber(LocalPlayer:GetAttribute("Level")) or 1
+		if level < HEAVENLY_GATES[1] then return false, "Heavenly Restriction starts at level 25" end
+		return false, level < HEAVENLY_GATES[4] and "The next Heavenly Restriction chapter needs a higher level (30, 35, 40)"
+			or "Waiting for the next Heavenly Restriction chapter"
 	end
 
 	-- ---------------------------------------------------------------- bounties

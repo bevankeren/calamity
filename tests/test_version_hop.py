@@ -56,6 +56,7 @@ assert run(LIST, [dict(Kind="refused", Why="fighting")])[1] .startswith("Can't l
 assert set(run(LIST, [dict(Kind="refused", Why="calm")])[2]) == {"me"}, "that server stays on the list"
 assert run(LIST, visited={"calm": 990})[0][-1] == "join:older", "not back to where we just were"
 assert run(LIST, limit=0)[0][-1] == "join:new", "0 takes any version"
+assert run([server("me", 1347, 9, Here=True), server("new", 1347, 2)])[0][-1] == "join:new", "no server that old is left: any will do"
 run(LIST, [dict(Kind="refused", Why="busy")])
 assert UNSTUCK == 1, "a stuck guard is let go"
 assert run(LIST, ping=370)[2]["me"] == 1000 + 3600 and run(LIST)[2]["me"] == 1000, "slow servers are left alone for an hour"

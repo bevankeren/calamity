@@ -591,7 +591,7 @@ def _():
     assert "if not okAge or recAge ~= 0 then return false end" in c09
     assert 'model:GetAttribute("KnockedDown") == true' in c09 and "EXECUTE_REACH = 5.2" in c09
     assert "math.min(rawThreshold, 92)" not in c09 and "(not isBoss and rawThreshold >= 100) or (damaged and hpPct <= effThreshold)" in c09
-    assert "rec.restoreAt = now + 0.95" in c09
+    assert "rec.restoreAt = now + (isBoss and 0.4 or 0.95)" in c09
     assert "pcall(function() rec.hum.Health = rec.beforeHp end)" in c09
     assert "hum:ChangeState(Enum.HumanoidStateType.Dead)" in c09
     assert 'ikChamsFolder.Name = "CalamityInstaKillChams"' in c09

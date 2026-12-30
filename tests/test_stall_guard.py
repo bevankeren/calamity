@@ -43,4 +43,27 @@ assert g.stepStallGuard(201, False) is None and g.stepStallGuard(202, True) is N
 g = fresh(hop=False)
 g.stepStallGuard(0, True)
 assert g.stepStallGuard(151, True) is None and g.unstuck == 1 and g.stepStallGuard(200, True) is None, "without Auto Hop it only lets go"
+g = fresh()
+g.stepStallGuard(0, True)
+g.bossState.remnantAt = 148
+assert g.stepStallGuard(152, True) is None and g.stepStallGuard(159, True) == "hop 1339", "an unopened remnant comes first"
+
+# five wins in a row that never became "the last boss": every opened remnant starts the clock over, once
+remnant = text[text.index("	local function findRemnant("):text.index("	-- One that won't open within 10 s")].replace("local function", "function")
+remnant = remnant.replace(text[text.index("		-- \"Slain\" also marks a boss"):text.index("		local remnant, prompt, at, dist, taken = findRemnant(")], "") + " end"
+rt = LuaRuntime()
+rt.execute("""
+LocalPlayer, bossState = { UserId = 7 }, { losses = { maki = 1, toji = 1 }, beaten = {}, refusedKey = "maki" }
+bodies = {} CollectionService = { GetTagged = function() return bodies end }
+function findFirstEnabledPrompt() end
+function open() bodies[#bodies + 1] = { GetAttribute = function(_, k) return k == "Took_7" or nil end } end
+""" + remnant.replace("myHrp.Position", "nil"))
+r = rt.globals()
+r.stepRemnant(None, None, 0, 10)
+assert r.bossState.wonAt is None
+r.open()
+r.stepRemnant(None, None, 0, 20)
+assert r.bossState.wonAt == 20 and r.bossState.losses.maki is None and r.bossState.losses.toji == 1
+r.stepRemnant(None, None, 0, 30)
+assert r.bossState.wonAt == 20, "it still lies there: the same win"
 print("OK: stall guard")

@@ -135,7 +135,9 @@ do
 		if type(keys) ~= "table" or #keys == 0 then return end
 		if ClientCtx.StaffPaused then return end
 
-		local enabled = isClash and (S.qte.autoClash == true) or (S.qte.autoVeilChant == true)
+		-- A quest that raises a veil needs its chant, whatever the toggle says
+		local forQuest = not isClash and os.clock() - (Minigames.questVeilAt or -100) < 20
+		local enabled = forQuest or isClash and (S.qte.autoClash == true) or (S.qte.autoVeilChant == true)
 		if not enabled then return end
 
 		Minigames.activeChantToken = token
@@ -153,7 +155,7 @@ do
 				if Minigames.activeChantToken ~= token then
 					return
 				end
-				local stillOn = isClash and (S.qte.autoClash == true) or (S.qte.autoVeilChant == true)
+				local stillOn = forQuest or isClash and (S.qte.autoClash == true) or (S.qte.autoVeilChant == true)
 				if not stillOn then return end
 
 				local okTap = triggerChantSlot(i, keys[i])

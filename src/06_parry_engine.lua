@@ -500,6 +500,12 @@ do
 			return nil, "rarely lands"
 		end
 
+		-- Mid-technique the server ignores a guard, so only a dash is left. Without one the guard still goes out: pressBlock
+		-- raises it again as soon as the technique is over
+		if defState.guardRefused and mode ~= "Parry Only" and defState.canDodge then
+			return "Dodge", "Guard refused: " .. tostring(defState.guardRefused)
+		end
+
 		local canGuardBlock = (defState.canBlock == true)
 			and (not threat.unparryable)
 			and (not threat.isGrab)
@@ -523,7 +529,15 @@ do
 			end
 			return nil, "Parry unavailable"
 		else
-			if mustDodge then
+			if threat.resp == "block" and not mustDodge then
+				-- Never parried in the logs, only blocked
+				if canGuardBlock then
+					return "Block", "Can only be blocked"
+				elseif defState.canDodge then
+					return "Dodge", "Block unavailable"
+				end
+				return defState.canBlock and "Block" or nil, "Last resort guard"
+			elseif mustDodge then
 				if defState.canDodge then
 					return "Dodge", threat.unparryable and "Unparryable" or "Dodge preferred"
 				elseif (not threat.unparryable) and defState.canParry then
@@ -3209,11 +3223,15 @@ do
 					end
 					-- Layer A Proactive Pre-Feint: cancel own M1 swing ~115-210ms BEFORE trigger window so server clears Swing first!
 					-- While we charge cursed energy a guard is refused (17% parried), and letting go takes a round trip as well
-					if bestCandidate.effEta <= (winSec + preFeintLead) and now - (engineState.chargeCutAt or 0) > 0.25
-						and GameAdapter.castingState(GameAdapter.getLocalBehavior()) == "ChargingCE"
-					then
-						engineState.chargeCutAt = now
-						GameAdapter.setHoldAction("Charge", false)
+					-- Crouched it is refused too (1 of 34)
+					if bestCandidate.effEta <= (winSec + preFeintLead) and now - (engineState.chargeCutAt or 0) > 0.25 then
+						local beh = GameAdapter.getLocalBehavior()
+						local held = GameAdapter.castingState(beh) == "ChargingCE" and "Charge"
+							or beh and beh:GetBehavior("Crouching") ~= nil and "Crouch"
+						if held then
+							engineState.chargeCutAt = now
+							GameAdapter.letGo(held)
+						end
 					end
 					if defState.swinging and S.parry.feintOwnSwing and bestCandidate.effEta <= (winSec + preFeintLead) and bestCandidate.eta >= -0.02 then
 						if (now - (GameAdapter.lastFeintFireAt or 0)) >= 0.24 then

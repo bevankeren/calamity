@@ -353,6 +353,7 @@ do
 			exhausted   = exhausted,
 			inAction    = inAction,
 			doing       = beh and GameAdapter.behaviorNames(beh) or nil,
+			guardRefused = GameAdapter.guardRefused(beh),
 			stunned     = stunned,
 			stunLeft    = stunLeft,
 			guardbroken = guardbroken,
@@ -368,10 +369,37 @@ do
 		local ok, found = pcall(function()
 			for name in pairs(beh and beh:GetAllBehaviors() or {}) do
 				name = tostring(name)
-				if name == "ChargingCE" or name:sub(-5) == "State" and name ~= "SprintState" then return name end
+				-- A guard works in these three: 91%, 98% and 83% parried
+				if name == "ChargingCE" or name:sub(-5) == "State" and name ~= "SprintState" and name ~= "ReversedCursedState"
+					and (name ~= "CriticalState" or beh:GetBehavior("Critical") ~= nil)
+				then
+					return name
+				end
 			end
 		end)
 		return ok and found or nil
+	end
+
+	-- A guard raised in the middle of a technique or a charged punch does nothing: about 65 of 2,800 parried, half of them hit us
+	-- (logs 2026-12-29, 41 users), whether we feint first or not. A dash works there: one in six is hit
+	function GameAdapter.guardRefused(beh)
+		local casting = GameAdapter.castingState(beh)
+		if casting and casting ~= "ChargingCE" then return casting end
+		return beh and beh:GetBehavior("PunchCharge") ~= nil and "PunchCharge" or nil
+	end
+
+	-- Let go of a key the player may be holding down. VirtualKeys only knows the keys it pressed itself and ignores the rest
+	function GameAdapter.letGo(actionName)
+		GameAdapter.heldActions[actionName] = nil
+		local vk = GameAdapter.VirtualKeys
+		if vk and type(vk.IsDown) == "function" and vk.IsDown(actionName) then
+			pcall(vk.Press, actionName, false)
+			return true
+		end
+		local ep = GameAdapter.EntityPacket
+		if not (ep and ep.Input) or not allowPacketNow() then return false end
+		pcall(function() ep.Input:Fire(actionName, false, {}) end)
+		return true
 	end
 
 	-- What we are doing, by the game's own names, for the log: a refused guard always has its reason here
@@ -580,7 +608,7 @@ do
 		-- the guard again the moment the cast is over if the hit is still to come
 		local casting = GameAdapter.castingState(GameAdapter.getLocalBehavior())
 		if casting then
-			if casting == "ChargingCE" and vk and type(vk.Press) == "function" then pcall(vk.Press, "Charge", false) end
+			if casting == "ChargingCE" then GameAdapter.letGo("Charge") end
 			GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, now + nextHitEta + 0.15)
 			task.spawn(function()
 				while isAliveEpoch() and GameAdapter.ourBlockHeld and GameAdapter.ourBlockDownAt == myBlockAt do
@@ -880,7 +908,8 @@ do
 		-- 1. Real server cooldown check (TitanHUD/init.luau:620-622)
 		local beh = GameAdapter.getLocalBehavior()
 		if beh then
-			local cdKey = string.gsub(string.gsub(tool.Name, " and ", "And"), "%s", "") .. "Cooldown"
+			-- HasCooldown adds "Cooldown" itself. With it in here too, no skill with a space in its name was ever cooling down
+			local cdKey = string.gsub(string.gsub(tool.Name, " and ", "And"), "%s", "")
 			if beh:HasCooldown(cdKey) or beh:HasCooldown(tool.Name) then
 				return false
 			end
@@ -961,6 +990,14 @@ do
 		return false
 	end
 
+	function GameAdapter.isMoveReady(moveName)
+		for _, container in ipairs({ LocalPlayer:FindFirstChildOfClass("Backpack"), LocalPlayer.Character }) do
+			local tool = container and container:FindFirstChild(moveName)
+			if tool then return isAbilityToolReady(tool, false) end
+		end
+		return false
+	end
+
 	-- Cooldown-aware, CE-checked, Aim-locked hotbar skill trigger (Slot 1..10, ClientInput/TitanHUD v1301)
 	function GameAdapter.fireHotbarSlot(slotNum, targetPos)
 		GameAdapter.init()
@@ -1025,6 +1062,24 @@ do
 			return true
 		end
 		return false
+	end
+
+	-- One punch at a point, without the camera
+	function GameAdapter.strikeAt(pos)
+		GameAdapter.init()
+		local ep = GameAdapter.EntityPacket
+		local _, hrp = GameAdapter.getLocalCharacter()
+		if not (ep and ep.Input) or not hrp or not allowPacketNow() then return false end
+		GameAdapter.lastM1FireAt = os.clock()
+		local dir = pos - hrp.Position
+		pcall(function()
+			ep.Input:Fire("Aim", true, pos)
+			ep.Input:Fire("M1", true, "Default")
+			task.delay(0.055, function()
+				if isAliveEpoch() then pcall(function() ep.Input:Fire("M1", false, dir.Magnitude > 0.05 and dir.Unit or Vector3.zero) end) end
+			end)
+		end)
+		return true
 	end
 
 	-- Rate-guarded continuous hold action (e.g. "Charge" Cursed Energy)

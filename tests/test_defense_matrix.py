@@ -73,7 +73,7 @@ def verify_anim_catalog() -> None:
         fail(f"Overlap between ATTACKS and NON_THREATS: {attack_ids & non_threat_ids}")
 
     valid_shapes = {"lane", "cone", "circle", "ray"}
-    valid_resps = {"parry", "dodge"}
+    valid_resps = {"parry", "dodge", "block"}
     multi_hit_count = 0
     unparryable_count = 0
 
@@ -580,13 +580,14 @@ def verify_bundles() -> None:
         if term in ui_code:
             fail(f"Technical/robotic term leaked in buyer UI (11_ui_builder.lua): {term}")
 
-    # Verify v4.1 release, clean cursor, zero em-dashes, no autoload, all toggles default OFF
-    if not re.search(r'Version\s*=\s*"4.1"', main_txt):
-        fail("Bundle missing Version = 4.1")
+    # Verify v4.3 release, clean cursor, zero em-dashes, all toggles default OFF
+    if not re.search(r'Version\s*=\s*"4.3"', main_txt):
+        fail("Bundle missing Version = 4.3")
     if "—" in ui_code or "–" in ui_code:
         fail("11_ui_builder.lua must not contain em-dashes or en-dashes in UI copy")
-    if "LoadAutoloadConfig" in ui_code:
-        fail("11_ui_builder.lua must start fresh without SaveManager:LoadAutoloadConfig()")
+    # Only a config the user set as autoload is loaded, without one every toggle starts OFF
+    if ui_code.count("SaveManager:LoadAutoloadConfig()") != 1:
+        fail("11_ui_builder.lua must load the config set as autoload, once")
     if "Built-In Handling" in ui_code:
         fail("11_ui_builder.lua must not contain filler Built-In Handling text blocks")
     core_code = strip_comments((SRC / "01_core_state.lua").read_text(encoding="utf-8"))

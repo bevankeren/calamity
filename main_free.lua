@@ -371,7 +371,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "4.1",
+	Version            = "4.3",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -459,10 +459,12 @@ local S = {
 		autoRaid           = false, -- Dedicated Auto Raid toggle (standalone without Priority Queue)
 		autoPhoneJobs      = false, -- Dedicated Auto Phone Jobs toggle (standalone without Priority Queue)
 		autoClanQuests     = false, -- Dedicated Auto Side Quests toggle (standalone without Priority Queue)
+		autoHeavenly       = false, -- "Half a Restriction", the four chapters that finish a Heavenly Restriction
 		lowHpSafe          = false, -- Aerial safe retreat on <25% HP + Bandage (OFF by default, toggleable)
 		instaKill          = false,
 		instaKillThreshold = 100, -- 5..100% HP threshold. Bosses need one hit of ours first, for the kill credit
 		instaKillRange     = 120, -- 15..250m scan radius
+		instaKillMethod    = "Auto", -- bosses: "Auto" | "Grab" | "Punch"
 		priority = {
 			"Side Quests",
 			"Phone Jobs",
@@ -472,7 +474,7 @@ local S = {
 		},
 		bossTargets = {
 			["Choso"]          = true,
-			["Naoya Zenin"]    = false, -- his body is ours for 0.6 s only, Insta Kill misses him too often
+			["Naoya Zenin"]    = true,
 			["Jogo"]           = true,
 			["Hanami"]         = true,
 			["Toji Fushiguro"] = true,
@@ -487,7 +489,7 @@ local S = {
 		bossStyle        = "Stay In Front", -- the same choices as style, for Boss Farm only
 		fastRespawn      = true,  -- press Continue right away, and don't lie around knocked down during Boss Farm
 		bossHop          = false, -- Optional: another server once every selected boss is down or taken
-		bossHopVersion   = 1339,  -- newest game version to hop to, 0 = any
+		bossHopVersion   = 0,     -- newest game version to hop to, 0 = any
 		bossSkipRewardCd = false, -- Optional: skip bosses still on BossPaid reward cooldown
 		rerollFarm        = false, -- One click: levels a character for special rerolls (09c)
 		rerollReincarnate = false, -- Consent for the part that can't be undone: ending the life at Curse 60
@@ -791,8 +793,8 @@ function ClientCtx.setupAutoReexec()
 	autoReexecQueued = true
 	local queued = false
 	regConn(LocalPlayer.OnTeleport:Connect(function()
-		-- A raid runs on its own server, so Auto Raid needs the hub there too
-		if not S.ui.autoReexec and not S.farm.autoRaid and not S.farm.rerollFarm and not (S.farm.autoBoss and S.farm.bossHop) then return end
+		-- A raid runs on its own server, so whatever starts one needs the hub there too
+		if not S.ui.autoReexec and not S.farm.autoRaid and not S.farm.autoHeavenly and not S.farm.rerollFarm and not (S.farm.autoBoss and S.farm.bossHop) then return end
 		pcall(function() ClientCtx.SaveManager:Save("Teleport") end)
 		if queued then return end -- this event fires several times per teleport
 		queued = pcall(qot, "getgenv().__FluffyResume = true pcall(function() " .. ClientCtx.reloadCode .. " end)")
@@ -813,6 +815,7 @@ function ClientCtx.Unload(opts)
 	S.farm.autoRaid = false
 	S.farm.autoPhoneJobs = false
 	S.farm.autoClanQuests = false
+	S.farm.autoHeavenly = false
 	S.farm.instaKill = false
 	S.farm.autoStats = false
 	S.quest.enabled = false
@@ -1225,6 +1228,7 @@ do
 			exhausted   = exhausted,
 			inAction    = inAction,
 			doing       = beh and GameAdapter.behaviorNames(beh) or nil,
+			guardRefused = GameAdapter.guardRefused(beh),
 			stunned     = stunned,
 			stunLeft    = stunLeft,
 			guardbroken = guardbroken,
@@ -1240,10 +1244,37 @@ do
 		local ok, found = pcall(function()
 			for name in pairs(beh and beh:GetAllBehaviors() or {}) do
 				name = tostring(name)
-				if name == "ChargingCE" or name:sub(-5) == "State" and name ~= "SprintState" then return name end
+				-- A guard works in these three: 91%, 98% and 83% parried
+				if name == "ChargingCE" or name:sub(-5) == "State" and name ~= "SprintState" and name ~= "ReversedCursedState"
+					and (name ~= "CriticalState" or beh:GetBehavior("Critical") ~= nil)
+				then
+					return name
+				end
 			end
 		end)
 		return ok and found or nil
+	end
+
+	-- A guard raised in the middle of a technique or a charged punch does nothing: about 65 of 2,800 parried, half of them hit us
+	-- (logs 2026-12-29, 41 users), whether we feint first or not. A dash works there: one in six is hit
+	function GameAdapter.guardRefused(beh)
+		local casting = GameAdapter.castingState(beh)
+		if casting and casting ~= "ChargingCE" then return casting end
+		return beh and beh:GetBehavior("PunchCharge") ~= nil and "PunchCharge" or nil
+	end
+
+	-- Let go of a key the player may be holding down. VirtualKeys only knows the keys it pressed itself and ignores the rest
+	function GameAdapter.letGo(actionName)
+		GameAdapter.heldActions[actionName] = nil
+		local vk = GameAdapter.VirtualKeys
+		if vk and type(vk.IsDown) == "function" and vk.IsDown(actionName) then
+			pcall(vk.Press, actionName, false)
+			return true
+		end
+		local ep = GameAdapter.EntityPacket
+		if not (ep and ep.Input) or not allowPacketNow() then return false end
+		pcall(function() ep.Input:Fire(actionName, false, {}) end)
+		return true
 	end
 
 	-- What we are doing, by the game's own names, for the log: a refused guard always has its reason here
@@ -1452,7 +1483,7 @@ do
 		-- the guard again the moment the cast is over if the hit is still to come
 		local casting = GameAdapter.castingState(GameAdapter.getLocalBehavior())
 		if casting then
-			if casting == "ChargingCE" and vk and type(vk.Press) == "function" then pcall(vk.Press, "Charge", false) end
+			if casting == "ChargingCE" then GameAdapter.letGo("Charge") end
 			GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, now + nextHitEta + 0.15)
 			task.spawn(function()
 				while isAliveEpoch() and GameAdapter.ourBlockHeld and GameAdapter.ourBlockDownAt == myBlockAt do
@@ -1752,7 +1783,8 @@ do
 		-- 1. Real server cooldown check (TitanHUD/init.luau:620-622)
 		local beh = GameAdapter.getLocalBehavior()
 		if beh then
-			local cdKey = string.gsub(string.gsub(tool.Name, " and ", "And"), "%s", "") .. "Cooldown"
+			-- HasCooldown adds "Cooldown" itself. With it in here too, no skill with a space in its name was ever cooling down
+			local cdKey = string.gsub(string.gsub(tool.Name, " and ", "And"), "%s", "")
 			if beh:HasCooldown(cdKey) or beh:HasCooldown(tool.Name) then
 				return false
 			end
@@ -1833,6 +1865,14 @@ do
 		return false
 	end
 
+	function GameAdapter.isMoveReady(moveName)
+		for _, container in ipairs({ LocalPlayer:FindFirstChildOfClass("Backpack"), LocalPlayer.Character }) do
+			local tool = container and container:FindFirstChild(moveName)
+			if tool then return isAbilityToolReady(tool, false) end
+		end
+		return false
+	end
+
 	-- Cooldown-aware, CE-checked, Aim-locked hotbar skill trigger (Slot 1..10, ClientInput/TitanHUD v1301)
 	function GameAdapter.fireHotbarSlot(slotNum, targetPos)
 		GameAdapter.init()
@@ -1897,6 +1937,24 @@ do
 			return true
 		end
 		return false
+	end
+
+	-- One punch at a point, without the camera
+	function GameAdapter.strikeAt(pos)
+		GameAdapter.init()
+		local ep = GameAdapter.EntityPacket
+		local _, hrp = GameAdapter.getLocalCharacter()
+		if not (ep and ep.Input) or not hrp or not allowPacketNow() then return false end
+		GameAdapter.lastM1FireAt = os.clock()
+		local dir = pos - hrp.Position
+		pcall(function()
+			ep.Input:Fire("Aim", true, pos)
+			ep.Input:Fire("M1", true, "Default")
+			task.delay(0.055, function()
+				if isAliveEpoch() then pcall(function() ep.Input:Fire("M1", false, dir.Magnitude > 0.05 and dir.Unit or Vector3.zero) end) end
+			end)
+		end)
+		return true
 	end
 
 	-- Rate-guarded continuous hold action (e.g. "Charge" Cursed Energy)
@@ -1968,7 +2026,7 @@ AnimCatalog.ATTACKS = {
 	["81091404480589"] = { src = "BloodManipulation:BloodEdge", cat = "skill_melee", hitAt = 0.145, len = 1.4333, reach = 12.0, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.488, 0.905 } },
 	["97306678859152"] = { src = "BloodManipulation:CrimsonBinding_Squeeze", cat = "skill_ranged", hitAt = 0.45, len = 2.0667, reach = 22.0, width = 7.0, shape = "ray", resp = "parry", deferProjectile = true },
 	["124525089567846"] = { src = "BloodManipulation:CrimsonBinding_Throw", cat = "skill_ranged", hitAt = 0.3, len = 1.7333, reach = 24.0, width = 7.0, shape = "ray", resp = "parry", deferProjectile = true },
-	["85167536180124"] = { src = "BloodManipulation:PiercingBlood", cat = "skill_beam", hitAt = 0.96, len = 1.4667, reach = 200.0, width = 6.5, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true },
+	["85167536180124"] = { src = "BloodManipulation:PiercingBlood", cat = "skill_beam", hitAt = 0.60, len = 1.4667, reach = 200.0, width = 6.5, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true }, -- logs 2026-12-29, PV1339-1347, n=35, 11 users (was 0.96)
 	["87843886115166"] = { src = "BloodManipulation:TwinStreams", cat = "skill_ranged", hitAt = 0.367, len = 0.9667, reach = 18.0, width = 9.0, shape = "cone", resp = "parry", deferFarProjectile = true },
 	["93580845880082"] = { src = "Bow:Shot", cat = "weapon_ranged", hitAt = 0.2333, len = 0.4833, reach = 18.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
 	["90620047760829"] = { src = "Combat:AirKick", cat = "weapon_aerial", hitAt = 0.667, len = 1.8333, reach = 10.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true, deferFarProjectile = true },
@@ -1988,15 +2046,15 @@ AnimCatalog.ATTACKS = {
 	-- Breath uses the replicator's own mist window (Rat.luau: Time default 0.85, first damage tick Every = 0.2).
 	-- Reach/shape come from Config.Rat (Bite.Reach 1.8 / Max 4.5, Pounce.Radius 4.5, Frenzy.Max 4, Breath.Reach 11 / Angle 38).
 	["80059071345192"] = { src = "Curse_Rat:Bite", cat = "curse", hitAt = 0.48, len = 1.15, reach = 4.5, width = 6.0, shape = "lane", resp = "parry", maxUp = 4 }, -- logs 2026-12-28, PV1339-1345, 0 of 27 from above, 3 of 5 level
-	["136151473774924"] = { src = "Curse_Rat:Pounce", cat = "curse", hitAt = 0.54, len = 1.5, reach = 4.5, width = 4.5, shape = "circle", resp = "parry" },
-	["118324493442726"] = { src = "Curse_Rat:Breath", cat = "curse", hitAt = 0.75, len = 2.0, reach = 14.0, width = 11.172, shape = "cone", resp = "parry", multiHits = { 0.96, 1.18, 1.40 } }, -- logs 2026-12-28, PV1339-1345, n=18: four ticks, was 0.20 (Exhale marker 0.72)
+	["136151473774924"] = { src = "Curse_Rat:Pounce", cat = "curse", hitAt = 0.89, len = 1.5, reach = 4.5, width = 4.5, shape = "circle", resp = "parry" }, -- logs 2026-12-29, PV1339-1347, n=151, 22 users (was 0.54)
+	["118324493442726"] = { src = "Curse_Rat:Breath", cat = "curse", hitAt = 0.75, len = 2.0, reach = 14.0, width = 11.172, shape = "cone", resp = "dodge", unparryable = true, multiHits = { 0.96, 1.18, 1.40 } }, -- 36 guards on time, 36 hits, 14 users; logs 2026-12-28, PV1339-1345, n=18: four ticks, was 0.20 (Exhale marker 0.72)
 	["122106435046245"] = { src = "Curse_Rat:Frenzy", cat = "curse", hitAt = 0.36, len = 1.8, reach = 4.0, width = 4.0, shape = "circle", resp = "parry", multiHits = { 0.72, 1.10 }, maxUp = 4 }, -- logs 2026-12-28, PV1339-1345, n=12 and its three Bite markers, was 0.54
 	["76088161360647"] = { src = "Curse_Serpent:Bite", cat = "curse", hitAt = 0.49, len = 1.15, reach = 15.0, width = 7.5, shape = "lane", resp = "parry" },
 	["72335489310804"] = { src = "Curse_Serpent:Coil", cat = "curse", hitAt = 0.36, len = 2.24, reach = 11.5, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["121866472311028"] = { src = "Curse_Serpent:Spit", cat = "skill_ranged", hitAt = 0.5, len = 1.1, reach = 26.0, width = 6.0, shape = "ray", resp = "parry", deferProjectile = true },
-	["80158729694011"] = { src = "Curse_Serpent:Whip", cat = "curse", hitAt = 0.64, len = 1.35, reach = 18.0, width = 7.0, shape = "lane", resp = "parry" },
+	["80158729694011"] = { src = "Curse_Serpent:Whip", cat = "curse", hitAt = 0.64, len = 1.35, reach = 18.0, width = 7.0, shape = "lane", resp = "block" }, -- logs 2026-12-29: 0 parried, 52 blocked, 22 hits
 	["74769367821449"] = { src = "Curse_Spider:Bite", cat = "curse", hitAt = 0.5, len = 1.05, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
-	["106802717844798"] = { src = "Curse_Spider:Pounce", cat = "curse", hitAt = 0.86, len = 1.35, reach = 8.5, width = 8.5, shape = "circle", resp = "parry" },
+	["106802717844798"] = { src = "Curse_Spider:Pounce", cat = "curse", hitAt = 0.86, len = 1.35, reach = 8.5, width = 8.5, shape = "circle", resp = "block" }, -- logs 2026-12-29: 0 parried, 13 blocked, 7 hits
 	["118900049975677"] = { src = "Curse_Spider:Slam", cat = "curse", hitAt = 0.72, len = 1.6, reach = 15.0, width = 12.0, shape = "circle", resp = "parry", guardbreak = true },
 	["80726661054920"] = { src = "Curse_Spider:Spray", cat = "skill_ranged", hitAt = 0.6, len = 2, reach = 26.0, width = 7.5, shape = "ray", resp = "parry", deferProjectile = true, multiHits = { 1, 1.4 } },
 	["79639527463299"] = { src = "Curse_Spider:Web", cat = "skill_ranged", hitAt = 0.62, len = 1.3, reach = 34.0, width = 7.5, shape = "ray", resp = "parry", deferProjectile = true },
@@ -2041,7 +2099,7 @@ AnimCatalog.ATTACKS = {
 	["113674790364890"] = { src = "Kamutoke:M1_3", cat = "weapon_m1", hitAt = 0.4167, len = 0.7333, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["87054292547448"] = { src = "Kamutoke:M1_4", cat = "weapon_m1", hitAt = 0.3167, len = 0.6667, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["81261803191208"] = { src = "Katana/Fist/Feral:Aerial", cat = "weapon_aerial", hitAt = 0.583, len = 1.2333, reach = 9.5, width = 7.0, shape = "lane", resp = "parry", aerialDive = true },
-	["127944602337005"] = { src = "Katana:BattoDraw", cat = "skill_melee", hitAt = 1.07, len = 1.3, reach = 18.0, width = 8.0, shape = "lane", resp = "parry", ignorePaused = true },
+	["127944602337005"] = { src = "Katana:BattoDraw", cat = "skill_melee", hitAt = 1.07, len = 1.3, reach = 18.0, width = 8.0, shape = "lane", resp = "dodge", guardbreak = true, ignorePaused = true }, -- logs 2026-12-29: 1 parried of 18, 8 broken guards
 	["123960549713219"] = { src = "Katana:Critical_Iai", cat = "weapon_heavy", hitAt = 0.645, len = 0.9333, reach = 18.0, width = 13.0, shape = "lane", resp = "parry", guardbreak = true },
 	["120284508523689"] = { src = "Katana:EveningMoon", cat = "skill_ranged", hitAt = 0.40, len = 0.7667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry", deferProjectile = true },
 	["97698435476800"] = { src = "Katana:FullMoon", cat = "skill_melee", hitAt = 0.217, len = 2.7833, reach = 12.0, width = 9.0, shape = "cone", resp = "parry", multiHits = { 0.5, 0.833, 1.467, 1.833, 2.133, 2.533 } },
@@ -2688,6 +2746,11 @@ do (function()
 		if not foe.model then return nil end
 		local out = {}
 		if foe.body:IsA("Humanoid") and foe.body.MaxHealth > 0 then out.hp = foe.body.Health / foe.body.MaxHealth end
+		-- the models of this game are named by a random id, so a boss is only known by its attribute
+		if foe.who ~= "player" then
+			local boss = foe.model:GetAttribute("Boss") or foe.model:GetAttribute("BossId")
+			if type(boss) == "string" then out.boss = boss end
+		end
 		for name, value in pairs(foe.model:GetAttributes()) do
 			local lower = name:lower()
 			for _, word in ipairs(PHASE) do
@@ -3372,7 +3435,7 @@ do
 			windupIdx = { [1] = 0.84 }, windupReach = 24, launchIdx = { [2] = true },
 			-- Never cancel live projectiles on [8] (lodged linger) or [7] (ignite)
 			endIdx = { [0] = true, [3] = true },
-			speed = 135, range = 110, radius = 8.5, resp = "parry",
+			speed = 135, range = 110, radius = 8.5, resp = "block", -- logs 2026-12-29: 0 parried, 29 blocked
 		},
 		["Abilities/Disaster-Flames/EmberInsects"] = {
 			kind = "projectile", src = "DisasterFlames:EmberInsects",
@@ -3444,7 +3507,7 @@ do
 				Seed      = { kind = "aoe", delay = 0.50, usePropsTime = true, usePropsToAsCenter = true, radius = 8.0, resp = "parry" },
 				Guard     = { kind = "counter", duration = 1.4 },
 				GuardEnd  = { kind = "counter", clear = true },
-				Answer    = { kind = "aoe", delay = 0.15, radius = 9.0, resp = "parry" },
+				Answer    = { kind = "aoe", delay = 0.15, radius = 9.0, resp = "block" }, -- logs 2026-12-29: 0 parried, 69 blocked
 				SeaCharge = { kind = "ignore" }, -- 1.9s charge before SeaLock/SeaFire
 				SeaLock   = { kind = "beam", delay = 0.60, range = 100, width = 7.5, resp = "dodge", preferLateral = true },
 				SeaFire   = { kind = "beam", delay = 0.05, range = 100, width = 7.2, resp = "dodge", preferLateral = true },
@@ -5795,6 +5858,12 @@ do
 			return nil, "rarely lands"
 		end
 
+		-- Mid-technique the server ignores a guard, so only a dash is left. Without one the guard still goes out: pressBlock
+		-- raises it again as soon as the technique is over
+		if defState.guardRefused and mode ~= "Parry Only" and defState.canDodge then
+			return "Dodge", "Guard refused: " .. tostring(defState.guardRefused)
+		end
+
 		local canGuardBlock = (defState.canBlock == true)
 			and (not threat.unparryable)
 			and (not threat.isGrab)
@@ -5818,7 +5887,15 @@ do
 			end
 			return nil, "Parry unavailable"
 		else
-			if mustDodge then
+			if threat.resp == "block" and not mustDodge then
+				-- Never parried in the logs, only blocked
+				if canGuardBlock then
+					return "Block", "Can only be blocked"
+				elseif defState.canDodge then
+					return "Dodge", "Block unavailable"
+				end
+				return defState.canBlock and "Block" or nil, "Last resort guard"
+			elseif mustDodge then
 				if defState.canDodge then
 					return "Dodge", threat.unparryable and "Unparryable" or "Dodge preferred"
 				elseif (not threat.unparryable) and defState.canParry then
@@ -8504,11 +8581,15 @@ do
 					end
 					-- Layer A Proactive Pre-Feint: cancel own M1 swing ~115-210ms BEFORE trigger window so server clears Swing first!
 					-- While we charge cursed energy a guard is refused (17% parried), and letting go takes a round trip as well
-					if bestCandidate.effEta <= (winSec + preFeintLead) and now - (engineState.chargeCutAt or 0) > 0.25
-						and GameAdapter.castingState(GameAdapter.getLocalBehavior()) == "ChargingCE"
-					then
-						engineState.chargeCutAt = now
-						GameAdapter.setHoldAction("Charge", false)
+					-- Crouched it is refused too (1 of 34)
+					if bestCandidate.effEta <= (winSec + preFeintLead) and now - (engineState.chargeCutAt or 0) > 0.25 then
+						local beh = GameAdapter.getLocalBehavior()
+						local held = GameAdapter.castingState(beh) == "ChargingCE" and "Charge"
+							or beh and beh:GetBehavior("Crouching") ~= nil and "Crouch"
+						if held then
+							engineState.chargeCutAt = now
+							GameAdapter.letGo(held)
+						end
 					end
 					if defState.swinging and S.parry.feintOwnSwing and bestCandidate.effEta <= (winSec + preFeintLead) and bestCandidate.eta >= -0.02 then
 						if (now - (GameAdapter.lastFeintFireAt or 0)) >= 0.24 then
@@ -8849,7 +8930,9 @@ do
 		if type(keys) ~= "table" or #keys == 0 then return end
 		if ClientCtx.StaffPaused then return end
 
-		local enabled = isClash and (S.qte.autoClash == true) or (S.qte.autoVeilChant == true)
+		-- A quest that raises a veil needs its chant, whatever the toggle says
+		local forQuest = not isClash and os.clock() - (Minigames.questVeilAt or -100) < 20
+		local enabled = forQuest or isClash and (S.qte.autoClash == true) or (S.qte.autoVeilChant == true)
 		if not enabled then return end
 
 		Minigames.activeChantToken = token
@@ -8867,7 +8950,7 @@ do
 				if Minigames.activeChantToken ~= token then
 					return
 				end
-				local stillOn = isClash and (S.qte.autoClash == true) or (S.qte.autoVeilChant == true)
+				local stillOn = forQuest or isClash and (S.qte.autoClash == true) or (S.qte.autoVeilChant == true)
 				if not stillOn then return end
 
 				local okTap = triggerChantSlot(i, keys[i])
@@ -9269,8 +9352,14 @@ do (function()
 			if vHop ~= hop or type(data) ~= "table" then return end
 			if kind == "list" and not queue then
 				queue = {}
-				local mode
-				for _, s in pairs(data.Servers or {}) do if s.Here then mode = s.Mode end end
+				local mode, oldest
+				for _, s in pairs(data.Servers or {}) do
+					local version = tonumber(s.Version) or 0
+					if s.Here then mode = s.Mode end
+					if version > 0 then oldest = math.min(oldest or version, version) end
+				end
+				-- The last v1339 server closed in December 2026, and whoever still asks for one would wait forever
+				if oldest and maxVersion > 0 and oldest > maxVersion then maxVersion, Guards.oldServersGone = 0, true end
 				for _, s in pairs(data.Servers or {}) do
 					local version, players = tonumber(s.Version) or 0, tonumber(s.Players) or 0
 					if version > 0 and (maxVersion == 0 or version <= maxVersion) and not s.Private and not s.Here and not visited[s.Job]
@@ -12561,6 +12650,8 @@ local InstaKill = {
 	totalNearby = 0,
 	kills       = 0,
 	attempts    = 0,
+	punch       = nil,  -- the first punch of a boss fight: { boss, weapon, at, promptAt, freeAt, hurtAt, ours }
+	punchShift  = {},   -- per weapon, how much earlier (+) or later (-) that punch has to go out than planned
 }
 ClientCtx.InstaKill = InstaKill
 
@@ -12721,6 +12812,7 @@ do (function()
 			or (S.farm.autoRaid == true)
 			or (S.farm.autoPhoneJobs == true)
 			or (S.farm.autoClanQuests == true)
+			or (S.farm.autoHeavenly == true)
 	end
 	Automation.isFarmRunning = isFarmRunning
 
@@ -14192,7 +14284,299 @@ do (function()
 		end
 	end
 
+	-- "Mei Mei" and "meimei" are the same boss
+	local function bossWord(s) return (tostring(s or ""):lower():gsub("[^%a]", "")) end
+
+	-- The main loop can be a frame or more behind, and that is most of the time there is. So the body we are about to
+	-- fight is watched on its own: finished the moment it is let go, ours and hurt. Unhurt it dies as well (Naoya, Jogo on
+	-- v1347), but then nobody is paid and it stays away for minutes
+	-- A grab joins the boss to our own character, and while it is joined the server leaves its body to us: Hook Shot held Jogo
+	-- for 1.45 s in the middle of a fight (v1347), and the grab itself does the damage. A boss that is awake hits us out of it
+	-- (0 of 5), so it is the first thing that lands once the boss is let go
+	-- Fists have a stance as well, and without it a grab is refused
+	function InstaKill.handsReady(char)
+		return char:GetAttribute("HasWeapon") == true
+	end
+	InstaKill.GRABS = { "Hook Shot", "Suplex", "Repress", "Piledriver", "Drop Down Kick" }
+	InstaKill.GRAB_LANDS = 0.38
+	InstaKill.grabTill, InstaKill.grabNext = 0, 0
+	function InstaKill.ownsGrab()
+		local bag = LocalPlayer:FindFirstChildOfClass("Backpack")
+		for _, name in ipairs(InstaKill.GRABS) do
+			if bag and bag:FindFirstChild(name) then return true end
+		end
+		return false
+	end
+	-- "Auto": a grab where it can open the fight, else a punch and then the grab. "Grab": never a punch first. "Punch": no grab
+	function InstaKill.method()
+		if S.farm.instaKillMethod == "Punch" or not InstaKill.ownsGrab() then return "Punch" end
+		return S.farm.instaKillMethod == "Grab" and "Grab" or "Auto"
+	end
+	function InstaKill.grabReady(now)
+		if now < InstaKill.grabNext or S.farm.instaKillMethod == "Punch" then return nil end
+		for _, name in ipairs(InstaKill.GRABS) do
+			if GameAdapter.isMoveReady(name) then return name end
+		end
+		return nil
+	end
+	-- A grab is refused while we are busy with anything else (0 of 17 in these states). One the server took in the middle of a
+	-- fight held 9 of 11 times
+	InstaKill.BUSY = { "Swing", "Stun", "Blocking", "Dashing", "Guardbreak", "Ragdolled", "KnockedDown", "HookShotGrabbed" }
+	function InstaKill.canGrab()
+		local beh = GameAdapter.getLocalBehavior()
+		if not beh then return false end
+		-- We see our own punch a ping after the server does, so the last one sent counts as well
+		if os.clock() - (GameAdapter.lastM1FireAt or -100) < 0.45 + ClientCtx.getPingMs() / 1000 then return false end
+		for _, state in ipairs(InstaKill.BUSY) do
+			if beh:GetBehavior(state) ~= nil then return false end
+		end
+		return true
+	end
+	-- again: seconds until the next press. One that comes while the cutscene still holds us is refused and costs no cooldown
+	function InstaKill.grab(myHrp, at, now, again)
+		local name = InstaKill.grabReady(now)
+		if not name or not InstaKill.canGrab() then return false end
+		myHrp.CFrame = CFrame.lookAt(myHrp.Position, Vector3.new(at.X, myHrp.Position.Y, at.Z))
+		if not GameAdapter.fireHotbarMove(name, at) then return false end
+		InstaKill.grabTill, InstaKill.grabNext = now + 0.7 + ClientCtx.getPingMs() / 1000, now + (again or 1.5)
+		InstaKill.grabs = (InstaKill.grabs or 0) + 1
+		InstaKill.grabAt, InstaKill.grabName = now, name
+		return true
+	end
+	-- Now and then the server just ignores one (Higuruma, 223 ms: the next came 1.5 s later and the fight took 7 s). No sign of
+	-- it a ping later: it cost nothing, so press again right away
+	-- Naoya always jumps 2.2 to 2.4 s after the release and grabs us 0.4 s later. Dodged when we saw the jump, it came too late
+	-- at 295 ms and more (caught 5 of 6 times), and then our own grab can't start. So the dash goes out by the clock, with
+	-- free hands. True while we have to keep still: from then on until our own grab. Punches do nothing to him yet, and one that
+	-- was still going had the first grab refused in all of 9 fights: the second landed 0.7 s later, just as he struck again
+	function InstaKill.stepShield(now)
+		local at = InstaKill.shieldAt
+		if not at then return false end
+		local due = at + 2.5 - ClientCtx.getPingMs() / 1000
+		if InstaKill.shieldDashed then return LocalPlayer:GetAttribute("InBossFight") ~= nil and now < at + 4.6 end
+		if LocalPlayer:GetAttribute("InBossFight") == nil or now > due + 0.4 or now - (GameAdapter.lastDashFireAt or 0) < 0.4 then
+			InstaKill.shieldDashed = LocalPlayer:GetAttribute("InBossFight") == nil or now > due - 0.4
+			return now >= due - 0.5
+		end
+		if now >= due and GameAdapter.fireDodge("S", false, { hitEta = 0.3 }) then InstaKill.shieldDashed = true end
+		return now >= due - 0.5
+	end
+	-- A grab doesn't mind a high ping, but one that jumps, or a game that stutters, moves the press and the release apart
+	-- (just after joining, 416 and 671 ms with frames of 0.2 s: both lost). Two slow frames in a row usually mean more to come:
+	-- Yuta and Choso got away three times in 25 s while the map loaded, with 204 slow frames in 40 s
+	InstaKill.hitchAt, InstaKill.slowAt, InstaKill.slowBefore, InstaKill.usualGap = -100, -100, -100, 0.017
+	function InstaKill.watchLink(now)
+		local ping, gap = ClientCtx.getPingMs(), now - (InstaKill.linkAt or now)
+		if gap > 0.12 then InstaKill.hitchAt = now end
+		if gap > math.max(0.045, InstaKill.usualGap * 2.2) then InstaKill.slowBefore, InstaKill.slowAt = InstaKill.slowAt, now end
+		InstaKill.usualGap = InstaKill.usualGap + (math.min(gap, 0.1) - InstaKill.usualGap) * 0.02
+		InstaKill.linkAt = now
+		InstaKill.usualPing = InstaKill.usualPing and InstaKill.usualPing + (ping - InstaKill.usualPing) * math.min(gap / 1.2, 1) or ping
+	end
+	function InstaKill.isSteady(now)
+		local usual = InstaKill.usualPing or 0
+		return now - InstaKill.hitchAt > 0.8 and now - InstaKill.slowBefore > 1.2 and math.abs(ClientCtx.getPingMs() - usual) <= math.max(40, usual * 0.15)
+	end
+	function InstaKill.checkGrab(now)
+		if not InstaKill.grabAt then return end
+		local beh = GameAdapter.getLocalBehavior()
+		local state = string.gsub(InstaKill.grabName, "%s", "") .. "State"
+		if (beh and beh:GetBehavior(state) ~= nil) or not GameAdapter.isMoveReady(InstaKill.grabName) then
+			InstaKill.grabAt = nil
+		elseif now - InstaKill.grabAt > ClientCtx.getPingMs() / 1000 + 0.22 then
+			InstaKill.grabAt, InstaKill.grabTill, InstaKill.grabNext = nil, 0, 0
+		end
+	end
+
+	-- Some bosses start in an arena, 26 to 140 studs away, behind a cutscene that holds us and them. The server lets us walk up
+	-- and swing during it. So: stand in front of the boss and swing so early that the punch lands right after the boss is let
+	-- go (v1347: Choso died 0.16 s after it, Naoya 0.25 s). How long each one is held is learned from every fight
+	InstaKill.heldFor = { choso = 0.35, hanami = 0.31, jogo = 0.5, naoyazenin = 3.47 }
+	-- A grab lands 0.38 s after the server gets it, and it is taken during the hold as well: too early and it closes on a boss
+	-- that is still locked (Naoya, 0.5 s early: 0 of 2), too late and the boss has moved on. What it has to be timed by:
+	-- * Choso, Hanami and Jogo: the server lets go once our client says the scene is over, and that is ours to say. It refuses
+	--   a grab that arrives less than 0.35 s after the hold began. So press after 0.9 s and end the scene 0.1 s after that
+	--   (steerScene): the grab then starts 0.2 s before the release. From 0.15 to 0.31 s it held, at 0.35 to 0.49 s 0 of 6 did. A fixed length went wrong as soon as the game stuttered (Jogo, 0.3 s off)
+	-- * Naoya can't be hurt or grabbed from 0.3 to 3.9 s after the release (19 fights: first damage at 0.25 or from 3.9 on, 0 of
+	--   5 grabs held). So he gets the punch at the start and the grab right after that
+	-- * Sukuna: skills are refused, at no cost, until 0.9 s after he lets us go, and he moves 0.2 s later
+	InstaKill.ARENAS = { choso = "scene", hanami = "scene", jogo = "scene", naoyazenin = "shielded", ryomensukuna = "stands" }
+	-- The game ends a scene once its camera clip has less than EndEarly left, and looks at that every frame
+	function InstaKill.steerScene(now)
+		local knobs = InstaKill.sceneKnobs
+		if not knobs then return end
+		if LocalPlayer:GetAttribute("BossHold") ~= true then
+			InstaKill.sceneFrom, InstaKill.scenePress = nil, nil
+			if InstaKill.spotAt and now - InstaKill.spotAt > 1.5 then InstaKill.bossSpot, InstaKill.spotAt = nil, nil end
+			knobs.EndEarly = S.farm.instaKill and InstaKill.method() ~= "Punch" and 0.05 or 99
+			return
+		end
+		InstaKill.sceneFrom = InstaKill.sceneFrom or now
+		local pressed, ping = InstaKill.scenePress, ClientCtx.getPingMs() / 1000
+		local over
+		if InstaKill.ARENAS[bossWord(LocalPlayer:GetAttribute("InBossFight"))] ~= "scene" or now - InstaKill.sceneFrom > 3.6 then
+			over = true
+		elseif pressed then -- with a good ping we know by then whether the server took it. If not, the next press counts
+			over = now - pressed >= 0.1 and (InstaKill.grabAt == nil or ping > 0.1)
+		else
+			over = InstaKill.method() == "Punch" or InstaKill.grabReady(now) == nil
+		end
+		knobs.EndEarly = over and 99 or 0.05
+	end
+	function InstaKill.inArena(name)
+		return InstaKill.ARENAS[bossWord(name)] ~= nil
+	end
+	function InstaKill.stepArena(this, m, hum, hrp, full, now)
+		local _, root = GameAdapter.getLocalCharacter()
+		local name = bossWord(m:GetAttribute("Boss"))
+		if not root or bossWord(LocalPlayer:GetAttribute("InBossFight")) ~= name then return false end
+		if LocalPlayer:GetAttribute("BossHold") == true and not this.heldAt then
+			local seen = InstaKill.firstPunch(tostring(root.Parent:GetAttribute("Weapon") or "Fist")) + ClientCtx.getPingMs() / 1000 * 0.8
+			this.heldAt = InstaKill.holdAt or now
+			-- Sukuna can be hurt while he still stands there: swing right away
+			this.swingAt = m:GetAttribute("BossHeld") == true and this.heldAt + math.max((InstaKill.heldFor[name] or 0.4) - seen + 0.08, 0) or now
+		end
+		if not this.heldAt then return false end
+		local open = not hrp.Anchored and m:GetAttribute("BossHeld") ~= true
+		if open and not this.openAt then
+			this.openAt = now
+			if InstaKill.ARENAS[name] == "shielded" then
+				InstaKill.grabNext, InstaKill.shieldAt, InstaKill.shieldDashed = now + 3.63 - ClientCtx.getPingMs() / 1000, now, nil
+			end
+			local held, usual = now - this.heldAt, InstaKill.heldFor[name]
+			-- Naoya's long scene, 9 s instead of 3.7, says nothing about the next one
+			if not usual or held < usual * 2 + 0.6 then InstaKill.heldFor[name] = ((usual or held) + held) / 2 end
+		end
+		if now - (this.openAt or now) > 0.6 or now - this.heldAt > 14 then return false end
+		local ping = ClientCtx.getPingMs() / 1000
+		local arena = InstaKill.ARENAS[name]
+		if LocalPlayer:GetAttribute("BossHold") == true and Workspace.CurrentCamera.CameraType == Enum.CameraType.Scriptable then
+			this.sceneAt = this.sceneAt or now
+		end
+		local early = arena == "scene" and this.sceneAt ~= nil and now - this.heldAt >= 0.9
+			-- The scene stays open until we press, so let the game load the arena first. It starts to stutter 0.4 s after we
+			-- arrive, right after an early press (Jogo, frames of up to 0.24 s: missed 3 times)
+			and (InstaKill.isSteady(now) or now - this.heldAt > 3)
+		this.walkAt = this.walkAt or LocalPlayer:GetAttribute("BossHold") ~= true and now or nil
+		local stands = not open and this.walkAt and m:GetAttribute("BossHeld") ~= true and InstaKill.grabReady(now) ~= nil
+		if stands and now - this.walkAt > 0.85 - ping then InstaKill.grab(root, hrp.Position, now, 0.07) end
+		-- a grab that is ready goes alone: a punch before it only gets in its way
+		local waits = arena ~= nil and arena ~= "shielded" and InstaKill.method() ~= "Punch" and (now < InstaKill.grabTill or InstaKill.grabReady(now) ~= nil)
+		local bossAt = hrp.Position
+		if hum.Health > full - 1 or stands or now < InstaKill.grabTill then
+			-- The scene carries the boss's body away on our screen only (Choso 67 studs, for 0.2 s), and we ran after it and
+			-- grabbed at nothing. The server never moved it, and tells us its real place as the scene begins
+			local spot = LocalPlayer:GetAttribute("BossHold") == true and InstaKill.bossSpot or hrp.CFrame
+			bossAt = spot.Position
+			local look = spot.LookVector * Vector3.new(1, 0, 1)
+			look = look.Magnitude > 0.05 and look.Unit or Vector3.new(0, 0, -1)
+			local at = bossAt + look * 3 + Vector3.new(0, 0.3, 0)
+			root.Anchored = false
+			root.CFrame = CFrame.lookAt(at, Vector3.new(bossAt.X, at.Y, bossAt.Z))
+			root.AssemblyLinearVelocity = Vector3.zero
+			-- a skill is refused while the cutscene holds us, a punch isn't
+			if early and InstaKill.grabReady(now) then
+				if InstaKill.grab(root, bossAt, now) then InstaKill.scenePress = now end -- once: pressed over and over it held 5 of 8, pressed once 5 of 5
+			elseif open and InstaKill.grabReady(now) then -- no second punch now, the grab has to wait for each one to end
+				InstaKill.grab(root, hrp.Position, now)
+			elseif not waits and now >= this.swingAt and now >= InstaKill.grabTill and InstaKill.method() ~= "Grab"
+				and not (stands and (now - this.walkAt > 0.3 or hum.Health <= full - 1))
+			then
+				this.swingAt = now + 0.5
+				GameAdapter.strikeAt(bossAt)
+			end
+		end
+		return not open
+	end
+
+	-- stepArena picks the moment there. Anybody else's grab would go off while the boss still stands locked
+	function InstaKill.arenaRuns(now)
+		local this = InstaKill.armed
+		return this ~= nil and this.heldAt ~= nil and now - (this.openAt or now) < 0.3 and now - this.heldAt < 12
+	end
+
+	function InstaKill.armBoss(m)
+		if InstaKill.armed and InstaKill.armed.model == m then return end
+		if InstaKill.armed then InstaKill.armed.stop() end
+		local hum, hrp = m:FindFirstChildOfClass("Humanoid"), GameAdapter.getModelRoot(m)
+		if not hum or not hrp then return end
+		local cons, tries, freeAt, full = {}, 0, nil, hum.Health
+		local this = { model = m, full = full }
+		function this.stop()
+			for _, con in ipairs(cons) do con:Disconnect() end
+			table.clear(cons)
+			if this.before and m.Parent and m:GetAttribute("Slain") ~= true and hum.Health <= 0 then hum.Health = this.before end
+			if InstaKill.armed == this then InstaKill.armed = nil end
+		end
+		local function look()
+			if not isAliveEpoch() or not S.farm.instaKill or not m.Parent then return this.stop() end
+			local now = os.clock()
+			-- A fight can start with a lower maximum than the waiting boss had. Megumi then looked hurt at full health, and a
+			-- boss that dies without a hit of ours pays nothing
+			full = math.min(full, hum.MaxHealth)
+			this.full = full
+			InstaKill.checkGrab(now)
+			InstaKill.steerScene(now)
+			if InstaKill.stepArena(this, m, hum, hrp, full, now) and not freeAt then return end
+			if hrp.Anchored or m:GetAttribute("BossHeld") == true then return end
+			freeAt = freeAt or now
+			if os.clock() - freeAt > 2.5 then return this.stop() end
+			if not isEntityNetworkOwned(hrp) then
+				-- Refused: it lives on, so show that. At 0 health the farm would take it for dead and walk away
+				if this.before and now - this.triedAt > 0.15 + ClientCtx.getPingMs() / 1000 and m:GetAttribute("Slain") ~= true and hum.Health <= 0 then
+					hum.Health = this.before
+				end
+				return
+			end
+			-- With a grab on its way, wait until it holds the boss. Sooner is refused at a high ping, and the farm saw 0 health and left
+			if tries == 0 and now < InstaKill.grabTill then
+				local _, root = GameAdapter.getLocalCharacter()
+				if root and (root.Position - hrp.Position).Magnitude > 1.8 then return end
+			end
+			if tries == 0 and hum.Health > full - 1 then return end -- bleeding from the last fight takes less than a punch
+			tries = tries + 1
+			if tries == 1 then
+				InstaKill.attempts = InstaKill.attempts + 1
+				InstaKill.fast = { boss = tostring(m:GetAttribute("Boss")), after = os.clock() - freeAt, hp = hum.Health }
+				this.before = hum.Health
+			end
+			this.triedAt = now
+			hum:ChangeState(Enum.HumanoidStateType.Dead)
+			hum.Health = 0
+		end
+		local function safe() pcall(look) end
+		for _, signal in ipairs({ hum:GetPropertyChangedSignal("Health"), hrp:GetPropertyChangedSignal("Anchored"),
+			RunService.PreRender, RunService.PreSimulation, RunService.Heartbeat })
+		do
+			cons[#cons + 1] = regConn(signal:Connect(safe))
+		end
+		InstaKill.armed = this
+	end
+
+	-- From v1343 on the server takes a boss's body back 0.10 to 0.20 s after it lets it go (v1339: 1.6 s). So the first
+	-- punch has to land right then, and every fight says how far off it was
+	function InstaKill.watchFirstPunch(m, hrp, curHp, maxHp, owned, now)
+		local punch = InstaKill.punch
+		if not punch or m:GetAttribute("BossHeld") == true then return end
+		if now - punch.at > 6 then InstaKill.punch = nil return end
+		if not hrp.Anchored and not punch.freeAt then punch.freeAt = now end
+		if owned then punch.ours = (punch.ours or 0) + 1 end
+		if curHp >= maxHp - 0.1 or not punch.freeAt then return end
+		InstaKill.punch = nil
+		local late, took = now - punch.freeAt, now - punch.at
+		local shift = InstaKill.punchShift[punch.weapon] or 0
+		-- Much later than a punch takes: the first one came before the boss could be hurt, this is another
+		local first = took < punch.lands + 0.45
+		shift = shift + (first and math.clamp((late - 0.03) * 0.5, -0.03, 0.03) or -0.02)
+		InstaKill.punchShift[punch.weapon] = math.clamp(shift, -0.12, 0.02)
+		if ClientCtx.Diag then
+			ClientCtx.Diag.log("opening", { boss = tostring(m:GetAttribute("Boss")), weapon = punch.weapon, first = first, took = took, late = late,
+				answer = punch.freeAt - (punch.promptAt or punch.at), ours = punch.ours, shift = shift, ping = ClientCtx.getPingMs() }, true)
+		end
+	end
+
 	local function stepInstaKill(myChar, myHrp, now)
+		InstaKill.watchLink(now)
 		-- 1. Poll pending kill confirmations & restore local HP if server rejected after 0.95s
 		for model, rec in pairs(ikPending) do
 			local attrHp = model and model.Parent and tonumber(model:GetAttribute("Health")) or nil
@@ -14208,7 +14592,8 @@ do (function()
 				end
 				rec.tries = 0
 				rec.refused = (rec.refused or 0) + 1
-				rec.backoffUntil = rec.refused >= 3 and math.huge or now + 0.35 -- three refusals: leave this enemy to Execute
+				-- three refusals: leave this enemy to Execute. A boss can be ours again with the next grab
+				rec.backoffUntil = rec.boss and now + 0.1 or rec.refused >= 3 and math.huge or now + 0.35
 			end
 		end
 
@@ -14231,6 +14616,9 @@ do (function()
 		end
 
 		claimSimulationRadius(now)
+		InstaKill.checkGrab(now)
+		InstaKill.still = InstaKill.stepShield(now)
+		InstaKill.holdAt = LocalPlayer:GetAttribute("BossHold") == true and (InstaKill.holdAt or now) or nil
 
 		local myPos = myHrp.Position
 		local maxRange = math.clamp(tonumber(S.farm.instaKillRange) or 120, 15, 250)
@@ -14268,6 +14656,8 @@ do (function()
 			local hum = okT and m:FindFirstChildOfClass("Humanoid") or nil
 			if okT and hrp and hum then
 				local dist = (hrp.Position - myPos).Magnitude
+				-- an arena can put us 140 studs away from the boss, whatever the range says
+				if isBoss and (hrp.Anchored or m:GetAttribute("BossHeld") == true) and dist < 260 then InstaKill.armBoss(m) end
 				if dist <= maxRange then
 					totalNear = totalNear + 1
 					local owned = isEntityNetworkOwned(hrp)
@@ -14275,12 +14665,14 @@ do (function()
 						ownedNear = ownedNear + 1
 					end
 					glowCandidates[#glowCandidates + 1] = { model = m, owned = owned, dist = dist }
+					if isBoss then InstaKill.watchFirstPunch(m, hrp, curHp, maxHp, owned, now) end
 
 					-- A boss is anchored until the fight starts. Then whoever stands next to it runs its body, and one hit is
 					-- enough: Toji, Hanami and Maki died at 99.6 to 99.8% health, 15 to 40 ms after we owned and hurt them (v1339)
 					local effThreshold = rawThreshold
 					local hpPct = (curHp / math.max(maxHp, 1)) * 100
 					local damaged = (curHp < maxHp - 0.1)
+					if damaged and InstaKill.armed and InstaKill.armed.model == m then damaged = curHp <= InstaKill.armed.full - 1 end
 					local thresholdMet = (not isBoss and rawThreshold >= 100) or (damaged and hpPct <= effThreshold)
 					local labelName = getPrettyEnemyName(m)
 
@@ -14293,10 +14685,10 @@ do (function()
 						end
 					end
 
-					if thresholdMet and owned then
+					if thresholdMet and owned and not (isBoss and now < InstaKill.grabTill and dist > 1.8) then -- see armBoss
 						local rec = ikPending[m]
 						if not rec then
-							rec = { hum = hum, beforeHp = curHp, tries = 0, nextTryAt = 0, restoreAt = 0, backoffUntil = 0 }
+							rec = { hum = hum, boss = isBoss, beforeHp = curHp, tries = 0, nextTryAt = 0, restoreAt = 0, backoffUntil = 0 }
 							ikPending[m] = rec
 						else
 							rec.hum = hum
@@ -14306,7 +14698,7 @@ do (function()
 							if rec.tries < 8 and now >= (rec.nextTryAt or 0) then
 								if rec.tries == 0 and hum.Health > 0 then
 									rec.beforeHp = hum.Health
-									rec.restoreAt = now + 0.95
+									rec.restoreAt = now + (isBoss and 0.4 or 0.95)
 								end
 								rec.tries = rec.tries + 1
 								rec.nextTryAt = now + 0.08
@@ -14317,7 +14709,7 @@ do (function()
 								end)
 							end
 							activeActionLabel = ("Killing %s (%d%% HP)"):format(labelName, math.clamp(math.floor(hpPct + 0.5), 0, 100))
-						elseif rec.refused and rec.refused >= 3 then
+						elseif not isBoss and rec.refused and rec.refused >= 3 then
 							waitingLabel = ("Skipped %s, the server refused 3 times"):format(labelName)
 						end
 					elseif dist < closestWaitDist then
@@ -14374,7 +14766,11 @@ do (function()
 	-- one hit inside that time. So punch without a pause until the first one lands, already while the fight is starting
 	local lastOpenerAt = 0
 	local function swingOpener(myHrp, targetPos, now)
-		if now - lastOpenerAt < 0.16 then return end
+		if now - lastOpenerAt < 0.16 or InstaKill.still or now < InstaKill.grabTill or InstaKill.arenaRuns(now) then return end
+		if InstaKill.grabReady(now) then
+			InstaKill.grab(myHrp, targetPos, now)
+			return
+		end
 		lastOpenerAt, lastM1At = now, now
 		local dir = targetPos - myHrp.Position
 		GameAdapter.tapAction("M1", "Default", dir.Magnitude > 0.05 and dir.Unit or myHrp.CFrame.LookVector)
@@ -14382,8 +14778,7 @@ do (function()
 
 	-- When the first punch of the weapon in hand lands, by our own catalog
 	local firstHitAt = {}
-	local function firstPunchSec(myChar)
-		local weapon = tostring(myChar:GetAttribute("Weapon") or "Fist")
+	function InstaKill.firstPunch(weapon)
 		if firstHitAt[weapon] == nil then
 			firstHitAt[weapon] = 0.35
 			for _, spec in pairs(ClientCtx.AnimCatalog.ATTACKS) do
@@ -14419,7 +14814,7 @@ do (function()
 
 		-- The first seconds of a boss fight belong to the first punch, before dodging or guarding
 		local opening = sustainState.bossOpening
-		if S.farm.instaKill and Automation.activeTask == "Boss Farm" and curHp >= maxHp - 0.1 and myChar:GetAttribute("HasWeapon") == true
+		if S.farm.instaKill and Automation.activeTask == "Boss Farm" and curHp >= maxHp - 0.1 and InstaKill.handsReady(myChar)
 			and (targetHrp.Position - myHrp.Position).Magnitude <= 11.5
 		then
 			local myHum = myChar:FindFirstChildOfClass("Humanoid")
@@ -14430,7 +14825,8 @@ do (function()
 			end
 			-- Only until its first hit on us: from then on guarding matters more than the first punch
 			-- A body that is still ours can still be finished, for up to 4.5 s after a cutscene
-			local long = isEntityNetworkOwned(targetHrp) and 5 or 1.5 + ClientCtx.getPingMs() / 1000
+			-- Sukuna stands there anchored for 2 s after his cutscene and can be hurt already: that hit wins the fight
+			local long = (targetHrp.Anchored or isEntityNetworkOwned(targetHrp)) and 5 or 1.5 + ClientCtx.getPingMs() / 1000
 			if now - opening.at < long and myHp >= opening.hp - 0.5 then
 				swingOpener(myHrp, targetHrp.Position, now)
 				Movement.setFarmDriving(true)
@@ -14439,10 +14835,23 @@ do (function()
 				return true
 			end
 		end
+		if S.farm.instaKill and Automation.activeTask == "Boss Farm" and (now < InstaKill.grabTill
+			or (targetHrp.Position - myHrp.Position).Magnitude < 7 and not InstaKill.arenaRuns(now) and InstaKill.grabReady(now)
+			and (InstaKill.grab(myHrp, targetHrp.Position, now) or not InstaKill.canGrab()))
+		then
+			Movement.setFarmDriving(true)
+			Movement.stepTowardPoint(myChar, myHrp, frontOf(targetHrp, 3.2), S.move.tweenSpeed, dt, 0, targetHrp.Position)
+			Automation.status = ("Grabbing %s..."):format(getPrettyEnemyName(targetModel))
+			return true
+		end
 		-- Of 23 fights Insta Kill hadn't won after 8 s, 20 ended with us dead, up to a minute later. Unless the boss is
 		-- really losing health, starting over is faster
+		-- With the grab gone and a high ping there is nothing left to wait for (Naoya's comes 4 s into the fight). Never while
+		-- it still holds: Sukuna was in our hands when we started over
+		local lost = InstaKill.method() ~= "Punch" and not InstaKill.grabReady(now) and now >= InstaKill.grabTill + 1.2 and ClientCtx.getPingMs() > 150
+			and InstaKill.ARENAS[bossWord(targetModel:GetAttribute("Boss"))] ~= "shielded"
 		if S.farm.instaKill and Automation.activeTask == "Boss Farm" and opening and opening.name == targetModel.Name
-			and now - opening.at > 9 and now - opening.at < 30 and curHp > maxHp * 0.9 and not isEntityNetworkOwned(targetHrp)
+			and now - opening.at > (lost and 3 or 9) and now >= InstaKill.grabTill + 1.2 and now - opening.at < 30 and curHp > maxHp * 0.9 and not isEntityNetworkOwned(targetHrp)
 		then
 			sustainState.giveUpAt = now
 		end
@@ -14566,7 +14975,7 @@ do (function()
 
 		-- Offensive actions (skills up to 26st, melee M1/Critical inside close range; clear of defense-yield and counter-stance)
 		if rawDist > 26 then return true end
-		if bossFight and S.farm.instaKill and curHp >= maxHp - 0.1 and rawDist <= 11.5 and myChar:GetAttribute("HasWeapon") == true then
+		if bossFight and S.farm.instaKill and curHp >= maxHp - 0.1 and rawDist <= 11.5 and InstaKill.handsReady(myChar) then
 			swingOpener(myHrp, tPos, now)
 			return true
 		end
@@ -14622,7 +15031,7 @@ do (function()
 		end
 
 		-- Standard M1 Combo String. Without Feint (1.48 s cooldown) a punch can't be cancelled into a block, so wait for it
-		if (staggered or not defState.feintCd) and (now - lastM1At) >= lim.attackCadenceSec and rawDist <= 11.5 then
+		if (staggered or not defState.feintCd) and (now - lastM1At) >= lim.attackCadenceSec and rawDist <= 11.5 and not InstaKill.still then
 			lastM1At = now
 			local lookDir = (tPos - myHrp.Position)
 			lookDir = (lookDir.Magnitude > 0.05) and lookDir.Unit or myHrp.CFrame.LookVector
@@ -14696,7 +15105,7 @@ do (function()
 		return bestModel, bestHrp, bestHp, bestMaxHp
 	end
 
-	local function stepWaveRaids(myChar, myHrp, myHum, dt, now)
+	local function stepWaveRaids(myChar, myHrp, myHum, dt, now, questRaid)
 		local raidsRem = getRemote("Raids", "RemoteEvent")
 		if not raidsRem then return false end
 
@@ -14786,7 +15195,7 @@ do (function()
 			return true
 		end
 
-		local wantId = RAID_NAME_TO_ID[tostring(S.farm.raidArena or "")] or "pit"
+		local wantId = questRaid or RAID_NAME_TO_ID[tostring(S.farm.raidArena or "")] or "pit"
 		local myLv = tonumber(LocalPlayer:GetAttribute("Level")) or 1
 		if wantId == "ton" and myLv < 40 then -- EC-063
 			wantId = "pit"
@@ -14866,6 +15275,7 @@ do (function()
 	-- BOSS FARM (PER-BOSS FILTER + REWARD COOLDOWN CHECK + WORLD/MIST GATES)
 	-- ========================================================================
 	local function isBossTargetEnabled(nameOrKey)
+		if Automation.questBoss then return tostring(nameOrKey or ""):lower():find(Automation.questBoss, 1, true) ~= nil end
 		local bt = type(S.farm.bossTargets) == "table" and S.farm.bossTargets or nil
 		if not bt then return true end
 		local low = tostring(nameOrKey or ""):lower()
@@ -14888,7 +15298,7 @@ do (function()
 	end
 
 	local BOSS_REST_SEC = 240 -- a boss we challenged stands there again sooner, but turns us down until then, won or lost
-	local bossState = { skipUntil = {}, restUntil = {}, restKey = nil, refused = 0, losses = {}, opener = nil, last = nil, killedAt = -100, endedAt = -100, started = nil, fight = nil }
+	local bossState = { skipUntil = {}, restUntil = {}, restKey = nil, refused = 0, losses = {}, beaten = {}, opener = nil, last = nil, killedAt = -100, endedAt = -100, started = nil, fight = nil }
 
 	local function bossKeyOf(m)
 		return tostring(m:GetAttribute("BossId") or m:GetAttribute("ChallengeBoss") or ""):lower()
@@ -14898,8 +15308,10 @@ do (function()
 	-- EndEarly it ends on its first frame, frees us and starts the fight the normal way
 	local cutscene = { short = { EndEarly = 99, Lead = 0, SoundWait = 0 }, knobs = nil, was = nil }
 	local function setShortCutscenes(on)
+		if on and cutscene.was then InstaKill.steerScene(os.clock()) end
 		if on == (cutscene.was ~= nil) then return end
 		if not on then
+			InstaKill.sceneKnobs = nil
 			for name, value in pairs(cutscene.was) do cutscene.knobs[name] = value end
 			cutscene.was = nil
 			return
@@ -14912,6 +15324,15 @@ do (function()
 			end)
 		end
 		if not cutscene.knobs then return end
+		InstaKill.sceneKnobs = cutscene.knobs
+		local room = not cutscene.listening and getRemote("BossRoom", "RemoteEvent")
+		if room then
+			cutscene.listening = regConn(room.OnClientEvent:Connect(function(scene)
+				if type(scene) == "table" and scene.K == "Cutscene" and typeof(scene.BossSpot) == "CFrame" then
+					InstaKill.bossSpot, InstaKill.spotAt = scene.BossSpot, os.clock()
+				end
+			end))
+		end
 		cutscene.was = {}
 		for name, value in pairs(cutscene.short) do cutscene.was[name], cutscene.knobs[name] = cutscene.knobs[name], value end
 	end
@@ -14935,7 +15356,9 @@ do (function()
 				if key then
 					bossState.losses[key] = (bossState.losses[key] or 0) + 1
 					if bossState.losses[key] >= 2 then -- twice in a row is enough, the others come first
-						bossState.losses[key], bossState.skipUntil[key] = nil, now + 180
+						-- beaten again after that: it is not going to work on this server, look again much later
+						bossState.beaten[key] = (bossState.beaten[key] or 0) + 1
+						bossState.losses[key], bossState.skipUntil[key] = nil, now + (bossState.beaten[key] > 1 and 1200 or 300)
 					end
 				end
 			end
@@ -14962,9 +15385,6 @@ do (function()
 		end
 		return false
 	end
-
-	-- "Mei Mei" and "meimei" are the same boss
-	local function bossWord(s) return (tostring(s or ""):lower():gsub("[^%a]", "")) end
 
 	-- A boss belongs to whoever challenged it, and only their party gets paid. Ours: the game wrote its name on us
 	-- (InBossFight = "Hanami"), or we just pressed the prompt for it. The body can stream out and back in, its name stays
@@ -15066,9 +15486,9 @@ do (function()
 
 	-- A beaten boss leaves a sealed remnant with the reward in it ("Break the seal", held for 1.2 s)
 	local function findRemnant(myPos, radius)
-		local best, bestPrompt, bestPos, bestDist, taken = nil, nil, nil, radius, false
+		local best, bestPrompt, bestPos, bestDist, taken = nil, nil, nil, radius, 0
 		for _, m in ipairs(CollectionService:GetTagged("BossRemnant")) do
-			taken = taken or m:GetAttribute("Took_" .. LocalPlayer.UserId) == true
+			if m:GetAttribute("Took_" .. LocalPlayer.UserId) == true then taken = taken + 1 end
 			if m:GetAttribute("Took_" .. LocalPlayer.UserId) ~= true and m:GetAttribute("Breaking") ~= true and m:GetAttribute("Fading") ~= true then
 				local pr = findFirstEnabledPrompt(m, nil)
 				local at = pr and (Movement.getModelPos(pr.Parent) or Movement.getModelPos(m))
@@ -15101,7 +15521,14 @@ do (function()
 			if not bossState.started or bossState.started.key ~= "megumi" then bossState.started = nil end
 		end
 		local remnant, prompt, at, dist, taken = findRemnant(myHrp.Position, 160)
-		if taken then bossState.killedAt, bossState.lootPos = -100, nil end
+		if taken > 0 then bossState.killedAt, bossState.lootPos = -100, nil end
+		if taken > (bossState.taken or 0) then
+			-- The sure sign of a win. One that dies in its first frame never was "the last boss": 150 s and five wins into a
+			-- server the stall guard hopped away from an unopened remnant
+			bossState.wonAt, bossState.stalled = now, nil
+			if bossState.refusedKey then bossState.losses[bossState.refusedKey], bossState.beaten[bossState.refusedKey] = nil, nil end
+		end
+		bossState.taken = taken -- an opened one lies there for a while, it counts once
 		-- One that won't open within 10 s isn't for us
 		if remnant and bossState.remnant ~= remnant then bossState.remnant, bossState.remnantAt = remnant, now end
 		if remnant and now - bossState.remnantAt < 10 then
@@ -15138,8 +15565,7 @@ do (function()
 	end
 
 	-- Every selected boss is down or taken: on to another server, unless one is back within 20 s
-	local function stepBossHop(now)
-		bossState.emptySince = bossState.emptySince or now
+	function bossState.soonest(now)
 		local soonest, name = math.huge, nil
 		for _, b in ipairs(Movement.getBossStatuses(false)) do
 			local wait = math.max(b.waitSec, (bossState.restUntil[b.key] or 0) - now)
@@ -15147,6 +15573,44 @@ do (function()
 				soonest, name = wait, b.name
 			end
 		end
+		return soonest, name
+	end
+
+	-- Every boss is down: wait at the school, where nothing attacks. Out in the open we took on a roaming curse we couldn't
+	-- beat and died to it. True while it is on the way or waiting there
+	function bossState.waitSafely(myChar, myHrp, dt, now)
+		local zone = GameAdapter.SafeZone
+		if not (zone and type(zone.At) == "function") or Movement.isLocalInCombat(myChar) or now < (bossState.noSafeTill or 0) then return false end
+		local soonest, name = bossState.soonest(now)
+		local back = name and ("%s is back in %ds"):format(name, math.ceil(soonest)) or "every boss is taken"
+		if zone.At(myHrp.Position) then
+			bossState.safeSince = nil
+			Movement.setFarmDriving(false)
+			Automation.status = "Waiting in a safe place, " .. back
+			return true
+		end
+		if soonest < 20 then return false end -- not worth the trip
+		bossState.safeSince = bossState.safeSince or now
+		if now - bossState.safeSince > 40 then -- they won't let us in
+			bossState.safeSince, bossState.noSafeTill = nil, now + 300
+			return false
+		end
+		local best, bestDist = nil, math.huge
+		local places = ReplicatedStorage.Titan:FindFirstChild("NegativityState")
+		for _, place in ipairs(places and places:GetChildren() or {}) do
+			local at = place:GetAttribute("Kind") == "safe" and place:GetAttribute("Site") == "overworld" and place:GetAttribute("Anchor")
+			if typeof(at) == "Vector3" and (at - myHrp.Position).Magnitude < bestDist then best, bestDist = at, (at - myHrp.Position).Magnitude end
+		end
+		if not best then return false end
+		Movement.setFarmDriving(true)
+		Movement.stepTowardPoint(myChar, myHrp, best + Vector3.new(0, 4, 0), S.move.tweenSpeed, dt, 26)
+		Automation.status = "Going to a safe place, " .. back
+		return true
+	end
+
+	local function stepBossHop(now)
+		bossState.emptySince = bossState.emptySince or now
+		local soonest, name = bossState.soonest(now)
 		if soonest <= 20 then
 			bossState.emptySince = nil
 			return ("%s is back in %ds"):format(name, math.ceil(soonest))
@@ -15192,7 +15656,7 @@ do (function()
 			return nil
 		end
 		bossState.wonAt = bossState.wonAt or now
-		if now - bossState.wonAt < 150 then return nil end
+		if now - bossState.wonAt < 150 or bossState.remnantAt and now - bossState.remnantAt < 10 then return nil end
 		if LocalPlayer:GetAttribute("InBossFight") ~= nil then
 			if now - bossState.wonAt > 240 then sustainState.giveUpAt = now end -- no fight lasts this long, a fresh body ends it
 			return nil
@@ -15235,7 +15699,7 @@ do (function()
 		end
 
 		-- Started on a newer server than we want: leave first. With none to go to, the bosses here will do
-		if S.farm.bossHop and S.farm.bossHopVersion > 0 and game.PlaceVersion > S.farm.bossHopVersion then
+		if S.farm.bossHop and not Guards.oldServersGone and not Automation.questBoss and S.farm.bossHopVersion > 0 and game.PlaceVersion > S.farm.bossHopVersion then
 			local hopping = Guards.versionHop(S.farm.bossHopVersion)
 			if not hopping:find("^No ") then
 				Automation.activeTask = "Boss Farm"
@@ -15247,7 +15711,7 @@ do (function()
 
 		-- 2. Global BossTimers check filtered by S.farm.bossTargets & S.farm.bossSkipRewardCd
 		local bosses = Movement.getBossStatuses(false)
-		local skipRewardCd = (S.farm.bossSkipRewardCd == true)
+		local skipRewardCd = S.farm.bossSkipRewardCd == true and not Automation.questBoss
 		local bestEntry, bestDist = nil, math.huge
 		local anySelected = false
 		local inCombat = Movement.isLocalInCombat(myChar)
@@ -15272,6 +15736,8 @@ do (function()
 			return false, anySelected and "Bosses busy or on cooldown" or "No bosses selected", anySelected
 		end
 		bossState.emptySince = nil
+		-- Counted per boss. One that died in its first frame left its count behind, and the next boss got a punch, no grab
+		if bossState.refusedKey ~= bestEntry.key then bossState.refusedKey, bossState.refused = bestEntry.key, 0 end
 
 		Automation.activeTask = "Boss Farm"
 		if bestEntry.key ~= "gojo" or not inCombat then
@@ -15304,12 +15770,12 @@ do (function()
 		if wRoot then Movement.stepTowardPoint(myChar, myHrp, goal, S.move.tweenSpeed, dt, 0, wRoot.Position) end
 		-- The weapon comes out before the fight, so the first punch isn't spent on drawing it
 		-- A guard or dash that never ended keeps it sheathed (103 s once): let go of those, and after 8 s fight without it
-		local sheathed = wRoot and myChar:GetAttribute("HasWeapon") ~= true
+		local sheathed = not InstaKill.handsReady(myChar)
 		bossState.sheathedAt = sheathed and (bossState.sheathedAt or now) or nil
 		if sheathed and now - bossState.sheathedAt < 8 then
-			if now - lastUnsheatheAt >= 0.85 then
+			if now - lastUnsheatheAt >= 1.4 then -- a second press before the first one is done puts it away again
 				lastUnsheatheAt = now
-				if now - bossState.sheathedAt > 2 then GameAdapter.unstick() end
+				if now - bossState.sheathedAt > 3 then GameAdapter.unstick() end
 				GameAdapter.tapAction("Weapon")
 			end
 			Automation.status = "Getting ready for " .. bestEntry.name .. "..."
@@ -15320,10 +15786,6 @@ do (function()
 		local opener = bossState.opener
 		local accepted = bossWord(LocalPlayer:GetAttribute("InBossFight")) == bossWord(bestEntry.name)
 		if opener and opener.key == bestEntry.key and now < opener.at + ((accepted or opener.slow) and 15 or math.max(1, 0.6 + ClientCtx.getPingMs() / 1000)) then
-			if opener.tapAt and now >= opener.tapAt and wRoot then -- a slow server: pressed first, the punch follows
-				opener.tapAt, lastM1At = nil, now
-				GameAdapter.tapAction("M1", "Default", (wRoot.Position - myHrp.Position).Unit)
-			end
 			Automation.status = "Starting the fight with " .. bestEntry.name .. "..."
 			return true
 		end
@@ -15343,25 +15805,86 @@ do (function()
 			return true
 		end
 		local pr = findBossPrompt(bestEntry, waiting, myHrp.Position)
+		-- A boss that turned us down cost us a grab. With a good ping it gets a punch from then on, else only the next grab
+		-- will do (Megumi, 424 ms: punched after a refusal, and we died)
+		local wantGrab = InstaKill.method() ~= "Punch" and now >= (bossState.noGrabTill or 0) and (bossState.refused == 0 or ClientCtx.getPingMs() > 120)
+		-- Sukuna leaves us bleeding, 10 HP a second: Toji was challenged at 34 of 150 HP and killed us. With endless lives a new body
+		-- is the fastest cure, else wait a while
+		local myHum = myChar:FindFirstChildOfClass("Humanoid")
+		local hurt = pr and not accepted and myHum and myHum.Health < myHum.MaxHealth * 0.5
+		bossState.hurtAt = hurt and (bossState.hurtAt or now) or nil
+		if hurt and now - bossState.hurtAt < 30 then
+			bossState.swing = nil
+			if S.farm.instaKill and S.farm.fastRespawn and LocalPlayer:GetAttribute("LifeMode") == "infinite" then
+				sustainState.giveUpAt, bossState.last = now, nil -- not a loss against the boss before
+			end
+			Automation.status = "Healing up for " .. bestEntry.name .. "..."
+			return true
+		end
+		-- The trip here loads the map and the ping jumps from 70 to 200 or 450 ms for a few seconds. Toji was hit and finished
+		-- in the first frame at 253 ms and still got away, so let it settle first
+		if pr and S.farm.instaKill and not bossState.swing then
+			if bossState.settleKey ~= bestEntry.key or now - (bossState.settleSeen or -100) > 2 then
+				bossState.settleKey, bossState.settleAt = bestEntry.key, now
+			end
+			bossState.settleSeen = now
+			local ok, ping = pcall(function() return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue() end)
+			-- A grab holds the boss at any ping (v1347: 15 of 16 at 280 to 365 ms), a punch needs the best this server gives
+			if ok then bossState.leastPing = math.min(bossState.leastPing or ping, ping) end
+			if ok and InstaKill.method() == "Punch" and ping > math.max(110, bossState.leastPing * 1.25) and now - bossState.settleAt < 10 then
+				Automation.status = ("Waiting for the ping to settle (%d ms)..."):format(ping)
+				return true
+			end
+			-- With a grab in the hotbar it is worth the wait: it wins fights the first punch alone would lose
+			if wantGrab and not InstaKill.grabReady(now) and now - bossState.settleAt < 20 then
+				Automation.status = "Waiting for the grab to recharge..."
+				return true
+			end
+			bossState.shakyAt = wantGrab and not InstaKill.isSteady(now) and (bossState.shakyAt or now) or nil
+			if bossState.shakyAt and now - bossState.shakyAt < 6 then
+				Automation.status = "Waiting for the connection to calm down..."
+				return true
+			end
+		end
 		if pr then
-			-- Swing first and press while the punch is on its way, so it lands just after the fight has started
-			-- The answer takes a round trip, so the slower the server the earlier the press
-			local pressAfter = firstPunchSec(myChar) - 0.08 - ClientCtx.getPingMs() / 1000
-			if wRoot and S.farm.instaKill and pressAfter > 0 then
+			-- Swing first and press while the punch is on its way, so it lands just after the fight has started. Punch and
+			-- press travel the same way, so the ping doesn't matter. A punch that lands first starts the fight as well, but
+			-- often without hurting the boss
+			local weapon = tostring(myChar:GetAttribute("Weapon") or "Fist")
+			local grabbing = wantGrab and InstaKill.grabReady(now) ~= nil or now < InstaKill.grabTill
+			-- These take us to an arena first, or hold us in a scene: a grab from before that hits nothing and is gone for 19 s
+			local arena = InstaKill.method() ~= "Punch" and InstaKill.inArena(bestEntry.name)
+			if grabbing then weapon = "Grab" end
+			local lands = grabbing and InstaKill.GRAB_LANDS or InstaKill.firstPunch(weapon)
+			-- A grab holds on by itself, so it may come a little later. Too early it misses and is gone for 19 s. Started 0.25 to
+			-- 0.4 s before the release 52 of 53 held, at 0.1 to 0.25 s 70 of 75: the boss was already jumping or hitting
+			local pressAfter = grabbing and lands - 0.11 or lands - 0.03 + (InstaKill.punchShift[weapon] or 0)
+			if wRoot and S.farm.instaKill and not arena then
 				local swing = bossState.swing
 				if not swing or swing.key ~= bestEntry.key or now - swing.at > 1.2 then
 					if now - lastM1At < 1 then return true end -- a fresh combo, so it is the first punch again
 					lastM1At = now
 					bossState.swing = { key = bestEntry.key, at = now }
-					GameAdapter.tapAction("M1", "Default", (wRoot.Position - myHrp.Position).Unit)
+					InstaKill.punch = not grabbing and { boss = bestEntry.key, weapon = weapon, lands = lands, at = now } or nil
+					if not grabbing then
+						GameAdapter.tapAction("M1", "Default", (wRoot.Position - myHrp.Position).Unit)
+						bossState.busyAt = nil
+					elseif InstaKill.grab(myHrp, wRoot.Position, now) then
+						bossState.busyAt = nil
+					else -- busy for a moment: try the grab again, a punch would waste it. After 3 s the punch has to do
+						bossState.busyAt = bossState.busyAt or now
+						bossState.swing, lastM1At = nil, now - 1
+						if now - bossState.busyAt > 3 then bossState.noGrabTill, bossState.busyAt = now + 5, nil end
+					end
 					return true
 				elseif now - swing.at < pressAfter then
-					return true
+					return true -- one press only: three in a row lost Mei Mei, Toji and Higuruma on one server, else 2 of 43 failed
 				end
 			end
 			promptAttempts[pr] = nil -- the same prompt comes back with every respawn
 			if triggerPromptSafe(pr, now) then
-				bossState.swing = nil
+				bossState.swing, bossState.settleKey = nil, nil
+				if InstaKill.punch then InstaKill.punch.promptAt = now end
 				bossState.restKey = wRoot and bestEntry.key or nil
 				bossState.refused = bossState.refused + 1
 				if bossState.refused > 4 then -- it won't have us now: let go of whatever holds us, and try the others first
@@ -15369,7 +15892,7 @@ do (function()
 					GameAdapter.unstick()
 					return true
 				end
-				bossState.opener = { key = bestEntry.key, name = bestEntry.name, at = now, tapAt = wRoot and S.farm.instaKill and pressAfter <= 0 and now - pressAfter or nil }
+				bossState.opener = { key = bestEntry.key, name = bestEntry.name, at = now }
 				bossState.started, bossState.fight = { key = bestEntry.key, till = now + 40 }, nil -- a cutscene can come first
 			end
 			Automation.status = "Challenging " .. bestEntry.name .. "..."
@@ -16739,7 +17262,15 @@ do (function()
 
 		-- 2A. Raid Quest Step
 		if qKind == "raid" then
-			return stepWaveRaids(myChar, myHrp, myHum, dt, now)
+			return stepWaveRaids(myChar, myHrp, myHum, dt, now, questId == "awk4" and "ton" or nil)
+		end
+		-- Naoya stands there until somebody challenges him, so the boss farm takes this one, whatever bosses are picked
+		if qKind == "boss" and questId == "awk4" then
+			Automation.questBoss = "naoya"
+			local ok, ran, why = pcall(stepBossFarm, myChar, myHrp, dt, now)
+			Automation.questBoss = nil
+			if not ok then error(ran, 0) end
+			return ran, why
 		end
 
 		-- 2A2. Exorcise curses anywhere: the step has no place of its own
@@ -16792,7 +17323,38 @@ do (function()
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			Movement.setFarmDriving(false)
 			local curCe = tonumber(myChar:GetAttribute("CursedEnergy") or LocalPlayer:GetAttribute("CursedEnergy")) or 100
+			-- Cursed Sense from the trail before this one drains energy faster than charging fills it, and blocks the charge
+			if qKind == "veil" and LocalPlayer:GetAttribute("CursedSensing") == true then
+				stopChargingCe()
+				if now - lastSenseAt >= 1.5 then
+					lastSenseAt = now
+					GameAdapter.tapAction("CursedSense")
+				end
+				Automation.status = "Turning Cursed Sense off for the Veil..."
+				return true
+			end
+			-- The chant decides whether the veil goes up. Pressing Veil or Charge again meanwhile breaks it, and right after it
+			-- would lower the veil again
+			if qKind == "veil" then
+				Minigames.questVeilAt = now
+				local chanting = Minigames.activeChantToken ~= nil or LocalPlayer:GetAttribute("InVeilChant") ~= nil
+				sustainState.chantSince = chanting and (sustainState.chantSince or now) or nil
+				if chanting and now - sustainState.chantSince < 15 then sustainState.chantAt = now end
+				if now - (sustainState.chantAt or -100) < 3 or now - (sustainState.lastVeilCastAt or 0) < 2.2 then
+					stopChargingCe()
+					Automation.status = "Raising the Veil..."
+					return true
+				end
+			end
 			if qKind == "veil" and LocalPlayer:GetAttribute("Energy") ~= "none" and curCe < 42 then
+				-- A press the game ignored still counts as held: let go and press again
+				if LocalPlayer:GetAttribute("CursedCharging") == true or not chargingCeNow then
+					sustainState.veilChargeAt = now
+				elseif now - (sustainState.veilChargeAt or now) > 1.5 then
+					sustainState.veilChargeAt = now
+					stopChargingCe()
+					return true
+				end
 				chargingCeNow = true
 				GameAdapter.setHoldAction("Charge", true)
 				Automation.status = ("Charging CE for Veil (%d/42)..."):format(math.floor(curCe))
@@ -17195,7 +17757,7 @@ do (function()
 		--     Uses GuideNext JSON pin first (works even when the marked Kaisen NPC is streamed out!),
 		--     falling back to live Workspace.World.Entities scan.
 		local phoneVouchBlocked = tostring(missionState.phoneNote or ""):lower():find("vouch", 1, true) ~= nil
-		if farmOn and not RaidHelper.isActive() and not isInActiveMission() and getActivePickupCar() == nil
+		if farmOn and not S.farm.autoHeavenly and not RaidHelper.isActive() and not isInActiveMission() and getActivePickupCar() == nil
 			and (phoneVouchBlocked or not Movement.isLocalInCombat(myChar))
 		then
 			local gExp = tonumber(LocalPlayer:GetAttribute("GradeExp")) or 0
@@ -17378,9 +17940,21 @@ do (function()
 			return
 		end
 
+		-- The Heavenly Restriction chapters go before everything else
+		local heavenlyWait = nil
+		if S.farm.autoHeavenly then
+			local ranH, whyH = ClientCtx.SideQuests.stepHeavenly(myChar, myHrp, myHum, dt, now)
+			if ranH then
+				Automation.queueNote = "Direct: Heavenly Restriction"
+				return
+			end
+			heavenlyWait = whyH
+		end
+
 		-- 6A. Dedicated Standalone Mode (when Priority Queue toggle is OFF, run dedicated tab toggles directly!)
 		if not S.farm.enabled then
-			local skippedDirect = {}
+			local skippedDirect = { heavenlyWait }
+			bossState.allDown = false
 			if S.farm.autoBoss then
 				local ranB, rsn, allDown = stepBossFarm(myChar, myHrp, dt, now)
 				if ranB then
@@ -17392,6 +17966,7 @@ do (function()
 					Automation.queueNote = "Direct: Boss Farm"
 					return
 				elseif rsn then
+					bossState.allDown = allDown == true
 					skippedDirect[#skippedDirect + 1] = rsn
 				end
 			end
@@ -17419,6 +17994,11 @@ do (function()
 				end
 			end
 
+			if bossState.allDown and #skippedDirect == 1 and bossState.waitSafely(myChar, myHrp, dt, now) then
+				Automation.activeTask = "Boss Farm"
+				Automation.queueNote = "Direct: Boss Farm"
+				return
+			end
 			local aggroFoe, aHrp, aHp, aMax = scanNearestEnemy(myChar, myHrp.Position, 85, "none", now)
 			if aggroFoe and aHrp then
 				Automation.activeTask = "Self-Defense"
@@ -17522,6 +18102,7 @@ end)() end
 --   Side.talk()       hold a story conversation and pick the answer that moves the quest on
 --   Side.askKaisen()  the same for the wandering NPCs, who hand out clan work
 --   Side.stepBounty() take a wanted poster and hunt that NPC down
+--   Side.stepHeavenly() "Half a Restriction", the four chapters that finish a Heavenly Restriction
 --
 -- The server refuses clan work while a story quest is active, so only one runs at a time.
 -- ============================================================================
@@ -18066,6 +18647,7 @@ do (function()
 	local eatAt       = 0
 	local bagEmpty    = false
 	local eating      = false
+	local buyingAt    = nil
 
 	-- UseItem answers true, or false and "none" when we don't carry it
 	local function eatFromBag()
@@ -18108,6 +18690,9 @@ do (function()
 			eatAt = now + 45
 			eatFromBag()
 		end
+		-- Stay at the counter until the shop has answered. The boss farm walked off after a frame, the shop said "far", and we
+		-- crossed the map to the next one
+		if busy and buyingAt and now - buyingAt < 5 then return true end
 		if not (bagEmpty and free and S.farm.autoFood) or eating or busy then return false end
 		if (tonumber(LocalPlayer:GetAttribute("Yen")) or 0) < BUY_COUNT * 50 then return false end
 		local shop, pin = nearestShop(myHrp.Position)
@@ -18118,7 +18703,7 @@ do (function()
 			if m:GetAttribute("Shop") == shop and m:IsDescendantOf(Workspace) then keeper = m end
 		end
 		if not keeper then
-			if goTo(myChar, myHrp, pin, 12, dt, "Getting food") then
+			if goTo(myChar, myHrp, pin, 18, dt, "Getting food") then -- at 12 it hovered around the edge and never arrived
 				shopSince = shopSince or now
 				if now - shopSince > 8 then -- nobody behind the counter
 					shopSince = nil
@@ -18133,7 +18718,7 @@ do (function()
 			local remote = kit.remote("FoodShop", "RemoteFunction")
 			if not remote then return false end
 			kit.setStatus("Buying food")
-			busy = true
+			busy, buyingAt = true, now
 			regTask(task.spawn(function()
 				task.wait(1.5) -- right after arriving the shop answers "far"
 				local ok, reply = pcall(remote.InvokeServer, remote, "buy", shop, "onigiri", BUY_COUNT)
@@ -18230,6 +18815,83 @@ do (function()
 		journal.askedAt = now
 		pcall(remote.FireServer, remote, "open")
 		task.delay(1.5, function() pcall(remote.FireServer, remote, "close") end)
+	end
+
+	-- ---------------------------------------------------------------- Heavenly Restriction
+
+	-- Titan/Awakening.luau: awk1 to awk4, for the Maki path only. The journal hands out each chapter and takes the report,
+	-- so nobody from the clan has to be found
+	local HEAVENLY_GATES = { 25, 30, 35, 40 }
+	local ACT_EVERY      = 6
+	local actAt          = -math.huge
+	Side.lastChapter     = 4 -- set lower to stop before the end
+
+	-- Presses the journal's own button on a chapter ("Take it", "Send word"). True once pressed
+	local function pressJournal(now)
+		askJournal(now, ACT_EVERY)
+		if now - actAt < ACT_EVERY then return false end
+		for _, entry in ipairs(journal.entries) do
+			local act = type(entry) == "table" and entry.Act
+			local chapter = act and tonumber(tostring(entry.Id):match("awk([1-4])$"))
+			if type(act) == "table" and type(act.Verb) == "string" and chapter and chapter <= Side.lastChapter then
+				local remote = kit.remote("Journal", "RemoteEvent")
+				if not remote then return false end
+				actAt = now
+				pcall(remote.FireServer, remote, "act", act.Verb, entry.Id)
+				journal.entries = {} -- old now, the next list says what came of it
+				return true
+			end
+		end
+		return false
+	end
+
+	function Side.stepHeavenly(myChar, myHrp, myHum, dt, now)
+		if LocalPlayer:GetAttribute("Awakened") == true then
+			local toggle = ClientCtx.Toggles.FarmAutoHeavenly
+			if toggle then toggle:SetValue(false) end
+			ClientCtx.notify("Heavenly Restriction", "It's complete.", 6)
+			return false, "Heavenly Restriction complete"
+		end
+		if LocalPlayer:GetAttribute("Path") ~= "Maki" then return false, "Heavenly Restriction needs the Maki path" end
+		if kit.holding(now) then
+			Movement.setFarmDriving(false)
+			return true
+		end
+		kit.setTask("Heavenly Restriction")
+		-- Running from Naoya would throw the fight away
+		if LocalPlayer:GetAttribute("InBossFight") == nil
+			and (stepEscape(myChar, myHrp, myHum, dt, now) or stepRest(myChar, myHrp, myHum, now))
+		then
+			return true
+		end
+		if busy then return true end
+
+		local book = decode("QuestBook") or {}
+		for _, quest in ipairs(book.q or {}) do
+			local chapter = type(quest) == "table" and tonumber(tostring(quest.id):match("^awk([1-4])$"))
+			if chapter and chapter <= Side.lastChapter then
+				if quest.k == "report" then
+					Movement.setFarmDriving(false)
+					kit.setStatus("Sending word to the Zen'in")
+					pressJournal(now)
+					return true
+				end
+				trackQuest(book, quest, now)
+				local ran, why = kit.stepStory(myChar, myHrp, myHum, dt, now, quest.id)
+				if not ran then kit.setStatus(why or ("Waiting on " .. tostring(quest.ti))) end
+				return true
+			end
+		end
+
+		Movement.setFarmDriving(false)
+		if pressJournal(now) then
+			kit.setStatus("Taking the next chapter")
+			return true
+		end
+		local level = tonumber(LocalPlayer:GetAttribute("Level")) or 1
+		if level < HEAVENLY_GATES[1] then return false, "Heavenly Restriction starts at level 25" end
+		return false, level < HEAVENLY_GATES[4] and "The next Heavenly Restriction chapter needs a higher level (30, 35, 40)"
+			or "Waiting for the next Heavenly Restriction chapter"
 	end
 
 	-- ---------------------------------------------------------------- bounties
@@ -19022,6 +19684,19 @@ do (function()
 
 		local ui = {}
 
+		-- Every part of the menu is built on its own: one that fails used to leave all the tabs after it empty,
+		-- and only the console knew why
+		local failedParts = {}
+		local function section(name, build)
+			local ok, err = xpcall(build, function(e)
+				return debug and debug.traceback and debug.traceback(tostring(e), 2) or tostring(e)
+			end)
+			if ok then return end
+			failedParts[#failedParts + 1] = name
+			warn("[Fluffy Calamity UI ERROR] " .. name .. ": " .. tostring(err))
+			pcall(function() ClientCtx.Diag.error("menu: " .. name, err) end)
+		end
+
 		-- ====================================================================
 		-- 5 CLEAN TOP-LEVEL TABS (COMBAT · AUTOMATION · MOVEMENT · VISUALS · SETTINGS)
 		-- ====================================================================
@@ -19054,7 +19729,7 @@ do (function()
 		-- ====================================================================
 		-- TAB 1: COMBAT (LEFT: AUTO PARRY | RIGHT: AUTO MINIGAMES & COMBAT LOG)
 		-- ====================================================================
-		do
+		section("Combat", function()
 			local gbParry = tabCombat:AddGroupbox({
 				Side        = "Left",
 				Name        = "Auto Parry",
@@ -19161,7 +19836,7 @@ do (function()
 			local tgInsta = gbInsta:AddToggle("InstaKillEnabled", {
 				Text    = "Insta Kill",
 				Default = S.farm.instaKill,
-				Tooltip = "Kills damaged enemies your game controls (green). Red ones are run by the server, so they get finished once they're down.",
+				Tooltip = "Kills damaged enemies your game controls (green). Red ones are run by the server, so they get finished once they're down. Bosses: own Hook Shot and fight with your fists for the best result.",
 				Callback = function(v)
 					S.farm.instaKill = v
 					if not v and InstaKill and type(InstaKill.reset) == "function" then
@@ -19171,6 +19846,14 @@ do (function()
 			})
 			ClientCtx.Toggles.InstaKillEnabled = tgInsta
 			tgInsta:AddKeyPicker("InstaKillKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Insta Kill" })
+
+			gbInsta:AddDropdown("InstaKillMethod", {
+				Text     = "Boss Method",
+				Values   = { "Auto", "Grab", "Punch" },
+				Default  = S.farm.instaKillMethod,
+				Tooltip  = "Grab holds the boss so a high ping matters less, it needs Hook Shot and your fists. Punch works with any weapon. Auto picks the better one.",
+				Callback = function(v) S.farm.instaKillMethod = v end,
+			})
 
 			gbInsta:AddSlider("InstaKillThreshold", {
 				Text     = "HP Threshold",
@@ -19269,12 +19952,12 @@ do (function()
 					notify("Log Cleared", "Session counters and combat log reset.", 2.5)
 				end,
 			})
-		end
+		end)
 
 		-- ====================================================================
 		-- TAB 2: AUTOMATION (5 MODULAR SUB-TABS: PRIORITY QUEUE · BOSSES · RAIDS · JOBS · STATS)
 		-- ====================================================================
-		do
+		section("Automation", function()
 			local PRIORITY_OPTIONS = {
 				"Boss Farm",
 				"Phone Jobs",
@@ -19303,7 +19986,7 @@ do (function()
 
 			local function syncFarmStopCleanup()
 				local anyOn = (Automation and type(Automation.isFarmRunning) == "function" and Automation.isFarmRunning())
-					or S.farm.enabled or S.farm.autoBoss or S.farm.autoRaid or S.farm.autoPhoneJobs or S.farm.autoClanQuests
+					or S.farm.enabled or S.farm.autoBoss or S.farm.autoRaid or S.farm.autoPhoneJobs or S.farm.autoClanQuests or S.farm.autoHeavenly
 				if not anyOn then
 					if Automation and type(Automation.dismountUnderneath) == "function" then
 						Automation.dismountUnderneath()
@@ -19394,6 +20077,7 @@ do (function()
 			ui.lblFarmStats  = gbCombat:AddLabel("Session: 0 Kills · 0 Jobs · 0 Loot · 0 Pts", true)
 
 			-- 2B. BOSS FARM
+			section("Boss Farm", function()
 			local subBoss = modAuto:AddSubTab("Boss Farm", "skull", "Boss farming and server timers")
 			local gbBossCfg = subBoss:AddGroupbox({
 				Side        = "Left",
@@ -19458,7 +20142,7 @@ do (function()
 			})
 			gbBossCfg:AddInput("FarmBossHopVersion", {
 				Text = "Newest Server Version", Default = tostring(S.farm.bossHopVersion), Numeric = true, Finished = true, Placeholder = "0 = any",
-				Tooltip = "Only joins servers on this game version or older. Insta Kill works best on 1339. 0 joins any.",
+				Tooltip = "Only joins servers on this game version or older. 0 joins any, and so does a version with no servers left.",
 				Callback = function(v) S.farm.bossHopVersion = tonumber(v) or 0 end,
 			})
 
@@ -19472,8 +20156,10 @@ do (function()
 			ui.lblBossTimers = gbBossLive:AddLabel("Checking timers...", true)
 			gbBossLive:AddDivider("Bosses")
 			ui.lblBossBoard  = gbBossLive:AddLabel("Scanning...", true)
+			end)
 
 			-- 2C. RAIDS
+			section("Raids", function()
 			local subRaid = modAuto:AddSubTab("Raids", "swords", "Wave raids and auto skip")
 			local gbRaidCfg = subRaid:AddGroupbox({
 				Side        = "Left",
@@ -19532,8 +20218,10 @@ do (function()
 			})
 
 			ui.lblRaidStatus = gbRaidLive:AddLabel("Status: Outside raid", true)
+			end)
 
 			-- 2D. JOBS & QUESTS
+			section("Jobs & Quests", function()
 			local subJobs = modAuto:AddSubTab("Jobs & Quests", "phone", "Phone jobs, clan work, quests")
 			local gbJobsCfg = subJobs:AddGroupbox({
 				Side        = "Left",
@@ -19572,6 +20260,16 @@ do (function()
 			ClientCtx.Toggles.FarmAutoClanQuests = tgAutoQuests
 			tgAutoQuests:AddKeyPicker("AutoQuestsKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Side Quests" })
 
+			ClientCtx.Toggles.FarmAutoHeavenly = gbJobsCfg:AddToggle("FarmAutoHeavenly", {
+				Text    = "Auto Heavenly Restriction",
+				Default = false,
+				Tooltip = "Plays all 4 Half a Restriction chapters. Maki path, level 25 to 40. Ends with the Ton Room and Naoya, so fill your stats first. When it's done your cursed energy is gone for good.",
+				Callback = function(v)
+					S.farm.autoHeavenly = v
+					if not v then syncFarmStopCleanup() end
+				end,
+			})
+
 			ClientCtx.Toggles.FarmAutoFood = gbJobsCfg:AddToggle("FarmAutoFood", {
 				Text    = "Auto Buy Food",
 				Default = false,
@@ -19609,8 +20307,10 @@ do (function()
 				Callback = function(v) S.farm.rerollReincarnate = v end,
 			})
 			ui.lblReroll = gbReroll:AddLabel("Status: Off", true)
+			end)
 
 			-- 2E. STATS & SHRINES
+			section("Stats & Shrines", function()
 			local subStats = modAuto:AddSubTab("Stats & Shrines", "award", "Stat upgrades and shrines")
 			local gbStatCfg = subStats:AddGroupbox({
 				Side        = "Left",
@@ -19662,12 +20362,13 @@ do (function()
 					end
 				end,
 			})
-		end
+			end)
+		end)
 
 		-- ====================================================================
 		-- TAB 3: MOVEMENT (LEFT: FLIGHT & SPEED | RIGHT: FAST TRAVEL)
 		-- ====================================================================
-		do
+		section("Movement", function()
 			local movLimits = AC_LIMITS.movement
 			local gbMove = tabMovement:AddGroupbox({
 				Side        = "Left",
@@ -19733,9 +20434,11 @@ do (function()
 				Callback = function(v) S.move.walkSpeed = v end,
 			})
 
-			local initDestList = (Movement and type(Movement.refreshDestinations) == "function")
-				and Movement.refreshDestinations()
-				or { "[Quest] Current Objective" }
+			local okDest, initDestList = pcall(Movement.refreshDestinations)
+			if not okDest then
+				pcall(function() ClientCtx.Diag.error("destinations", initDestList) end)
+				initDestList = { "[Quest] Current Objective" }
+			end
 
 			local ddDest = gbTravel:AddDropdown("MoveTravelTarget", {
 				Text       = "Destination",
@@ -19808,12 +20511,12 @@ do (function()
 
 			gbTravel:AddDivider("Travel Status")
 			ui.lblTravelStatus = gbTravel:AddLabel("Status: Idle", true)
-		end
+		end)
 
 		-- ====================================================================
 		-- TAB 4: VISUALS (LEFT: QUEST HELPER & BRIGHTNESS | RIGHT: ESP)
 		-- ====================================================================
-		do
+		section("Visuals", function()
 			local gbQuest = tabVisuals:AddGroupbox({
 				Side        = "Left",
 				Name        = "Quest Helper",
@@ -19920,12 +20623,12 @@ do (function()
 				Suffix   = "m",
 				Callback = function(v) S.esp.maxDistance = v end,
 			})
-		end
+		end)
 
 		-- ====================================================================
 		-- TAB 5A: SETTINGS -> GENERAL
 		-- ====================================================================
-		do
+		section("Settings", function()
 			local tabGen = modSettings:AddSubTab("General", "sliders", "Safety, alerts, FPS")
 			local gbSafe = tabGen:AddGroupbox({
 				Side        = "Left",
@@ -20088,12 +20791,12 @@ do (function()
 				Risky = true,
 				Func  = function() ClientCtx.Unload() end,
 			})
-		end
+		end)
 
 		-- ====================================================================
 		-- TAB 5B: SETTINGS -> THEMES & CONFIGS
 		-- ====================================================================
-		do
+		section("Themes & Configs", function()
 			local subAppear = modSettings:AddSubTab("Themes & Configs", "palette", "Themes and saved configs")
 			if ThemeManager then
 				pcall(function()
@@ -20109,13 +20812,21 @@ do (function()
 					SaveManager:SetIgnoreIndexes({ "MenuKeybind", "KeybindMenuOpen", "SendDiagnostics" })
 					SaveManager:SetFolder("Fluffy/Calamity")
 					SaveManager:BuildConfigSection(subAppear, "folder-cog")
-					-- Fresh start on every execute, except right after a teleport
-					if getgenv().__FluffyResume then
-						getgenv().__FluffyResume = nil
-						SaveManager:Load("Teleport")
-					end
 				end)
 			end
+		end)
+
+		-- After a teleport the settings from before it, else the config picked as autoload, else a fresh start
+		if SaveManager then
+			local ok, err = pcall(function()
+				local resumed = getgenv().__FluffyResume and SaveManager:Load("Teleport")
+				getgenv().__FluffyResume = nil
+				if not resumed then SaveManager:LoadAutoloadConfig() end
+			end)
+			if not ok then pcall(function() ClientCtx.Diag.error("autoload", err) end) end
+		end
+		if #failedParts > 0 then
+			notify("Menu Incomplete", "These parts didn't load: " .. table.concat(failedParts, ", ") .. ". Close the script and run it again.", 10)
 		end
 
 		applyHideName(S.ui.hideName)
@@ -20229,6 +20940,7 @@ do (function()
 						if S.farm.autoRaid then activeTags[#activeTags + 1] = "Raid" end
 						if S.farm.autoPhoneJobs then activeTags[#activeTags + 1] = "Jobs" end
 						if S.farm.autoClanQuests then activeTags[#activeTags + 1] = "Quests" end
+						if S.farm.autoHeavenly then activeTags[#activeTags + 1] = "Heavenly" end
 					end
 					if S.qte.autoClash or S.qte.autoVeilChant or S.qte.autoMomentum then
 						activeTags[#activeTags + 1] = "Clash"
@@ -20279,5 +20991,6 @@ do (function()
 	if not okUI then
 		_G.__ClientUIErr = errUI
 		warn("[Fluffy Calamity UI ERROR] " .. tostring(errUI))
+		pcall(function() ClientCtx.Diag.error("menu", errUI) end)
 	end
 end)() end
