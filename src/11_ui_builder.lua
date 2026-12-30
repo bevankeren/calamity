@@ -8,6 +8,7 @@ do (function()
 	end
 	_G.__ClientUIErr = nil
 
+	if not isAliveEpoch() then return end -- run again in the meantime
 	local okUI, errUI = xpcall(function()
 		local Library      = ClientCtx.Library
 		local ThemeManager = ClientCtx.ThemeManager

@@ -3,11 +3,13 @@ if not game:IsLoaded() then
 	pcall(function() game.Loaded:Wait() end)
 end
 do
+	if type(setthreadidentity) == "function" then pcall(setthreadidentity, 8) end
 	local e = type(getgenv) == "function" and getgenv() or _G
 	local seenPrev = {}
 	for _, envTbl in ipairs({ e, _G, shared }) do
 		if type(envTbl) == "table" then
-			local prev = rawget(envTbl, "__FluffyCalamityCtx")
+			local okPrev, prev = pcall(function() return envTbl.__FluffyCalamityCtx end)
+			if not okPrev then prev = nil end
 			if type(prev) == "table" and not seenPrev[prev] then
 				seenPrev[prev] = true
 				local unloadFn = prev.Unload or prev.unload
@@ -302,6 +304,7 @@ do
 		end
 	end
 	assert(libSrc, "[Fluffy Calamity] Failed to load BeverlyLIB Library.lua")
+	if ENV.__FluffyCalamityEpoch ~= EPOCH then return end
 	Library = loadstring(libSrc)()
 	assert(type(Library) == "table", "[Fluffy Calamity] UI Library returned invalid table")
 	local tmSrc = safeFetchCode(TM_URL, "ClientUI/addons/ThemeManager.lua")
@@ -315,8 +318,12 @@ do
 		if okSm and type(mod) == "table" then SaveManager = mod end
 	end
 end
+if ENV.__FluffyCalamityEpoch ~= EPOCH then
+	pcall(function() Library:Unload() end)
+	return
+end
 local ClientCtx = {
-	Version            = "4.6",
+	Version            = "4.7",
 	Edition            = "Free",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -426,7 +433,7 @@ local S = {
 			["Ryomen Sukuna"]    = true,
 			["Satoru Gojo"]      = false,
 		},
-		bossStyle        = "Stay In Front",
+		bossStyle        = "Hover Above",
 		fastRespawn      = true,
 		bossHop          = false,
 		bossHopVersion   = 0,
@@ -435,7 +442,7 @@ local S = {
 		rerollReincarnate = false,
 		autoFood         = false,
 		jobWaitEnemies   = false,
-		style            = "Stay Below",
+		style            = "Hover Above",
 		distance         = 5,
 		skills           = {
 			["Slot 1"] = false,
@@ -8256,6 +8263,26 @@ ClientCtx.QuestState = {
 	count   = 0,
 }
 do (function()
+	local askedAt = nil
+	function ClientCtx.PersonCheck()
+		local all = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+		local open = all ~= nil and all:FindFirstChild("StillThere") ~= nil
+		if not open then
+			askedAt = nil
+		elseif not askedAt or os.clock() - askedAt > 30 then
+			local first = askedAt == nil
+			askedAt = os.clock()
+			ClientCtx.notify("Still There?", "The game is checking for a player. Answer it on screen, the farm waits for you.", 25)
+			pcall(function()
+				local bell = Instance.new("Sound")
+				bell.SoundId, bell.Volume, bell.PlayOnRemove = "rbxasset://sounds/electronicpingshort.wav", 2, true
+				bell.Parent = game:GetService("SoundService")
+				bell:Destroy()
+			end)
+			if first then ClientCtx.sendWebhook("Still There?", "The game is checking for a player. Open Roblox and answer it, the farm is paused.", 0xE26856) end
+		end
+		return open
+	end
 	local Lighting    = game:GetService("Lighting")
 	local GameAdapter = ClientCtx.GameAdapter
 	local ParryEngine = ClientCtx.ParryEngine
@@ -12936,7 +12963,7 @@ do (function()
 		end
 		local distSetting = math.clamp(tonumber(S.farm.distance) or 6, 3, 14)
 		local bossFight = Automation.activeTask == "Boss Farm" and not S.farm.rerollFarm
-		local style = tostring(bossFight and S.farm.bossStyle or S.farm.style or "Stay Below")
+		local style = tostring(bossFight and S.farm.bossStyle or S.farm.style or "Hover Above")
 		local tCF = targetHrp.CFrame
 		local tPos = tCF.Position
 		local desiredPos
@@ -14716,7 +14743,9 @@ do (function()
 			pr = findMissionPromptNear(target.model, tPos, 24) or findMissionPromptNear(target.model, tPos, 55)
 		end
 		if pr then
-			if triggerPromptSafe(pr, now) and pr.Name == "Door" then
+			local pressed = triggerPromptSafe(pr, now)
+			if pressed and not carrying then missionState.liftedAt = now + prHold end
+			if pressed and pr.Name == "Door" then
 				missionState.doorUseCooldown[pr] = now + MISSION_CFG.DOOR_COOLDOWN_SEC
 				missionState.route = nil
 			end
@@ -14725,7 +14754,7 @@ do (function()
 				or ("Interacting: " .. target.name)
 			return true
 		end
-		if (kind == "body" or kind == "item" or kind == "ally") and not carrying then
+		if (kind == "body" or kind == "item" or kind == "ally") and not carrying and now - (missionState.liftedAt or 0) > 2.5 then
 			GameAdapter.tapAction("Carry")
 		end
 		Automation.status = "Completing objective: " .. target.name
@@ -15173,6 +15202,10 @@ do (function()
 			checkAutoSimpleDomain(myChar, myHrp.Position, now)
 		end
 		if Automation.unlockingShrine then
+			return
+		end
+		if ClientCtx.PersonCheck() and not Movement.isLocalInCombat(myChar) then
+			haltAllAutomation("Paused: answer \"Still there?\" on screen")
 			return
 		end
 		if ClientCtx.StaffPaused then
@@ -16816,6 +16849,7 @@ do (function()
 		pcall(setthreadidentity, 8)
 	end
 	_G.__ClientUIErr = nil
+	if not isAliveEpoch() then return end
 	local okUI, errUI = xpcall(function()
 		local Library      = ClientCtx.Library
 		local ThemeManager = ClientCtx.ThemeManager

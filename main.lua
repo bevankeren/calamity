@@ -8,11 +8,14 @@ end
 
 -- Unload previous instance cleanly on re-execute
 do
+	if type(setthreadidentity) == "function" then pcall(setthreadidentity, 8) end -- without it the old menu can't be removed
 	local e = type(getgenv) == "function" and getgenv() or _G
 	local seenPrev = {}
 	for _, envTbl in ipairs({ e, _G, shared }) do
 		if type(envTbl) == "table" then
-			local prev = rawget(envTbl, "__FluffyCalamityCtx")
+			-- not rawget: some executors hand out getgenv() as a proxy, and it looks empty then
+			local okPrev, prev = pcall(function() return envTbl.__FluffyCalamityCtx end)
+			if not okPrev then prev = nil end
 			if type(prev) == "table" and not seenPrev[prev] then
 				seenPrev[prev] = true
 				local unloadFn = prev.Unload or prev.unload
@@ -351,6 +354,8 @@ do
 		end
 	end
 	assert(libSrc, "[Fluffy Calamity] Failed to load BeverlyLIB Library.lua")
+	-- Run twice in a row, the second run can't see the first while that one is still downloading. The first gives way here
+	if ENV.__FluffyCalamityEpoch ~= EPOCH then return end
 	Library = loadstring(libSrc)()
 	assert(type(Library) == "table", "[Fluffy Calamity] UI Library returned invalid table")
 
@@ -366,12 +371,16 @@ do
 		if okSm and type(mod) == "table" then SaveManager = mod end
 	end
 end
+if ENV.__FluffyCalamityEpoch ~= EPOCH then -- the same for the two add-ons, only now there is a menu to take along
+	pcall(function() Library:Unload() end)
+	return
+end
 
 -- ============================================================================
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "4.6",
+	Version            = "4.7",
 	Edition            = "Premium", -- build.ps1 writes "Free" into main_free.lua and leaves out every [premium] part
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -489,7 +498,7 @@ local S = {
 			["Ryomen Sukuna"]    = true,
 			["Satoru Gojo"]      = false, -- only starts by talking to him, from Curse 50
 		},
-		bossStyle        = "Stay In Front", -- the same choices as style, for Boss Farm only
+		bossStyle        = "Hover Above", -- the same choices as style, for Boss Farm only
 		fastRespawn      = true,  -- press Continue right away, and don't lie around knocked down during Boss Farm
 		bossHop          = false, -- Optional: another server once every selected boss is down or taken
 		bossHopVersion   = 0,     -- newest game version to hop to, 0 = any
@@ -498,7 +507,7 @@ local S = {
 		rerollReincarnate = false, -- Consent for the part that can't be undone: ending the life at Curse 60
 		autoFood         = false, -- Optional: spend yen on food when hungry with nothing left to eat
 		jobWaitEnemies   = false, -- Optional: clear nearby enemies while waiting for Ijichi's next call
-		style            = "Stay Below", -- "Stay In Front" | "Stay Behind" | "Stay Below" | "Hover Above" | "Circle Around"
+		style            = "Hover Above", -- "Stay In Front" | "Stay Behind" | "Stay Below" | "Hover Above" | "Circle Around"
 		distance         = 5,             -- 3..14 studs. Fist damage per second below a target on v1328: 4 = 3.9, 5 = 9.9, 6 = 5.0, 7 = 2.1, 8 = 1.9
 		skills           = {
 			["Slot 1"] = false,
@@ -9245,6 +9254,29 @@ ClientCtx.QuestState = {
 }
 
 do (function()
+	-- "Still there?": the game wants to know whether a person is playing, and pays nothing until somebody answers.
+	-- We never answer it, we make sure the player hears about it
+	local askedAt = nil
+	function ClientCtx.PersonCheck()
+		local all = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+		local open = all ~= nil and all:FindFirstChild("StillThere") ~= nil
+		if not open then
+			askedAt = nil
+		elseif not askedAt or os.clock() - askedAt > 30 then
+			local first = askedAt == nil
+			askedAt = os.clock()
+			ClientCtx.notify("Still There?", "The game is checking for a player. Answer it on screen, the farm waits for you.", 25)
+			pcall(function()
+				local bell = Instance.new("Sound")
+				bell.SoundId, bell.Volume, bell.PlayOnRemove = "rbxasset://sounds/electronicpingshort.wav", 2, true
+				bell.Parent = game:GetService("SoundService")
+				bell:Destroy()
+			end)
+			if first then ClientCtx.sendWebhook("Still There?", "The game is checking for a player. Open Roblox and answer it, the farm is paused.", 0xE26856) end
+		end
+		return open
+	end
+
 	local Lighting    = game:GetService("Lighting")
 	local GameAdapter = ClientCtx.GameAdapter
 	local ParryEngine = ClientCtx.ParryEngine
@@ -15182,7 +15214,11 @@ do (function()
 		end
 		local distSetting = math.clamp(tonumber(S.farm.distance) or 6, 3, 14)
 		local bossFight = Automation.activeTask == "Boss Farm" and not S.farm.rerollFarm
-		local style = tostring(bossFight and S.farm.bossStyle or S.farm.style or "Stay Below")
+		local style = tostring(bossFight and S.farm.bossStyle or S.farm.style or "Hover Above")
+		-- [premium]
+		-- The opening on an untouched boss reaches straight ahead, so it starts in front whatever is chosen
+		if bossFight and S.farm.instaKill and curHp >= maxHp - 0.1 then style = "Stay In Front" end
+		-- [/premium]
 		local tCF = targetHrp.CFrame
 		local tPos = tCF.Position
 
@@ -17309,7 +17345,9 @@ do (function()
 			pr = findMissionPromptNear(target.model, tPos, 24) or findMissionPromptNear(target.model, tPos, 55)
 		end
 		if pr then
-			if triggerPromptSafe(pr, now) and pr.Name == "Door" then
+			local pressed = triggerPromptSafe(pr, now)
+			if pressed and not carrying then missionState.liftedAt = now + prHold end
+			if pressed and pr.Name == "Door" then
 				missionState.doorUseCooldown[pr] = now + MISSION_CFG.DOOR_COOLDOWN_SEC
 				missionState.route = nil
 			end
@@ -17319,7 +17357,8 @@ do (function()
 			return true
 		end
 
-		if (kind == "body" or kind == "item" or kind == "ally") and not carrying then
+		-- The prompt goes away as soon as we lift, a moment before the server says so. This key would put it down again
+		if (kind == "body" or kind == "item" or kind == "ally") and not carrying and now - (missionState.liftedAt or 0) > 2.5 then
 			GameAdapter.tapAction("Carry")
 		end
 		Automation.status = "Completing objective: " .. target.name
@@ -17860,6 +17899,11 @@ do (function()
 			return
 		end
 
+		-- The game asks now and then whether a person is there. That is for the player to answer, so we only call them
+		if ClientCtx.PersonCheck() and not Movement.isLocalInCombat(myChar) then
+			haltAllAutomation("Paused: answer \"Still there?\" on screen")
+			return
+		end
 		if ClientCtx.StaffPaused then -- EC-093
 			haltAllAutomation("Paused (Moderator in server)")
 			InstaKill.status = "Paused (Moderator in server)"
@@ -19713,7 +19757,7 @@ do (function()
 
 	-- Checked from top to bottom. The left side is what the game writes, in lower case
 	Tutor.RULES = {
-		{ "to run.", "run" }, { "jump the pillar", "pillar" }, { "to slide", "slide" }, { "run at the wall", "wall" },
+		{ "to run.", "run" }, { "jump the pillar", "pillar" }, { "to slide", "slide" }, { "slide under", "slide" }, { "run at the wall", "wall" },
 		{ "follow the marks", "marks" }, { "raise your fists", "fists" },
 		{ "air combos", "air" }, { "stay behind your guard", "guard" }, { "blocking", "guard" }, { "parrying", "parry" },
 		{ "dashing", "dash" }, { "perfect dodge", "dash" }, { "m1 holding", "hold" },
@@ -19728,6 +19772,15 @@ do (function()
 			if text:find(rule[1], 1, true) then return rule[2] end
 		end
 		return nil
+	end
+
+	-- What the air combo lesson wants right now. A touch screen names its own buttons: LAUNCH and FOLLOW for Space
+	function Tutor.air(text)
+		if text:find("go after", 1, true) or text:find("jump after", 1, true) then return "follow" end
+		for _, words in ipairs({ "space", "hold jump", "holding jump", "launch button", "launch after" }) do
+			if text:find(words, 1, true) then return "launch" end
+		end
+		return "strike"
 	end
 
 	local function gui(name)
@@ -19985,7 +20038,8 @@ do (function()
 		task.wait(0.4)
 	end
 	function DO.air(text)
-		if text:find("go after", 1, true) then
+		local want = Tutor.air(text)
+		if want == "follow" then
 			key("Jump", false)
 			task.wait(0.1)
 			key("Jump", true)
@@ -19994,7 +20048,7 @@ do (function()
 			task.wait(0.25)
 			return
 		end
-		local space = text:find("space", 1, true) ~= nil
+		local space = want == "launch"
 		key("Jump", space)
 		faceFoe(not space)
 		tap("M1")
@@ -20034,11 +20088,14 @@ do (function()
 		usePrompt(16)
 	end
 
+	-- The scene can already be on from the talk before, on the way to the shrine. Waiting for its end there is waiting forever
+	function Tutor.talking(kneeling, story, knelt) return kneeling ~= nil or story == "cave" and knelt == true end
 	-- the talk at the shrine. True while there is one
 	local function scene(now)
 		local tour = gui("ShrineTour")
 		local nextButton = tour and tour:FindFirstChild("Root") and tour.Root:FindFirstChild("Box") and tour.Root.Box:FindFirstChild("Next")
 		if nextButton and nextButton.Visible then press(nextButton) end
+		if LocalPlayer:GetAttribute("ShrineOpen") or LocalPlayer:GetAttribute("Kneeling") ~= nil then Tutor.knelt = true end
 		if LocalPlayer:GetAttribute("ShrineOpen") then
 			Tutor.shrineAt = Tutor.shrineAt or now
 			if now - Tutor.shrineAt > 3 and remote("Shrine") then
@@ -20048,7 +20105,7 @@ do (function()
 			return true
 		end
 		-- she goes on talking after we left the shrine's menu, and by then we aren't kneeling any more
-		if LocalPlayer:GetAttribute("Kneeling") == nil and LocalPlayer:GetAttribute("StoryScene") ~= "cave" then return false end
+		if not Tutor.talking(LocalPlayer:GetAttribute("Kneeling"), LocalPlayer:GetAttribute("StoryScene"), Tutor.knelt) then return false end
 		local talk = gui("TutorialCaveTalk")
 		local text = wordsOf(talk)
 		-- "You don't have to face it. Say the word and I'll take you out": the curse further in beats a new character
@@ -20071,7 +20128,8 @@ do (function()
 	local HOLDS = { guard = "Block", charge = "Charge", air = "Jump" }
 	function Tutor.play()
 		if Tutor.running then return end
-		Tutor.running, Tutor.way, Tutor.sensed, Tutor.leftAt, Tutor.shrineAt, pin, goal = true, nil, nil, nil, nil, nil, nil
+		Tutor.running, Tutor.way, Tutor.sensed, Tutor.leftAt, Tutor.shrineAt, Tutor.knelt, pin, goal = true, nil, nil, nil, nil, nil, nil, nil
+		local stuckOn, stuckAt = nil, 0
 		pcall(GameAdapter.init)
 		local since = os.clock()
 		local event = remote("Tutorial")
@@ -20090,6 +20148,14 @@ do (function()
 		while active() do
 			-- two notices of a new account shut the keyboard off until somebody reads them
 			if LocalPlayer:GetAttribute("InDialogue") and (gui("MusicAsk") or gui("DevNotice")) then LocalPlayer:SetAttribute("InDialogue", nil) end
+			-- The same line for this long means we don't get any further. The log then says at which one
+			local line = wordsOf(gui("Tutorial"))
+			if line ~= stuckOn then
+				stuckOn, stuckAt = line, os.clock()
+			elseif os.clock() - stuckAt > 40 then
+				stuckAt = math.huge
+				ClientCtx.Diag.log("tutorial", { line = line:sub(1, 160), act = Tutor.pick(line) or "none", scene = tostring(LocalPlayer:GetAttribute("StoryScene")), knelt = Tutor.knelt == true }, true)
+			end
 			local ok, err = pcall(function()
 				if scene(os.clock()) then
 					Tutor.status = "Tutorial: talking to Aina"
@@ -20433,7 +20499,9 @@ do (function()
 		level = function()
 			switch("FarmAutoBoss", false)
 			switch("ParryEnabled", true)
-			switch("FarmAutoClanQuests", true)
+			-- One phone job pays about a whole level. Side quests start with wanted posters, and those people can get away
+			switch("FarmAutoClanQuests", false)
+			switch("FarmAutoPhoneJobs", true)
 		end,
 		harden = function() switch("FarmAutoBoss", false) end,
 		farm = function()
@@ -20452,19 +20520,21 @@ do (function()
 		if stage == "tutorial" then
 			Tutor.play()
 		elseif stage == "level" then
-			-- The notice board can be empty, or name players only. Another server has another board, and it is one
-			-- where Insta Kill works, so the next step starts right there
-			local idle = tostring(ClientCtx.Automation.status):find("No side quest", 1, true) ~= nil
-			Kaitun.idleAt = idle and (Kaitun.idleAt or now) or nil
-			if idle and now - Kaitun.idleAt > 12 and now - Kaitun.since < 150 then
-				Kaitun.status = "No quest here. " .. ClientCtx.Guards.versionHop(S.farm.bossHopVersion)
-			elseif now - Kaitun.since > 150 then
-				switch("FarmAutoPhoneJobs", true)
+			-- No level for this long: the other kind of work, and back again
+			if now - Kaitun.since > 240 then
+				local jobs = ClientCtx.Library.Toggles.FarmAutoPhoneJobs
+				local quests = jobs ~= nil and jobs.Value == true
+				Kaitun.since = now
+				switch("FarmAutoPhoneJobs", not quests)
+				switch("FarmAutoClanQuests", quests)
 			end
 		elseif stage == "skill" or stage == "harden" then
 			switch("FarmAutoClanQuests", false)
 			switch("FarmAutoPhoneJobs", false)
 			if not Movement.isLocalInCombat(LocalPlayer.Character) or now - Kaitun.since > 25 then Kaitun.learn() end
+		elseif stage == "farm" and LocalPlayer:GetAttribute("MissionCallId") ~= nil and now - Kaitun.since < 90 then
+			-- Level 3 often comes in the middle of a job. Its rest isn't worth the time, and another server ends it
+			Kaitun.status = "Leaving the job. " .. ClientCtx.Guards.versionHop(S.farm.bossHopVersion)
 		end
 	end
 
@@ -20483,7 +20553,7 @@ do (function()
 		while isAliveEpoch() do
 			task.wait(1)
 			if not ClientCtx.StaffPaused then
-				if S.farm.kaitun then
+				if S.farm.kaitun and not ClientCtx.PersonCheck() then
 					local ok, err = pcall(ClientCtx.PlaceRole == "menu" and Kaitun.menu or step, os.clock())
 					if not ok then ClientCtx.Diag.error("kaitun", err) end
 				elseif S.farm.autoTutorial and LocalPlayer:GetAttribute("InTutorial") == true then
@@ -20587,6 +20657,7 @@ do (function()
 	end
 	_G.__ClientUIErr = nil
 
+	if not isAliveEpoch() then return end -- run again in the meantime
 	local okUI, errUI = xpcall(function()
 		local Library      = ClientCtx.Library
 		local ThemeManager = ClientCtx.ThemeManager

@@ -16,7 +16,7 @@ def cut(start, end):
 
 rt = LuaRuntime()
 rt.execute("Tutor, Kaitun = {}, {}")
-rt.execute(cut("	Tutor.RULES = {", "\n	}\n") + cut("	function Tutor.pick(text)", "\n	end\n"))
+rt.execute(cut("	Tutor.RULES = {", "\n	}\n") + cut("	function Tutor.pick(text)", "\n	end\n") + cut("	function Tutor.air(text)", "\n	end\n") + cut("	function Tutor.talking(", " end\n"))
 rt.execute(cut("	Kaitun.SKILL,", "\n") + cut("	function Kaitun.decide(state)", "\n	end\n"))
 g = rt.globals()
 
@@ -26,6 +26,7 @@ SEEN = [
     ("Moving  -  1 of 7 Hold SHIFT to run.", "run"),
     ("Moving  -  1 of 7 Jump the pillar.", "pillar"),
     ("Moving  -  1 of 7 Run, then ALT to slide.", "slide"),
+    ("Moving  -  1 of 7 Slide under it with SHIFT then ALT", "slide"),
     ("Moving  -  1 of 7 Low and fast.", None),
     ("Moving  -  1 of 7 Too far to jump. Run at the wall, Space beside it, hold W", "wall"),
     ("Moving  -  1 of 7 Follow the light.", "onward"),
@@ -66,6 +67,44 @@ SEEN = [
 ]
 for text, want in SEEN:
     assert g.Tutor.pick(text.lower()) == want, (text, g.Tutor.pick(text.lower()), want)
+# The same on a phone. Titan's Tutorial.deviceLine and touchAirLine swap the keys for the names of the buttons on screen
+TOUCH = [
+    ("Moving  -  1 of 7 Hold RUN to run.", "run"),
+    ("Moving  -  1 of 7 Run, then CROUCH to slide.", "slide"),
+    ("Moving  -  1 of 7 Slide under it with RUN then CROUCH", "slide"),
+    ("Moving  -  1 of 7 Too far to jump. Run at the wall, JUMP beside it, hold FORWARD", "wall"),
+    ("Sensing curses  -  2 of 7 Curses leave cursed energy behind. SENSE Sense it. Follow the marks to the curse. The brightest one is next. Follow the marks", "marks"),
+    ("Basic M1s  -  1 of 8 Tap COMBAT to raise your fists.", "fists"),
+    ("Basic M1s  -  1 of 8 Tap to strike. Land four in a row.", "punch"),
+    ("Blocking  -  2 of 8 Hold BLOCK and stay behind your guard until it stops.", "guard"),
+    ("Parrying  -  3 of 8 BLOCK Press it just as the blow lands. That's a parry.", "parry"),
+    ("Dashing  -  4 of 8 DASH Dash. Out of the blow before it lands.", "dash"),
+    ("Perfect dodge  -  5 of 8 Closer to the blow this time. DASH right as it lands.", "dash"),
+    ("M1 holding  -  6 of 8 HIT Hold and don't let go.", "hold"),
+    ("Air combos  -  7 of 8 Tap the gold LAUNCH button.", "air"),
+    ("Air combos  -  7 of 8 Tap FOLLOW to jump after the enemy.", "air"),
+    ("Air combos  -  7 of 8 Follow up with HIT to keep the combo going.", "air"),
+    ("Air combos  -  7 of 8 Tap four times to spike them down. In the air", "air"),
+    ("Criticals  -  8 of 8 Its guard is up. Hits stop there. HEAVY A critical goes straight through.", "critical"),
+    ("Criticals  -  8 of 8 It dropped what it was carrying. TAP Pick it up. Pick up what it dropped", "pickup"),
+    ("Criticals  -  8 of 8 MENU Open your menu.", "menu"),
+    ("Cursed energy  -  4 of 7 Hold CHARGE to charge your cursed energy. Fill it up. Cursed energy", "charge"),
+    ("People  -  5 of 7 Someone's hiding down here. TAP Talk to them. Talk to them", "talk"),
+    ("The shrine  -  6 of 7 A shrine. TAP Kneel at it. Kneel at the shrine", "kneel"),
+]
+for text, want in TOUCH:
+    assert g.Tutor.pick(text.lower()) == want, (text, g.Tutor.pick(text.lower()), want)
+for text, want in {
+    "Start a string. Three hits. Land three": "strike", "Hold Space now. The fourth blow sends it up.": "launch", "It's up. Space Go after it.": "follow",
+    "Keep clicking. Three hits, and the fourth spikes it down. In the air": "strike",
+    "Keep holding Space and throw it.": "launch", "Keep holding JUMP and throw it.": "launch",
+    "Hold Jump now. The fourth blow sends it up.": "launch", "Tap LAUNCH after the third hit.": "launch", "Tap the gold LAUNCH button.": "launch",
+    "It's up. JUMP Go after it.": "follow", "Tap FOLLOW to jump after the enemy.": "follow",
+    "Follow up with HIT to keep the combo going.": "strike", "Tap four times to spike them down. In the air": "strike",
+}.items():
+    assert g.Tutor.air(("Air combos  -  7 of 8 " + text).lower()) == want, text
+assert not g.Tutor.talking(None, "cave", None), "seen live on v1351: stood still on the way to the shrine, for good"
+assert g.Tutor.talking(True, None, None) and g.Tutor.talking(None, "cave", True) and not g.Tutor.talking(None, None, True)
 actions = {w for _, w in SEEN if w}
 made = set(re.findall(r"function DO\.(\w+)\(", src))
 assert actions == made, actions ^ made

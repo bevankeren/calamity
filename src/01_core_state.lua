@@ -8,11 +8,14 @@ end
 
 -- Unload previous instance cleanly on re-execute
 do
+	if type(setthreadidentity) == "function" then pcall(setthreadidentity, 8) end -- without it the old menu can't be removed
 	local e = type(getgenv) == "function" and getgenv() or _G
 	local seenPrev = {}
 	for _, envTbl in ipairs({ e, _G, shared }) do
 		if type(envTbl) == "table" then
-			local prev = rawget(envTbl, "__FluffyCalamityCtx")
+			-- not rawget: some executors hand out getgenv() as a proxy, and it looks empty then
+			local okPrev, prev = pcall(function() return envTbl.__FluffyCalamityCtx end)
+			if not okPrev then prev = nil end
 			if type(prev) == "table" and not seenPrev[prev] then
 				seenPrev[prev] = true
 				local unloadFn = prev.Unload or prev.unload
@@ -351,6 +354,8 @@ do
 		end
 	end
 	assert(libSrc, "[Fluffy Calamity] Failed to load BeverlyLIB Library.lua")
+	-- Run twice in a row, the second run can't see the first while that one is still downloading. The first gives way here
+	if ENV.__FluffyCalamityEpoch ~= EPOCH then return end
 	Library = loadstring(libSrc)()
 	assert(type(Library) == "table", "[Fluffy Calamity] UI Library returned invalid table")
 
@@ -366,12 +371,16 @@ do
 		if okSm and type(mod) == "table" then SaveManager = mod end
 	end
 end
+if ENV.__FluffyCalamityEpoch ~= EPOCH then -- the same for the two add-ons, only now there is a menu to take along
+	pcall(function() Library:Unload() end)
+	return
+end
 
 -- ============================================================================
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "4.6",
+	Version            = "4.7",
 	Edition            = "Premium", -- build.ps1 writes "Free" into main_free.lua and leaves out every [premium] part
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -489,7 +498,7 @@ local S = {
 			["Ryomen Sukuna"]    = true,
 			["Satoru Gojo"]      = false, -- only starts by talking to him, from Curse 50
 		},
-		bossStyle        = "Stay In Front", -- the same choices as style, for Boss Farm only
+		bossStyle        = "Hover Above", -- the same choices as style, for Boss Farm only
 		fastRespawn      = true,  -- press Continue right away, and don't lie around knocked down during Boss Farm
 		bossHop          = false, -- Optional: another server once every selected boss is down or taken
 		bossHopVersion   = 0,     -- newest game version to hop to, 0 = any
@@ -498,7 +507,7 @@ local S = {
 		rerollReincarnate = false, -- Consent for the part that can't be undone: ending the life at Curse 60
 		autoFood         = false, -- Optional: spend yen on food when hungry with nothing left to eat
 		jobWaitEnemies   = false, -- Optional: clear nearby enemies while waiting for Ijichi's next call
-		style            = "Stay Below", -- "Stay In Front" | "Stay Behind" | "Stay Below" | "Hover Above" | "Circle Around"
+		style            = "Hover Above", -- "Stay In Front" | "Stay Behind" | "Stay Below" | "Hover Above" | "Circle Around"
 		distance         = 5,             -- 3..14 studs. Fist damage per second below a target on v1328: 4 = 3.9, 5 = 9.9, 6 = 5.0, 7 = 2.1, 8 = 1.9
 		skills           = {
 			["Slot 1"] = false,

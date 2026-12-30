@@ -26,6 +26,29 @@ ClientCtx.QuestState = {
 }
 
 do (function()
+	-- "Still there?": the game wants to know whether a person is playing, and pays nothing until somebody answers.
+	-- We never answer it, we make sure the player hears about it
+	local askedAt = nil
+	function ClientCtx.PersonCheck()
+		local all = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+		local open = all ~= nil and all:FindFirstChild("StillThere") ~= nil
+		if not open then
+			askedAt = nil
+		elseif not askedAt or os.clock() - askedAt > 30 then
+			local first = askedAt == nil
+			askedAt = os.clock()
+			ClientCtx.notify("Still There?", "The game is checking for a player. Answer it on screen, the farm waits for you.", 25)
+			pcall(function()
+				local bell = Instance.new("Sound")
+				bell.SoundId, bell.Volume, bell.PlayOnRemove = "rbxasset://sounds/electronicpingshort.wav", 2, true
+				bell.Parent = game:GetService("SoundService")
+				bell:Destroy()
+			end)
+			if first then ClientCtx.sendWebhook("Still There?", "The game is checking for a player. Open Roblox and answer it, the farm is paused.", 0xE26856) end
+		end
+		return open
+	end
+
 	local Lighting    = game:GetService("Lighting")
 	local GameAdapter = ClientCtx.GameAdapter
 	local ParryEngine = ClientCtx.ParryEngine

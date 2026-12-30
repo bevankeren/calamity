@@ -2285,7 +2285,11 @@ do (function()
 		end
 		local distSetting = math.clamp(tonumber(S.farm.distance) or 6, 3, 14)
 		local bossFight = Automation.activeTask == "Boss Farm" and not S.farm.rerollFarm
-		local style = tostring(bossFight and S.farm.bossStyle or S.farm.style or "Stay Below")
+		local style = tostring(bossFight and S.farm.bossStyle or S.farm.style or "Hover Above")
+		-- [premium]
+		-- The opening on an untouched boss reaches straight ahead, so it starts in front whatever is chosen
+		if bossFight and S.farm.instaKill and curHp >= maxHp - 0.1 then style = "Stay In Front" end
+		-- [/premium]
 		local tCF = targetHrp.CFrame
 		local tPos = tCF.Position
 
@@ -4412,7 +4416,9 @@ do (function()
 			pr = findMissionPromptNear(target.model, tPos, 24) or findMissionPromptNear(target.model, tPos, 55)
 		end
 		if pr then
-			if triggerPromptSafe(pr, now) and pr.Name == "Door" then
+			local pressed = triggerPromptSafe(pr, now)
+			if pressed and not carrying then missionState.liftedAt = now + prHold end
+			if pressed and pr.Name == "Door" then
 				missionState.doorUseCooldown[pr] = now + MISSION_CFG.DOOR_COOLDOWN_SEC
 				missionState.route = nil
 			end
@@ -4422,7 +4428,8 @@ do (function()
 			return true
 		end
 
-		if (kind == "body" or kind == "item" or kind == "ally") and not carrying then
+		-- The prompt goes away as soon as we lift, a moment before the server says so. This key would put it down again
+		if (kind == "body" or kind == "item" or kind == "ally") and not carrying and now - (missionState.liftedAt or 0) > 2.5 then
 			GameAdapter.tapAction("Carry")
 		end
 		Automation.status = "Completing objective: " .. target.name
@@ -4963,6 +4970,11 @@ do (function()
 			return
 		end
 
+		-- The game asks now and then whether a person is there. That is for the player to answer, so we only call them
+		if ClientCtx.PersonCheck() and not Movement.isLocalInCombat(myChar) then
+			haltAllAutomation("Paused: answer \"Still there?\" on screen")
+			return
+		end
 		if ClientCtx.StaffPaused then -- EC-093
 			haltAllAutomation("Paused (Moderator in server)")
 			InstaKill.status = "Paused (Moderator in server)"

@@ -1085,10 +1085,10 @@ def _():
     assert 'onlyBosses == "none"' in CODE["09_automation_engine.lua"]
 
 
-@case("EC-104", "Default attach is 5 studs below the target, the depth with the best measured damage")
+@case("EC-104", "Farms start above the target, 5 studs away")
 def _():
     c01 = CODE["01_core_state.lua"]
-    assert re.search(r'style\s*=\s*"Stay Below"', c01) and re.search(r"distance\s*=\s*5,", c01)
+    assert re.search(r'\bstyle\s*=\s*"Hover Above"', c01) and re.search(r"distance\s*=\s*5,", c01)
 
 
 @case("EC-105", "Reroll farm: rebirth needs its own consent, only yen is ever spent, and it never answers Tengen blindly")
