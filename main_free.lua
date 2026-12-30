@@ -1,12 +1,7 @@
--- ============================================================================
--- FLUFFY (CALAMITY) — 01 CORE STATE, VERSION GUARD, LIMITS & LIFECYCLE
--- Verified live on GameId = 10771959469, PlaceId = 92364864530407 (PlaceVersion 1325)
--- ============================================================================
+-- FLUFFY (CALAMITY)
 if not game:IsLoaded() then
 	pcall(function() game.Loaded:Wait() end)
 end
-
--- Unload previous instance cleanly on re-execute
 do
 	local e = type(getgenv) == "function" and getgenv() or _G
 	local seenPrev = {}
@@ -50,7 +45,6 @@ do
 		end
 	end
 end
-
 local ENV = (type(getgenv) == "function" and getgenv()) or _G
 local EPOCH = (tonumber(ENV.__FluffyCalamityEpoch) or 0) + 1
 ENV.__FluffyCalamityEpoch = EPOCH
@@ -63,7 +57,6 @@ local function elevateThread()
 	end
 end
 elevateThread()
-
 local Players               = game:GetService("Players")
 local RunService            = game:GetService("RunService")
 local Workspace             = game:GetService("Workspace")
@@ -74,7 +67,6 @@ local CollectionService     = game:GetService("CollectionService")
 local TeleportService       = game:GetService("TeleportService")
 local Stats                 = game:GetService("Stats")
 local CoreGui               = game:GetService("CoreGui")
-
 local LocalPlayer = Players.LocalPlayer
 while not LocalPlayer do
 	Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
@@ -83,10 +75,6 @@ end
 if not LocalPlayer:FindFirstChild("PlayerGui") then
 	pcall(function() LocalPlayer:WaitForChild("PlayerGui", 5) end)
 end
-
--- Helper to obtain safe 2D ScreenGui root (strictly gethui() or CoreGui — NEVER PlayerGui,
--- respecting PlayerScripts/InputWatchdog.luau's 60s PlayerGui opaque cover check).
--- Always elevates thread identity first because Heartbeat/RenderStepped run at identity 2!
 local function getOverlayParent()
 	elevateThread()
 	if type(gethui) == "function" then
@@ -95,22 +83,17 @@ local function getOverlayParent()
 	end
 	return CoreGui
 end
-
--- Helper for 3D HandleAdornments & Highlights: MUST be CoreGui directly (NOT gethui(),
--- because gethui() is a 2D ScreenGui container which suppresses 3D HandleAdornments).
 local function get3dOverlayParent()
 	elevateThread()
 	return CoreGui
 end
-
--- Clean orphaned Fluffy / UI overlays across gethui(), CoreGui & PlayerGui
 do
 	local names = {
 		CalamityThreatHud = true,
 		CalamityThreatHud_ESP = true,
 		CalamityEspOverlay = true,
 		CalamityChamsFolder = true,
-		CalamityInstaKillChams = true,
+		CalamityAssistChams = true,
 		CalamityQuestOverlay = true,
 		CalamityQuestWorld = true,
 		CalamityHitboxViz = true,
@@ -148,17 +131,11 @@ do
 		end
 	end
 end
-
--- ============================================================================
--- VERSION & UNIVERSE GUARD (VERIFIED BUILD PlaceVersion 1328)
--- Provenance: CALAMITY Universe 10771959469 (2026-12-22, Live MCP + ArenaLab v7 Verified v1328)
--- ============================================================================
 local SUPPORTED_PLACES = {
 	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, minVersion = 1295, version = 1328, role = "gameplay" },
 	[106602008843053] = { name = "CALAMITY (Ranked)", gameId = 10771959469, version = nil,  role = "ranked" },
 	[113191753203169] = { name = "CALAMITY (Menu)",   gameId = 10771959469, version = 2404, role = "menu" },
 }
-
 local PLACE_ENTRY = SUPPORTED_PLACES[game.PlaceId]
 local UNIVERSE_VERIFIED = (game.GameId == 10771959469)
 local BUILD_VERIFIED = false
@@ -182,57 +159,48 @@ do
 		))
 	end
 end
-
--- ============================================================================
--- VERIFIED SERVER LIMITS & STAFF METADATA (PlaceVersion 1321)
--- Provenance:
---   ReplicatedStorage.Networking.Networker (init.luau:408-441)
---   ReplicatedStorage.Titan.Config (SwordClash:1226-1264, Veil:463-472, Cooldowns:2153-2177)
---   ReplicatedStorage.Titan.Guard (Knobs:7-98) & Titan.PerfectDodge (4-16)
---   ReplicatedStorage.EarlyAccess.Team & GroupService(819859458)
--- ============================================================================
 local AC_LIMITS = {
 	gameId = 10771959469,
 	gameplayPlaceId = 92364864530407,
 	verifiedPlaceVersion = 1328,
 	networker = {
 		maxFrameVirtualBytes = 8000,
-		minCallVirtualBytes  = 800, -- >10 raw FireServer calls/frame triggers "Flood"
+		minCallVirtualBytes  = 800,
 		safeActionsPerSec    = 28,
 		minToggleGapSec      = 0.025,
 	},
 	guard = {
-		baseParryWindowSec    = 0.25,  -- Verified live v1308 Parry.LifeTime=0.25s & v1328 live bracket (0.093s < w < 0.356s)
-		perfectParryWindowSec = 0.10,  -- Guard.Knobs.PerfectWindow (first 100ms = guardbreak)
-		inputModel            = "hold_block_early_parry", -- Verified live v1328 (F holds 130008976858836; early hit -> parry 82976539199649)
-		hitAuthority          = "server_hit",             -- Verified live v1328 (guard pose replicates ~1x RTT; late press hits unguarded)
-		facingRule            = "front_cone",             -- Verified live v1328 (holding F while facing away takes full unblocked damage)
-		facingConeCos         = math.cos(math.rad(65)),   -- 130 deg front guard cone; outside -> route to Dodge when available
-		defReadScale          = 1.40,  -- SkillTree def_read (+40% parry window)
-		heavenlyParryBonus    = 0.25,  -- Config.Heavenly.Passives.Parry (+25% when Energy == "none")
-		chainReadScale        = 2.00,  -- Guard.Knobs.Chain (next parry within 10s after Perfect Parry)
-		riposteMissScale      = 1.50,  -- Keystones ks_counter (50% longer miss lockout)
-		parryMissCooldownSec  = 0.55,  -- Conservative post-drop/miss guard cooldown estimate
-		minHoldSec            = 0.14,  -- Minimum block hold to cover server tick + HitLength (0.08s)
-		shakenParryScale      = 0.60,  -- BlackFlashTree.K.Shaken.Parry (-40% parry window for 3s), PvP 0.75
+		baseParryWindowSec    = 0.25,
+		perfectParryWindowSec = 0.10,
+		inputModel            = "hold_block_early_parry",
+		hitAuthority          = "server_hit",
+		facingRule            = "front_cone",
+		facingConeCos         = math.cos(math.rad(65)),
+		defReadScale          = 1.40,
+		heavenlyParryBonus    = 0.25,
+		chainReadScale        = 2.00,
+		riposteMissScale      = 1.50,
+		parryMissCooldownSec  = 0.55,
+		minHoldSec            = 0.14,
+		shakenParryScale      = 0.60,
 	},
 	dodge = {
-		perfectWindowSec = 0.14, -- PerfectDodge.Window
-		perfectAgainSec  = 1.20, -- PerfectDodge.Again
-		perfectReach     = 16.0, -- PerfectDodge.Reach
-		safeIFramesSec   = 0.40, -- Config Dodge IFrames (PerfectDodge.Safe = 0.45)
-		combatCooldown   = 2.00, -- Config.InCombat.Dash (min 1.40s, 0.5x with def_slip.side)
+		perfectWindowSec = 0.14,
+		perfectAgainSec  = 1.20,
+		perfectReach     = 16.0,
+		safeIFramesSec   = 0.40,
+		combatCooldown   = 2.00,
 	},
 	qte = {
-		clashServerMinSec  = 0.11,  -- Config.SwordClash.Least = 110ms (NEVER react faster!)
-		clashSafeMinMs     = 135,   -- Safe human floor above 110ms
+		clashServerMinSec  = 0.11,
+		clashSafeMinMs     = 135,
 		clashSafeMaxMs     = 215,
-		clashKeyWindowSec  = 0.80,  -- Config.SwordClash.KeyWindow
-		veilKeyWindowSec   = 0.90,  -- Config.Veil.Window
+		clashKeyWindowSec  = 0.80,
+		veilKeyWindowSec   = 0.90,
 		veilSafeMinMs      = 135,
 		veilSafeMaxMs      = 210,
-		momentumEarlySec   = 0.05,  -- MomentumQTE.Early
-		momentumDefaultFor = 0.35,  -- MomentumQTE default MomentumFor
+		momentumEarlySec   = 0.05,
+		momentumDefaultFor = 0.35,
 		momentumSafeMinMs  = 55,
 		momentumSafeMaxMs  = 110,
 	},
@@ -242,14 +210,6 @@ local AC_LIMITS = {
 		AdminCommand = true,
 		AdminPanel = true,
 	},
-	-- Verified PlaceVersion 1295/1297 Movement & Physics Ceilings:
-	--   Entity/Managers/Controller/init.luau:698,770,837 (Walk=16, Sprint=30, Traversal=40+)
-	--   DynamicMovement/Configuration/Ground.luau:12-25 (BaseRun=27, FastRun=42, Slide=70..90)
-	--   Titan/FlashStep.luau:28 (Dash=55)
-	--   Abilities/Ten-Shadows/Nue/Fly.luau:5-6 (Sustained Fly=74, Fast=74*1.3=96.2 studs/s)
-	--   Utilities/Common/WallSweep.luau:9 (MaxStep=60/frame)
-	--   PlayerScripts/FallDamage.luau:73 (Arms fall impact when Velocity.Y < -40)
-	--   PlayerScripts/SafeZoneBarrier.luau:92 (InCombat bounce within <= 300 studs)
 	movement = {
 		baseWalkSpeed        = 16.0,
 		baseSprintSpeed      = 30.0,
@@ -263,12 +223,11 @@ local AC_LIMITS = {
 		wallSweepMaxStep     = 60.0,
 		fallDamageVelYFloor  = -40.0,
 		safeZoneBounceRange  = 300.0,
-		-- Measured live on v1328: single jumps of 61, 183 and 1926 studs were kept, and the server let us kneel at the far shrine
-		teleportMinDist      = 40.0,  -- shorter trips are flown, so fights keep smooth positioning
+		teleportMinDist      = 40.0,
 		teleportGapSec       = 0.60,
-		teleportPinMinSec    = 0.35,  -- hold in place at least this long
-		teleportPinMaxSec    = 4.00,  -- give up waiting for the ground to stream in
-		teleportRetrySec     = 60.0,  -- fly for this long after the server refused two jumps in a row
+		teleportPinMinSec    = 0.35,
+		teleportPinMaxSec    = 4.00,
+		teleportRetrySec     = 60.0,
 	},
 	automation = {
 		maxPacketsPerFrame   = 2,
@@ -287,10 +246,9 @@ local AC_LIMITS = {
 		voidFloorY           = -180.0,
 	},
 }
-
 local STAFF_META = {
-	groupId = 819859458, -- Sushi Deluxe Studios
-	minStaffRank = 100,  -- Tester=100, Staff=199, Asset Dev/Calamity=249, TC Dev=250, Admin/Co-Owner=254, Owner=255
+	groupId = 819859458,
+	minStaffRank = 100,
 	knownDevs = {
 		[1931322923] = "celestialclozy (Owner & Scripter)",
 		[1738633046] = "Imnotgonnalikethis (Lead Scripter)",
@@ -304,10 +262,6 @@ local STAFF_META = {
 		[93430296]   = "jittabug (Map Design)",
 	},
 }
-
--- ============================================================================
--- LOAD BEVERLYLIB (OBSIDIAN-PLATINUM), THEMEMANAGER & SAVEMANAGER
--- ============================================================================
 local Library, ThemeManager, SaveManager
 do
 	local LIB_REPO = "https://raw.githubusercontent.com/bevankeren/BeverlyLIB/refs/heads/main/"
@@ -316,12 +270,10 @@ do
 	local LIB_URL  = LIB_PIN .. "Library.lua"
 	local TM_URL   = LIB_PIN .. "addons/ThemeManager.lua"
 	local SM_URL   = LIB_PIN .. "addons/SaveManager.lua"
-
 	if type(_G.__ClientUISrcCacheByUrl) ~= "table" then
 		_G.__ClientUISrcCacheByUrl = {}
 	end
 	local urlCache = _G.__ClientUISrcCacheByUrl
-
 	local function safeFetchCode(url, fallbackPath)
 		if type(urlCache[url]) == "string" and #urlCache[url] > 200 then
 			return urlCache[url]
@@ -342,7 +294,6 @@ do
 		end
 		return nil
 	end
-
 	local libSrc = safeFetchCode(LIB_URL, "ClientUI/Library.lua")
 	if type(libSrc) == "string" and not libSrc:find("ObsidianOverlay", 1, true) then
 		local pinSrc = safeFetchCode(LIB_PIN .. "Library.lua", nil)
@@ -353,23 +304,17 @@ do
 	assert(libSrc, "[Fluffy Calamity] Failed to load BeverlyLIB Library.lua")
 	Library = loadstring(libSrc)()
 	assert(type(Library) == "table", "[Fluffy Calamity] UI Library returned invalid table")
-
 	local tmSrc = safeFetchCode(TM_URL, "ClientUI/addons/ThemeManager.lua")
 	if tmSrc then
 		local okTm, mod = pcall(function() return loadstring(tmSrc)() end)
 		if okTm and type(mod) == "table" then ThemeManager = mod end
 	end
-
 	local smSrc = safeFetchCode(SM_URL, "ClientUI/addons/SaveManager.lua")
 	if smSrc then
 		local okSm, mod = pcall(function() return loadstring(smSrc)() end)
 		if okSm and type(mod) == "table" then SaveManager = mod end
 	end
 end
-
--- ============================================================================
--- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
--- ============================================================================
 local ClientCtx = {
 	Version            = "4.4",
 	Edition            = "Free",
@@ -395,29 +340,26 @@ local ClientCtx = {
 	getOverlayParent   = getOverlayParent,
 	get3dOverlayParent = get3dOverlayParent,
 }
-
 local S = {
 	version = ClientCtx.Version,
 	parry = {
 		enabled           = false,
-		mode              = "Smart (Parry+Dodge)", -- "Smart (Parry+Dodge)" | "Parry Only" | "Dodge Only"
-		parryChance       = 100,                   -- 1..100% activation chance
-		leadMs            = 18,                    -- Timing offset (-25..+60ms)
-		-- Built-in automatic combat intelligence (always enforced, no UI bloat)
+		mode              = "Smart (Parry+Dodge)",
+		parryChance       = 100,
+		leadMs            = 18,
 		aimPerfectParry   = true,
 		humanizerJitterMs = 10,
 		feintOwnSwing     = true,
 		directionalRoll   = true,
 		cancelOnFeint     = true,
-		comboBreaker      = true,                  -- Burst out of a hit chain when the skill is owned and ready
-		autoFace          = true,                  -- guard only covers the front, so turn to the attacker
+		comboBreaker      = true,
+		autoFace          = true,
 		respectCounters   = true,
 		pingComp          = true,
-		pingWeight        = 1, -- a press parries best when it arrives 60 to 160 ms early at any ping. At 0.92 it came later the higher the ping
+		pingWeight        = 1,
 		holdMs            = 195,
 		extraRange        = 2.2,
 		range             = 52,
-		-- Clean buyer-friendly target groups
 		parryPlayers      = true,
 		parryNpcs         = true,
 		parryCurses       = true,
@@ -439,33 +381,30 @@ local S = {
 		momentumOffsetMs = 68,
 	},
 	quest = {
-		enabled      = false,                      -- Master Quest Arrow & Waypoint toggle
-		mode         = "Active Quest & Mission",   -- "Active Quest & Mission" | "Tracked Quest Only" | "All Active Quests" | "Nearby Quest Givers"
-		showTrail    = true,                       -- Renders 3D trail path steps & end goal for residue/footprint quests
-		showBeacon   = true,                       -- Renders 3D world waypoint pillar at destination
+		enabled      = false,
+		mode         = "Active Quest & Mission",
+		showTrail    = true,
+		showBeacon   = true,
 	},
 	move = {
 		flyEnabled    = false,
-		flySpeed      = 72,                        -- Capped <= 95 (Nue sustained flight ceiling 96.2)
+		flySpeed      = 72,
 		noclipEnabled = false,
 		speedEnabled  = false,
-		walkSpeed     = 42,                        -- Capped <= 65 (Ground FastRunSpeed=42, Sprint+Agility)
-		tweenSpeed    = 74,                        -- Capped <= 92 (Nue sustained flight speed 74..96.2)
-		travelMode    = "Teleport",                -- "Teleport" | "Fly"
+		walkSpeed     = 42,
+		tweenSpeed    = 74,
+		travelMode    = "Teleport",
 		tweenTarget   = "[Quest] Current Objective",
 	},
 	farm = {
-		enabled            = false, -- Priority Queue Auto Farm (runs Priority 1..5 in order)
-		autoBoss           = false, -- Dedicated Boss Farm toggle (standalone without Priority Queue)
-		autoRaid           = false, -- Dedicated Auto Raid toggle (standalone without Priority Queue)
-		autoPhoneJobs      = false, -- Dedicated Auto Phone Jobs toggle (standalone without Priority Queue)
-		autoClanQuests     = false, -- Dedicated Auto Side Quests toggle (standalone without Priority Queue)
-		autoHeavenly       = false, -- "Half a Restriction", the four chapters that finish a Heavenly Restriction
-		lowHpSafe          = false, -- Aerial safe retreat on <25% HP + Bandage (OFF by default, toggleable)
-		instaKill          = false,
-		instaKillThreshold = 100, -- 5..100% HP threshold. Bosses need one hit of ours first, for the kill credit
-		instaKillRange     = 120, -- 15..250m scan radius
-		instaKillMethod    = "Auto", -- bosses: "Auto" | "Grab" | "Punch"
+		enabled            = false,
+		autoBoss           = false,
+		autoRaid           = false,
+		autoPhoneJobs      = false,
+		autoClanQuests     = false,
+		autoHeavenly       = false,
+		lowHpSafe          = false,
+		assist          = false,
 		priority = {
 			"Side Quests",
 			"Phone Jobs",
@@ -485,19 +424,19 @@ local S = {
 			["Hiromi Higuruma"]  = true,
 			["Megumi Fushiguro"] = true,
 			["Ryomen Sukuna"]    = true,
-			["Satoru Gojo"]      = false, -- only starts by talking to him, from Curse 50
+			["Satoru Gojo"]      = false,
 		},
-		bossStyle        = "Stay In Front", -- the same choices as style, for Boss Farm only
-		fastRespawn      = true,  -- press Continue right away, and don't lie around knocked down during Boss Farm
-		bossHop          = false, -- Optional: another server once every selected boss is down or taken
-		bossHopVersion   = 0,     -- newest game version to hop to, 0 = any
-		bossSkipRewardCd = false, -- Optional: skip bosses still on BossPaid reward cooldown
-		rerollFarm        = false, -- One click: levels a character for special rerolls (09c)
-		rerollReincarnate = false, -- Consent for the part that can't be undone: ending the life at Curse 60
-		autoFood         = false, -- Optional: spend yen on food when hungry with nothing left to eat
-		jobWaitEnemies   = false, -- Optional: clear nearby enemies while waiting for Ijichi's next call
-		style            = "Stay Below", -- "Stay In Front" | "Stay Behind" | "Stay Below" | "Hover Above" | "Circle Around"
-		distance         = 5,             -- 3..14 studs. Fist damage per second below a target on v1328: 4 = 3.9, 5 = 9.9, 6 = 5.0, 7 = 2.1, 8 = 1.9
+		bossStyle        = "Stay In Front",
+		fastRespawn      = true,
+		bossHop          = false,
+		bossHopVersion   = 0,
+		bossSkipRewardCd = false,
+		rerollFarm        = false,
+		rerollReincarnate = false,
+		autoFood         = false,
+		jobWaitEnemies   = false,
+		style            = "Stay Below",
+		distance         = 5,
 		skills           = {
 			["Slot 1"] = false,
 			["Slot 2"] = false,
@@ -506,17 +445,17 @@ local S = {
 			["Slot 5"] = false,
 			["Slot 6"] = false,
 		},
-		raidArena    = "Disciplinary Pit (Endless)", -- "Disciplinary Pit (Endless)" | "Cursed Warehouse" | "Ton Room"
+		raidArena    = "Disciplinary Pit (Endless)",
 		raidGrade    = "Auto Match My Power",
-		raidAutoSkip = false,                      -- Optional: auto-vote Skip Wave during Raid rest phases
+		raidAutoSkip = false,
 		autoStats  = false,
-		focusStat  = "Strength",                   -- "Strength" | "Defense" | "Agility" | "Intelligence" | "Barrier"
-		statBatch  = 3,                            -- 1..15 pts
+		focusStat  = "Strength",
+		statBatch  = 3,
 	},
 	guard = {
 		staffGuard   = false,
-		staffAction  = "Pause", -- "Pause" | "Notify" | "Hop"
-		permaProtect = false,   -- OFF by default: emergency Sky-Evade + hop only for non-infinite Perma-life slots when opted in
+		staffAction  = "Pause",
+		permaProtect = false,
 		antiAfk      = false,
 	},
 	webhook = {
@@ -527,16 +466,16 @@ local S = {
 		enabled      = false,
 		maxDistance  = 650,
 		showPlayers  = true,
-		showBosses   = true, -- Bosses, Sorcerers & Curse Users
-		showCurses   = true, -- Curse Spirits & Summons
-		showNpcs     = true, -- Shopkeepers, Black Market Broker, Tailor, Bathhouse & Story NPCs
-		showLoot     = true, -- Loot Bags, Dropped Items/Yen, Cursed Tools, Domain Shards
+		showBosses   = true,
+		showCurses   = true,
+		showNpcs     = true,
+		showLoot     = true,
 		showShrines  = false,
-		showBars     = true, -- Visual Health & Posture bars
-		showWeapon   = true, -- Equipped Weapon + Grade, Technique & Clan metadata
-		showAlerts   = true, -- [COUNTER] & [STEALTH] warnings
-		showBoxes    = true, -- Crisp 2D bounding boxes
-		showChams    = false, -- Subtle character Highlight chams
+		showBars     = true,
+		showWeapon   = true,
+		showAlerts   = true,
+		showBoxes    = true,
+		showChams    = false,
 	},
 	world = {
 		fullbright    = false,
@@ -559,15 +498,10 @@ ClientCtx.S = S
 if ENV.__FluffyCalamityEpoch == EPOCH then
 	ENV.__FluffyCalamityCtx = ClientCtx
 end
-
--- ============================================================================
--- LIFECYCLE, PING, NOTIFICATIONS & CLEAN UNLOAD
--- ============================================================================
 local function isAliveEpoch()
 	return (not ClientCtx.Unloading) and (not ClientCtx.Unloaded) and ENV.__FluffyCalamityEpoch == EPOCH
 end
 ClientCtx.isAliveEpoch = isAliveEpoch
-
 local function isConnStillAlive(c)
 	if not c then return false end
 	local t = type(c)
@@ -575,14 +509,12 @@ local function isConnStillAlive(c)
 		return true
 	end
 	if t == "table" then
-		-- Custom Lua signals (e.g. VisualPacket.OnClientEvent) have :Disconnect() without a .Connected boolean!
 		if c.Connected == false then return false end
 		return type(c.Disconnect) == "function" or c.Connected == true
 	end
 	local ok, alive = pcall(function() return c.Connected == true end)
 	return ok and alive
 end
-
 local function regConn(conn)
 	if conn then
 		local list = ClientCtx.Connections
@@ -604,7 +536,6 @@ local function regConn(conn)
 	return conn
 end
 ClientCtx.regConn = regConn
-
 local function regTask(th)
 	if th then
 		local list = ClientCtx.Threads
@@ -626,13 +557,11 @@ local function regTask(th)
 	return th
 end
 ClientCtx.regTask = regTask
-
 local function regCleanup(fn)
 	if type(fn) == "function" then table.insert(ClientCtx.Cleanups, fn) end
 	return fn
 end
 ClientCtx.regCleanup = regCleanup
-
 local function spawnLoop(name, fn)
 	local th = task.spawn(function()
 		while isAliveEpoch() do
@@ -646,7 +575,6 @@ local function spawnLoop(name, fn)
 	return regTask(th)
 end
 ClientCtx.spawnLoop = spawnLoop
-
 local function notify(title, text, duration)
 	if Library and type(Library.Notify) == "function" then
 		pcall(Library.Notify, Library, {
@@ -657,7 +585,6 @@ local function notify(title, text, duration)
 	end
 end
 ClientCtx.notify = notify
-
 local smoothPingMs = 55
 local smoothWireRttMs = 55
 local pingInitialized = false
@@ -680,23 +607,19 @@ local function refreshPingSamples()
 		end
 	end)
 	pcall(function()
-		-- LocalPlayer:GetNetworkPing() returns one-way latency in seconds -> RTT ms = v * 2000
 		local v = LocalPlayer:GetNetworkPing()
 		if type(v) == "number" and v > 0 and v < 2 then
 			wireRttMs = v * 2000
 		end
 	end)
-
 	local effectiveMs = nil
 	if wireRttMs and dataPingMs then
-		-- Clamp Data Ping replication-queue inflation against true wire RTT (+25% + 12ms server tick margin)
 		effectiveMs = math.min(dataPingMs, wireRttMs * 1.25 + 12)
 	elseif wireRttMs then
 		effectiveMs = wireRttMs
 	elseif dataPingMs then
 		effectiveMs = dataPingMs
 	end
-
 	if effectiveMs then
 		if not pingInitialized then
 			smoothPingMs = effectiveMs
@@ -712,27 +635,21 @@ local function refreshPingSamples()
 		end
 	end
 end
-
 local function getPingMs()
 	refreshPingSamples()
 	return math.clamp(math.floor(smoothPingMs + 0.5), 10, 800)
 end
 ClientCtx.getPingMs = getPingMs
-
 local function getWireRttMs()
 	refreshPingSamples()
 	return math.clamp(math.floor(smoothWireRttMs + 0.5), 10, 800)
 end
 ClientCtx.getWireRttMs = getWireRttMs
-
 local function getOneWayPingSec()
 	refreshPingSamples()
 	return math.clamp(smoothWireRttMs * 0.0005, 0.005, 0.40)
 end
 ClientCtx.getOneWayPingSec = getOneWayPingSec
-
--- A limit of 0 means "uncapped" on paper only: with it the game ran at 36 to 46 FPS, with 60 at 60 and with 240 at 142.
--- So nobody's limit is touched until they pick one, and afterwards the one from before comes back
 local function limitFps(wanted)
 	if type(setfpscap) ~= "function" then return end
 	if wanted then
@@ -746,7 +663,6 @@ local function limitFps(wanted)
 		ENV.__FluffyFpsBefore = nil
 	end
 end
-
 function ClientCtx.applyPerf()
 	local own = tonumber(S.perf.fpsCap) or 0
 	pcall(limitFps, S.perf.lowPower and 25 or own > 0 and own or nil)
@@ -754,7 +670,6 @@ function ClientCtx.applyPerf()
 		RunService:Set3dRenderingEnabled(not S.perf.disable3d)
 	end)
 end
-
 local lastWebhookAt = 0
 function ClientCtx.sendWebhook(title, description, colorInt)
 	if not S.webhook.enabled then return false end
@@ -768,7 +683,6 @@ function ClientCtx.sendWebhook(title, description, colorInt)
 	local now = os.clock()
 	if now - lastWebhookAt < 2.2 then return false end
 	lastWebhookAt = now
-
 	task.spawn(function()
 		pcall(function()
 			local payload = HttpService:JSONEncode({
@@ -792,7 +706,6 @@ function ClientCtx.sendWebhook(title, description, colorInt)
 	end)
 	return true
 end
-
 local autoReexecQueued = false
 ClientCtx.reloadCode = ('loadstring(game:HttpGet("https://raw.githubusercontent.com/bevankeren/calamity/main/%s?t=" .. tostring(os.time()), true))()'):format(
 	ClientCtx.Edition == "Free" and "loader_free.lua" or "loader.lua")
@@ -803,14 +716,12 @@ function ClientCtx.setupAutoReexec()
 	autoReexecQueued = true
 	local queued = false
 	regConn(LocalPlayer.OnTeleport:Connect(function()
-		-- A raid runs on its own server, so whatever starts one needs the hub there too
 		if not S.ui.autoReexec and not S.farm.autoRaid and not S.farm.autoHeavenly and not S.farm.rerollFarm and not (S.farm.autoBoss and S.farm.bossHop) then return end
 		pcall(function() ClientCtx.SaveManager:Save("Teleport") end)
-		if queued then return end -- this event fires several times per teleport
+		if queued then return end
 		queued = pcall(qot, "getgenv().__FluffyResume = true pcall(function() " .. ClientCtx.reloadCode .. " end)")
 	end))
 end
-
 function ClientCtx.Unload(opts)
 	if ClientCtx.Unloaded or ClientCtx.Unloading then return end
 	ClientCtx.Unloading = true
@@ -826,7 +737,7 @@ function ClientCtx.Unload(opts)
 	S.farm.autoPhoneJobs = false
 	S.farm.autoClanQuests = false
 	S.farm.autoHeavenly = false
-	S.farm.instaKill = false
+	S.farm.assist = false
 	S.farm.autoStats = false
 	S.quest.enabled = false
 	S.esp.enabled = false
@@ -882,11 +793,6 @@ function ClientCtx.Unload(opts)
 	ClientCtx.Unloaded = true
 	ClientCtx.Unloading = false
 end
-
--- ============================================================================
--- FLUFFY (CALAMITY) — 02 GAME ADAPTERS, DEFENSE STATE GATES & SAFE INPUT
--- Zero-hook architecture: uses live ReplicatedStorage modules & signals only.
--- ============================================================================
 local GameAdapter = {
 	ready = false,
 	EntityReplicator = nil,
@@ -901,7 +807,6 @@ local GameAdapter = {
 	Flow = nil,
 	SafeZone = nil,
 	Remotes = nil,
-	-- Local virtual defense state tracking
 	ourBlockHeld = false,
 	ourBlockDownAt = 0,
 	ourBlockReleaseAt = 0,
@@ -920,14 +825,12 @@ local GameAdapter = {
 	frameSlotCount = 0,
 }
 ClientCtx.GameAdapter = GameAdapter
-
 do
 	local function tryRequire(inst)
 		if not inst or not inst:IsA("ModuleScript") then return nil end
 		local ok, mod = pcall(require, inst)
 		return ok and mod or nil
 	end
-
 	function GameAdapter.init()
 		if GameAdapter.ready then return true end
 		local networking = ReplicatedStorage:FindFirstChild("Networking")
@@ -937,7 +840,6 @@ do
 		local utilDir = ReplicatedStorage:FindFirstChild("Utilities")
 		local enumsDir = utilDir and utilDir:FindFirstChild("Enums")
 		local titanDir = ReplicatedStorage:FindFirstChild("Titan")
-
 		GameAdapter.EntityPacket     = packets and tryRequire(packets:FindFirstChild("EntityPacket")) or nil
 		GameAdapter.HealthPacket     = packets and tryRequire(packets:FindFirstChild("HealthPacket")) or nil
 		GameAdapter.VisualPacket     = packets and tryRequire(packets:FindFirstChild("VisualPacket")) or nil
@@ -950,22 +852,16 @@ do
 		GameAdapter.Flow             = titanDir and tryRequire(titanDir:FindFirstChild("Flow")) or nil
 		GameAdapter.SafeZone         = titanDir and tryRequire(titanDir:FindFirstChild("SafeZone")) or nil
 		GameAdapter.Remotes          = titanDir and titanDir:FindFirstChild("Remotes") or nil
-
 		GameAdapter.ready = (GameAdapter.EntityPacket ~= nil and GameAdapter.VisualPacket ~= nil)
 		return GameAdapter.ready
 	end
-
 	GameAdapter.init()
-
-	-- Track player manual M1 presses so getDefenseState() knows Swing is in-flight during the 0..90ms RTT blind spot
 	regConn(UserInputService.InputBegan:Connect(function(inp, gpe)
 		if gpe or not isAliveEpoch() then return end
 		if inp.UserInputType == Enum.UserInputType.MouseButton1 then
 			GameAdapter.lastM1FireAt = os.clock()
 		end
 	end))
-
-	-- Clean release of any held virtual block / charge / actions on script unload
 	regCleanup(function()
 		if GameAdapter.ourBlockHeld then
 			GameAdapter.ourBlockHeld = false
@@ -990,8 +886,6 @@ do
 			end
 		end
 	end)
-
-	-- Packet rate guard strictly below Networker "Flood" threshold (8000 virtual bytes/frame & <= 28/sec)
 	local function allowPacketNow()
 		local now = os.clock()
 		local frameBucket = math.floor(now * 60)
@@ -1017,17 +911,14 @@ do
 		return true
 	end
 	GameAdapter.allowPacketNow = allowPacketNow
-
 	function GameAdapter.getLocalRig()
 		local er = GameAdapter.EntityReplicator
 		return er and er.Entity or nil
 	end
-
 	function GameAdapter.getLocalBehavior()
 		local rig = GameAdapter.getLocalRig()
 		return rig and rig.Behavior or nil
 	end
-
 	function GameAdapter.getModelRoot(model)
 		if typeof(model) ~= "Instance" then return nil end
 		if model:IsA("BasePart") then return model end
@@ -1042,7 +933,6 @@ do
 		end
 		return model:FindFirstChildWhichIsA("BasePart")
 	end
-
 	function GameAdapter.getLocalCharacter()
 		local ch = LocalPlayer.Character
 		if not ch or not ch.Parent then return nil, nil, nil end
@@ -1051,7 +941,6 @@ do
 		if not hrp or not hum or hum.Health <= 0 then return nil, nil, nil end
 		return ch, hrp, hum
 	end
-
 	function GameAdapter.isMenuBlocked()
 		if LocalPlayer:GetAttribute("InMenu") == true or LocalPlayer:GetAttribute("InDialogue") == true then
 			return true
@@ -1062,7 +951,6 @@ do
 		end
 		return false
 	end
-
 	local INCAP_BEHAVIORS = {
 		"Dead", "Knocked", "Ragdolled", "Ragdoll",
 		"Gripped", "AssassinationGrabbed", "HookShotGrabbed", "RepressGrabbed",
@@ -1070,8 +958,6 @@ do
 		"PlayingDead",
 		"Guardbreak",
 	}
-
-	-- Seconds of stun left as seen on this client; math.huge when the server gave no end time
 	local function stunSecondsLeft(beh)
 		local left = 0
 		for name, b in pairs(beh:GetAllBehaviors()) do
@@ -1082,7 +968,6 @@ do
 		end
 		return left
 	end
-
 	local cachedOwnedNodes = nil
 	local cachedOwnedAt = 0
 	local function getOwnedSkillNodes()
@@ -1102,7 +987,6 @@ do
 		return cachedOwnedNodes or {}
 	end
 	GameAdapter.getOwnedSkillNodes = getOwnedSkillNodes
-
 	function GameAdapter.getDefenseState()
 		local now = os.clock()
 		local ch, hrp, hum = GameAdapter.getLocalCharacter()
@@ -1129,12 +1013,10 @@ do
 		if ch:GetAttribute("SpawnProtected") == true then
 			return { ok = false, reason = "spawn_protected" }
 		end
-
 		local owned = getOwnedSkillNodes()
 		local hasGhostDash = owned["def_ghost"] == true
 		local hasAirSlip   = owned["def_slip.air"] == true
 		local exhausted    = (ch:GetAttribute("Exhausted") == true) or (ch:GetAttribute("St_TraitWinded") == true)
-
 		local beh = GameAdapter.getLocalBehavior()
 		local stunned = false
 		local guardbroken = false
@@ -1147,7 +1029,6 @@ do
 		local dashing = false
 		local inAction = false
 		local stunLeft = 0
-
 		if beh then
 			for _, bName in ipairs(INCAP_BEHAVIORS) do
 				if beh:GetBehavior(bName) ~= nil then
@@ -1161,13 +1042,10 @@ do
 			if beh:HasTag("Ragdoll") then
 				stunned = true
 			end
-			-- A press sent now arrives one round trip after the state we see, so in an M1 chain the guard
-			-- can go up in the gap between the end of the stun and the next hit
 			stunLeft = stunSecondsLeft(beh)
 			if stunLeft > ClientCtx.getWireRttMs() / 1000 - 0.005 then
 				stunned = true
 			end
-			-- The removal of "Dashing" sometimes never replicates; the game itself ignores it after 0.8 s (DynamicMovement AddOns)
 			if beh:GetBehavior("Dashing") == nil then
 				GameAdapter.dashSeenAt = nil
 			else
@@ -1202,28 +1080,22 @@ do
 				dashCd = true
 			end
 		end
-
 		local stateAttr = tostring(ch:GetAttribute("state") or "")
 		if (stateAttr == "Stun" and stunLeft == 0) or stateAttr == "Guardbreak" or stateAttr == "Ragdoll" then
 			stunned = true
 		elseif stateAttr == "Block" then
 			blocking = true
 		end
-
-		-- Predict in-flight M1 swing during the 0..90ms RTT before server replicates Behavior("Swing"),
-		-- strictly ONLY for M1s pressed AFTER our last Feint (prevents double-M2 Heavy bug!)
 		if (not swinging)
 			and (GameAdapter.lastM1FireAt or 0) > (GameAdapter.lastFeintFireAt or 0)
 			and (now - (GameAdapter.lastM1FireAt or 0)) < 0.22
 		then
 			swinging = true
 		end
-
 		local canBlock = (not stunned) and (not guardbroken) and (not dashing) and (not blockCd)
 		local canParry = canBlock and (not parryCd) and (now >= GameAdapter.serverParryReadyAt)
 		local canDodge = (not stunned) and (not guardbroken) and (not dashing) and (not exhausted) and (not dashCd)
 			and (now >= GameAdapter.serverDodgeReadyAt)
-
 		return {
 			ok          = (not stunned) and (not guardbroken),
 			canParry    = canParry,
@@ -1248,13 +1120,10 @@ do
 			moveSpeed   = math.floor(Vector3.new(hrp.AssemblyLinearVelocity.X, 0, hrp.AssemblyLinearVelocity.Z).Magnitude * 10 + 0.5) / 10,
 		}
 	end
-
-	-- The technique we are in the middle of, by the game's own name ("ReversalRedState"), or nil
 	function GameAdapter.castingState(beh)
 		local ok, found = pcall(function()
 			for name in pairs(beh and beh:GetAllBehaviors() or {}) do
 				name = tostring(name)
-				-- A guard works in these three: 91%, 98% and 83% parried
 				if name == "ChargingCE" or name:sub(-5) == "State" and name ~= "SprintState" and name ~= "ReversedCursedState"
 					and (name ~= "CriticalState" or beh:GetBehavior("Critical") ~= nil)
 				then
@@ -1264,16 +1133,11 @@ do
 		end)
 		return ok and found or nil
 	end
-
-	-- A guard raised in the middle of a technique or a charged punch does nothing: about 65 of 2,800 parried, half of them hit us
-	-- (logs 2026-12-29, 41 users), whether we feint first or not. A dash works there: one in six is hit
 	function GameAdapter.guardRefused(beh)
 		local casting = GameAdapter.castingState(beh)
 		if casting and casting ~= "ChargingCE" then return casting end
 		return beh and beh:GetBehavior("PunchCharge") ~= nil and "PunchCharge" or nil
 	end
-
-	-- Let go of a key the player may be holding down. VirtualKeys only knows the keys it pressed itself and ignores the rest
 	function GameAdapter.letGo(actionName)
 		GameAdapter.heldActions[actionName] = nil
 		local vk = GameAdapter.VirtualKeys
@@ -1286,8 +1150,6 @@ do
 		pcall(function() ep.Input:Fire(actionName, false, {}) end)
 		return true
 	end
-
-	-- What we are doing, by the game's own names, for the log: a refused guard always has its reason here
 	function GameAdapter.behaviorNames(beh)
 		local ok, names = pcall(function()
 			local list = {}
@@ -1297,15 +1159,12 @@ do
 		end)
 		return ok and names or nil
 	end
-
-	-- Compute effective Parry & Perfect Parry window for LocalPlayer based on owned SkillTree nodes & Heavenly Restriction
 	function GameAdapter.getEffectiveParryWindows()
 		local now = os.clock()
 		local baseWin = AC_LIMITS.guard.baseParryWindowSec
 		local perfWin = AC_LIMITS.guard.perfectParryWindowSec
 		local owned = getOwnedSkillNodes()
 		local hasPerfectParry = (owned["def_perfect"] == true)
-
 		if owned["def_read"] == true then
 			baseWin = baseWin * AC_LIMITS.guard.defReadScale
 		else
@@ -1314,11 +1173,9 @@ do
 				baseWin = baseWin * (1 + treeParry)
 			end
 		end
-		-- Heavenly Restriction passive: +25% parry window (Config.Heavenly.Passives.Parry = 0.25)
 		if LocalPlayer:GetAttribute("Energy") == "none" then
 			baseWin = baseWin * (1 + (AC_LIMITS.guard.heavenlyParryBonus or 0.25))
 		end
-		-- Chain Read: 2.0x on NEXT single parry within 10s after a true Perfect Parry (Combat/GuardFX Index=="Perfect")
 		if owned["def_perfect.chain"] == true
 			and (not GameAdapter.lastPerfectParryConsumed)
 			and (now - GameAdapter.lastPerfectParryAt) <= 10.0
@@ -1328,14 +1185,11 @@ do
 		if LocalPlayer:GetAttribute("FlowClarity") == true then
 			baseWin = baseWin * 2.0
 		end
-		-- Shaken (BlackFlashTree.K.Shaken.Parry = 0.6, 3s after a Black Flash lands on us):
-		-- SkillTree bf_shaken text: "parry window is 40% shorter and guard wears down 30% faster".
 		if LocalPlayer:GetAttribute("St_Shaken") == true then
 			baseWin = baseWin * (AC_LIMITS.guard.shakenParryScale or 0.6)
 		end
 		return baseWin, perfWin, hasPerfectParry
 	end
-
 	function GameAdapter.markPerfectParry(now)
 		local t = now or os.clock()
 		GameAdapter.lastPerfectParryAt = t
@@ -1346,7 +1200,6 @@ do
 			GameAdapter.serverDodgeReadyAt = 0
 		end
 	end
-
 	function GameAdapter.onParryOutcome(now)
 		GameAdapter.serverParryReadyAt = 0
 		if GameAdapter.ourBlockHeld and GameAdapter.ourBlockSoftReleaseAt then
@@ -1358,26 +1211,21 @@ do
 			GameAdapter.serverDodgeReadyAt = 0
 		end
 	end
-
 	function GameAdapter.onPerfectDodgeOutcome(now)
 		local owned = getOwnedSkillNodes()
 		if owned["def_slip.rebound"] == true or owned["def_ghost"] == true then
 			GameAdapter.serverDodgeReadyAt = 0
 		end
 	end
-
 	function GameAdapter.onHitOutcome(now)
 		GameAdapter.ourBlockHeld = false
 		GameAdapter.ourBlockReleaseAt = 0
 		GameAdapter.lastHitOutcomeAt = now or os.clock()
 	end
-
 	function GameAdapter.hasRiposteKeystone()
 		local owned = getOwnedSkillNodes()
 		return owned["ks_counter"] == true
 	end
-
-	-- Feint own M1/Critical windup (M2) right before defensive action
 	function GameAdapter.tapFeint()
 		local now = os.clock()
 		if now - GameAdapter.lastFeintFireAt < 0.24 then return false end
@@ -1401,9 +1249,6 @@ do
 		end
 		return false
 	end
-
-	-- The game's packet signal is a plain linked list: disconnecting a node twice, or one that is already
-	-- cut off, detaches every listener added later. Repair the tail before touching it, disconnect once.
 	function GameAdapter.connectVisualPacket(fn)
 		local signal = GameAdapter.VisualPacket and GameAdapter.VisualPacket.OnClientEvent
 		if not signal then return nil end
@@ -1428,8 +1273,6 @@ do
 			end,
 		}
 	end
-
-	-- Edge-triggered Block Raise (Parry)
 	function GameAdapter.pressBlock(holdSec, needFeintFirst, opts)
 		GameAdapter.init()
 		local now = os.clock()
@@ -1440,41 +1283,31 @@ do
 		local isGuardOnly   = (type(opts) == "table" and opts.guardOnly == true)
 		local wasSwinging   = (type(opts) == "table" and opts.wasSwinging == true)
 		local nextHitEta    = (type(opts) == "table" and tonumber(opts.hitEta)) or 0.08
-
-		-- If our own block is still active and next hit lands strictly INSIDE our existing parry window
-		-- (or we are holding a static guard fallback), extend smoothly without burning another packet!
 		if GameAdapter.ourBlockHeld then
 			local heldAge = now - GameAdapter.ourBlockDownAt
 			if (not isBlockBypass) and (isGuardOnly or (heldAge + math.max(nextHitEta, 0)) < (effWin - 0.045)) then
 				GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, now + targetHold)
 				return true, isGuardOnly and "guard_extended" or "extended_fresh"
 			end
-			-- Drop stale guard first; if we have > 25ms margin, let the next frame raise Block(true)
-			-- in a distinct Networker flush so server clearly sees the falling + rising edge!
 			GameAdapter.releaseBlock("refresh_parry")
 			if nextHitEta > 0.025 then
 				return false, "refresh_drop"
 			end
 		end
-
 		if now - GameAdapter.lastBlockFireAt < AC_LIMITS.networker.minToggleGapSec then
 			return false, "rate_gap"
 		end
-
 		if needFeintFirst and S.parry.feintOwnSwing then
 			GameAdapter.tapFeint()
 		end
-
 		if not allowPacketNow() then
 			return false, "flood_guard"
 		end
-
 		GameAdapter.lastBlockFireAt = now
 		GameAdapter.ourBlockHeld = true
 		GameAdapter.ourBlockDownAt = now
 		GameAdapter.ourBlockSoftReleaseAt = now + targetHold
 		GameAdapter.ourBlockReleaseAt = now + targetHold + (type(opts) == "table" and tonumber(opts.extraHold) or 0)
-
 		local vk = GameAdapter.VirtualKeys
 		if vk and type(vk.Press) == "function" then
 			if type(vk.IsDown) == "function" and vk.IsDown("Block") then
@@ -1487,10 +1320,7 @@ do
 			GameAdapter.ourBlockHeld = false
 			return false, "no_adapter"
 		end
-
 		local myBlockAt = GameAdapter.ourBlockDownAt
-		-- While we cast or charge the server refuses a guard (Toji, 2 of 2 during Reversal Red). Stop the charge, and raise
-		-- the guard again the moment the cast is over if the hit is still to come
 		local casting = GameAdapter.castingState(GameAdapter.getLocalBehavior())
 		if casting then
 			if casting == "ChargingCE" then GameAdapter.letGo("Charge") end
@@ -1501,7 +1331,7 @@ do
 					local beh = GameAdapter.getLocalBehavior()
 					if not beh or beh:GetBehavior("Parry") ~= nil or beh:GetBehavior("Blocking") ~= nil then return end
 					if not GameAdapter.castingState(beh) then
-						if os.clock() - myBlockAt < 0.105 then continue end -- the first press may still be on its way
+						if os.clock() - myBlockAt < 0.105 then continue end
 						if not allowPacketNow() then return end
 						GameAdapter.ourBlockDownAt = os.clock()
 						GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, os.clock() + 0.18)
@@ -1513,7 +1343,6 @@ do
 					end
 				end
 			end)
-		-- Server drops 0ms Feint+Block pulses while Swing is canceling (~100ms RTT); confirm & re-pulse once if dropped
 		elseif (needFeintFirst or wasSwinging) and S.parry.feintOwnSwing then
 			task.delay(0.105, function()
 				if not isAliveEpoch() then return end
@@ -1541,19 +1370,14 @@ do
 		end
 		return true, isGuardOnly and "guard_raised" or "raised"
 	end
-
 	function GameAdapter.releaseBlock(reason)
 		if not GameAdapter.ourBlockHeld then return false end
 		local now = os.clock()
 		GameAdapter.ourBlockHeld = false
 		GameAdapter.ourBlockReleaseAt = 0
-
-		-- Rely on live replicated Behavior:HasCooldown("Block"/"Parry") in getDefenseState(),
-		-- applying only a tiny toggle debounce so we never self-lockout before follow-up swings.
 		if reason == "feint_cancel" or reason == "expired" then
 			GameAdapter.serverParryReadyAt = math.max(GameAdapter.serverParryReadyAt, now + 0.04)
 		end
-
 		local vk = GameAdapter.VirtualKeys
 		if vk and type(vk.Press) == "function" then
 			pcall(vk.Press, "Block", false)
@@ -1563,15 +1387,11 @@ do
 		GameAdapter.releaseSentAt = now
 		return true
 	end
-
-	-- The server drops a release that arrives while we are stunned and keeps us blocking, which blocks
-	-- dodges and new parries. Send it again until the block is really gone.
 	function GameAdapter.confirmRelease(now)
 		if not GameAdapter.releaseSentAt or GameAdapter.ourBlockHeld then return end
 		local beh = GameAdapter.getLocalBehavior()
 		local since = now - GameAdapter.releaseSentAt
 		if not beh or beh:GetBehavior("Blocking") == nil then
-			-- a block of ours can still arrive after its release, so keep an eye on it for a while
 			if since > 30 then GameAdapter.releaseSentAt = nil end
 		elseif since > ClientCtx.getWireRttMs() / 1000 + 0.05
 			and not UserInputService:IsKeyDown(Enum.KeyCode.F) and allowPacketNow()
@@ -1580,42 +1400,34 @@ do
 			pcall(function() GameAdapter.EntityPacket.Input:Fire("Block", false, {}) end)
 		end
 	end
-
-	-- A guard or a dash the server never ended keeps us "busy": no weapon change, no server change
 	function GameAdapter.unstick()
 		local beh, ep = GameAdapter.getLocalBehavior(), GameAdapter.EntityPacket
 		if not beh or not ep or not ep.Input or GameAdapter.ourBlockHeld then return end
 		if beh:GetBehavior("Blocking") ~= nil and not UserInputService:IsKeyDown(Enum.KeyCode.F) then
 			pcall(function() ep.Input:Fire("Block", false, {}) end)
 		end
-		if beh:GetBehavior("Dashing") ~= nil then -- the next dash ends the old one
+		if beh:GetBehavior("Dashing") ~= nil then
 			pcall(function() ep.Input:Fire("Dash", true, "W") end)
 			task.delay(0.06, function()
 				if isAliveEpoch() then pcall(function() ep.Input:Fire("Dash", false, "W") end) end
 			end)
 		end
 	end
-
-	-- Wall-checked Directional Roll Solver ("A" | "D" | "S" | "W")
-	-- Uses hrp.CollisionGroup + PerfectDodge exclusion filter so we never roll into solid walls or beams!
 	function GameAdapter.solveRollDirection(threatOrigin, threatDir, preferLateral)
 		local ch, hrp = GameAdapter.getLocalCharacter()
 		if not ch or not hrp then return "S" end
 		if not S.parry.directionalRoll then
-			-- Mirror ClientInput/Dash.luau held WASD direction instead of dropping player intent
 			if UserInputService:IsKeyDown(Enum.KeyCode.S) then return "S" end
 			if UserInputService:IsKeyDown(Enum.KeyCode.A) then return "A" end
 			if UserInputService:IsKeyDown(Enum.KeyCode.D) then return "D" end
 			if UserInputService:IsKeyDown(Enum.KeyCode.W) then return "W" end
 			return nil
 		end
-
 		local cf = hrp.CFrame
 		local look = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
 		local right = Vector3.new(cf.RightVector.X, 0, cf.RightVector.Z)
 		if look.Magnitude < 0.01 then look = Vector3.new(0, 0, -1) else look = look.Unit end
 		if right.Magnitude < 0.01 then right = Vector3.new(1, 0, 0) else right = right.Unit end
-
 		local lineVec = nil
 		if typeof(threatDir) == "Vector3" then
 			local flatDir = Vector3.new(threatDir.X, 0, threatDir.Z)
@@ -1629,14 +1441,12 @@ do
 		end
 		if not lineVec then lineVec = awayVec end
 		if not awayVec then awayVec = lineVec end
-
 		local dirMap = {
 			{ key = "D", vec = right },
 			{ key = "A", vec = -right },
 			{ key = "S", vec = -look },
 			{ key = "W", vec = look },
 		}
-
 		local rayParams = RaycastParams.new()
 		rayParams.FilterType = Enum.RaycastFilterType.Exclude
 		rayParams.RespectCanCollide = true
@@ -1648,37 +1458,29 @@ do
 			if world:FindFirstChild("Debris") then excl[#excl + 1] = world.Debris end
 		end
 		rayParams.FilterDescendantsInstances = excl
-
 		local hum = ch:FindFirstChildOfClass("Humanoid")
 		local moveUnit = (hum and hum.MoveDirection.Magnitude > 0.2) and hum.MoveDirection.Unit or nil
-
 		local bestKey = "D"
 		local bestScore = -1e9
 		for _, cand in ipairs(dirMap) do
 			local hit = Workspace:Raycast(hrp.Position, cand.vec * 11, rayParams)
 			local clearance = hit and (hit.Position - hrp.Position).Magnitude or 11
 			local score = clearance * 2.0
-			-- Hard-penalize tight walls (< 6 studs) so lateral bonus never forces rolling into solid geometry
 			if clearance < 6.0 then
 				score = score - (6.0 - clearance) * 8.0
 			end
-
 			if lineVec then
 				local absDotLine = math.abs(cand.vec:Dot(lineVec))
 				local dotAway = awayVec and cand.vec:Dot(awayVec) or 0
 				if preferLateral then
-					-- Beams / charges: get strictly perpendicular to line of fire first
 					score = score + (1.0 - absDotLine) * 14.0 + dotAway * 3.0
 				else
-					-- Melee / AoE: favor moving away from origin + off-axis from lunge vector (never into beam line)
 					score = score + dotAway * 8.0 + (1.0 - absDotLine) * 6.0
 				end
 			end
-
 			if moveUnit then
 				score = score + cand.vec:Dot(moveUnit) * 2.5
 			end
-
 			if score > bestScore then
 				bestScore = score
 				bestKey = cand.key
@@ -1686,18 +1488,14 @@ do
 		end
 		return bestKey
 	end
-
 	function GameAdapter.fireDodge(dirKey, needFeintFirst, opts)
 		GameAdapter.init()
 		local now = os.clock()
 		if now - GameAdapter.lastDashFireAt < 0.18 then
 			return false, "dash_rate_gap"
 		end
-
 		if GameAdapter.ourBlockHeld then
 			GameAdapter.releaseBlock("switch_to_dodge")
-			-- When we have > 32ms before impact, let Block(false) flush on its own 1/60s Networker frame
-			-- so the server clears guard state before receiving Dash(true) on the very next frame!
 			local hitEta = (type(opts) == "table" and tonumber(opts.hitEta)) or 0
 			if hitEta > 0.032 then
 				return false, "dodge_drop_block"
@@ -1710,11 +1508,9 @@ do
 		if not allowPacketNow() then
 			return false, "flood_guard"
 		end
-
 		local owned = getOwnedSkillNodes()
 		GameAdapter.lastDashFireAt = now
 		GameAdapter.serverDodgeReadyAt = now + ((owned["def_ghost"] == true) and 0.22 or 0.55)
-
 		local ep = GameAdapter.EntityPacket
 		if ep and ep.Input then
 			pcall(function()
@@ -1752,9 +1548,6 @@ do
 		end
 		return false, "no_adapter"
 	end
-
-	-- Utility / non-offensive abilities skipped by offensive Auto Skill rotation
-	-- (still castable explicitly via GameAdapter.fireHotbarMove("Veil" / "Simple Domain" / etc.))
 	local NON_OFFENSIVE_SKILLS = {
 		["Veil"]                      = true,
 		["Simple Domain"]             = true,
@@ -1767,7 +1560,6 @@ do
 		["Unseal"]                    = true,
 		["Arsenal"]                   = true,
 	}
-
 	local cachedConfigCosts = nil
 	local function getSkillCastCost(skillName)
 		if cachedConfigCosts == nil then
@@ -1784,23 +1576,17 @@ do
 		local entry = type(cachedConfigCosts) == "table" and cachedConfigCosts[skillName]
 		return (type(entry) == "table" and tonumber(entry.Cast)) or 0
 	end
-
 	local function isAbilityToolReady(tool, offensiveOnly)
 		if not tool or not tool.Parent or not tool:IsA("Tool") then return false end
 		if tool:GetAttribute("WeaponClass") == nil then return false end
 		if offensiveOnly and NON_OFFENSIVE_SKILLS[tool.Name] then return false end
-
-		-- 1. Real server cooldown check (TitanHUD/init.luau:620-622)
 		local beh = GameAdapter.getLocalBehavior()
 		if beh then
-			-- HasCooldown adds "Cooldown" itself. With it in here too, no skill with a space in its name was ever cooling down
 			local cdKey = string.gsub(string.gsub(tool.Name, " and ", "And"), "%s", "")
 			if beh:HasCooldown(cdKey) or beh:HasCooldown(tool.Name) then
 				return false
 			end
 		end
-
-		-- 2. Real Cursed Energy affordability check (TitanHUD/init.luau:821-828)
 		local castCost = getSkillCastCost(tool.Name)
 		if castCost > 0 then
 			local totalCe = (tonumber(LocalPlayer:GetAttribute("CursedEnergy")) or 0)
@@ -1809,8 +1595,6 @@ do
 				return false
 			end
 		end
-
-		-- 3. Zone / Vessel unlock gate (TitanHUD/init.luau:830-846, 903-911)
 		local zoneNeed = tonumber(tool:GetAttribute("ZoneNeed"))
 		if zoneNeed and (tonumber(LocalPlayer:GetAttribute("Zone")) or 0) + 0.001 < zoneNeed
 			and LocalPlayer:GetAttribute("ZoneOverdrive") ~= true
@@ -1826,9 +1610,6 @@ do
 		end
 		return true
 	end
-
-	-- Fire an ability Tool through the exact ClientInput path (ClientInput/init.luau:49-57):
-	-- Aim at targetPos -> EntityPacket.Input:Fire("Ability", true, tool) -> release HoldKey if applicable
 	local function triggerAbilityTool(tool, targetPos)
 		if not allowPacketNow() then return false end
 		local ep = GameAdapter.EntityPacket
@@ -1848,7 +1629,6 @@ do
 			end)
 			return true
 		end
-		-- Fallback: TitanHUD EquipTool path triggers ClientInput.onChildAdded
 		local _, _, hum = GameAdapter.getLocalCharacter()
 		if hum then
 			local ok = pcall(function() hum:EquipTool(tool) end)
@@ -1856,7 +1636,6 @@ do
 		end
 		return false
 	end
-
 	function GameAdapter.fireHotbarMove(moveName, targetPos)
 		GameAdapter.init()
 		if not moveName or moveName == "" then return false end
@@ -1874,7 +1653,6 @@ do
 		end
 		return false
 	end
-
 	function GameAdapter.isMoveReady(moveName)
 		for _, container in ipairs({ LocalPlayer:FindFirstChildOfClass("Backpack"), LocalPlayer.Character }) do
 			local tool = container and container:FindFirstChild(moveName)
@@ -1882,8 +1660,6 @@ do
 		end
 		return false
 	end
-
-	-- Cooldown-aware, CE-checked, Aim-locked hotbar skill trigger (Slot 1..10, ClientInput/TitanHUD v1301)
 	function GameAdapter.fireHotbarSlot(slotNum, targetPos)
 		GameAdapter.init()
 		local s = tonumber(slotNum)
@@ -1904,9 +1680,7 @@ do
 			if matchedTool then break end
 		end
 		if not matchedTool or not isAbilityToolReady(matchedTool, true) then return false end
-		-- Not attacks: Veil eats the energy, and an untamed shikigami starts its taming boss fight
 		if matchedTool.Name == "Veil" then return false end
-		-- Burst is saved for the combo breaker
 		if matchedTool.Name == "Burst" and S.parry.enabled and S.parry.comboBreaker then return false end
 		if matchedTool:GetAttribute("WeaponClass") == "Ten Shadows"
 			and not table.find(tostring(LocalPlayer:GetAttribute("TamedShadows") or ""):split(","), matchedTool.Name)
@@ -1918,8 +1692,6 @@ do
 		end
 		return false
 	end
-
-	-- Rate-guarded ClientInput action tap ("M1", "Critical", "Weapon", "Execute", "Carry", "CursedSense")
 	function GameAdapter.tapAction(actionName, fallbackDownArg, fallbackUpArg)
 		GameAdapter.init()
 		if type(actionName) ~= "string" or actionName == "" then return false end
@@ -1948,8 +1720,6 @@ do
 		end
 		return false
 	end
-
-	-- One punch at a point, without the camera
 	function GameAdapter.strikeAt(pos)
 		GameAdapter.init()
 		local ep = GameAdapter.EntityPacket
@@ -1966,8 +1736,6 @@ do
 		end)
 		return true
 	end
-
-	-- Rate-guarded continuous hold action (e.g. "Charge" Cursed Energy)
 	function GameAdapter.setHoldAction(actionName, wantDown)
 		GameAdapter.init()
 		local cur = GameAdapter.heldActions[actionName] == true
@@ -1987,17 +1755,8 @@ do
 		return false
 	end
 end
-
--- ============================================================================
--- FLUFFY (CALAMITY) — 03 VERIFIED ANIMATION CATALOG (PlaceVersion 1321)
--- Verified against live v1321 DataModel (892 instances / 653 unique IDs) + Titan.WeaponStats.K.HitAt
--- Data only, no functions: the lookups live in 04b_catalog_lookup.lua. tools/check_catalog.py checks it.
--- Coverage: 208 Attack IDs | 4 Counter Stances | 445 Non-Threat IDs (0 overlaps, 657 unique)
--- ============================================================================
 local AnimCatalog = {}
 ClientCtx.AnimCatalog = AnimCatalog
-
--- Aligned to ReplicatedStorage.Titan.WeaponStats.Baked.Reach
 AnimCatalog.WEAPON_REACH = {
 	["Axe"] = 9.0,
 	["Feral"] = 7.0,
@@ -2012,20 +1771,17 @@ AnimCatalog.WEAPON_REACH = {
 	["Tanto"] = 7.0,
 	["ThousandMiles"] = 9.8,
 }
-
 AnimCatalog.WEAPON_RANGE = {
 	["Bow"] = 140.0,
 	["DualPistols"] = 78.0,
 	["Glock"] = 72.0,
 }
-
 AnimCatalog.COUNTER_STANCES = {
 	["113368956609338"] = { src = "Strength:CounterKick_Stance", duration = 1.05 },
-	["97402316773511"] = { src = "Mantis:Guard_Stance", duration = 1.60 }, -- Config.Mantis.Guard.For = 1.6
+	["97402316773511"] = { src = "Mantis:Guard_Stance", duration = 1.60 },
 	["138275599181329"] = { src = "Mahoraga:Brace_Stance", duration = 0.5833 },
 	["73194086690704"] = { src = "Katana:MoonGuard_Pose", duration = 0.85 },
 }
-
 AnimCatalog.ATTACKS = {
 	["123140303330874"] = { src = "Axe:ClawSlam", cat = "weapon_skill", hitAt = 0.81, len = 1.7, reach = 12.0, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["85179806198173"] = { src = "Axe:Critical", cat = "weapon_heavy", hitAt = 0.817, len = 1.3715, reach = 11.5, width = 9.0, shape = "lane", resp = "parry", guardbreak = true },
@@ -2036,49 +1792,45 @@ AnimCatalog.ATTACKS = {
 	["81091404480589"] = { src = "BloodManipulation:BloodEdge", cat = "skill_melee", hitAt = 0.145, len = 1.4333, reach = 12.0, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.488, 0.905 } },
 	["97306678859152"] = { src = "BloodManipulation:CrimsonBinding_Squeeze", cat = "skill_ranged", hitAt = 0.45, len = 2.0667, reach = 22.0, width = 7.0, shape = "ray", resp = "parry", deferProjectile = true },
 	["124525089567846"] = { src = "BloodManipulation:CrimsonBinding_Throw", cat = "skill_ranged", hitAt = 0.3, len = 1.7333, reach = 24.0, width = 7.0, shape = "ray", resp = "parry", deferProjectile = true },
-	["85167536180124"] = { src = "BloodManipulation:PiercingBlood", cat = "skill_beam", hitAt = 0.60, len = 1.4667, reach = 200.0, width = 6.5, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true }, -- logs 2026-12-29, PV1339-1347, n=35, 11 users (was 0.96)
+	["85167536180124"] = { src = "BloodManipulation:PiercingBlood", cat = "skill_beam", hitAt = 0.60, len = 1.4667, reach = 200.0, width = 6.5, shape = "ray", resp = "dodge", unparryable = true, preferLateral = true },
 	["87843886115166"] = { src = "BloodManipulation:TwinStreams", cat = "skill_ranged", hitAt = 0.367, len = 0.9667, reach = 18.0, width = 9.0, shape = "cone", resp = "parry", deferFarProjectile = true },
 	["93580845880082"] = { src = "Bow:Shot", cat = "weapon_ranged", hitAt = 0.2333, len = 0.4833, reach = 18.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
 	["90620047760829"] = { src = "Combat:AirKick", cat = "weapon_aerial", hitAt = 0.667, len = 1.8333, reach = 10.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true, deferFarProjectile = true },
 	["97166322724397"] = { src = "Combat:AssassinateAttacker", cat = "skill_grab", hitAt = 0.3, len = 1.4333, reach = 9.5, width = 7.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["118869594622349"] = { src = "Combat:ChokeGrab", cat = "skill_grab", hitAt = 0.28, len = 0.8333, reach = 8.5, width = 6.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
-	["96976454821893"] = { src = "Curse_Centipede:Bite", cat = "curse", hitAt = 0.4, len = 1, reach = 9.5, width = 6.5, shape = "lane", resp = "parry", maxUp = 4 }, -- logs 2026-12-28, PV1339-1345, 3 of 17 from above, 50 of 77 level
+	["96976454821893"] = { src = "Curse_Centipede:Bite", cat = "curse", hitAt = 0.4, len = 1, reach = 9.5, width = 6.5, shape = "lane", resp = "parry", maxUp = 4 },
 	["93560530128633"] = { src = "Curse_Centipede:Rear", cat = "curse", hitAt = 0.95, len = 1.55, reach = 8.5, width = 8.5, shape = "circle", resp = "dodge" },
-	["131402032639334"] = { src = "Curse_Centipede:Thrash", cat = "curse", hitAt = 0.36, len = 1.4, reach = 8.0, width = 8.0, shape = "circle", resp = "parry", multiHits = { 0.7, 1.04 }, maxUp = 4 }, -- logs 2026-12-28, PV1339-1345, 1 of 13 from above
-	["135198146086115"] = { src = "Curse_FlyHead:Bite", cat = "curse", hitAt = 0.44, len = 1, reach = 11.5, width = 7.5, shape = "lane", resp = "parry", maxUp = 4 }, -- logs 2026-12-28, PV1339-1345, from 4+ studs above 21 of 318 presses met a hit, level 157 of 212
-	["111670069922598"] = { src = "Curse_Mantis:Combo", cat = "curse", hitAt = 0.36, len = 1.7, reach = 11.5, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.76, 1.18 }, lowYield = true }, -- logs 2026-12-28, PV1339-1345, 34 presses, 2 met a hit
+	["131402032639334"] = { src = "Curse_Centipede:Thrash", cat = "curse", hitAt = 0.36, len = 1.4, reach = 8.0, width = 8.0, shape = "circle", resp = "parry", multiHits = { 0.7, 1.04 }, maxUp = 4 },
+	["135198146086115"] = { src = "Curse_FlyHead:Bite", cat = "curse", hitAt = 0.44, len = 1, reach = 11.5, width = 7.5, shape = "lane", resp = "parry", maxUp = 4 },
+	["111670069922598"] = { src = "Curse_Mantis:Combo", cat = "curse", hitAt = 0.36, len = 1.7, reach = 11.5, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.76, 1.18 }, lowYield = true },
 	["80170951145591"] = { src = "Curse_Mantis:Hurl", cat = "curse", hitAt = 0.4, len = 2.2, reach = 14.0, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["119988279398477"] = { src = "Curse_Mantis:Lunge", cat = "curse", hitAt = 0.72, len = 1.35, reach = 21.0, width = 7.5, shape = "lane", resp = "parry" },
 	["136115627456617"] = { src = "Curse_Mantis:Reap", cat = "curse", hitAt = 0.78, len = 1.7, reach = 18.0, width = 14.0, shape = "cone", resp = "parry", guardbreak = true },
-	["117130273344805"] = { src = "Curse_Mantis:Slash", cat = "curse", hitAt = 0.5, len = 1.1, reach = 11.5, width = 7.5, shape = "lane", resp = "parry", lowYield = true }, -- logs 2026-12-28, PV1339-1345, 51 presses level with it, 1 met a hit
-	-- Rat (Config.Rat): the client dump has no server hit timing for these, so hitAt is DERIVED, not verified.
-	-- Bite/Pounce/Frenzy use the engine's own dynamic-fallback ratio (clipLen * 0.42, clamped 0.22..0.54).
-	-- Breath uses the replicator's own mist window (Rat.luau: Time default 0.85, first damage tick Every = 0.2).
-	-- Reach/shape come from Config.Rat (Bite.Reach 1.8 / Max 4.5, Pounce.Radius 4.5, Frenzy.Max 4, Breath.Reach 11 / Angle 38).
-	["80059071345192"] = { src = "Curse_Rat:Bite", cat = "curse", hitAt = 0.48, len = 1.15, reach = 4.5, width = 6.0, shape = "lane", resp = "parry", maxUp = 4 }, -- logs 2026-12-28, PV1339-1345, 0 of 27 from above, 3 of 5 level
-	["136151473774924"] = { src = "Curse_Rat:Pounce", cat = "curse", hitAt = 0.89, len = 1.5, reach = 4.5, width = 4.5, shape = "circle", resp = "parry" }, -- logs 2026-12-29, PV1339-1347, n=151, 22 users (was 0.54)
-	["118324493442726"] = { src = "Curse_Rat:Breath", cat = "curse", hitAt = 0.75, len = 2.0, reach = 14.0, width = 11.172, shape = "cone", resp = "dodge", unparryable = true, multiHits = { 0.96, 1.18, 1.40 } }, -- 36 guards on time, 36 hits, 14 users; logs 2026-12-28, PV1339-1345, n=18: four ticks, was 0.20 (Exhale marker 0.72)
-	["122106435046245"] = { src = "Curse_Rat:Frenzy", cat = "curse", hitAt = 0.36, len = 1.8, reach = 4.0, width = 4.0, shape = "circle", resp = "parry", multiHits = { 0.72, 1.10 }, maxUp = 4 }, -- logs 2026-12-28, PV1339-1345, n=12 and its three Bite markers, was 0.54
+	["117130273344805"] = { src = "Curse_Mantis:Slash", cat = "curse", hitAt = 0.5, len = 1.1, reach = 11.5, width = 7.5, shape = "lane", resp = "parry", lowYield = true },
+	["80059071345192"] = { src = "Curse_Rat:Bite", cat = "curse", hitAt = 0.48, len = 1.15, reach = 4.5, width = 6.0, shape = "lane", resp = "parry", maxUp = 4 },
+	["136151473774924"] = { src = "Curse_Rat:Pounce", cat = "curse", hitAt = 0.89, len = 1.5, reach = 4.5, width = 4.5, shape = "circle", resp = "parry" },
+	["118324493442726"] = { src = "Curse_Rat:Breath", cat = "curse", hitAt = 0.75, len = 2.0, reach = 14.0, width = 11.172, shape = "cone", resp = "dodge", unparryable = true, multiHits = { 0.96, 1.18, 1.40 } },
+	["122106435046245"] = { src = "Curse_Rat:Frenzy", cat = "curse", hitAt = 0.36, len = 1.8, reach = 4.0, width = 4.0, shape = "circle", resp = "parry", multiHits = { 0.72, 1.10 }, maxUp = 4 },
 	["76088161360647"] = { src = "Curse_Serpent:Bite", cat = "curse", hitAt = 0.49, len = 1.15, reach = 15.0, width = 7.5, shape = "lane", resp = "parry" },
 	["72335489310804"] = { src = "Curse_Serpent:Coil", cat = "curse", hitAt = 0.36, len = 2.24, reach = 11.5, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["121866472311028"] = { src = "Curse_Serpent:Spit", cat = "skill_ranged", hitAt = 0.5, len = 1.1, reach = 26.0, width = 6.0, shape = "ray", resp = "parry", deferProjectile = true },
-	["80158729694011"] = { src = "Curse_Serpent:Whip", cat = "curse", hitAt = 0.64, len = 1.35, reach = 18.0, width = 7.0, shape = "lane", resp = "block" }, -- logs 2026-12-29: 0 parried, 52 blocked, 22 hits
+	["80158729694011"] = { src = "Curse_Serpent:Whip", cat = "curse", hitAt = 0.64, len = 1.35, reach = 18.0, width = 7.0, shape = "lane", resp = "block" },
 	["74769367821449"] = { src = "Curse_Spider:Bite", cat = "curse", hitAt = 0.5, len = 1.05, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
-	["106802717844798"] = { src = "Curse_Spider:Pounce", cat = "curse", hitAt = 0.86, len = 1.35, reach = 8.5, width = 8.5, shape = "circle", resp = "block" }, -- logs 2026-12-29: 0 parried, 13 blocked, 7 hits
+	["106802717844798"] = { src = "Curse_Spider:Pounce", cat = "curse", hitAt = 0.86, len = 1.35, reach = 8.5, width = 8.5, shape = "circle", resp = "block" },
 	["118900049975677"] = { src = "Curse_Spider:Slam", cat = "curse", hitAt = 0.72, len = 1.6, reach = 15.0, width = 12.0, shape = "circle", resp = "parry", guardbreak = true },
 	["80726661054920"] = { src = "Curse_Spider:Spray", cat = "skill_ranged", hitAt = 0.6, len = 2, reach = 26.0, width = 7.5, shape = "ray", resp = "parry", deferProjectile = true, multiHits = { 1, 1.4 } },
 	["79639527463299"] = { src = "Curse_Spider:Web", cat = "skill_ranged", hitAt = 0.62, len = 1.3, reach = 34.0, width = 7.5, shape = "ray", resp = "parry", deferProjectile = true },
-	["70670447622331"] = { src = "DisasterFlames:FireBlast_Cast", cat = "skill_ranged", hitAt = 0.84, len = 1.5, reach = 12.0, width = 8.5, shape = "cone", resp = "parry", deferProjectile = true, lowYield = true }, -- logs 2026-12-28, PV1339-1345, 61 presses, 11 met a hit
+	["70670447622331"] = { src = "DisasterFlames:FireBlast_Cast", cat = "skill_ranged", hitAt = 0.84, len = 1.5, reach = 12.0, width = 8.5, shape = "cone", resp = "parry", deferProjectile = true, lowYield = true },
 	["105885520781405"] = { src = "DisasterFlames:HeatedBurst", cat = "skill_melee", hitAt = 0.36, len = 1.2333, reach = 14.0, width = 9.0, shape = "lane", resp = "parry" },
 	["114956798738306"] = { src = "Domain:Disaster Flames:CoffinoftheIronMountain", cat = "domain", hitAt = 0.45, len = 0.8333, reach = 65.0, width = 65.0, shape = "circle", resp = "dodge", unparryable = true },
 	["89124265115072"] = { src = "Domain:Limitless:UnlimitedVoid", cat = "domain", hitAt = 0.3667, len = 0.6667, reach = 70.0, width = 70.0, shape = "circle", resp = "dodge", unparryable = true },
 	["88534068157670"] = { src = "Domain:Projection Sorcery:TimeCellMoonPalace", cat = "domain", hitAt = 0.1833, len = 0.3333, reach = 65.0, width = 65.0, shape = "circle", resp = "dodge", unparryable = true },
 	["92331929606114"] = { src = "Domain:Rika:AuthenticMutualLove", cat = "domain", hitAt = 0.45, len = 1.6667, reach = 65.0, width = 65.0, shape = "circle", resp = "dodge", unparryable = true },
 	["139865248758004"] = { src = "DualPistols:Critical", cat = "weapon_ranged", hitAt = 0.6, len = 1.25, reach = 78.0, width = 5.0, shape = "ray", resp = "parry", guardbreak = true, deferFarProjectile = true },
-	["109897397573410"] = { src = "DualPistols:M1_1", cat = "weapon_ranged", hitAt = 0.2, len = 0.85, reach = 78.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true, lowYield = true }, -- logs 2026-12-28, PV1339-1345, 34 presses, 4 met a hit
-	["123941658087022"] = { src = "DualPistols:M1_2", cat = "weapon_ranged", hitAt = 0.2, len = 0.85, reach = 78.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true, lowYield = true }, -- logs 2026-12-28, PV1339-1345, 28 presses, 0 met a hit
-	["132525400882417"] = { src = "DualPistols:M1_3", cat = "weapon_ranged", hitAt = 0.1, len = 0.7333, reach = 78.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true, lowYield = true }, -- logs 2026-12-28, PV1339-1345, 17 presses, 0 met a hit
-	["95443048065332"] = { src = "DualPistols:M1_4", cat = "weapon_ranged", hitAt = 0.1, len = 0.7333, reach = 78.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true, lowYield = true }, -- logs 2026-12-28, PV1339-1345, 13 presses, 1 met a hit
+	["109897397573410"] = { src = "DualPistols:M1_1", cat = "weapon_ranged", hitAt = 0.2, len = 0.85, reach = 78.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true, lowYield = true },
+	["123941658087022"] = { src = "DualPistols:M1_2", cat = "weapon_ranged", hitAt = 0.2, len = 0.85, reach = 78.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true, lowYield = true },
+	["132525400882417"] = { src = "DualPistols:M1_3", cat = "weapon_ranged", hitAt = 0.1, len = 0.7333, reach = 78.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true, lowYield = true },
+	["95443048065332"] = { src = "DualPistols:M1_4", cat = "weapon_ranged", hitAt = 0.1, len = 0.7333, reach = 78.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true, lowYield = true },
 	["98637520413602"] = { src = "Extinguishment:JudgementCross", cat = "skill_ranged", hitAt = 0.983, len = 1.4, reach = 22.0, width = 6.5, shape = "ray", resp = "parry", guardbreak = true, deferFarProjectile = true },
 	["76738655875828"] = { src = "Feral:M1_1", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
 	["131264225104702"] = { src = "Feral:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
@@ -2094,11 +1846,9 @@ AnimCatalog.ATTACKS = {
 	["98602345043730"] = { src = "General:TreeThrow", cat = "skill_ranged", hitAt = 1.25, len = 2.0833, reach = 18.0, width = 9.0, shape = "ray", resp = "parry", deferFarProjectile = true },
 	["94006091041374"] = { src = "Glock:DoubleShot", cat = "weapon_ranged", hitAt = 0.017, len = 1.1667, reach = 72.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true, multiHits = { 0.167 } },
 	["108196071946094"] = { src = "Glock:M1_1", cat = "weapon_ranged", hitAt = 0.2667, len = 0.4167, reach = 72.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
-	["99091954901506"] = { src = "Glock:M1_2", cat = "weapon_ranged", hitAt = 0.3167, len = 0.5, reach = 72.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true, lowYield = true }, -- logs 2026-12-28, PV1339-1345, 30 presses, 0 met a hit, the aim lock covers it
-	["72353314044400"] = { src = "Glock:M1_3", cat = "weapon_ranged", hitAt = 0.2167, len = 0.4667, reach = 72.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true, lowYield = true }, -- logs 2026-12-28, PV1339-1345, 18 presses, 0 met a hit
+	["99091954901506"] = { src = "Glock:M1_2", cat = "weapon_ranged", hitAt = 0.3167, len = 0.5, reach = 72.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true, lowYield = true },
+	["72353314044400"] = { src = "Glock:M1_3", cat = "weapon_ranged", hitAt = 0.2167, len = 0.4667, reach = 72.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true, lowYield = true },
 	["113098899713813"] = { src = "Glock:M1_4", cat = "weapon_ranged", hitAt = 0.35, len = 1.3167, reach = 72.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true },
-	-- InvertedSpear swings no longer exist as live Animation instances (the weapon now plays Tanto
-	-- clips), but these four IDs remain in Titan.WeaponStats.K.HitAt, so they stay cataloged.
 	["120771316739288"] = { src = "InvertedSpear:M1_1", cat = "weapon_m1", hitAt = 0.4, len = 0.7, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
 	["135179130211230"] = { src = "InvertedSpear:M1_2", cat = "weapon_m1", hitAt = 0.4, len = 0.7, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
 	["86316413570798"] = { src = "InvertedSpear:M1_3", cat = "weapon_m1", hitAt = 0.4167, len = 0.7, reach = 7.0, width = 6.5, shape = "lane", resp = "parry" },
@@ -2109,7 +1859,7 @@ AnimCatalog.ATTACKS = {
 	["113674790364890"] = { src = "Kamutoke:M1_3", cat = "weapon_m1", hitAt = 0.4167, len = 0.7333, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["87054292547448"] = { src = "Kamutoke:M1_4", cat = "weapon_m1", hitAt = 0.3167, len = 0.6667, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
 	["81261803191208"] = { src = "Katana/Fist/Feral:Aerial", cat = "weapon_aerial", hitAt = 0.583, len = 1.2333, reach = 9.5, width = 7.0, shape = "lane", resp = "parry", aerialDive = true },
-	["127944602337005"] = { src = "Katana:BattoDraw", cat = "skill_melee", hitAt = 1.07, len = 1.3, reach = 18.0, width = 8.0, shape = "lane", resp = "dodge", guardbreak = true, ignorePaused = true }, -- logs 2026-12-29: 1 parried of 18, 8 broken guards
+	["127944602337005"] = { src = "Katana:BattoDraw", cat = "skill_melee", hitAt = 1.07, len = 1.3, reach = 18.0, width = 8.0, shape = "lane", resp = "dodge", guardbreak = true, ignorePaused = true },
 	["123960549713219"] = { src = "Katana:Critical_Iai", cat = "weapon_heavy", hitAt = 0.645, len = 0.9333, reach = 18.0, width = 13.0, shape = "lane", resp = "parry", guardbreak = true },
 	["120284508523689"] = { src = "Katana:EveningMoon", cat = "skill_ranged", hitAt = 0.40, len = 0.7667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry", deferProjectile = true },
 	["97698435476800"] = { src = "Katana:FullMoon", cat = "skill_melee", hitAt = 0.217, len = 2.7833, reach = 12.0, width = 9.0, shape = "cone", resp = "parry", multiHits = { 0.5, 0.833, 1.467, 1.833, 2.133, 2.533 } },
@@ -2169,14 +1919,14 @@ AnimCatalog.ATTACKS = {
 	["129748702049155"] = { src = "Skill:Discharge:ChargePunch", cat = "skill_melee", hitAt = 0.352, len = 0.8, reach = 10.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
 	["98618656145856"] = { src = "Skill:Discharge:SweepFire", cat = "skill_ranged", hitAt = 0.352, len = 0.8, reach = 12.0, width = 8.0, shape = "cone", resp = "parry", deferProjectile = true },
 	["84415753100361"] = { src = "Skill:FistStorm:Storm", cat = "skill_melee", hitAt = 0.08, len = 0.5, reach = 12.0, width = 8.0, shape = "lane", resp = "parry", looped = true, multiHits = { 0.2, 0.32, 0.44 } },
-	["118318963404802"] = { src = "Skill:HeavenlyForks:Throw", cat = "skill_ranged", hitAt = 0.4, len = 0.9167, reach = 18.0, width = 5.2, shape = "ray", resp = "parry", deferFarProjectile = true, lowYield = true }, -- logs 2026-12-28, PV1339-1345, 26 presses, 1 met a hit
+	["118318963404802"] = { src = "Skill:HeavenlyForks:Throw", cat = "skill_ranged", hitAt = 0.4, len = 0.9167, reach = 18.0, width = 5.2, shape = "ray", resp = "parry", deferFarProjectile = true, lowYield = true },
 	["80406198356392"] = { src = "Skill:Strength:BarrageSlam:AirReach", cat = "skill_grab", hitAt = 0.217, len = 0.75, reach = 12.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["136128444001420"] = { src = "Skill:Strength:Flurry:Attempt", cat = "skill_melee", hitAt = 0.3887, len = 0.8833, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["90932812706545"] = { src = "Skill:Strength:Skyfall:Cast", cat = "skill_grab", hitAt = 0.5, len = 1.3167, reach = 14.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["89078348819435"] = { src = "Skill:Strength:Snapback:Down", cat = "skill_melee", hitAt = 0.3007, len = 0.6833, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["77923759256198"] = { src = "Skill:Strength:Snapback:Up", cat = "skill_melee", hitAt = 0.717, len = 1.8833, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["120430629126992"] = { src = "Skill:Strength:StoneThrow:Air", cat = "skill_ranged", hitAt = 0.4253, len = 0.9667, reach = 14.0, width = 8.0, shape = "ray", resp = "parry", deferFarProjectile = true },
-	["106543684004018"] = { src = "Skill:Strength:StoneThrow:Ground", cat = "skill_ranged", hitAt = 1.483, len = 1.5167, reach = 14.0, width = 8.0, shape = "ray", resp = "parry", deferFarProjectile = true }, -- logs 2026-12-28, PV1339-1345, n=9 at 1.494, spread 0.09, Release marker 1.483, was 0.50
+	["106543684004018"] = { src = "Skill:Strength:StoneThrow:Ground", cat = "skill_ranged", hitAt = 1.483, len = 1.5167, reach = 14.0, width = 8.0, shape = "ray", resp = "parry", deferFarProjectile = true },
 	["79483357195706"] = { src = "Skill:Strength:Upkick:Attempt", cat = "skill_melee", hitAt = 0.35, len = 0.6667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["111428852379781"] = { src = "Skill:Technique Extinguishment:Flight", cat = "skill_melee", hitAt = 0.17, len = 1.2167, reach = 14.0, width = 8.0, shape = "lane", resp = "parry" },
 	["122677797309770"] = { src = "SplitSoul:Critical", cat = "weapon_heavy", hitAt = 0.5, len = 1.6833, reach = 11.5, width = 9.0, shape = "lane", resp = "parry", gbHitIndex = 2, multiHits = { 1.25 } },
@@ -2193,7 +1943,7 @@ AnimCatalog.ATTACKS = {
 	["98239683829908"] = { src = "Strength:Aftershock", cat = "skill_aoe", hitAt = 0.42, len = 1.1, reach = 13.0, width = 13.0, shape = "circle", resp = "parry", blockBypass = true, guardbreak = true },
 	["76277202144858"] = { src = "Strength:AxeKick", cat = "skill_melee", hitAt = 0.62, len = 1.1833, reach = 10.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
 	["137317973840654"] = { src = "Strength:BarrageSlam_Ground", cat = "skill_melee", hitAt = 0.34, len = 1.3167, reach = 11.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true, condFollowup = true, multiHits = { 0.60, 0.98 } },
-	["97654122824200"] = { src = "Strength:BulletBarrage", cat = "skill_melee", hitAt = 0.46, len = 1.4667, reach = 11.0, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.62, 0.75, 0.86, 1.0 }, lowYield = true }, -- logs 2026-12-28, PV1339-1345, 16 presses, 0 met a hit
+	["97654122824200"] = { src = "Strength:BulletBarrage", cat = "skill_melee", hitAt = 0.46, len = 1.4667, reach = 11.0, width = 7.5, shape = "lane", resp = "parry", multiHits = { 0.62, 0.75, 0.86, 1.0 }, lowYield = true },
 	["119462565345744"] = { src = "Strength:CounterKick_Strike", cat = "skill_melee", hitAt = 0.25, len = 1.2667, reach = 10.0, width = 7.5, shape = "lane", resp = "parry" },
 	["109360387499163"] = { src = "Strength:CycloneSweep", cat = "skill_aoe", hitAt = 0.36, len = 4.9333, reach = 11.0, width = 11.0, shape = "circle", resp = "parry", multiHits = { 0.85, 1.35, 1.85 } },
 	["99551051517442"] = { src = "Strength:DivergentFist", cat = "skill_melee", hitAt = 0.87, len = 1.7833, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", gbHitIndex = 2, condFollowup = true, multiHits = { 1.20 } },
@@ -2238,7 +1988,6 @@ AnimCatalog.ATTACKS = {
 	["125533154447488"] = { src = "ThousandMiles:M1_2", cat = "weapon_m1", hitAt = 0.3, len = 0.5833, reach = 9.8, width = 6.5, shape = "lane", resp = "parry" },
 	["101881527397162"] = { src = "ThousandMiles:M1_3", cat = "weapon_m1", hitAt = 0.3167, len = 0.5833, reach = 9.8, width = 6.5, shape = "lane", resp = "parry" },
 	["132824928477057"] = { src = "ThousandMiles:M1_4", cat = "weapon_m1", hitAt = 0.2833, len = 0.5833, reach = 9.8, width = 6.5, shape = "lane", resp = "parry" },
-	-- Higuruma and the two curses added after v1328. Hit times are the markers of the clips, the reach is an estimate
 	["121373331353410"] = { src = "Gavel:M1_1", cat = "weapon_m1", hitAt = 0.378, len = 0.67, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
 	["84764100490738"] = { src = "Gavel:M1_2", cat = "weapon_m1", hitAt = 0.356, len = 0.67, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
 	["106215025571590"] = { src = "Gavel:M1_3", cat = "weapon_m1", hitAt = 0.378, len = 0.67, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
@@ -2253,9 +2002,7 @@ AnimCatalog.ATTACKS = {
 	["102313950471357"] = { src = "Curse_Wish:Hop", cat = "curse", hitAt = 1, len = 1.75, reach = 9.0, width = 9.0, shape = "circle", resp = "parry" },
 	["85264139010972"] = { src = "Curse_Wish:Spin", cat = "curse", hitAt = 0.5, len = 2.5, reach = 10.0, width = 10.0, shape = "circle", resp = "parry" },
 }
-
 AnimCatalog.NON_THREATS = {
-	-- guessed from the weapon until now: 337 presses, 41 met anything, never a hit traced to one (logs 2026-12-28, PV1339-1345)
 	["124924534617148"] = true, ["82234268300392"] = true, ["109738321681706"] = true, ["80716234630050"] = true, ["104783582220834"] = true, ["139392092466314"] = true,
 	["100269004539194"] = true, ["100530369380229"] = true, ["100534411949165"] = true, ["100545601744408"] = true, ["100612258077180"] = true, ["100717120906707"] = true,
 	["100741727713421"] = true, ["101006444082186"] = true, ["101033327997463"] = true, ["101431236295481"] = true, ["101444907136166"] = true, ["101454193355298"] = true,
@@ -2354,30 +2101,20 @@ AnimCatalog.NON_THREATS = {
 	["98834975462297"] = true, ["98852706971446"] = true, ["98854823656789"] = true, ["99099237199931"] = true, ["99208209344131"] = true, ["99250154253323"] = true,
 	["99328007375744"] = true, ["99338593010325"] = true, ["99457644625425"] = true, ["99512108767369"] = true, ["99740522706102"] = true,
 }
-
--- FLUFFY (CALAMITY) 04 DIAGNOSTICS: what the script saw and did, kept on disk and sent to the developer in batches.
--- Shared between Beverly scripts: only the CONFIG block below belongs to one game.
--- Disclosed on the Settings toggle and switched off there. Never records chat, other players' names, or anything secret.
 do (function()
 	local ClientCtx = ClientCtx or rawget(_G, "__ClientCtxNS")
 	local CONFIG = {
 		script = "Calamity",
 		folder = "Fluffy/Calamity",
-		-- A relay that commits each batch to a private GitHub repo (worker.js). "" keeps the logs on this device only.
-		-- Never paste a webhook or token here: anyone can read it from the script
 		endpoint = "https://fluffy-diagnostics.bevanalqa.workers.dev",
 	}
 	local Diag = { enabled = true, sent = 0, failed = 0, pending = 0 }
 	ClientCtx.Diag = Diag
-
 	local Players, HttpService = game:GetService("Players"), game:GetService("HttpService")
 	local RunService, UserInputService = game:GetService("RunService"), game:GetService("UserInputService")
 	local LocalPlayer = Players.LocalPlayer
 	local alive = ClientCtx.isAliveEpoch or ClientCtx.isAlive
 	local EVERY, CHECKPOINT, MAX_EVENTS, MAX_BYTES, KEEP_FILES, KEEP_UNSENT, PER_SECOND = 120, 30, 1500, 1800000, 30, 20, 40
-
-	--[[pure]]
-	-- One event kind going wild must not push everything else out of the buffer
 	local function allow(rates, name, now, limit)
 		local rate = rates[name]
 		if not rate or now - rate.at >= 1 then
@@ -2387,7 +2124,6 @@ do (function()
 		rate.count = rate.count + 1
 		return rate.count <= limit
 	end
-	-- A Discord webhook message with the log attached as a file
 	local function multipart(boundary, message, filename, content)
 		return table.concat({
 			"--" .. boundary,
@@ -2404,13 +2140,10 @@ do (function()
 			"",
 		}, "\r\n")
 	end
-	-- Other players stay anonymous even where a name is part of a longer text. names: user names and ids, any word.
-	-- shown: display names, whole text only, because "Katana" can be a display name too
 	local function mask(text, names, shown)
 		if shown[text] then return "player" end
 		return (text:gsub("[%w_]+", names))
 	end
-	-- Whatever was logged comes out as something JSON can carry: short numbers, valid text, no loops
 	local function tidy(value, depth, names, shown)
 		local kind = type(value)
 		if kind == "number" then
@@ -2428,7 +2161,7 @@ do (function()
 		if depth > 9 then return "..." end
 		local count, out = 0, {}
 		for _ in pairs(value) do count = count + 1 end
-		local list = count == #value -- holes or mixed keys would break the encoder
+		local list = count == #value
 		for k, v in pairs(value) do
 			if not list then
 				k = tostring(k)
@@ -2438,10 +2171,8 @@ do (function()
 		end
 		return out
 	end
-	--[[/pure]]
-
 	local buffer, bytes, dropped, suppressed, part, worth, dirty = {}, 0, 0, 0, 0, false, false
-	local spent = 0 -- seconds the logger itself used since the last env record
+	local spent = 0
 	local rates, tallies, inFlight = {}, {}, {}
 	local session = HttpService:GenerateGUID(false):sub(1, 8)
 	local started = os.clock()
@@ -2449,7 +2180,6 @@ do (function()
 	local prefs = CONFIG.folder .. "/diagnostics.json"
 	pcall(function() Diag.enabled = HttpService:JSONDecode(readfile(prefs)).off ~= true end)
 	Diag.hasEndpoint = CONFIG.endpoint:find("^https://") ~= nil
-
 	local names, shown = {}, {}
 	local function anonymous(player)
 		if player == LocalPlayer then return end
@@ -2458,12 +2188,9 @@ do (function()
 	for _, player in ipairs(Players:GetPlayers()) do anonymous(player) end
 	ClientCtx.regConn(Players.PlayerAdded:Connect(anonymous))
 	shown[LocalPlayer.DisplayName] = nil
-
 	local dir, outbox = CONFIG.folder .. "/diag", CONFIG.folder .. "/outbox"
 	local canFile = type(writefile) == "function" and type(makefolder) == "function" and type(isfolder) == "function"
 	local canList = canFile and type(listfiles) == "function" and type(delfile) == "function" and type(isfile) == "function"
-
-	-- every file the logger owns, oldest first
 	local function files(folder)
 		local list = {}
 		if canList and isfolder(folder) then
@@ -2489,7 +2216,6 @@ do (function()
 			for i = 1, #list - limit do remove(folder, list[i]) end
 		end)
 	end
-
 	local function header(number)
 		local executor
 		if type(identifyexecutor) == "function" then pcall(function() executor = identifyexecutor() end) end
@@ -2503,16 +2229,11 @@ do (function()
 			utc = os.date("!%Y-%m-%dT%H:%M:%SZ"), uptime = os.clock() - started,
 		}
 	end
-
-	-- number: which batch of this session this is, what the analyzer tells copies apart by. Every event is text already,
-	-- so even a full batch costs no frame
 	local function encode(number)
 		local ok, head = pcall(HttpService.JSONEncode, HttpService, tidy(header(number)))
 		if not ok then Diag.lastError = tostring(head) return nil end
 		return ('{"header":%s,"dropped":%d,"suppressed":%d,"events":[%s]}'):format(head, dropped, suppressed, table.concat(buffer, ","))
 	end
-
-	-- event: a short name. data: a small flat table. important: true when the batch is worth sending
 	function Diag.log(event, data, important)
 		if not Diag.enabled or ClientCtx.Unloaded then return end
 		local now = os.clock()
@@ -2523,7 +2244,6 @@ do (function()
 		if ok then
 			bytes += #text + 1
 			buffer[#buffer + 1] = text
-			-- the relay refuses more than 2 MB: the oldest go, a tenth at a time
 			if #buffer > MAX_EVENTS or bytes > MAX_BYTES then
 				local gone = math.max(#buffer // 10, 1)
 				for i = 1, gone do bytes -= #buffer[i] + 1 end
@@ -2537,13 +2257,9 @@ do (function()
 		end
 		spent += os.clock() - now
 	end
-
-	-- things too frequent to log one by one, summed into the next env record
 	function Diag.tally(name, amount)
 		tallies[name] = (tallies[name] or 0) + (amount or 1)
 	end
-
-	-- A batch leaves the outbox only once the other side took it, so a failed send is tried again
 	local function post(name, content, note)
 		if not Diag.hasEndpoint or not send or inFlight[name] then return end
 		inFlight[name] = true
@@ -2551,7 +2267,7 @@ do (function()
 		local message = HttpService:JSONEncode({
 			content = ("%s v%s, %s (%d), %s"):format(CONFIG.script, ClientCtx.Version, LocalPlayer.Name, LocalPlayer.UserId, note),
 		})
-		task.spawn(function() -- not registered: the last batch has to survive Unload
+		task.spawn(function()
 			local ok, reply = pcall(send, {
 				Url = CONFIG.endpoint, Method = "POST",
 				Headers = { ["Content-Type"] = "multipart/form-data; boundary=" .. boundary },
@@ -2567,8 +2283,6 @@ do (function()
 			end
 		end)
 	end
-
-	-- batches from before: a failed send, or what was saved before a crash or kick
 	local function resend()
 		if not Diag.enabled or not Diag.hasEndpoint or not canList or type(readfile) ~= "function" then return end
 		local tried = 0
@@ -2581,7 +2295,6 @@ do (function()
 			end
 		end
 	end
-
 	function Diag.flush()
 		if not Diag.enabled or #buffer == 0 or not worth then return end
 		part += 1
@@ -2597,20 +2310,17 @@ do (function()
 		end
 		pcall(remove, outbox, "partial_" .. session .. ".json")
 	end
-
-	-- a crash or a kick runs no cleanup, so what is not sent yet is put on disk now and then
 	local function checkpoint()
 		if not Diag.enabled or not Diag.hasEndpoint or not dirty or not worth then return end
 		dirty = false
-		local content = encode(part + 1) -- the batch that would have gone out next
+		local content = encode(part + 1)
 		if content then keep(outbox, "partial_" .. session .. ".json", content, KEEP_UNSENT) end
 	end
-
 	function Diag.setEnabled(on)
 		Diag.enabled = on
 		if not on then
 			buffer, bytes, worth, dirty, Diag.pending = {}, 0, false, false, 0
-			pcall(function() for _, name in ipairs(files(outbox)) do remove(outbox, name) end end) -- nothing queued may still go out
+			pcall(function() for _, name in ipairs(files(outbox)) do remove(outbox, name) end end)
 		end
 		pcall(function()
 			if not isfolder("Fluffy") then makefolder("Fluffy") end
@@ -2618,15 +2328,11 @@ do (function()
 			writefile(prefs, HttpService:JSONEncode({ off = not on }))
 		end)
 	end
-
-	-- One line for the menu, so it is always visible what happens with the data
 	function Diag.describe()
 		if not Diag.enabled then return "Diagnostics off" end
 		if not Diag.hasEndpoint then return ("Saved on this device, %d waiting"):format(Diag.pending) end
 		return ("Sent %d, failed %d, %d waiting"):format(Diag.sent, Diag.failed, Diag.pending)
 	end
-
-	-- For what the script catches with pcall: each distinct message once
 	local reported = {}
 	function Diag.error(where, text)
 		text = tostring(text)
@@ -2634,7 +2340,6 @@ do (function()
 		reported[where] = text
 		Diag.log("error", { where = tostring(where), text = text }, true)
 	end
-
 	local function every(seconds, fn)
 		task.spawn(function()
 			while alive() do
@@ -2645,14 +2350,12 @@ do (function()
 			end
 		end)
 	end
-	-- keeps a menu label up to date with describe()
 	function Diag.show(label)
 		every(5, function()
 			local text = Diag.describe()
 			if label.Text ~= text then label:SetText(text) end
 		end)
 	end
-	-- frame rate and ping, so a late press can be told apart from a slow machine
 	local frames, total, worst = 0, 0, 0
 	ClientCtx.regConn(RunService.Heartbeat:Connect(function(dt)
 		frames, total, worst = frames + 1, total + dt, math.max(worst, dt)
@@ -2661,19 +2364,10 @@ do (function()
 		local ok, value = pcall(function() return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue() end)
 		return ok and value or nil
 	end
-	-- SAMPLES: what is needed to correct a catalog. The moment we are hit or defend, every attacker near us is written
-	-- down with the clips it plays (AnimationId, how far into the clip) and where we stand seen from it. Damage and the
-	-- attacker's clip reach us after the same delay, so that position is the real hit time, whatever the ping.
-	-- While somebody is close, each attack is followed from its start: where we stood at the cast, when we entered and left
-	-- its catalog hitbox, and the way in between ("trail"). That tells a wrong hitbox from walking into a right one late.
-	-- An attack that passes its hit time without touching us is written down as "clear", one that stops before it as "cut"
-	-- (a feint): hits show how large a hitbox is at least, clears show where it ends.
-	-- ClientCtx.catalogEntry(id), when there is one, says what the catalog holds: a table, or the name of a list
 	local RADIUS, MAX_ATTACKERS, MAX_CLIPS, FLAT = 45, 6, 4, Vector3.new(1, 0, 1)
 	local quiet = { [Enum.AnimationPriority.Core] = true, [Enum.AnimationPriority.Idle] = true, [Enum.AnimationPriority.Movement] = true }
 	local cards, lastSample, lastLook, lastPress, lastHit, minGap = {}, -10, -10, nil, -10, 0.05
 	local function sincePress(now) return lastPress and now - lastPress end
-	-- what is known about a clip, read once
 	local function card(id, track)
 		local found = cards[id]
 		if found then return found end
@@ -2691,7 +2385,6 @@ do (function()
 		return found
 	end
 	local trails = setmetatable({}, { __mode = "k" })
-	-- the clips one attacker plays. Walking and idling only count when nothing else plays
 	local function clips(animator)
 		local loud, soft = {}, {}
 		for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
@@ -2705,9 +2398,8 @@ do (function()
 		end
 		return #loud > 0 and loud or soft, #loud > 0
 	end
-	-- who could attack us. Looked up twice a second in a fight and every 2 s else, the list is shared by everything below
 	local near, nearAt = {}, -10
-	local homes = setmetatable({}, { __mode = "k" }) -- the folders characters live in, ours first
+	local homes = setmetatable({}, { __mode = "k" })
 	local function attackers(root)
 		if os.clock() - nearAt < (os.clock() - lastSample < 12 and 0.5 or 2) then return near end
 		nearAt = os.clock()
@@ -2732,8 +2424,6 @@ do (function()
 				model = model.Parent
 			end
 		end
-		-- a crowded map fills that query before it reaches everybody, so the folders of characters are read as well.
-		-- Some games put the rig that attacks inside the enemy's model
 		homes[LocalPlayer.Character.Parent] = true
 		for home in pairs(homes) do
 			local members = home:GetChildren()
@@ -2750,13 +2440,11 @@ do (function()
 		near = list
 		return near
 	end
-	-- a boss changes its timing with its phase: health left and whatever the game calls it on the model
 	local PHASE = { "phase", "stage", "enrag", "rage", "awaken", "mode", "form" }
 	local function condition(foe)
 		if not foe.model then return nil end
 		local out = {}
 		if foe.body:IsA("Humanoid") and foe.body.MaxHealth > 0 then out.hp = foe.body.Health / foe.body.MaxHealth end
-		-- the models of this game are named by a random id, so a boss is only known by its attribute
 		if foe.who ~= "player" then
 			local boss = foe.model:GetAttribute("Boss") or foe.model:GetAttribute("BossId")
 			if type(boss) == "string" then out.boss = boss end
@@ -2769,20 +2457,16 @@ do (function()
 		end
 		return out
 	end
-	-- the space between an attacker and us, in studs, seen from the attacker
 	local function space(foe, root)
 		local base = foe.base
 		local at, apart = base.CFrame:PointToObjectSpace(root.Position), (base.Position - root.Position) * FLAT
 		local drift = base.CFrame:VectorToObjectSpace(root.AssemblyLinearVelocity - base.AssemblyLinearVelocity)
 		return {
 			who = foe.who, scale = foe.scale, size = foe.size, dist = at.Magnitude, ahead = -at.Z, side = at.X, up = at.Y,
-			-- where the next moment takes us: with lag the server saw us a little further back along this
 			driftAhead = -drift.Z, driftSide = drift.X,
-			-- degrees between where we look and the attacker: a guard only covers the front
 			facing = apart.Magnitude > 0.1 and math.deg(math.acos(math.clamp((root.CFrame.LookVector * FLAT).Unit:Dot(apart.Unit), -1, 1))) or 0,
 		}
 	end
-	-- hit with nobody swinging: what moves or was put there around us, for areas and projectiles
 	local function suspects(root)
 		local params = OverlapParams.new()
 		params.FilterType, params.FilterDescendantsInstances, params.MaxParts = Enum.RaycastFilterType.Exclude, { LocalPlayer.Character }, 150
@@ -2801,8 +2485,8 @@ do (function()
 	end
 	function Diag.sample(outcome, extra)
 		local now = os.clock()
-		if not Diag.enabled or now - lastSample < minGap then return end -- one hit can be reported twice
-		if outcome == "hit" then -- by the health bar and by the server
+		if not Diag.enabled or now - lastSample < minGap then return end
+		if outcome == "hit" then
 			if now - lastHit < 0.15 then return end
 			lastHit = now
 		end
@@ -2819,7 +2503,6 @@ do (function()
 					list[#list + 1] = one
 				end
 			end
-			-- those who attack first, then the closest
 			table.sort(list, function(a, b)
 				if a.attacking ~= b.attacking then return a.attacking end
 				return a.dist < b.dist
@@ -2833,7 +2516,6 @@ do (function()
 		if not ok then Diag.lastError = tostring(err) end
 		spent += os.clock() - now
 	end
-	-- Follows the attacks around us, 20 times a second while somebody is within RADIUS
 	local waiting, lastClip = {}, setmetatable({}, { __mode = "k" })
 	local function inside(known, one)
 		if type(known) ~= "table" or not known.reach then return nil end
@@ -2847,7 +2529,6 @@ do (function()
 			trail = { id = id, who = foe.who, last = at, began = now - at / math.max(track.Speed, 0.05), held = 0, path = {}, slow = track.Speed, fast = track.Speed, after = before and now - before.when < 2 and before.id or nil }
 			trails[track], lastClip[foe.animator] = trail, { id = id, when = now }
 		end
-		-- a hold: the clip plays but stands still. took: real seconds since the cast, unlike the clip's own time
 		if trail.seen and at - trail.last < (now - trail.seen) * 0.1 then trail.held += now - trail.seen end
 		trail.took = now - trail.began
 		local one = space(foe, root)
@@ -2866,7 +2547,7 @@ do (function()
 		end
 		trail.last, trail.seen = at, now
 	end
-	local running = {} -- trails of clips that still play, to notice the ones that stop early
+	local running = {}
 	local function look()
 		local now = os.clock()
 		if not Diag.enabled or now - lastLook < minGap * 0.9 then return end
@@ -2875,7 +2556,7 @@ do (function()
 		if not root then return end
 		for i = #waiting, 1, -1 do
 			local one = waiting[i]
-			if math.abs(lastSample - one.seenAt) < 0.35 then table.remove(waiting, i) -- it did touch us, or we answered it
+			if math.abs(lastSample - one.seenAt) < 0.35 then table.remove(waiting, i)
 			elseif now - one.seenAt > 0.35 then
 				table.remove(waiting, i)
 				one.seenAt = nil
@@ -2904,11 +2585,9 @@ do (function()
 			end
 		end
 	end
-	-- call it when the script guards or dodges: an attack that then misses says nothing about its hitbox
 	function Diag.pressed()
 		lastPress = os.clock()
 	end
-	-- for scripts that name their events: what the server confirmed becomes a sample, DEF_* is our own press
 	local DEFENDED = { PARRY = "parry", PERFECT_PARRY = "parry", PERFECT_BLOCK = "parry", BLOCK = "block", PERFECT_DODGE = "dodge", EVADE = "dodge",
 		HIT = "hit", UNHANDLED_HIT = "hit", GUARD_BREAK = "hit", GUARDBREAK = "hit" }
 	function Diag.verdict(name)
@@ -2923,7 +2602,6 @@ do (function()
 		ClientCtx.regConn(hum.HealthChanged:Connect(function(new)
 			local lost = health - new
 			health = new
-			-- bleeding, burning and hunger take small bites
 			if lost > math.max(hum.MaxHealth * 0.015, 1) then Diag.sample("hit", { lost = lost, left = new, max = hum.MaxHealth }) end
 		end))
 	end
@@ -2931,7 +2609,6 @@ do (function()
 	ClientCtx.regConn(LocalPlayer.CharacterAdded:Connect(watch))
 	every(15, function()
 		if frames > 0 then
-			-- the logger watches its own cost and takes fewer samples when it goes over 1% of the time
 			local share = spent / total
 			minGap = share > 0.01 and math.min(minGap * 2, 1) or math.max(minGap / 2, 0.05)
 			local record = { fps = frames / total, worstMs = worst * 1000, ping = ping(), combatRtt = tonumber(LocalPlayer:GetAttribute("CombatRTT")), loggerMs = spent * 1000, loggerPct = share * 100 }
@@ -2956,24 +2633,10 @@ do (function()
 	ClientCtx.regConn(LocalPlayer.OnTeleport:Connect(function() Diag.flush() end))
 	ClientCtx.regCleanup(Diag.flush)
 end)() end
-
--- ============================================================================
--- FLUFFY (CALAMITY) — 04 VISUALPACKET REPLICATOR & PROJECTILE CATALOG (v1321)
--- Maps ReplicatedStorage.Utilities.Visuals.Replicator.* modules & Props phases
--- to deterministic windups, 3D projectile trajectories, AoEs, counters & cancels.
--- Supports per-Index `branches` & `byKind` dispatch so multi-mechanic modules
--- never spawn phantom threats on non-attack/post-hit VFX indices.
--- Data only, no functions: the lookups live in 04b_catalog_lookup.lua.
--- ============================================================================
 local ReplicatorCatalog = {}
 ClientCtx.ReplicatorCatalog = ReplicatorCatalog
-
 do
-	-- Verified Replicator Specifications (100% audited against PlaceVersion 1321)
 	ReplicatorCatalog.SPECS = {
-		-- ====================================================================
-		-- CORE COMBAT SIGNALS & OUTCOMES
-		-- ====================================================================
 		["Combat/Feint"]        = { kind = "feint" },
 		["Combat/Parry"]        = { kind = "outcome", outcome = "PARRY" },
 		["Combat/GuardFX"]      = { kind = "outcome", outcome = "GUARD_FX" },
@@ -2984,10 +2647,9 @@ do
 		["Combat/Indicator"]    = { kind = "indicator", critDelay = 0.36, normalDelay = 0.27, critReach = 12.0, normalReach = 9.0 },
 		["Combat/ChargedPunch"] = {
 			kind = "melee_tele", src = "Combat:ChargedPunch",
-			-- Do NOT pre-parry Index="Charge" (held up to 5s); trigger on Ready/Release only
 			branches = {
 				Charge  = { kind = "ignore" },
-				Ready   = { kind = "melee_tele", delay = 0.27, -- landed 0.14 s later than planned (n=72), was 0.15
+				Ready   = { kind = "melee_tele", delay = 0.27,
 					 reach = 10.0, width = 7.5, shape = "lane", resp = "parry" },
 				Release = { kind = "melee_tele", delay = 0.30, diveSpeed = 90, reach = 22.0, width = 7.5, shape = "lane", resp = "parry" },
 				End     = { kind = "cancel" },
@@ -3006,10 +2668,6 @@ do
 				End    = { kind = "cancel" },
 			},
 		},
-
-		-- ====================================================================
-		-- WEAPONS (LOCK-ONS, PROJECTILES, HEAVIES & RUN ATTACKS)
-		-- ====================================================================
 		["Weapons/Bow/Target"] = {
 			kind = "lockon", src = "Bow:AimLock", defaultTime = 0.25, range = 210, radius = 4.5, resp = "parry",
 			flightSpeed = 190,
@@ -3028,7 +2686,6 @@ do
 		["Weapons/Bow/Arrow"] = {
 			kind = "projectile", src = "Bow:Arrow",
 			windupIdx = { Draw = 0.72 }, launchIdx = { Loose = true },
-			-- Never cancel on Pierce (Shot3/Power pierce victims!); Stick/Glance cancel by Props.Id; Cancel cancels Draw only
 			endIdx = { Stick = true, Glance = true },
 			windupCancelIdx = { Cancel = true },
 			snapLockon = "Weapons/Bow/Target",
@@ -3055,7 +2712,6 @@ do
 		},
 		["Weapons/Kamutoke/Rain"] = {
 			kind = "aoe", src = "Kamutoke:RainBolt",
-			-- Raise is variable hold up to 8s -> ignore; Bolt is unblockable strike at Props.At
 			branches = {
 				Raise = { kind = "ignore" },
 				Bolt  = { kind = "aoe", delay = 0.12, usePropsToAsCenter = true, radius = 7.5, resp = "dodge", blockBypass = true },
@@ -3099,8 +2755,6 @@ do
 		},
 		["Weapons/ThousandMiles/Heavy"] = {
 			kind = "melee_tele", src = "ThousandMiles:Heavy",
-			-- Do NOT hard-lock Start to 0.383s: Toji's charged whip holds ~770-797ms before Lash->Struck (~105ms),
-			-- and spawns a duplicate short PiercingOx:Lane strip (Len=20) at Start which thousand_miles_start suppresses!
 			branches = {
 				Start   = { kind = "ignore", special = "thousand_miles_start" },
 				Lash    = { kind = "melee_tele", delay = 0.11, timeField = "T", usePropsTime = true, reach = 21.5, width = 7.5, shape = "ray", resp = "parry", guardbreak = true },
@@ -3144,7 +2798,6 @@ do
 				Struck = { kind = "ignore" },
 			},
 		},
-		-- Arrive is only the end of the dash: 10 recorded hits, 0.18 to 0.24 s, late ones up to 0.49 s
 		["Weapons/RunAttack"] = {
 			kind = "melee_tele", src = "Weapon:RunAttack",
 			branches = {
@@ -3172,7 +2825,7 @@ do
 		["Weapons/Fist/FistAerial"] = {
 			kind = "melee_tele", src = "Fist:Aerial",
 			branches = {
-				Start    = { kind = "ignore" }, -- Midair hang/gather before dive; Spin signals actual dive!
+				Start    = { kind = "ignore" },
 				Spin     = { kind = "melee_tele", delay = 0.28, timeField = "Flight", usePropsTime = true, diveSpeed = 82, kickDelay = 0.57, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
 				_default = { kind = "melee_tele", delay = 0.28, timeField = "Flight", usePropsTime = true, diveSpeed = 82, kickDelay = 0.57, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
 				Hit      = { kind = "cancel" },
@@ -3182,7 +2835,7 @@ do
 		["Weapons/Fist/FistAerialDown"] = {
 			kind = "melee_tele", src = "Fist:AerialDown",
 			branches = {
-				Start    = { kind = "ignore" }, -- Midair hang/gather before dive; Spin2 signals actual dive!
+				Start    = { kind = "ignore" },
 				Spin2    = { kind = "melee_tele", delay = 0.26, timeField = "Fly", usePropsTime = true, diveSpeed = 82, reach = 24.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
 				_default = { kind = "melee_tele", delay = 0.26, timeField = "Fly", usePropsTime = true, diveSpeed = 82, reach = 24.0, width = 8.0, shape = "lane", resp = "parry", aerialDive = true },
 				Hit      = { kind = "cancel" },
@@ -3225,15 +2878,8 @@ do
 				ContainerBreak = { kind = "ignore" },
 			},
 		},
-
-		-- ====================================================================
-		-- LIMITLESS
-		-- ====================================================================
 		["Abilities/Limitless/ReversalRed"] = {
 			kind = "projectile", src = "Limitless:ReversalRed",
-			-- Index=1 uses Props.Charge (0.77s), Index=2 may be Blast=true instant line or flying orb,
-			-- Index=4 is Turn (Origin/Direction/Range), Index=5 is HomingRed Shift (S/V only — NEVER teleport to caster!),
-			-- Index=3 is Burst (Through=true -> ~0.52s delayed HollowPurple pop)
 			windupIdx = { [1] = 0.77 }, launchIdx = { [2] = true }, steerIdx = { [4] = true },
 			endIdx = { [0] = true },
 			special = "reversal_red",
@@ -3250,16 +2896,16 @@ do
 			kind = "aoe", src = "Limitless:LapseBlue",
 			branches = {
 				[0]  = { kind = "cancel" },
-				[1]  = { kind = "ignore" }, -- gather has no Position
+				[1]  = { kind = "ignore" },
 				[2]  = { kind = "aoe", delay = 0.14, radius = 15.0, resp = "parry", blockBypass = true },
-				[3]  = { kind = "aoe", delay = 0.08, radius = 15.0, resp = "parry", blockBypass = true, guardbreak = true }, -- collapse!
-				[4]  = { kind = "ignore" }, -- move update handled via special if needed
-				[5]  = { kind = "ignore" }, -- pulled has no Position
+				[3]  = { kind = "aoe", delay = 0.08, radius = 15.0, resp = "parry", blockBypass = true, guardbreak = true },
+				[4]  = { kind = "ignore" },
+				[5]  = { kind = "ignore" },
 				[6]  = { kind = "aoe", delay = 0.34, timeField = "Pull", usePropsTime = true, radius = 15.0, resp = "parry", blockBypass = true },
 				[7]  = { kind = "ignore" },
 				[8]  = { kind = "aoe", delay = 0.60, usePropsTime = true, radius = 15.0, resp = "parry", blockBypass = true },
 				[9]  = { kind = "aoe", delay = 0.30, usePropsTime = true, radius = 10.0, onlyIfVictim = true, resp = "parry" },
-				[10] = { kind = "cancel" }, -- slip fizzle
+				[10] = { kind = "cancel" },
 			},
 		},
 		["Abilities/Limitless/UnlimitedVoid"] = {
@@ -3273,7 +2919,6 @@ do
 		},
 		["Abilities/Limitless/VoidRun"] = {
 			kind = "melee_tele", src = "Limitless:VoidRun",
-			-- Never dodge off Index="Run" (5s sprint with no attack); Snatch is blink strike
 			branches = {
 				Run    = { kind = "ignore" },
 				Snatch = { kind = "melee_tele", delay = 0.09, timeField = "Blink", usePropsTime = true, reach = 14.0, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
@@ -3292,10 +2937,6 @@ do
 		},
 		["Abilities/Limitless/Teleport"]  = { kind = "ignore" },
 		["Abilities/Limitless/RedBubble"] = { kind = "ignore" },
-
-		-- ====================================================================
-		-- SHRINE & SUKUNA
-		-- ====================================================================
 		["Abilities/Shrine/Dismantle"] = {
 			kind = "projectile", src = "Shrine:Dismantle",
 			windupIdx = { [1] = 0.26 }, windupReach = 92, launchIdx = { [2] = true },
@@ -3310,27 +2951,25 @@ do
 				[2] = { kind = "projectile", isLaunch = true, special = "web_strands", speed = 175, range = 120, radius = 9.0, resp = "parry" },
 				[3] = { kind = "cancel" },
 				[4] = { kind = "ignore" },
-				[5] = { kind = "aoe", delay = 0.16, radius = 10.0, resp = "parry" }, -- cage stationary AoE at Center!
+				[5] = { kind = "aoe", delay = 0.16, radius = 10.0, resp = "parry" },
 			},
 		},
 		["Abilities/Shrine/Cleave"] = {
 			kind = "aoe", src = "Shrine:Cleave",
 			branches = {
 				[0] = { kind = "cancel" },
-				-- the dash through us starts at BlitzAt (0.27) and cuts when it ends
 				[1] = { kind = "melee_tele", delay = 0.43, reach = 30.0, width = 9.0, shape = "lane", resp = "parry" },
 				[2] = { kind = "melee_tele", delay = 0.15, usePropsTime = true, usePropsToAsCenter = true, reach = 14.0, width = 8.0, shape = "lane", resp = "parry" },
 				[3] = { kind = "aoe", delay = 0.2667, timeField = "Final", usePropsTime = true, radius = 12.0, onlyIfVictim = true, resp = "parry", guardbreak = true },
-				[5] = { kind = "ignore" }, -- killingBlow cosmetic
-				[6] = { kind = "cancel" }, -- parried cancel
+				[5] = { kind = "ignore" },
+				[6] = { kind = "cancel" },
 				[7] = { kind = "aoe", delay = 0.2667, radius = 12.0, onlyIfVictim = true, resp = "parry", guardbreak = true },
-				[8] = { kind = "aoe", delay = 0.36, timeField = "At", radius = 24.0, resp = "parry", groundOnly = true }, -- Spiderweb (airborne safe)
+				[8] = { kind = "aoe", delay = 0.36, timeField = "At", radius = 24.0, resp = "parry", groundOnly = true },
 				[9] = { kind = "ignore" },
 			},
 		},
 		["Abilities/Shrine/Fuga"] = {
 			kind = "projectile", src = "Shrine:Fuga",
-			-- Index=1 draw takes up to 9.4s -> NEVER false-dodge during draw; fire on Index=2 launch or 9/10/11/12 bursts
 			branches = {
 				[0]  = { kind = "cancel" },
 				[1]  = { kind = "ignore" },
@@ -3346,7 +2985,6 @@ do
 		},
 		["Abilities/Shrine/WorldCuttingSlash"] = {
 			kind = "beam", src = "Shrine:WorldCuttingSlash",
-			-- Index=1 is 2.2s chant, Index=3 is live aiming thread -> trigger on Index=2 cut (plus Channel A 96562267312965/81370721796051)
 			branches = {
 				[0] = { kind = "cancel" },
 				[1] = { kind = "ignore" },
@@ -3362,10 +3000,6 @@ do
 				[2] = { kind = "ignore" },
 			},
 		},
-
-		-- ====================================================================
-		-- BLOOD MANIPULATION (CHOSO)
-		-- ====================================================================
 		["Abilities/Blood-Manipulation/PiercingBlood"] = {
 			kind = "beam", src = "BloodManipulation:PiercingBlood",
 			branches = {
@@ -3405,7 +3039,7 @@ do
 		["Abilities/Blood-Manipulation/Supernova"] = {
 			kind = "aoe", src = "BloodManipulation:Supernova",
 			branches = {
-				Gather = { kind = "ignore" }, -- 1.7s..5s variable hold
+				Gather = { kind = "ignore" },
 				King   = { kind = "aoe", delay = 0.38, usePropsToAsCenter = true, radius = 54.0, resp = "parry", blockBypass = true },
 				Burst  = { kind = "aoe", delay = 0.06, radius = 54.0, resp = "parry", special = "supernova_burst" },
 				Off    = { kind = "cancel" },
@@ -3431,26 +3065,21 @@ do
 			kind = "melee_tele", src = "BloodManipulation:BloodEdge",
 			branches = {
 				Start = { kind = "melee_tele", delay = 0.145, paceBase = 0.145, defaultPace = 1.1, reach = 12.0, width = 7.5, shape = "lane", resp = "parry" },
-				Cut   = { kind = "ignore" }, -- post-hit outcome VFX
+				Cut   = { kind = "ignore" },
 				Stop  = { kind = "cancel" },
 				End   = { kind = "cancel" },
 			},
 		},
-
-		-- ====================================================================
-		-- DISASTER FLAMES (JOGO) & DISASTER PLANTS (HANAMI)
-		-- ====================================================================
 		["Abilities/Disaster-Flames/FireBlast"] = {
 			kind = "projectile", src = "DisasterFlames:FireBlast",
 			windupIdx = { [1] = 0.84 }, windupReach = 24, launchIdx = { [2] = true },
-			-- Never cancel live projectiles on [8] (lodged linger) or [7] (ignite)
 			endIdx = { [0] = true, [3] = true },
-			speed = 135, range = 110, radius = 8.5, resp = "block", -- logs 2026-12-29: 0 parried, 29 blocked
+			speed = 135, range = 110, radius = 8.5, resp = "block",
 		},
 		["Abilities/Disaster-Flames/EmberInsects"] = {
 			kind = "projectile", src = "DisasterFlames:EmberInsects",
 			branches = {
-				Cast   = { kind = "ignore" }, -- 0.72s hold
+				Cast   = { kind = "ignore" },
 				Loose  = { kind = "projectile", isLaunch = true, speed = 95, range = 90, radius = 5.5, resp = "dodge", homing = true },
 				Step   = { kind = "ignore", special = "insects_step" },
 				Scream = { kind = "aoe", delay = 0.18, radius = 10.0, resp = "dodge" },
@@ -3466,8 +3095,8 @@ do
 				[0] = { kind = "cancel" },
 				[1] = { kind = "melee_tele", delay = 0.30, reach = 15.0, width = 9.0, shape = "lane", resp = "parry" },
 				[2] = { kind = "melee_tele", delay = 0.13, usePropsTime = true, useToRange = true, reach = 18.0, width = 9.0, shape = "lane", resp = "parry" },
-				[3] = { kind = "ignore" }, -- hold on caught victim
-				[4] = { kind = "ignore" }, -- bam fires at detonation
+				[3] = { kind = "ignore" },
+				[4] = { kind = "ignore" },
 				[5] = { kind = "cancel" },
 				[6] = { kind = "cancel" },
 			},
@@ -3476,10 +3105,10 @@ do
 			kind = "aoe", src = "DisasterFlames:VolcanicHail",
 			branches = {
 				[0] = { kind = "cancel", cancelByIdOnly = true },
-				[1] = { kind = "ignore" }, -- cone rise
+				[1] = { kind = "ignore" },
 				[2] = { kind = "aoe", delay = 0.42, usePropsTime = true, radius = 11.5, resp = "dodge" },
 				[3] = { kind = "aoe", special = "volcanic_bombs", delay = 1.20, radius = 9.0, resp = "dodge" },
-				[5] = { kind = "ignore" }, -- cone cool (do NOT cancel airborne bombs!)
+				[5] = { kind = "ignore" },
 				[6] = { kind = "aoe", delay = 0.04, radius = 8.0, resp = "dodge" },
 				[7] = { kind = "beam", delay = 0.12, useToRange = true, range = 40, width = 8.0, resp = "dodge" },
 			},
@@ -3488,9 +3117,9 @@ do
 			kind = "projectile", src = "DisasterFlames:MaximumMeteor",
 			branches = {
 				[0] = { kind = "cancel", cancelByIdOnly = true },
-				[1] = { kind = "ignore" }, -- airborne invuln form (1.7s)
+				[1] = { kind = "ignore" },
 				[2] = { kind = "aoe", delay = 1.0, usePropsTime = true, usePropsToAsCenter = true, special = "meteor_ride", radius = 18.0, resp = "dodge", guardbreak = true },
-				[3] = { kind = "ignore" }, -- swing windup
+				[3] = { kind = "ignore" },
 				[4] = { kind = "aoe", delay = 0.8, usePropsTime = true, usePropsToAsCenter = true, special = "meteor_ride", radius = 18.0, resp = "dodge", guardbreak = true },
 			},
 		},
@@ -3517,8 +3146,8 @@ do
 				Seed      = { kind = "aoe", delay = 0.50, usePropsTime = true, usePropsToAsCenter = true, radius = 8.0, resp = "parry" },
 				Guard     = { kind = "counter", duration = 1.4 },
 				GuardEnd  = { kind = "counter", clear = true },
-				Answer    = { kind = "aoe", delay = 0.15, radius = 9.0, resp = "block" }, -- logs 2026-12-29: 0 parried, 69 blocked
-				SeaCharge = { kind = "ignore" }, -- 1.9s charge before SeaLock/SeaFire
+				Answer    = { kind = "aoe", delay = 0.15, radius = 9.0, resp = "block" },
+				SeaCharge = { kind = "ignore" },
 				SeaLock   = { kind = "beam", delay = 0.60, range = 100, width = 7.5, resp = "dodge", preferLateral = true },
 				SeaFire   = { kind = "beam", delay = 0.05, range = 100, width = 7.2, resp = "dodge", preferLateral = true },
 				Tear      = { kind = "ignore" },
@@ -3526,10 +3155,6 @@ do
 				Awaken    = { kind = "ignore" },
 			},
 		},
-
-		-- ====================================================================
-		-- CURSED ENERGY DISCHARGE
-		-- ====================================================================
 		["Abilities/Cursed-Energy-Discharge/Discharge"] = {
 			kind = "projectile", src = "CEDischarge:Blast",
 			branches = {
@@ -3565,7 +3190,7 @@ do
 		["Abilities/Cursed-Energy-Discharge/Sweep"] = {
 			kind = "projectile", src = "CEDischarge:GraniteSweep",
 			branches = {
-				Gather = { kind = "ignore" }, -- 0.6..1.5s hold
+				Gather = { kind = "ignore" },
 				Wave   = { kind = "projectile", isLaunch = true, speed = 150, range = 70, radius = 10.5, resp = "parry" },
 				Struck = { kind = "ignore" },
 				Off    = { kind = "cancel" },
@@ -3584,13 +3209,8 @@ do
 				End   = { kind = "cancel" },
 			},
 		},
-
-		-- ====================================================================
-		-- CURSED SPIRIT MANIPULATION & BOOGIE WOOGIE
-		-- ====================================================================
 		["Abilities/Cursed-Spirit-Manipulation/Curses"] = {
 			kind = "projectile", src = "CSM:MiniUzumaki",
-			-- Only Index="Uzumaki" launches a projectile (with 0.45s delay); Form/Portal/etc. are non-attacks!
 			branches = {
 				Uzumaki      = { kind = "projectile", isLaunch = true, delayOffset = 0.45, speed = 70, range = 160, radius = 8.0, ignorePropSize = true, resp = "parry" },
 				UzumakiBurst = { kind = "cancel", cancelByIdOnly = true },
@@ -3607,7 +3227,6 @@ do
 		},
 		["Abilities/Cursed-Spirit-Manipulation/MiniUzumaki"] = {
 			kind = "projectile", src = "CSM:MiniUzumakiSkill",
-			-- Verified v1325 MiniUzumaki.luau: Coil (0.45s windup), Loose (Range=45 [4..120], Speed=170, Width=2.6 [1..8], Twin), Hit, End, Fizzle.
 			branches = {
 				Coil   = { kind = "ignore" },
 				Loose  = { kind = "projectile", isLaunch = true, speed = 170, range = 45, radius = 3.0, resp = "parry", preferLateral = true },
@@ -3619,7 +3238,7 @@ do
 		["Abilities/Cursed-Spirit-Manipulation/Uzumaki"] = {
 			kind = "projectile", src = "CSM:MaximumUzumaki",
 			branches = {
-				Form   = { kind = "ignore" }, -- 1.8s gather
+				Form   = { kind = "ignore" },
 				Loose  = { kind = "projectile", isLaunch = true, speed = 170, range = 120, radius = 9.0, resp = "dodge", guardbreak = true, preferLateral = true },
 				Burst  = { kind = "cancel", cancelByIdOnly = true },
 				Fizzle = { kind = "cancel" },
@@ -3627,10 +3246,6 @@ do
 		},
 		["Abilities/Boogie-Woogie/Swap"]    = { kind = "ignore" },
 		["Abilities/Boogie-Woogie/Revised"] = { kind = "ignore" },
-
-		-- ====================================================================
-		-- TECHNIQUE EXTINGUISHMENT (ANGEL)
-		-- ====================================================================
 		["Abilities/Technique-Extinguishment/Angel/Crosses"] = {
 			kind = "projectile", src = "Extinguishment:CrossesOfLight",
 			branches = {
@@ -3653,7 +3268,7 @@ do
 		["Abilities/Technique-Extinguishment/Angel"] = {
 			kind = "aoe", src = "Extinguishment:JacobsLadder",
 			branches = {
-				Charge    = { kind = "ignore" }, -- up to 20..30s trumpet hold
+				Charge    = { kind = "ignore" },
 				Unleash   = { kind = "aoe", special = "jacobs_ladder", delay = 1.00, usePropsToAsCenter = true, radius = 16.0, resp = "dodge", unparryable = true },
 				Steer     = { kind = "ignore", special = "jacobs_ladder_steer" },
 				Flight    = { kind = "melee_tele", delay = 0.20, usePropsTime = true, reach = 16.0, width = 7.5, shape = "lane", resp = "parry", ignoreIfPropTrue = "Quiet" },
@@ -3667,14 +3282,10 @@ do
 				Reset     = { kind = "cancel" },
 			},
 		},
-
-		-- ====================================================================
-		-- RIKA (YUTA OKKOTSU)
-		-- ====================================================================
 		["Abilities/Rika/PureLove"] = {
 			kind = "beam", src = "Rika:PureLoveBeam",
 			branches = {
-				Gather  = { kind = "ignore" }, -- 2.0..3.6s hold with no direction
+				Gather  = { kind = "ignore" },
 				Fire    = { kind = "beam", delay = 0.08, useToRange = true, range = 160, width = 9.0, resp = "dodge", unparryable = true, guardbreak = true, preferLateral = true },
 				Dust    = { kind = "ignore" },
 				Struck  = { kind = "ignore" },
@@ -3705,14 +3316,9 @@ do
 				[2] = { kind = "ignore" },
 			},
 		},
-
-		-- ====================================================================
-		-- TEN SHADOWS
-		-- ====================================================================
 		["Abilities/Ten-Shadows/Flood"] = {
 			kind = "projectile", src = "TenShadows:PiercingWater",
 			windupIdx = { Charge = 0.58 }, windupReach = 70, launchIdx = { Fire = true },
-			-- Never cancel on Hit (piercing jet hits multiple targets); Cut/Off cancel
 			endIdx = { Cut = true, Off = true },
 			speed = 380, range = 110, radius = 4.8, resp = "parry",
 		},
@@ -3731,8 +3337,8 @@ do
 		["Abilities/Ten-Shadows/Nue"] = {
 			kind = "aoe", src = "TenShadows:Nue",
 			branches = {
-				Out       = { kind = "ignore" }, -- caster summon spawn
-				Swoop     = { kind = "ignore" }, -- NueRide mount pickup
+				Out       = { kind = "ignore" },
+				Swoop     = { kind = "ignore" },
 				Charge    = { kind = "aoe", delay = 0.70, usePropsTime = true, radius = 16.5, resp = "parry" },
 				Dive      = { kind = "aoe", delay = 0.28, usePropsTime = true, usePropsToAsCenter = true, radius = 16.0, resp = "parry", aerialDive = true },
 				Gust      = { kind = "melee_tele", delay = 0.16, reach = 36.0, width = 14.0, shape = "cone", resp = "parry" },
@@ -3768,12 +3374,11 @@ do
 				Erupt     = { kind = "aoe", delay = 0.20, radius = 7.0, resp = "dodge", blockBypass = true, isGrab = true },
 				Drop      = { kind = "aoe", delay = 0.80, usePropsTime = true, radius = 26.0, resp = "parry", guardbreak = true },
 				Spray     = { kind = "melee_tele", delay = 0.24, reach = 46.0, width = 16.0, shape = "cone", resp = "parry" },
-				Zone      = { kind = "aoe", delay = 0.80, usePropsTime = true, special = "shadows_zone", radius = 12.0, resp = "parry", lowYield = true }, -- 557 presses, 122 met a hit, mostly blocked
+				Zone      = { kind = "aoe", delay = 0.80, usePropsTime = true, special = "shadows_zone", radius = 12.0, resp = "parry", lowYield = true },
 				Lane      = { kind = "melee_tele", delay = 0.80, usePropsTime = true, reach = 90.0, width = 12.0, shape = "lane", resp = "dodge", guardbreak = true, preferLateral = true },
 				Launch    = { kind = "projectile", isLaunch = true, speed = 150, range = 80, radius = 5.0, resp = "parry" },
 				Sink      = { kind = "cancel" },
 				Die       = { kind = "cancel" },
-				-- Post-hit / gore VFX: NEVER parry Bite/Rend/Claw/Stomp/Quake/Slice/Crush/Clamp/Shake/Throw/Burrow/Devour!
 				Bite      = { kind = "ignore" },
 				Rend      = { kind = "ignore" },
 				Claw      = { kind = "ignore" },
@@ -3794,7 +3399,7 @@ do
 		["Abilities/Ten-Shadows/Mahoraga"] = {
 			kind = "aoe", src = "TenShadows:MahoragaSummon",
 			branches = {
-				Begin    = { kind = "ignore", special = "maho_ritual_begin" }, -- 6.2s ritual hold
+				Begin    = { kind = "ignore", special = "maho_ritual_begin" },
 				Break    = { kind = "aoe", delay = 0.18, special = "maho_ritual_break", radius = 34.0, resp = "dodge" },
 				Collapse = { kind = "cancel" },
 				End      = { kind = "cancel" },
@@ -3815,7 +3420,7 @@ do
 		["Abilities/Ten-Shadows/ShadowGarden"] = {
 			kind = "aoe", src = "Domain:ChimeraShadowGarden",
 			branches = {
-				Sign     = { kind = "ignore" }, -- SureHit = "None"
+				Sign     = { kind = "ignore" },
 				Flood    = { kind = "aoe", delay = 0.25, radius = 50.0, resp = "dodge", unparryable = true },
 				Double   = { kind = "aoe", special = "sg_double", delay = 0.42, radius = 12.0, onlyIfVictim = true, resp = "parry" },
 				Rise     = { kind = "aoe", delay = 0.22, radius = 10.0, onlyIfVictim = true, resp = "parry" },
@@ -3842,10 +3447,6 @@ do
 				Splash     = { kind = "ignore" },
 			},
 		},
-
-		-- ====================================================================
-		-- AXE, INVERTED SPEAR, CURSED, PROJECTION SORCERY
-		-- ====================================================================
 		["Abilities/Axe/ClawSlam"] = {
 			kind = "melee_tele", src = "Axe:ClawSlam",
 			branches = {
@@ -3868,7 +3469,6 @@ do
 		},
 		["Abilities/Cursed/NewShadow"] = {
 			kind = "aoe", src = "Cursed:NewShadowDraw",
-			-- Sheathe / Stand / Narrow / Reform / Off END the stance! Never false-parry Sheathe!
 			branches = {
 				Form     = { kind = "counter", duration = 1.8 },
 				HazyForm = { kind = "counter", duration = 1.8 },
@@ -3889,7 +3489,6 @@ do
 		},
 		["Abilities/Projection-Sorcery/TimeCellMoonPalace"] = {
 			kind = "aoe", src = "Domain:TimeCellMoonPalace",
-			-- NEVER dodge on Index=2 (DomainTitle.Open -> dodging inside active TCMP triggers 24-frame SureHit HP drain!)
 			branches = {
 				[0] = { kind = "cancel", cancelByIdOnly = true },
 				[1] = { kind = "aoe", delay = 0.40, timeField = "Expand", usePropsTime = true, radius = 65.0, resp = "dodge", unparryable = true, isDomain = true },
@@ -3899,7 +3498,7 @@ do
 		["Abilities/Projection-Sorcery/FrameRush"] = {
 			kind = "melee_tele", src = "Projection:FrameRush",
 			branches = {
-				Start = { kind = "ignore" }, -- 4.2s run duration
+				Start = { kind = "ignore" },
 				Ghost = { kind = "melee_tele", delay = 0.30, usePropsTime = true, reach = 12.0, width = 7.0, shape = "lane", resp = "parry", blockBypass = true },
 				Boom  = { kind = "aoe", delay = 0.10, radius = 9.0, resp = "parry", blockBypass = true },
 				Stack = { kind = "ignore" },
@@ -3946,21 +3545,15 @@ do
 				Wind  = { kind = "ignore" },
 				Dash  = { kind = "ignore" },
 				Gone  = { kind = "ignore" },
-				Burst = { kind = "ignore" }, -- fires ON shatter with Hit already resolved
+				Burst = { kind = "ignore" },
 				Punch = { kind = "melee_tele", delay = 0.14, reach = 8.0, width = 6.5, shape = "lane", resp = "parry" },
 			},
 		},
-
-		-- ====================================================================
-		-- KATANA, TANTO, STRENGTH, GENERAL & TREESKILLS
-		-- ====================================================================
 		["Abilities/Katana/BattoDraw"] = {
 			kind = "melee_tele", src = "Katana:BattoDraw",
 			branches = {
-				-- Time is only the stance; the cut runs From -> To and lands 0.30 s after Draw (recorded 5 of 5)
 				Stance = { kind = "ignore" },
 				Set    = { kind = "ignore" },
-				-- 10 recorded contacts: from 9 studs behind the start to 4 past the end, up to 9 to the side
 				Draw   = { kind = "melee_tele", delay = 0.30, useToRange = true, backReach = 11.0, reach = 20.0, width = 19.0, shape = "lane", resp = "parry" },
 				Open   = { kind = "ignore" },
 				Slide  = { kind = "cancel" },
@@ -3970,7 +3563,7 @@ do
 		["Abilities/Katana/EveningMoon"] = {
 			kind = "projectile", src = "Katana:EveningMoon",
 			branches = {
-				Start = { kind = "projectile", isWindup = true, delay = 0.40, windupReach = 26, speed = 155, range = 65, radius = 5.5, resp = "parry", lowYield = true }, -- 28 presses, 1 met a hit: the wave has its own packet
+				Start = { kind = "projectile", isWindup = true, delay = 0.40, windupReach = 26, speed = 155, range = 65, radius = 5.5, resp = "parry", lowYield = true },
 				Wave  = { kind = "projectile", isLaunch = true, speed = 155, range = 65, radius = 5.5, resp = "parry" },
 				Cut   = { kind = "ignore" },
 				End   = { kind = "cancel", cancelByIdOnly = true },
@@ -3981,7 +3574,7 @@ do
 			kind = "melee_tele", src = "Katana:RendingMoon",
 			branches = {
 				Coil   = { kind = "melee_tele", delay = 0.80, usePropsTime = true, reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
-				Set    = { kind = "melee_tele", delay = 0.66, -- hits after 0.68 s (6 of 9), was 0.62
+				Set    = { kind = "melee_tele", delay = 0.66,
 					 reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
 				Sweep  = { kind = "melee_tele", delay = 0.19, reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
 				Hit    = { kind = "aoe", delay = 0.06, radius = 13.0, resp = "parry" },
@@ -4012,7 +3605,6 @@ do
 		["Abilities/Katana/RisingCut"] = {
 			kind = "melee_tele", src = "Katana:RisingCut",
 			branches = {
-				-- the clip says 0.533, hits came 0.55 s after this packet (n=8), was 0.34
 				Start = { kind = "melee_tele", delay = 0.533, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
 				Swing = { kind = "ignore" },
 				Rise  = { kind = "ignore" },
@@ -4043,7 +3635,6 @@ do
 		["Abilities/Tanto/ViperFang"] = {
 			kind = "melee_tele", src = "Tanto:ViperFang",
 			branches = {
-				-- hits 0.71 s after this packet (n=8), clip marker 0.667, was 0.34: 3 of 51 presses met a hit
 				Start  = { kind = "melee_tele", delay = 0.68, reach = 15.0, width = 6.5, shape = "lane", resp = "parry" },
 				Lunge  = { kind = "melee_tele", delay = 0.17, reach = 18.0, width = 6.5, shape = "lane", resp = "parry" },
 				Thrust = { kind = "ignore" },
@@ -4062,7 +3653,6 @@ do
 		},
 		["Abilities/Tanto/BladeFlurry"] = {
 			kind = "melee_tele", src = "Tanto:BladeFlurry",
-			-- Verified live PlaceVersion 1310: Hit #1 lands at tPos=0.083 (~83ms after Start, right on Blink)
 			branches = {
 				Start = { kind = "melee_tele", delay = 0.085, reach = 10.5, width = 6.5, shape = "lane", resp = "parry" },
 				Blink = { kind = "melee_tele", delay = 0.015, reach = 10.5, width = 6.5, shape = "lane", resp = "parry" },
@@ -4094,7 +3684,7 @@ do
 		["Abilities/Strength/Repress"] = {
 			kind = "ignore", src = "Strength:Repress",
 			branches = {
-				[1]  = { kind = "cancel" }, -- post-grab catch
+				[1]  = { kind = "cancel" },
 				[-1] = { kind = "ignore" },
 				[-2] = { kind = "ignore" },
 				[2]  = { kind = "ignore" },
@@ -4105,7 +3695,6 @@ do
 		["Abilities/Strength/DropKick"] = {
 			kind = "melee_tele", src = "Strength:DropKick",
 			branches = {
-				-- hits 0.43 s after this packet (n=7), was 0.28
 				Crouch = { kind = "melee_tele", delay = 0.42, rushLead = 0.33, reach = 40.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
 				Launch = { kind = "melee_tele", delay = 0.56, diveSpeed = 95, reach = 55.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
 				Impact = { kind = "cancel" },
@@ -4118,7 +3707,7 @@ do
 			kind = "melee_tele", src = "Strength:TripleKick",
 			branches = {
 				Start = { kind = "melee_tele", delay = 0.44, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
-				Kick  = { kind = "ignore" }, -- fires ON hit
+				Kick  = { kind = "ignore" },
 				Off   = { kind = "cancel" },
 			},
 		},
@@ -4248,7 +3837,6 @@ do
 		["Abilities/Strength/RendingPalm"] = {
 			kind = "melee_tele", src = "Strength:RendingPalm",
 			branches = {
-				-- charge, dash, then the blow: measured 0.98 s after the start
 				Charge = { kind = "melee_tele", delay = 0.98, reach = 22.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
 				Dash   = { kind = "ignore" },
 				Blast  = { kind = "ignore" },
@@ -4303,7 +3891,6 @@ do
 		["Abilities/General/Burst"] = {
 			kind = "aoe", src = "General:Burst",
 			branches = {
-				-- goes through an active parry: 6 of 6 recorded ones hit, 4 of them parried in time
 				Start = { kind = "aoe", delay = 0.40, usePropsTime = true, radius = 13.0, resp = "dodge", unparryable = true, leave = 0.45 },
 				Wave  = { kind = "cancel" },
 			},
@@ -4311,7 +3898,6 @@ do
 		["Abilities/General/Rush"] = {
 			kind = "melee_tele", src = "General:Rush",
 			branches = {
-				-- 70 recorded: Go comes at 0.18 s and flies straight at 70 st/s for Time seconds
 				Start = { kind = "melee_tele", delay = 0.28, rushLead = 0.20, reach = 22.0, width = 7.5, shape = "lane", resp = "parry" },
 				Go    = { kind = "melee_tele", delay = 0.24, rushLead = 0.02, lockDir = true, reach = 22.0, width = 7.5, shape = "lane", resp = "parry" },
 				Catch = { kind = "cancel" },
@@ -4359,15 +3945,10 @@ do
 				Binding = { kind = "ignore" },
 			},
 		},
-
-		-- ====================================================================
-		-- BOSSES, CURSES & MAMMOTH ENCOUNTERS
-		-- ====================================================================
-		["Combat/DummyHit"] = { kind = "ignore" }, -- TrainingDummy.Bounce(Prop, Dir, Power, Kind): pure feedback, no hit
+		["Combat/DummyHit"] = { kind = "ignore" },
 		["Bosses/Ogi"] = {
 			kind = "melee_tele", src = "Boss_Ogi",
 			branches = {
-				-- Every Set names its own windup in Time
 				DrawSet     = { kind = "melee_tele", delay = 0.34, usePropsTime = true, reach = 16.0, width = 8.0, shape = "lane", resp = "parry" },
 				Draw        = { kind = "melee_tele", delay = 0.14, useToRange = true, reach = 18.0, width = 8.0, shape = "lane", resp = "parry" },
 				ThrustSet   = { kind = "melee_tele", delay = 1.00, reach = 18.0, width = 7.0, shape = "lane", resp = "parry" },
@@ -4376,7 +3957,7 @@ do
 				ExtendSet   = { kind = "melee_tele", delay = 0.51, usePropsTime = true, reach = 20.0, width = 13.0, shape = "lane", resp = "parry" },
 				Extend      = { kind = "projectile", isLaunch = true, speed = 75, range = 17, radius = 6.5, resp = "parry", guardbreak = true },
 				ExtendEnd   = { kind = "cancel", cancelByIdOnly = true },
-				SurgeSet    = { kind = "aoe", delay = 1.05, usePropsTime = true, radius = 8.5, resp = "dodge", leave = 2.6 }, -- keep the parry for the burning swing after it
+				SurgeSet    = { kind = "aoe", delay = 1.05, usePropsTime = true, radius = 8.5, resp = "dodge", leave = 2.6 },
 				Surge       = { kind = "aoe", delay = 0.10, radius = 8.5, resp = "dodge" },
 				FullSet     = { kind = "aoe", delay = 0.80, usePropsTime = true, radius = 15.0, resp = "parry" },
 				Full        = { kind = "aoe", delay = 0.10, radius = 15.0, resp = "parry" },
@@ -4390,7 +3971,6 @@ do
 		},
 		["Bosses/Toji"] = {
 			kind = "melee_tele", src = "Boss_Toji:Blitz",
-			-- Swap is weapon-draw VFX, Stab is post-hit VFX, Phase is instant visual -> track Vanish arrival at To!
 			branches = {
 				Vanish = { kind = "melee_tele", delay = 0.12, usePropsToAsCenter = true, reach = 14.0, width = 14.0, shape = "circle", resp = "parry" },
 				Swap   = { kind = "ignore", special = "toji_swap" },
@@ -4400,7 +3980,6 @@ do
 		},
 		["Bosses/FingerBearer"] = {
 			kind = "aoe", src = "Boss_FingerBearer",
-			-- decompiled in v1339: Swell charges for Time seconds, then the blast covers Radius
 			branches = {
 				Gather = { kind = "ignore" },
 				Swell  = { kind = "aoe", delay = 1.0, usePropsTime = true, radius = 14.0, resp = "parry" },
@@ -4418,7 +3997,6 @@ do
 		},
 		["Curses/Oculus"] = {
 			kind = "aoe", src = "Curse_Oculus",
-			-- decompiled in v1339: the rock flies from the hand to To in Time seconds
 			branches = {
 				Hurl     = { kind = "aoe", delay = 0.8, usePropsTime = true, usePropsToAsCenter = true, radius = 9.0, resp = "parry" },
 				Gaze     = { kind = "ignore" },
@@ -4439,7 +4017,7 @@ do
 				Cut     = { kind = "melee_tele", delay = 0.16, reach = 14.0, width = 10.0, shape = "lane", resp = "parry" },
 				Wave    = { kind = "projectile", isLaunch = true, speed = 122, range = 30, radius = 6.0, resp = "parry", guardbreak = true },
 				Stamp   = { kind = "aoe", delay = 0.18, radius = 16.0, resp = "parry", guardbreak = true },
-				Smash   = { kind = "ignore" }, -- fires post-hit / whiff
+				Smash   = { kind = "ignore" },
 				Deflect = { kind = "ignore" },
 				Catch   = { kind = "ignore" },
 				Rise    = { kind = "ignore" },
@@ -4450,48 +4028,39 @@ do
 		},
 		["Abilities/Bird-Manipulation/Crows"] = {
 			kind = "aoe", src = "BirdManipulation:Crows",
-			-- Dispatcher (init.luau:1525): Preload/Perch/Strike/Burst/Cancel/Swarm/Watch/Rustle/Scatter/Murder/Dive/MurderEnd
-			-- Only Strike, Swarm and Dive carry a damaging tell; the rest is ambient, utility or post-hit VFX.
 			branches = {
 				Strike = { kind = "projectile", isLaunch = true, special = "from_to_proj", speed = 170, range = 60, radius = 2.0, resp = "parry" },
 				Swarm  = { kind = "aoe", delay = 1.0, timeField = "Tell", usePropsTime = true, usePropsToAsCenter = true, radius = 9.0, resp = "parry" },
 				Dive   = { kind = "aoe", delay = 0.9, timeField = "Tell", usePropsTime = true, usePropsToAsCenter = true, radius = 6.0, resp = "parry" },
 				Preload    = { kind = "ignore" },
 				Perch      = { kind = "ignore" },
-				Burst      = { kind = "ignore" }, -- impact VFX for a strike/dive that already resolved
+				Burst      = { kind = "ignore" },
 				Cancel     = { kind = "cancel" },
 				Watch      = { kind = "ignore" },
 				Rustle     = { kind = "ignore" },
 				Scatter    = { kind = "ignore" },
-				Murder     = { kind = "ignore" }, -- orbiting flock around the caster, no direct hit
+				Murder     = { kind = "ignore" },
 				MurderEnd  = { kind = "cancel" },
 			},
 		},
 		["Curses/Rat"] = {
 			kind = "aoe", src = "Curse:Rat",
-			-- Rat.luau dispatcher exposes ONLY Breath, a cone of toxic mist (Config.Rat.Breath:
-			-- Reach 11, Angle 38, Time 0.85, Tick 1.5, Ticks 4, Every 0.2). Bite/Pounce/Frenzy
-			-- have no replicator branch, their damage comes from the server AI, not this module.
-			-- Delay is the first damage tick (Every = 0.2), NOT the full mist length (Time = 0.85):
-			-- the mist keeps ticking after we parry, so anchoring to the end would parry too late.
 			branches = {
 				Breath = { kind = "aoe", delay = 0.20, reach = 11.0, width = 11.172, shape = "cone", resp = "parry" },
 			},
 		},
 		["Curses/Beasts"] = {
 			kind = "aoe", src = "Curse:Beast",
-			-- Whitelist ONLY true pre-hit telegraphs & projectiles; ignore all post-hit / ambient / death / grab VFX!
 			branches = {
-				-- the slam was only ever blocked, never parried (6 of 6 presses inside the window)
 				Rear    = { kind = "aoe", delay = 0.42, radius = 9.0, resp = "dodge" },
-				Lunge   = { kind = "melee_tele", delay = 0.35, -- hits after 0.37 s (6 of 6), was 0.14
+				Lunge   = { kind = "melee_tele", delay = 0.35,
 					 reach = 13.0, width = 7.0, shape = "lane", resp = "parry" },
 				Dive    = { kind = "melee_tele", delay = 0.12, reach = 13.0, width = 7.0, shape = "lane", resp = "parry", aerialDive = true },
 				Crouch  = { kind = "aoe", delay = 0.76, radius = 8.5, resp = "parry" },
 				Leap    = { kind = "aoe", delay = 0.44, radius = 8.5, resp = "parry", aerialDive = true },
-				Windup  = { kind = "melee_tele", delay = 0.40, -- hits after 0.42 s (5 of 9), was 0.36
+				Windup  = { kind = "melee_tele", delay = 0.40,
 					 reach = 12.0, width = 7.5, shape = "lane", resp = "parry" },
-				Rush    = { kind = "ignore" }, -- only the run-up: the hit is the Bite 0.83 to 0.92 s later, which has its own animation
+				Rush    = { kind = "ignore" },
 				Spit    = { kind = "projectile", isLaunch = true, special = "from_to_proj", speed = 70, range = 45, radius = 3.5, resp = "parry" },
 				Web     = { kind = "projectile", isLaunch = true, special = "from_to_proj", speed = 80, range = 34, radius = 3.5, resp = "parry" },
 				Wave    = { kind = "projectile", isLaunch = true, special = "from_to_proj", speed = 100, range = 35, radius = 6.0, resp = "parry" },
@@ -4552,7 +4121,7 @@ do
 				Dive   = { kind = "aoe", delay = 0.20, radius = 14.0, resp = "dodge", guardbreak = true },
 				Erupt  = { kind = "aoe", delay = 0.16, radius = 16.0, resp = "dodge", guardbreak = true },
 				Impact = { kind = "aoe", delay = 0.12, radius = 12.0, resp = "dodge", ignoreIfPropTrue = "Small" },
-				Quake  = { kind = "ignore" }, -- 3.6s intro tremor
+				Quake  = { kind = "ignore" },
 				Fly    = { kind = "ignore" },
 				Roar   = { kind = "ignore" },
 				Enrage = { kind = "ignore" },
@@ -4572,7 +4141,7 @@ do
 				Uproot = { kind = "aoe", delay = 0.16, radius = 18.0, resp = "parry", guardbreak = true },
 				Skid   = { kind = "cancel" },
 				Rustle = { kind = "ignore" },
-				Cut    = { kind = "ignore" }, -- tree cutting FX
+				Cut    = { kind = "ignore" },
 				Burst  = { kind = "ignore" },
 				Throw  = { kind = "ignore" },
 			},
@@ -4582,10 +4151,10 @@ do
 			branches = {
 				Tremble = { kind = "aoe", delay = 1.00, usePropsTime = true, radius = 18.0, resp = "dodge", guardbreak = true },
 				Glob    = { kind = "aoe", delay = 0.70, usePropsTime = true, usePropsToAsCenter = true, radius = 12.0, resp = "dodge" },
-				Leap    = { kind = "ignore" }, -- takeoff dust at origin
-				Slam    = { kind = "ignore" }, -- post-impact VFX (Channel A 118900049975677 handles Slam)
-				Drop    = { kind = "ignore" }, -- post-impact VFX (Channel A 106802717844798 handles Pounce Land)
-				Web     = { kind = "ignore" }, -- persistent floor web zone
+				Leap    = { kind = "ignore" },
+				Slam    = { kind = "ignore" },
+				Drop    = { kind = "ignore" },
+				Web     = { kind = "ignore" },
 				Silk    = { kind = "ignore" },
 				Out     = { kind = "ignore" },
 				Rooted  = { kind = "ignore" },
@@ -4597,35 +4166,24 @@ do
 		},
 	}
 end
-
--- ============================================================================
--- FLUFFY (CALAMITY): 04b CATALOG LOOKUP. Everything that reads 03_anim_catalog.lua and 04_replicator_catalog.lua
--- ============================================================================
 function AnimCatalog.extractId(animIdStr)
 	if type(animIdStr) ~= "string" then return nil end
 	return string.match(animIdStr, "%d+")
 end
-
 function AnimCatalog.getAttack(numId)
 	return numId and AnimCatalog.ATTACKS[numId] or nil
 end
-
 function AnimCatalog.getCounterStance(numId)
 	return numId and AnimCatalog.COUNTER_STANCES[numId] or nil
 end
-
 function AnimCatalog.isNonThreat(numId)
 	return numId ~= nil and AnimCatalog.NON_THREATS[numId] == true
 end
-
--- What the logger writes next to a measured clip
 function ClientCtx.catalogEntry(id)
 	return AnimCatalog.ATTACKS[id] or AnimCatalog.COUNTER_STANCES[id] and "COUNTER_STANCES" or AnimCatalog.NON_THREATS[id] and "NON_THREATS" or nil
 end
-
 do
 	local pathCache = setmetatable({}, { __mode = "k" })
-
 	function ReplicatorCatalog.keyOf(visualModule)
 		if typeof(visualModule) ~= "Instance" then return nil end
 		local cached = pathCache[visualModule]
@@ -4644,10 +4202,6 @@ do
 		pathCache[visualModule] = sub
 		return sub
 	end
-
-	-- Extract true attacker/caster Model from Props.
-	-- IMPORTANT: Check Caster & Attacker BEFORE Character because Shadows.luau
-	-- (Erupt/Clamp/Devour/Crush), SpearPierce.luau & Combat/Hits.luau pass the VICTIM in Character!
 	function ReplicatorCatalog.attackerOf(props)
 		if type(props) ~= "table" then return nil end
 		for _, k in ipairs({ "Caster", "Attacker", "Owner", "Character" }) do
@@ -4673,7 +4227,6 @@ do
 		end
 		return nil
 	end
-
 	function ReplicatorCatalog.bodyOf(props)
 		if type(props) ~= "table" then return nil end
 		for _, k in ipairs({ "Body", "Model" }) do
@@ -4684,7 +4237,6 @@ do
 		end
 		return nil
 	end
-
 	function ReplicatorCatalog.victimOf(props)
 		if type(props) ~= "table" then return nil end
 		for _, k in ipairs({ "Victim", "Target" }) do
@@ -4693,7 +4245,6 @@ do
 				return v
 			end
 		end
-		-- When Caster/Attacker is explicitly set alongside Character, Character is often the victim
 		if (props.Caster ~= nil or props.Attacker ~= nil) and typeof(props.Character) == "Instance" and props.Character:IsA("Model") then
 			if props.Character ~= props.Caster and props.Character ~= props.Attacker then
 				return props.Character
@@ -4701,14 +4252,11 @@ do
 		end
 		return nil
 	end
-
 	function ReplicatorCatalog.isSelfAuthored(props, myChar, myUserId)
 		if type(props) ~= "table" then return false end
 		if type(props.By) == "number" and myUserId and props.By == myUserId then
 			return true
 		end
-		-- If explicit Caster/Attacker/Owner exists, judge authorship ONLY from those fields
-		-- (so Shadows Erupt/Clamp/Devour with Caster=Enemy, Character=LocalPlayer is NOT dropped!)
 		if props.Caster ~= nil or props.Attacker ~= nil or props.Owner ~= nil then
 			for _, k in ipairs({ "Caster", "Attacker", "Owner" }) do
 				if props[k] ~= nil and myChar and props[k] == myChar then
@@ -4730,9 +4278,6 @@ do
 		end
 		return false
 	end
-
-	-- Universal cancel/fizzle/end check on Props
-	-- NOTE: Do NOT put [0] here because skills like BulletBarrage & Upkick use Index=0 as startup!
 	local UNIVERSAL_CANCEL_IDX = {
 		["Off"]     = true,
 		["Cancel"]  = true,
@@ -4743,7 +4288,6 @@ do
 		["Stop"]    = true,
 		["Dud"]     = true,
 	}
-
 	function ReplicatorCatalog.isUniversalCancel(props)
 		if type(props) ~= "table" then return false end
 		if props.Cancel == true or props.Fizzled == true or props.Fizzle == true then return true end
@@ -4754,23 +4298,16 @@ do
 		return false
 	end
 end
-
--- FLUFFY (CALAMITY) 04c TRACKSTAT: shows this account on the owner's own dashboard, once a minute.
--- Shared between Beverly scripts: only the CONFIG block below belongs to one game.
--- Off until somebody pastes their key and turns it on. Sends name, level, yen and what the farm is doing. No chat,
--- no other players' names, no server ids.
 do (function()
 	local CONFIG = {
 		game = "Calamity",
-		endpoint = "", -- https address of the trackstat server. "" leaves the whole feature out of the menu
-		prefs = "Fluffy/trackstat.json", -- one key for every Beverly script
+		endpoint = "",
+		prefs = "Fluffy/trackstat.json",
 	}
 	local Track = { on = false, key = "", state = "Off" }
 	ClientCtx.Trackstat = Track
-
 	local send = request or http_request
 	local busy, nextAt, wait, told = false, 0, 60, false
-
 	pcall(function()
 		local saved = HttpService:JSONDecode(readfile(CONFIG.prefs))
 		if type(saved.key) == "string" then Track.key = saved.key end
@@ -4779,7 +4316,6 @@ do (function()
 	end)
 	Track.ready = CONFIG.endpoint ~= "" and type(send) == "function"
 	if not Track.ready then Track.on = false end
-
 	local function save()
 		pcall(function()
 			if not isfolder("Fluffy") then makefolder("Fluffy") end
@@ -4789,10 +4325,7 @@ do (function()
 			writefile(CONFIG.prefs, HttpService:JSONEncode(kept))
 		end)
 	end
-
 	local function looksRight(key) return key:match("^flk_%x+$") ~= nil and #key == 52 end
-
-	-- The state line can name whoever we fight. Townsfolk are fine, people are not
 	local function hideOthers(text)
 		for _, player in ipairs(Players:GetPlayers()) do
 			if player ~= LocalPlayer then
@@ -4804,7 +4337,6 @@ do (function()
 		end
 		return text
 	end
-
 	local function report(bye)
 		local farm, side = ClientCtx.Automation, ClientCtx.SideQuests
 		local farming = farm and type(farm.isFarmRunning) == "function" and farm.isFarmRunning() == true or false
@@ -4816,7 +4348,6 @@ do (function()
 			farming = farming, status = farming and hideOthers(tostring(farm.status or "")) or "Not farming", bye = bye == true,
 		}
 	end
-
 	local function post(bye)
 		if busy and not bye then return end
 		busy = true
@@ -4838,11 +4369,10 @@ do (function()
 			Track.state, wait = "Too many accounts on this key", 600
 		elseif status == 429 then
 			wait = 60
-		else -- the server is down: ask less and less often, so it isn't flooded when it comes back
+		else
 			Track.state, wait = "Can't reach the server, trying again", math.min(wait * 2, 600)
 		end
 	end
-
 	function Track.set(on)
 		Track.on = on == true and Track.ready
 		if Track.on and not looksRight(Track.key) then
@@ -4853,52 +4383,38 @@ do (function()
 		nextAt, wait = 0, 60
 		save()
 	end
-
 	function Track.setKey(key)
 		key = tostring(key or ""):gsub("%s", "")
 		if key == Track.key then return end
 		Track.key = key
 		Track.set(Track.on)
 	end
-
-	-- called once a second
 	function Track.step(now)
 		if not Track.on or busy or now < nextAt or not looksRight(Track.key) or LocalPlayer:GetAttribute("InWorld") ~= true then return false end
-		nextAt = now + 5 -- until the answer says more
+		nextAt = now + 5
 		regTask(task.spawn(function()
 			post(false)
 			nextAt = os.clock() + wait
 		end))
 		return true
 	end
-
 	regTask(task.spawn(function()
 		while isAliveEpoch() do
 			task.wait(1)
 			pcall(Track.step, os.clock())
 		end
 	end))
-	-- switched off on purpose is no reason for an alert. A server change says nothing: it is back within five minutes
 	table.insert(ClientCtx.Cleanups, function()
 		if Track.on and told then task.spawn(post, true) end
 	end)
 	if Track.on then Track.set(true) end
 end)() end
-
--- ============================================================================
--- FLUFFY (CALAMITY) — 05 HITBOX GEOMETRY, TRAJECTORY SOLVER & 3D VISUALIZER
--- Pure math functions for OBB/Lane, Cone, Sphere/Circle, and Swept Projectile
--- Cylinder Time-To-Contact (TTC) with relative velocity & point-blank cross-up.
--- ============================================================================
 local HitboxMath = {}
 ClientCtx.HitboxMath = HitboxMath
-
 do
 	local function flatVec(v)
 		return Vector3.new(v.X, 0, v.Z)
 	end
-
-	-- Closest point & distance from point P to segment [A, B], plus parameter t in [0, 1]
 	function HitboxMath.pointToSegment(p, a, b)
 		local ab = b - a
 		local lenSq = ab:Dot(ab)
@@ -4909,9 +4425,6 @@ do
 		local closest = a + ab * t
 		return (p - closest).Magnitude, t, closest
 	end
-
-	-- Compute projectile world position and distance traveled at `elapsed` seconds
-	-- Supports linear motion, PiercingOx accel ramp (Start/Accel), and ballistic gravity (-0.5*g*t^2)
 	function HitboxMath.getProjectilePos(proj, elapsed)
 		local t = math.max(0, tonumber(elapsed) or 0)
 		local speed = math.max(tonumber(proj.speed) or 150, 1)
@@ -4941,10 +4454,6 @@ do
 		end
 		return pos, traveled, instSpeed
 	end
-
-	-- Solve 3D moving projectile ETA & closest approach distance to local player
-	-- proj: { origin, dir (unit), speed, maxRange, radius, bornAt, gravity?, accel?, accelStart? }
-	-- myPos, myVel: Vector3
 	function HitboxMath.solveProjectileThreat(proj, myPos, myVel, now, extraPad)
 		local elapsed = math.max(0, now - proj.bornAt)
 		local speed = math.max(tonumber(proj.speed) or 150, 1)
@@ -4953,52 +4462,37 @@ do
 			return false, 999, 999
 		end
 		dir = dir.Unit
-
 		local curPos, traveled, instSpeed = HitboxMath.getProjectilePos(proj, elapsed)
 		local maxRange = tonumber(proj.maxRange) or 160
 		if traveled > maxRange + 8 then
 			return false, -1, 999
 		end
-
 		local grav = tonumber(proj.gravity) or 0
 		local projVel = dir * instSpeed + ((grav > 0) and Vector3.new(0, -grav * elapsed, 0) or Vector3.zero)
 		local relVel = projVel - (myVel or Vector3.zero) * 0.65
-		-- Compress vertical Y offset slightly for tall character hurtboxes & overhead fan projectiles (e.g. CrossesOfLight +5st Y)
 		local yScale = proj.tallCylinder and 0.38 or 0.62
 		local relVelScaled = Vector3.new(relVel.X, relVel.Y * yScale, relVel.Z)
 		local relSpeedSq = relVelScaled:Dot(relVelScaled)
 		local rawToMe = myPos - curPos
 		local toMe = Vector3.new(rawToMe.X, rawToMe.Y * yScale, rawToMe.Z)
 		local effRadius = (tonumber(proj.radius) or 4.5) + 2.2 + (tonumber(extraPad) or 0)
-
-		-- Already overlapping right now?
 		local curDist = toMe.Magnitude
 		if curDist <= effRadius then
 			return true, 0.0, curDist
 		end
-
-		-- Only mark projectile passed (-1 = deletable) when we are genuinely behind its flight plane in world space!
 		local worldAlong = rawToMe:Dot(dir)
 		if worldAlong < -effRadius then
 			return false, -1, curDist
 		end
-
 		if relSpeedSq < 1.0 then
 			return false, 999, curDist
 		end
-
-		-- Time of closest approach along relative velocity ray
 		local tClosest = toMe:Dot(relVelScaled) / relSpeedSq
 		if tClosest < -0.04 then
-			-- Player is temporarily moving away faster than a slow projectile (e.g. dash away from PiercingOx);
-			-- keep tracking (999) instead of deleting (-1) because worldAlong >= -effRadius!
 			return false, 999, curDist
 		end
-
 		local tClamped = math.max(0, tClosest)
 		local closestSep = (toMe - relVelScaled * tClamped).Magnitude
-
-		-- Parabolic 1-step correction for heavy gravity throws (Trees g=55/62, StoneThrow/Uproot, Bow g=14)
 		if grav > 0 and tClamped > 0.06 and tClamped <= 2.5 then
 			local predProj = HitboxMath.getProjectilePos(proj, elapsed + tClamped)
 			local predMe = myPos + (myVel or Vector3.zero) * (tClamped * 0.65)
@@ -5006,25 +4500,17 @@ do
 			local pSep = Vector3.new(pDelta.X, pDelta.Y * yScale, pDelta.Z).Magnitude
 			closestSep = math.min(closestSep, pSep)
 		end
-
 		if closestSep > effRadius then
 			return false, tClamped, closestSep
 		end
-
-		-- Compute exact entry time into the sphere of radius `effRadius` (not center of sphere!)
 		local halfChordSq = math.max(0, effRadius * effRadius - closestSep * closestSep)
 		local dtBack = math.sqrt(halfChordSq / relSpeedSq)
 		local tEnter = math.max(0, tClosest - dtBack)
-
-		-- Check maxRange at entry surface tEnter (NOT tClamped center!)
 		if traveled + tEnter * speed > maxRange + effRadius then
 			return false, 999, curDist
 		end
 		return true, tEnter, closestSep
 	end
-
-	-- Evaluate melee / AoE / linear beam hitbox containment at predicted impact time
-	-- spec: { shape = "lane"|"cone"|"circle"|"ray", reach, width, aerialDive?, groundOnly?, maxDy? }
 	function HitboxMath.evaluateMeleeOrBeam(attPos, attLook, attVel, myPos, myVel, etaSec, spec, extraPad)
 		local dt = math.clamp(tonumber(etaSec) or 0, 0, 0.45)
 		local isDive = (spec and spec.aerialDive == true)
@@ -5033,13 +4519,11 @@ do
 		local mVelXZ = myVel and Vector3.new(myVel.X, 0, myVel.Z) or Vector3.zero
 		if aVelXZ.Magnitude > maxAttSpd then aVelXZ = aVelXZ.Unit * maxAttSpd end
 		if mVelXZ.Magnitude > 55 then mVelXZ = mVelXZ.Unit * 55 end
-
 		local aVelY = (isDive and attVel) and math.clamp(attVel.Y, -90, 40) or 0
 		local predAtt = attPos + Vector3.new(aVelXZ.X, aVelY, aVelXZ.Z) * (dt * 0.75)
 		local predMe  = myPos + mVelXZ * (dt * 0.65)
 		local curDelta = myPos - attPos
 		local predDelta = predMe - predAtt
-
 		local curDist = curDelta.Magnitude
 		local predDist = predDelta.Magnitude
 		local dy = math.abs(predDelta.Y)
@@ -5047,13 +4531,9 @@ do
 		local shape = spec.shape or "lane"
 		local reach = (tonumber(spec.reach) or 9.0) + pad
 		local width = (tonumber(spec.width) or 7.0) + pad * 0.75
-
-		-- Ground-only shockwave (e.g. Cleave Spiderweb): airborne targets above ground plane are safe
 		if spec.groundOnly and (myPos.Y - attPos.Y) > 6.5 then
 			return false, curDist, 180
 		end
-
-		-- Vertical sanity gate
 		if shape == "circle" then
 			local circleMaxDy = tonumber(spec.maxDy) or math.max(reach * 0.95, 14.0)
 			if dy > circleMaxDy then
@@ -5065,14 +4545,12 @@ do
 				return false, curDist, 180
 			end
 		end
-
 		local lookXZ = flatVec(attLook or Vector3.new(0, 0, -1))
 		if lookXZ.Magnitude < 1e-3 then
 			lookXZ = Vector3.new(0, 0, -1)
 		else
 			lookXZ = lookXZ.Unit
 		end
-
 		local toMeXZ = flatVec(predDelta)
 		local distXZ = toMeXZ.Magnitude
 		local curDistXZ = flatVec(curDelta).Magnitude
@@ -5081,13 +4559,9 @@ do
 			local dot = math.clamp(lookXZ:Dot(toMeXZ / distXZ), -1, 1)
 			facingDeg = math.deg(math.acos(dot))
 		end
-
-		-- Point-blank horizontal overlap (XZ <= 2.6 + 0.25*pad, dy <= 7.5) catches PvP cross-ups,
-		-- Stay Below (dy ~4.5st), and Hover Above without back-parrying ranged swings behind us
 		if math.min(curDistXZ, distXZ) <= 2.6 + pad * 0.25 and dy <= 7.5 then
 			return true, curDist, facingDeg
 		end
-
 		if shape == "circle" then
 			local hit = (math.min(curDistXZ, distXZ) <= reach)
 			return hit, curDist, facingDeg
@@ -5102,10 +4576,6 @@ do
 			local hit = (perpDist <= width * 0.5 + 1.2)
 			return hit, curDist, facingDeg
 		else
-			-- Default "lane" (OBB forward box from attacker torso, checking both current & predicted lunge)
-			-- The attacker keeps turning on the server while its rotation reaches us late, so up close only the
-			-- angle counts: live M1s landed on us up to 142 degrees off its facing (151 recorded). Beyond that, use the box.
-			-- An NPC that is after us turns to us on the server before we see it, so its facing says nothing at all.
 			local closeMelee = (math.min(curDistXZ, distXZ) <= (spec.turnsToMe and reach or math.clamp(reach, 5.8, 9.0)))
 			local maxDeg = closeMelee and (spec.turnsToMe and 180 or 150) or 105
 			if facingDeg > maxDeg then
@@ -5127,13 +4597,8 @@ do
 			return (hitPred or hitCur), curDist, facingDeg
 		end
 	end
-
-	-- ========================================================================
-	-- 3D HITBOX VISUALIZER (Parented strictly in gethui()/CoreGui)
-	-- ========================================================================
 	local vizFolder = nil
 	local vizPool = {}
-
 	local function ensureVizFolder()
 		ClientCtx.elevateThread()
 		if vizFolder and vizFolder.Parent then return vizFolder end
@@ -5143,7 +4608,6 @@ do
 		vizFolder.Parent = ClientCtx.get3dOverlayParent()
 		return vizFolder
 	end
-
 	regCleanup(function()
 		ClientCtx.elevateThread()
 		if vizFolder then
@@ -5152,7 +4616,6 @@ do
 		end
 		table.clear(vizPool)
 	end)
-
 	function HitboxMath.clearVisualizer()
 		ClientCtx.elevateThread()
 		for _, item in ipairs(vizPool) do
@@ -5161,7 +4624,6 @@ do
 			if item.line then item.line.Visible = false end
 		end
 	end
-
 	function HitboxMath.renderThreats(threats, anchorPart)
 		ClientCtx.elevateThread()
 		if not S.parry.showHitboxes or ClientCtx.Unloading or ClientCtx.Unloaded then
@@ -5177,11 +4639,9 @@ do
 			HitboxMath.clearVisualizer()
 			return
 		end
-
 		local folder = ensureVizFolder()
 		local baseCF = myHrp.CFrame
 		local idx = 0
-
 		for _, th in ipairs(threats) do
 			if idx >= 14 then break end
 			local origin = th.curPos or th.origin
@@ -5195,7 +4655,6 @@ do
 					box.ZIndex = 4
 					box.Transparency = 0.62
 					box.Parent = folder
-
 					local cyl = Instance.new("CylinderHandleAdornment")
 					cyl.Name = "ThreatDisc" .. idx
 					cyl.AlwaysOnTop = true
@@ -5203,7 +4662,6 @@ do
 					cyl.Transparency = 0.60
 					cyl.Height = 0.35
 					cyl.Parent = folder
-
 					local line = Instance.new("LineHandleAdornment")
 					line.Name = "ThreatAxis" .. idx
 					line.AlwaysOnTop = true
@@ -5211,11 +4669,9 @@ do
 					line.Thickness = 3
 					line.Transparency = 0.15
 					line.Parent = folder
-
 					slot = { box = box, cyl = cyl, line = line }
 					vizPool[idx] = slot
 				end
-
 				local reach = math.clamp(tonumber(th.reach) or 9, 2, 110)
 				local width = math.clamp(tonumber(th.width) or 7, 2, 60)
 				local dir = th.dir or Vector3.new(0, 0, -1)
@@ -5223,11 +4679,9 @@ do
 					or (th.unparryable and Color3.fromRGB(226, 104, 86))
 					or (th.triggered and Color3.fromRGB(130, 228, 162))
 					or Color3.fromRGB(232, 200, 130)
-
 				slot.box.Adornee = myHrp
 				slot.cyl.Adornee = myHrp
 				slot.line.Adornee = myHrp
-
 				if th.shape == "circle" or th.shape == "lockon" then
 					local discPos = (th.shape == "lockon") and myHrp.Position or origin
 					local worldDiscCF = CFrame.new(discPos - Vector3.new(0, 2.2, 0)) * CFrame.Angles(math.rad(90), 0, 0)
@@ -5250,24 +4704,20 @@ do
 					local len = math.min(reach, 85)
 					local worldBoxCF = CFrame.lookAt(origin + axis * (len * 0.5), origin + axis * (len + 1))
 					local worldLineCF = CFrame.lookAt(origin, origin + axis * len)
-
 					slot.box.Size = Vector3.new(math.max(width, 2.4), th.idlePreview and 0.25 or 4.8, len)
 					slot.box.Color3 = col
 					slot.box.Transparency = th.idlePreview and 0.82 or 0.64
 					slot.box.CFrame = baseCF:ToObjectSpace(worldBoxCF)
 					slot.box.Visible = true
-
 					slot.line.Length = len
 					slot.line.Color3 = col
 					slot.line.Transparency = th.idlePreview and 0.55 or 0.15
 					slot.line.CFrame = baseCF:ToObjectSpace(worldLineCF)
 					slot.line.Visible = true
-
 					slot.cyl.Visible = false
 				end
 			end
 		end
-
 		for j = idx + 1, #vizPool do
 			local s = vizPool[j]
 			if s then
@@ -5278,47 +4728,28 @@ do
 		end
 	end
 end
-
--- ============================================================================
--- FLUFFY (CALAMITY) - 05b HIT LEARNING
--- Combat/Hits and Combat/Parry name the attacker and the victim of every hit on the
--- server, so each fight around us shows where in its animation an attack really lands
--- and how far it reaches. The catalog times are only the starting point.
---
---   watch()      an attack animation started, whoever plays it
---   hitLanded()  the server judged a hit
---   hitTimes()   catalog times corrected by what was seen
---   reach()      longest reach seen, never less than the catalog
---
--- Samples are kept per PlaceVersion on disk.
--- ============================================================================
 local HitLearn = { accepted = 0 }
 ClientCtx.HitLearn = HitLearn
-
 do
 	local HttpService = game:GetService("HttpService")
-
-	local EARLIEST     = 0.08 -- a hit this soon belongs to the attack before
-	local SAME_HIT     = 0.05 -- one swing hitting several bodies
+	local EARLIEST     = 0.08
+	local SAME_HIT     = 0.05
 	local CLUSTER_HALF = 0.05
 	local MIN_AGREE    = 3
-	local MIN_SHARE    = 0.25 -- of all samples; fewer is damage from something else
+	local MIN_SHARE    = 0.25
 	local MAX_HITS     = 6
 	local RING_SIZE    = 24
-	local MAX_SHIFT    = 0.18 -- a learned hit this close to a catalog hit is the same hit
-	local MAX_STRETCH  = 3 -- studs a learned reach may go past the catalog
+	local MAX_SHIFT    = 0.18
+	local MAX_STRETCH  = 3
 	local SAVE_EVERY   = 30
 	local DIR          = "Fluffy"
 	local SUBDIR       = "Fluffy/calamity"
 	local FILE         = ("%s/hit_times_%d.json"):format(SUBDIR, game.PlaceVersion)
-
-	local swings  = setmetatable({}, { __mode = "k" }) -- [model] = newest attack { track, animId, lastHitAt }
-	local samples = {} -- [animId] = { t = { track position, ... }, d = { studs, ... } } newest last
-	local learned = {} -- [animId] = { track position, ... } ascending
-	local reaches = {} -- [animId] = studs
+	local swings  = setmetatable({}, { __mode = "k" })
+	local samples = {}
+	local learned = {}
+	local reaches = {}
 	local dirty, lastSaveAt = false, os.clock()
-
-	-- Repeatedly takes the densest group of samples until none is dense enough.
 	local function findHits(ring)
 		local rest = table.clone(ring)
 		table.sort(rest)
@@ -5343,17 +4774,13 @@ do
 		table.sort(found)
 		return #found > 0 and found or nil
 	end
-
 	local function rebuild(animId)
 		local s = samples[animId]
 		learned[animId] = findHits(s.t)
 		local far = table.clone(s.d)
 		table.sort(far)
-		-- the distance three of four hits came from. The farthest ones are us moving away on our own screen, and a reach
-		-- stretched by them spent parries on swings that never arrive (M1s from beyond 10 studs met a hit 28 of 371 times)
 		reaches[animId] = #far >= MIN_AGREE and far[math.ceil(#far * 0.75)] or nil
 	end
-
 	function HitLearn.addSample(animId, position, studs)
 		local s = samples[animId]
 		if not s then
@@ -5370,32 +4797,22 @@ do
 		HitLearn.accepted = HitLearn.accepted + 1
 		dirty = true
 	end
-
 	function HitLearn.watch(model, track, animId)
 		local cur = swings[model]
 		if cur and cur.track == track then return end
 		swings[model] = { track = track, animId = animId, lastHitAt = 0, startedAt = os.clock() - track.TimePosition }
 	end
-
 	function HitLearn.hitLanded(attacker, victim, now)
 		local swing = attacker and swings[attacker]
 		if not swing or now - swing.lastHitAt < SAME_HIT then return end
 		local track = swing.track
-		-- a parry stops the swing before its packet reaches us
 		local pos = track.IsPlaying and track.TimePosition or now - swing.startedAt
-		-- a clip that has run out rests on its last frame, so a hit seen there came from something else. M1s learned a second
-		-- hit at 0.75 s from that and spent 176 parries on it
 		if pos > track.Length - 0.04 then return end
 		local a, v = attacker:FindFirstChild("HumanoidRootPart"), victim and victim:FindFirstChild("HumanoidRootPart")
 		if pos < EARLIEST or not a or not v then return end
 		swing.lastHitAt = now
 		HitLearn.addSample(swing.animId, pos, Vector3.new(a.Position.X - v.Position.X, 0, a.Position.Z - v.Position.Z).Magnitude)
 	end
-
-	-- `listed`: catalog times, or nil for a clip the catalog does not know
-	-- What the clip itself says, for animations the catalog lacks. Most attacks carry a marker at the hit, moves like
-	-- Toji reaching for a weapon carry other markers and no hit. Returns the hit times, {} when it has markers but no
-	-- hit, false when the clip says nothing, nil while it is still loading
 	local HIT_MARKERS = { Hit = true, HitFrame = true, AttackFrame = true, FinalHit = true }
 	local clipHits = {}
 	function HitLearn.clipHitTimes(animId)
@@ -5403,7 +4820,7 @@ do
 			local known = clipHits[animId]
 			if type(known) ~= "number" then return known end
 			if os.clock() - known < 0.4 then return nil end
-			return false -- too slow this time, it is there for the next swing
+			return false
 		end
 		clipHits[animId] = os.clock()
 		task.spawn(function()
@@ -5425,8 +4842,6 @@ do
 		end)
 		return nil
 	end
-
-	-- `single`: an M1 hits once, whatever else was seen near it
 	function HitLearn.hitTimes(animId, listed, single)
 		local seen = learned[animId]
 		if not seen or not listed then return seen or listed end
@@ -5444,11 +4859,9 @@ do
 		end
 		return out
 	end
-
 	function HitLearn.reach(animId, listed)
 		return math.clamp(reaches[animId] or 0, listed, listed + MAX_STRETCH)
 	end
-
 	function HitLearn.save()
 		if not dirty or type(writefile) ~= "function" then return end
 		dirty, lastSaveAt = false, os.clock()
@@ -5458,9 +4871,7 @@ do
 			writefile(FILE, HttpService:JSONEncode(samples))
 		end)
 	end
-
 	local ok, stored = pcall(function()
-		-- An AnimationId keeps its clip when the game updates, so what older versions taught still holds. Newest first
 		local files, all = {}, {}
 		for _, path in ipairs(type(listfiles) == "function" and isfolder(SUBDIR) and listfiles(SUBDIR) or { isfile(FILE) and FILE or nil }) do
 			local version = tonumber(tostring(path):match("hit_times_(%d+)%.json$"))
@@ -5489,32 +4900,24 @@ do
 			end
 		end
 	end
-
 	regConn(RunService.Heartbeat:Connect(function()
 		if dirty and os.clock() - lastSaveAt >= SAVE_EVERY then HitLearn.save() end
 	end))
 	regCleanup(HitLearn.save)
 end
-
--- ============================================================================
--- FLUFFY (CALAMITY) — 06 AUTO-PARRY, 3D PROJECTILE/SKILL DEFENSE & TELEMETRY v6
--- Zero-hook dual-channel engine (audited across 50 weapon/mob/boss/skill tracks):
---   Channel A: Animator.AnimationPlayed + PlayingTracks sync (paused/loop/curve aware)
---   Channel B: VisualPacket (Replicator.* branches/byKind/Id) + HollowNukeFX + Domains
--- ============================================================================
 local ParryEngine = {
-	activeThreats     = {}, -- [threatKey] = threatRecord
-	activeProjectiles = {}, -- [projId] = projRecord
-	activeCounters    = {}, -- [Model] = expireClock
-	ownSummonUntil    = {}, -- [first 6 letters of the shikigami] = expireClock; short summons carry no owner attribute
-	staggeredUntil    = setmetatable({}, { __mode = "k" }), -- [Model] = expireClock after our parry stunned it
-	chargingUntil     = setmetatable({}, { __mode = "k" }), -- [Model] = expireClock while it holds a charged hit
-	burningBladeUntil = setmetatable({}, { __mode = "k" }), -- [Model] = expireClock while its next hit breaks any block
-	dangerZones       = setmetatable({}, { __mode = "k" }), -- [Model] = { till, radius } around an enemy the farm should step out of
-	watchedEntities   = {}, -- [Model] = { conns = {...}, animator = Animator? }
-	visualThreats     = {}, -- array snapshot for 3D Hitbox Visualizer
+	activeThreats     = {},
+	activeProjectiles = {},
+	activeCounters    = {},
+	ownSummonUntil    = {},
+	staggeredUntil    = setmetatable({}, { __mode = "k" }),
+	chargingUntil     = setmetatable({}, { __mode = "k" }),
+	burningBladeUntil = setmetatable({}, { __mode = "k" }),
+	dangerZones       = setmetatable({}, { __mode = "k" }),
+	watchedEntities   = {},
+	visualThreats     = {},
 	nextThreatId      = 0,
-	lastAction        = nil, -- { seq, kind, threatId, attName, src, clk }
+	lastAction        = nil,
 	lastHudSummary    = "Idle",
 	Telemetry = {
 		schemaVersion = 5,
@@ -5542,7 +4945,6 @@ local ParryEngine = {
 	},
 }
 ClientCtx.ParryEngine = ParryEngine
-
 do
 	local GameAdapter       = ClientCtx.GameAdapter
 	local AnimCatalog       = ClientCtx.AnimCatalog
@@ -5551,8 +4953,6 @@ do
 	local HitLearn          = ClientCtx.HitLearn
 	local Telemetry         = ParryEngine.Telemetry
 	local rng               = Random.new()
-
-	-- Consolidated mutable engine caches (keeps top-level lexical local count lean << 160)
 	local engineState = {
 		lastOutcomeClock = 0,
 		lastTrackSweepAt = 0,
@@ -5560,10 +4960,10 @@ do
 		lagDt            = 0.016,
 		candidates       = {},
 		posTrail         = {},
-		bloodPackPos     = {}, -- [id] = Vector3
-		mahoRitualPos    = {}, -- [id] = { pos = Vector3, radius = number }
-		judgementScale   = {}, -- [attacker] = number
-		thrownToolPos    = {}, -- [id] = Vector3
+		bloodPackPos     = {},
+		mahoRitualPos    = {},
+		judgementScale   = {},
+		thrownToolPos    = {},
 		didLoopTracks    = setmetatable({}, { __mode = "k" }),
 		triggeredTracks  = setmetatable({}, { __mode = "k" }),
 		lastTriggeredBy  = setmetatable({}, { __mode = "k" }),
@@ -5574,9 +4974,6 @@ do
 		nextInstId       = 0,
 		lastSerpentErupt = nil,
 	}
-
-	-- Roblox tostring(Instance) returns Instance.Name (e.g. "Animation" for EVERY AnimationTrack!),
-	-- causing catastrophic key collisions in 2v1s, fast M1 chains, and same-name mobs. Use weak-key UIDs!
 	local function instUid(obj)
 		if obj == nil then return "nil" end
 		if typeof(obj) == "Instance" then
@@ -5590,19 +4987,15 @@ do
 		end
 		return tostring(obj)
 	end
-
 	local FRIENDLY_TAGS = { "WeaponShop_Keeper", "FoodShop_Keeper", "Tailor_Keeper", "BM_Vendor" }
 	local WATCH_TAGS    = { "Boss", "Entity", "Beast", "MahoragaBoss", "OgiBoss" }
 	local SHIKIGAMI_PATTERNS = { "Nue", "Rika", "Shadow", "Mahoraga", "DivineDog", "GreatSerpent", "MaxElephant", "PiercingOx", "RoundDeer", "Toad", "Rabbit" }
-
 	local function round1(n)
 		return math.floor((tonumber(n) or 0) * 10 + 0.5) / 10
 	end
-
 	local function roundMs(sec)
 		return math.floor((tonumber(sec) or 0) * 1000 + 0.5)
 	end
-
 	local function pushLog(entry)
 		Telemetry.seq = Telemetry.seq + 1
 		entry.seq  = Telemetry.seq
@@ -5624,7 +5017,6 @@ do
 		end
 		return entry.seq
 	end
-
 	local function recordSkip(reason, detail)
 		Telemetry.stats.skip = Telemetry.stats.skip + 1
 		Telemetry.skipReasons[reason] = (Telemetry.skipReasons[reason] or 0) + 1
@@ -5637,7 +5029,6 @@ do
 			pushLog(detail)
 		end
 	end
-
 	function ParryEngine.resetTelemetry()
 		for k in pairs(Telemetry.stats) do
 			Telemetry.stats[k] = 0
@@ -5648,7 +5039,6 @@ do
 		Telemetry.seq = 0
 		Telemetry.dropped = 0
 	end
-
 	function ParryEngine.exportTelemetryJson(writeToDisk)
 		local logs = Telemetry.logs
 		local firstSeq = logs[1] and logs[1].seq or 0
@@ -5686,14 +5076,9 @@ do
 		end
 		return encoded, { copied = copied, savedFile = savedFile, count = #logs }
 	end
-
 	ParryEngine.CombatLog       = Telemetry
 	ParryEngine.resetCombatLog  = ParryEngine.resetTelemetry
 	ParryEngine.exportCombatLog = ParryEngine.exportTelemetryJson
-
-	-- ========================================================================
-	-- ENTITY CLASSIFICATION, OWN-SUMMON / PARTY / FRIENDLY FILTER & SCALE
-	-- ========================================================================
 	function ParryEngine.isInCounterStance(model, now)
 		if not model then return false end
 		if model:GetAttribute("ShadowStance") == true then
@@ -5707,11 +5092,9 @@ do
 		ParryEngine.activeCounters[model] = nil
 		return false
 	end
-
 	local function isTruthyAttr(v)
 		return v ~= nil and v ~= false and v ~= ""
 	end
-
 	local function isPartyAllyOwner(ownerVal, myChar)
 		if ownerVal == nil then return false end
 		local myParty = LocalPlayer:GetAttribute("PartyId") or LocalPlayer:GetAttribute("Party")
@@ -5729,8 +5112,6 @@ do
 		end
 		return false
 	end
-
-	-- Detect client-cloned Workspace.Rika belonging to LocalPlayer (Rika/init.luau sets NO owner attr on clone!)
 	local function isLocalPlayersRikaClone(model, myChar)
 		if not myChar or myChar:GetAttribute("RikaDrawn") ~= true then return false end
 		if model.Name ~= "Rika" then return false end
@@ -5748,8 +5129,6 @@ do
 		end
 		return myDist <= 42
 	end
-
-	-- The game never says who an NPC is after, so take it to be the closest player.
 	local function npcIsAfterMe(npc)
 		local root = npc and GameAdapter.getModelRoot(npc)
 		if not root or Players:GetPlayerFromCharacter(npc) then return false end
@@ -5762,7 +5141,6 @@ do
 		end
 		return mine ~= nil and mine <= closest
 	end
-
 	local function getModelScaleFactor(model)
 		if not model then return 1.0 end
 		if model:GetAttribute("Mammoth") == nil and model:GetAttribute("SpecialEncounter") == nil then
@@ -5772,7 +5150,6 @@ do
 		local s = (ok and type(sc) == "number" and sc > 1.2) and math.clamp(sc, 1.0, 5.5) or 4.2
 		return 1.0 + (s - 1.0) * 0.55
 	end
-
 	function ParryEngine.classifyEntity(model, isAttacking)
 		if typeof(model) ~= "Instance" or not model:IsA("Model") then
 			return nil, false
@@ -5785,8 +5162,6 @@ do
 		if model == myChar then
 			return "self", false
 		end
-
-		-- BossFight instance isolation (BossFight.Apart)
 		if myChar then
 			local myFight = myChar:GetAttribute("InBossFight")
 			local theirFight = model:GetAttribute("InBossFight")
@@ -5794,8 +5169,6 @@ do
 				return "other_instance", false
 			end
 		end
-
-		-- Owned Shikigami / Full Summon / Rika belonging to LocalPlayer or non-sparring party ally
 		local ownerId = model:GetAttribute("SummonOf")
 			or model:GetAttribute("FullOf")
 			or model:GetAttribute("OwnerId")
@@ -5811,7 +5184,6 @@ do
 		if isPartyAllyOwner(ownerId, myChar) or isPartyAllyOwner(summoner, myChar) then
 			return "ally_summon", false
 		end
-
 		local plr = Players:GetPlayerFromCharacter(model)
 		if plr then
 			if plr == LocalPlayer then return "self", false end
@@ -5823,8 +5195,6 @@ do
 			end
 			return "player", S.parry.parryPlayers == true
 		end
-
-		-- Filter out friendly NPCs, shops, civilians, escorts, witnesses & peaceful Kaisen townsfolk
 		for _, tag in ipairs(FRIENDLY_TAGS) do
 			if CollectionService:HasTag(model, tag) then
 				return "friendly_npc", false
@@ -5866,15 +5236,12 @@ do
 				end
 			end
 		end
-
 		local isBossModel = CollectionService:HasTag(model, "Boss")
 			or CollectionService:HasTag(model, "MahoragaBoss")
 			or CollectionService:HasTag(model, "OgiBoss")
 			or model:GetAttribute("Boss") ~= nil
 			or model:GetAttribute("BossId") ~= nil
 			or model:GetAttribute("ChallengeBoss") ~= nil
-
-		-- Explicit CurseUsers / Raid humanoid foes BEFORE "Curse" substring check
 		if model:GetAttribute("CurseUser") == true
 			or model:GetAttribute("CurseUserGrade") ~= nil
 			or faction == "CurseUser"
@@ -5882,7 +5249,6 @@ do
 		then
 			return "npc", S.parry.parryNpcs == true
 		end
-
 		local parentName = model.Parent and model.Parent.Name or ""
 		local isShikigami = (parentName == "TenShadows")
 			or (model:GetAttribute("Shikigami") ~= nil and model:GetAttribute("Shikigami") ~= false)
@@ -5901,7 +5267,6 @@ do
 		if isShikigami then
 			return "shikigami", (S.parry.parryShikigami == true) or (isBossModel and S.parry.parryNpcs == true)
 		end
-
 		if CollectionService:HasTag(model, "Beast")
 			or model:GetAttribute("Beast") ~= nil
 			or model:GetAttribute("CurseGrade") ~= nil
@@ -5914,15 +5279,12 @@ do
 		then
 			return "curse", (S.parry.parryCurses == true) or (isBossModel and S.parry.parryNpcs == true)
 		end
-
 		return "npc", S.parry.parryNpcs == true
 	end
-
 	local function isAttackerIncapacitated(model)
 		if not model or not model.Parent then return true end
 		local hum = model:FindFirstChildOfClass("Humanoid")
 		if hum and hum.Health <= 0 then return true end
-		-- Not Limp: it is still set when an enemy gets up swinging, and those hits landed unanswered
 		if model:GetAttribute("Died") or model:GetAttribute("Ragdolled") == true then
 			return true
 		end
@@ -5932,7 +5294,6 @@ do
 		end
 		return false
 	end
-
 	local function hasRuntimeUnparryable(model, props)
 		if type(props) == "table" then
 			if props.Unparryable == true or props.MUnparry == true then
@@ -5946,71 +5307,45 @@ do
 		end
 		return false
 	end
-
-	-- ========================================================================
-	-- PURE TIMING & DECISION FUNCTIONS (DIRECTLY UNIT-TESTABLE)
-	-- ========================================================================
 	function ParryEngine.computeTriggerWindows(effParryWin, pingMs, cfg, hasPerfectParry, lagDt)
 		cfg = cfg or S.parry
 		local pWin = tonumber(effParryWin) or AC_LIMITS.guard.baseParryWindowSec
 		local pingSec = (math.clamp(tonumber(pingMs) or 55, 0, 650)) / 1000
 		local pingCompSec = (cfg.pingComp ~= false) and (pingSec * (tonumber(cfg.pingWeight) or 1)) or 0
 		local leadSec = (tonumber(cfg.leadMs) or 18) / 1000
-		-- Zero extra pad at 45-60+ FPS; smooth EMA absorbs up to +45ms sustained low-FPS without GC-spike feint baits!
 		local dtPad = math.clamp(math.max(0, (tonumber(lagDt) or 0) - 0.022) * 0.90, 0, 0.045)
-
-		-- Perfect Parry is first 0.100s (Guard.Knobs.PerfectWindow) ONLY when player owns `def_perfect`.
-		-- Target 0.068s so core(68ms) + lead(18ms) - avgFlush(8ms) lands cleanly at ~78ms inside 100ms!
-		-- Without `def_perfect`, target 0.085s (not 0.165s!) so 350ms M1 feints abort BEFORE we raise Block
-		-- while Block still lands ~95ms before server impact inside the 250ms base Parry window.
 		local coreParrySec
 		if (cfg.aimPerfectParry ~= false) and (hasPerfectParry ~= false) then
 			coreParrySec = math.min(0.068, pWin * 0.68)
 		else
 			coreParrySec = math.min(0.085, pWin * 0.34)
 		end
-		-- Perfect Dodge is first 0.14s of dash on server; total dodge i-frames = 0.40s.
-		-- Aim the hit at the middle of that: 65 ms for the dash to start on the server, 70 ms into it.
 		local coreDodgeSec = 0.070
-
 		local parryTriggerSec = math.clamp(coreParrySec + leadSec + pingCompSec + dtPad, 0.050, 0.52)
 		local dodgeTriggerSec = math.clamp(coreDodgeSec + leadSec + pingCompSec + dtPad, 0.075, 0.55)
 		return parryTriggerSec, dodgeTriggerSec, pingCompSec
 	end
-
 	function ParryEngine.chooseAction(threat, defState, cfg, eta, effParryWin)
 		cfg = cfg or S.parry
 		if not defState or not defState.ok then
 			return nil, (defState and defState.reason) or "incapacitated"
 		end
-
 		local mode = cfg.mode or "Smart (Parry+Dodge)"
-		-- blockBypass is intentionally NOT in mustDodge: timed Parry succeeds on parryable_block_bypass moves
-		-- (FrameRush, FrameBarrage, AfterimageRing, ChainsOfHeaven, LapseBlue, Supernova, Aftershock, SplitSoul),
-		-- while pressBlock forbids stale extended_fresh reuse!
 		local mustDodge = (threat.unparryable == true)
 			or (threat.isGrab == true)
 			or (threat.resp == "dodge")
-
-		-- Some swings hardly ever reach us (one in ten or less in the logs). A parry that meets nothing costs 1.5 s in which
-		-- everything else can only be blocked, so those get a guard while the parry is recharging, never the parry itself
 		if threat.lowYield and not mustDodge and defState.canParry and not defState.ourBlockHeld then
 			return nil, "rarely lands"
 		end
-
-		-- Mid-technique the server ignores a guard, so only a dash is left. Without one the guard still goes out: pressBlock
-		-- raises it again as soon as the technique is over
 		if defState.guardRefused and mode ~= "Parry Only" and defState.canDodge then
 			return "Dodge", "Guard refused: " .. tostring(defState.guardRefused)
 		end
-
 		local canGuardBlock = (defState.canBlock == true)
 			and (not threat.unparryable)
 			and (not threat.isGrab)
 			and (not threat.blockBypass)
 			and (not threat.guardbreak)
 			and ((tonumber(defState.posture) or 0) < 82)
-
 		if mode == "Dodge Only" then
 			if defState.canDodge then
 				return "Dodge", "Dodge Only mode"
@@ -6028,7 +5363,6 @@ do
 			return nil, "Parry unavailable"
 		else
 			if threat.resp == "block" and not mustDodge then
-				-- Never parried in the logs, only blocked
 				if canGuardBlock then
 					return "Block", "Can only be blocked"
 				elseif defState.canDodge then
@@ -6045,8 +5379,6 @@ do
 				end
 				return nil, "Dodge unavailable for unparryable"
 			else
-				-- If our own Block is already held and still covers this parryable hit inside our live Parry window
-				-- (even after server Block/Parry cooldown replicates), extend smoothly — NEVER drop Block to burn Dash!
 				if defState.ourBlockHeld == true and (threat.blockBypass ~= true) then
 					local effWin = tonumber(effParryWin) or AC_LIMITS.guard.baseParryWindowSec
 					local heldAge = tonumber(defState.ourBlockAge) or 999
@@ -6064,21 +5396,16 @@ do
 				if defState.canParry then
 					return "Parry", nil
 				elseif canGuardBlock then
-					-- a dash costs about 3 s, so keep it for hits that break guard
 					return "Block", "Parry CD guard fallback"
 				elseif defState.canDodge then
 					return "Dodge", "Block unavailable"
 				elseif defState.canBlock and not threat.blockBypass then
-					-- 142 recorded blocks, 1 broken guard: even a flagged heavy is better blocked than eaten
 					return "Block", "Last resort guard"
 				end
 				return nil, "All defenses on cooldown"
 			end
 		end
 	end
-
-	-- Compute wall-clock remaining time for an AnimationTrack, accounting for piecewise speed curves
-	-- (e.g. Katana:Critical_Classic slows to 0.7x inside [0.1, 0.317))
 	local function computeTrackRemainingSec(tPos, hitAtTrack, curSpd, slowFrom, slowTo, slowRate)
 		if tPos >= hitAtTrack then
 			return (hitAtTrack - tPos) / curSpd
@@ -6095,21 +5422,15 @@ do
 		end
 		return (hitAtTrack - tPos) / curSpd
 	end
-
-	-- ========================================================================
-	-- THREAT CREATION, DEDUPLICATION & CANCELLATION
-	-- ========================================================================
 	local function newThreatId()
 		ParryEngine.nextThreatId = ParryEngine.nextThreatId + 1
 		return ParryEngine.nextThreatId
 	end
-
 	local function sampleJitterSec()
 		local maxJ = math.clamp(tonumber(S.parry.humanizerJitterMs) or 0, 0, 45)
 		if maxJ <= 0 then return 0 end
 		return (rng:NextNumber(0, maxJ)) / 1000
 	end
-
 	local function computeT0PreElapsed(props)
 		if type(props) ~= "table" then return 0 end
 		local ts = props.T0 or props.T or props.Start or props.Now
@@ -6120,8 +5441,6 @@ do
 		end
 		return 0
 	end
-
-	-- Find best-matching active ANIM threat by minimum |existingEta - targetDelay| (supports attacker OR body model!)
 	local function findMatchingAnimThreat(attacker, bodyModel, targetDelay, withinSec, now)
 		if not attacker and not bodyModel then return nil end
 		local best, bestDiff = nil, withinSec or 1.35
@@ -6139,7 +5458,6 @@ do
 		end
 		return best
 	end
-
 	local function hasOtherImminentThreat(now, myPos, myVel)
 		for _, th in pairs(ParryEngine.activeThreats) do
 			if not th.canceled and not th.triggered and th.lastInBox then
@@ -6161,8 +5479,6 @@ do
 		end
 		return false
 	end
-
-	-- opts: { replId?, cancelByIdOnly?, cancelWindupOnly?, onlyTrack?, cancelTrackFollowups? }
 	function ParryEngine.cancelAttackerThreats(attacker, replKey, reason, opts)
 		local now = os.clock()
 		local replId = opts and opts.replId
@@ -6170,11 +5486,9 @@ do
 		local windupOnly = opts and opts.cancelWindupOnly == true
 		local onlyTrack = opts and opts.onlyTrack
 		local cancelFollowups = opts and opts.cancelTrackFollowups == true
-
 		if byIdOnly and replId == nil and not attacker then
 			return
 		end
-
 		local canceledOurTarget = false
 		for k, th in pairs(ParryEngine.activeThreats) do
 			local match = false
@@ -6192,7 +5506,6 @@ do
 					match = true
 				end
 			end
-			-- a swing that started together with the feint packet is the next one, not the feinted one
 			if match and not (opts and opts.bornBefore and th.bornAt > opts.bornBefore) then
 				if th.triggered and (now - (th.triggeredAt or 0)) <= 0.26 then
 					canceledOurTarget = true
@@ -6201,7 +5514,6 @@ do
 				ParryEngine.activeThreats[k] = nil
 			end
 		end
-
 		if (not onlyTrack) and (not windupOnly) then
 			for pk, proj in pairs(ParryEngine.activeProjectiles) do
 				local match = false
@@ -6217,7 +5529,6 @@ do
 				end
 			end
 		end
-
 		if canceledOurTarget and S.parry.cancelOnFeint and GameAdapter.ourBlockHeld then
 			local _, myHrp = GameAdapter.getLocalCharacter()
 			local myPos = myHrp and myHrp.Position or nil
@@ -6237,8 +5548,6 @@ do
 			end
 		end
 	end
-
-	-- Cancel conditional follow-up hits (e.g. DivergentFist Hit #2) when Hit #1 is parried/blocked/whiffed
 	local function cancelConditionalFollowups(attacker)
 		if not attacker then return end
 		for k, th in pairs(ParryEngine.activeThreats) do
@@ -6248,37 +5557,27 @@ do
 			end
 		end
 	end
-
-	-- Register tracks from an Animator
 	local function ingestAnimationTrack(model, track, now, forceReingest)
 		if not track or not model or model == LocalPlayer.Character then return end
 		local anim = track.Animation
 		local rawId = anim and anim.AnimationId
 		local numId = AnimCatalog.extractId(rawId)
 		if not numId then return end
-
-		-- 1. Counter-stance check: record active enemy counter & NEVER false-parry it
 		local counterSpec = AnimCatalog.getCounterStance(numId)
 		if counterSpec then
 			ParryEngine.activeCounters[model] = now + (counterSpec.duration or 0.9)
 			return
 		end
-
-		-- 2. Explicit non-threat filter
 		if AnimCatalog.isNonThreat(numId) then
 			return
 		end
-
 		local spec = AnimCatalog.getAttack(numId)
-		-- Shots and beams land when they arrive, not at a point of the animation
 		if not spec or not (spec.looped or spec.cat == "weapon_ranged" or spec.cat == "skill_ranged" or spec.cat == "skill_beam") then
 			HitLearn.watch(model, track, numId)
 		end
 		local entityCat, allowed = ParryEngine.classifyEntity(model, spec ~= nil)
 		if not allowed then return end
-
 		if not spec then
-			-- Suppress unknown animations triggered right alongside Bosses/Toji:Swap weapon draws
 			local swapAt = engineState.lastTojiSwap[model]
 			if swapAt and (now - swapAt) <= 0.30 then
 				return
@@ -6294,9 +5593,8 @@ do
 				return
 			end
 			local marked = not seen and HitLearn.clipHitTimes(numId)
-			if not seen and (marked == nil or marked and #marked == 0) then return end -- asked again on the next sweep
+			if not seen and (marked == nil or marked and #marked == 0) then return end
 			local wName = tostring(model:GetAttribute("Weapon") or "Fist")
-			-- Never pull 72-140st firearm range for unmapped animations (prevents weapon swaps triggering from 70st!)
 			local wReach = AnimCatalog.WEAPON_REACH[wName] or 8.5
 			spec = {
 				src    = ("Dynamic:%s(%s)"):format(wName, numId),
@@ -6310,26 +5608,20 @@ do
 				resp   = "parry",
 			}
 		end
-
-		-- New real attack clip clears any expired/interrupted counter stance (so ripostes are NEVER deleted!)
 		if ParryEngine.activeCounters[model] then
 			ParryEngine.activeCounters[model] = nil
 		end
-
 		if (spec.cat == "skill_aoe" or spec.cat == "domain") and not S.parry.parryAoE then return end
 		if (spec.cat == "weapon_ranged" or spec.cat == "skill_ranged" or spec.cat == "skill_beam") and not S.parry.parryProjectiles then
 			return
 		end
-
 		local rawSpeed = math.abs(tonumber(track.Speed) or 1)
 		local tPos     = tonumber(track.TimePosition) or 0
-		-- Guard paused stance holds (e.g. NewShadow ShadowStance, or Glock/DualPistols paused while aiming for Weapons/Glock/Target)
 		if rawSpeed < 0.05 then
 			if spec.ignorePaused or spec.cat == "weapon_ranged" or track.Priority == Enum.AnimationPriority.Movement then
 				return
 			end
 		end
-		-- If a live Weapons/Glock/Target or Bow/Target LOCKON already owns this attacker's shot, skip duplicate ranged ANIM
 		if spec.cat == "weapon_ranged" then
 			local lockAt = engineState.lastLockonBy[model]
 			if lockAt and (now - lockAt) <= 0.45 then
@@ -6339,8 +5631,6 @@ do
 		local speed = (rawSpeed >= 0.05) and rawSpeed or 1.0
 		local runtimeUnparry = hasRuntimeUnparryable(model, nil)
 		local scaleMult = getModelScaleFactor(model)
-
-		-- Bind DidLoop once for looping attacks (e.g. FistStorm) so cycle 2+ re-arms immediately
 		local isLooped = (spec.looped == true) or (track.Looped == true)
 		if isLooped and not engineState.didLoopTracks[track] then
 			engineState.didLoopTracks[track] = true
@@ -6362,8 +5652,6 @@ do
 				end))
 			end)
 		end
-
-		-- Spatial dedup: TenShadows_GreatSerpent:Emerge (79138643787628) vs attackerless Shadows:Erupt
 		if numId == "79138643787628" then
 			local serpRoot = GameAdapter.getModelRoot(model)
 			local serpPos = serpRoot and serpRoot.Position or nil
@@ -6380,7 +5668,6 @@ do
 						if th.triggered and (now - (th.triggeredAt or 0)) <= 0.48 then
 							return
 						end
-						-- Merge into single unified grab threat (prefer tighter ETA)
 						local remE = computeTrackRemainingSec(tPos, spec.hitAt, speed, spec.slowFrom, spec.slowTo, spec.slowRate)
 						if remE > 0 then
 							th.hitTime = math.min(th.hitTime or (now + remE), now + remE)
@@ -6393,7 +5680,6 @@ do
 				end
 			end
 		end
-
 		local hitTimes = { spec.hitAt }
 		if type(spec.multiHits) == "table" then
 			for _, mh in ipairs(spec.multiHits) do
@@ -6401,13 +5687,11 @@ do
 			end
 		end
 		hitTimes = HitLearn.hitTimes(numId, hitTimes, spec.cat == "weapon_m1")
-
 		local trigMap = (not isLooped) and engineState.triggeredTracks[track] or nil
 		local trackUid = instUid(track)
 		for hitIdx, hitAtPos in ipairs(hitTimes) do
 			local key = "ANIM:" .. trackUid .. "#" .. tostring(hitIdx)
 			if (not forceReingest) and trigMap and trigMap[hitIdx] then
-				-- Never re-spawn an already-triggered non-looped track hit during 30ms track sweeps (fixes AirKick double-trigger!)
 			elseif forceReingest or not ParryEngine.activeThreats[key] then
 				local remSec = computeTrackRemainingSec(tPos, hitAtPos, speed, spec.slowFrom, spec.slowTo, spec.slowRate)
 				if remSec >= -0.03 then
@@ -6454,10 +5738,6 @@ do
 			end
 		end
 	end
-
-	-- ========================================================================
-	-- ENTITY WATCHER (World.Entities + Missions + TenShadows + Workspace + Tags)
-	-- ========================================================================
 	local function findAnimatorsInModel(model)
 		local found = {}
 		local seen = {}
@@ -6467,7 +5747,6 @@ do
 				found[#found + 1] = a
 			end
 		end
-		-- Prioritize nested Beast rig first (FlyHead/Spider/Mantis/Centipede/Serpent play attacks here, NOT on root Humanoid!)
 		local beastChild = model:FindFirstChild("Beast")
 		if beastChild then
 			local bAc = beastChild:FindFirstChildOfClass("AnimationController")
@@ -6481,7 +5760,6 @@ do
 		if hum then add(hum:FindFirstChildOfClass("Animator")) end
 		if ac then add(ac:FindFirstChildOfClass("Animator")) end
 		add(model:FindFirstChildOfClass("Animator"))
-		-- Check any other direct child Model with an AnimationController (e.g. Encounters / Shikigami / Rika)
 		for _, ch in ipairs(model:GetChildren()) do
 			if ch:IsA("Model") and ch ~= beastChild then
 				local cAc = ch:FindFirstChildOfClass("AnimationController")
@@ -6493,25 +5771,19 @@ do
 		end
 		return found
 	end
-
 	local detachEntity
-
 	local function attachEntity(model)
 		if not model or not model:IsA("Model") or ParryEngine.watchedEntities[model] then return end
 		if model == LocalPlayer.Character then return end
 		if model.Name == "MammothCopy" or model.Name == "MammothFlight" then return end
-
 		local rec = { conns = {}, animator = nil, animators = {}, watchedContainers = {}, soloModel = nil }
 		ParryEngine.watchedEntities[model] = rec
-
 		local function bindAnimator(animator)
 			if not animator or rec.animators[animator] then return end
 			rec.animators[animator] = true
 			rec.animator = animator
 			local c = animator.AnimationPlayed:Connect(function(track)
 				if not isAliveEpoch() or (not S.parry.enabled and not S.parry.showHitboxes) then return end
-				-- Every play event is a new swing. A feint replays the same track in the same instant, so the
-				-- old swing has to let go of the track or the real one is taken for "already answered".
 				engineState.triggeredTracks[track] = nil
 				local answered = {}
 				for k, th in pairs(ParryEngine.activeThreats) do
@@ -6531,7 +5803,6 @@ do
 			end)
 			rec.conns[#rec.conns + 1] = c
 		end
-
 		local function watchAnimatorContainer(container)
 			if not container or rec.watchedContainers[container] then return end
 			rec.watchedContainers[container] = true
@@ -6548,7 +5819,6 @@ do
 			end)
 			rec.conns[#rec.conns + 1] = acConn
 		end
-
 		local function watchNestedBeast(subModel)
 			if not subModel or not subModel:IsA("Model") or rec.watchedContainers[subModel] then return end
 			rec.watchedContainers[subModel] = true
@@ -6568,7 +5838,6 @@ do
 			end)
 			rec.conns[#rec.conns + 1] = subConn
 		end
-
 		local function watchSoloBody(objVal)
 			if not objVal or not objVal:IsA("ObjectValue") then return end
 			local function syncSolo()
@@ -6586,8 +5855,6 @@ do
 			end)
 			rec.conns[#rec.conns + 1] = vc
 		end
-
-		-- Bind ALL existing Animators (root Humanoid + nested Beast/AnimationController) — NEVER stop at empty root Humanoid!
 		for _, a in ipairs(findAnimatorsInModel(model)) do
 			bindAnimator(a)
 		end
@@ -6599,10 +5866,7 @@ do
 		if beastChild and beastChild:IsA("Model") then
 			watchNestedBeast(beastChild)
 		end
-
 		watchSoloBody(model:FindFirstChild("RikaSoloBody"))
-
-		-- Unconditionally catch late-attached Beast rigs, AnimationControllers, and Animators (even when root Humanoid exists!)
 		local childConn = model.ChildAdded:Connect(function(ch)
 			if not isAliveEpoch() then return end
 			if ch:IsA("Animator") then
@@ -6620,7 +5884,6 @@ do
 		rec.bindAnimator = bindAnimator
 		rec.watchNestedBeast = watchNestedBeast
 	end
-
 	detachEntity = function(model)
 		local rec = ParryEngine.watchedEntities[model]
 		if not rec then return end
@@ -6630,7 +5893,6 @@ do
 		ParryEngine.watchedEntities[model] = nil
 		ParryEngine.activeCounters[model] = nil
 	end
-
 	local function setupWorldEntityWatchers()
 		local function watchFolder(folder, watchDeepModels)
 			if not folder then return end
@@ -6668,7 +5930,6 @@ do
 				detachEntity(ch)
 			end))
 		end
-
 		for _, tagName in ipairs(WATCH_TAGS) do
 			for _, inst in ipairs(CollectionService:GetTagged(tagName)) do
 				if inst:IsA("Model") then
@@ -6691,7 +5952,6 @@ do
 				end
 			end))
 		end
-
 		local world = Workspace:FindFirstChild("World")
 		if world then
 			watchFolder(world:FindFirstChild("Entities"), false)
@@ -6706,7 +5966,6 @@ do
 			end))
 		end
 		watchFolder(Workspace:FindFirstChild("TenShadows"), true)
-
 		local function maybeAttachWorkspaceModel(ch)
 			if not ch:IsA("Model") or ch == LocalPlayer.Character then return end
 			if ch.Name == "MammothCopy" or ch.Name == "MammothFlight" then return end
@@ -6719,12 +5978,9 @@ do
 				attachEntity(ch)
 			end
 		end
-
-		-- Scan existing top-level Workspace models on startup (catches already-spawned Rika/summons!)
 		for _, ch in ipairs(Workspace:GetChildren()) do
 			maybeAttachWorkspaceModel(ch)
 		end
-
 		regConn(Workspace.ChildAdded:Connect(function(ch)
 			if not isAliveEpoch() then return end
 			if ch.Name == "World" then
@@ -6747,10 +6003,6 @@ do
 			end
 		end))
 	end
-
-	-- ========================================================================
-	-- DOMAIN RADIUS LOOKUP & HOLLOW NUKE REMOTE LISTENER
-	-- ========================================================================
 	local function getLiveDomainRadius(attacker, fallbackRadius)
 		local world = Workspace:FindFirstChild("World")
 		local domains = world and world:FindFirstChild("Domains")
@@ -6768,7 +6020,6 @@ do
 		end
 		return fallbackRadius
 	end
-
 	local function bindHollowNukeRemote()
 		local rem = ReplicatedStorage:FindFirstChild("HollowNukeFX")
 		if not rem or not rem:IsA("RemoteEvent") then return end
@@ -6813,21 +6064,14 @@ do
 			}
 		end))
 	end
-
-	-- ========================================================================
-	-- VISUALPACKET & COMBATFEEDBACK LISTENERS (Channel B + Outcomes)
-	-- ========================================================================
 	local function extractOriginAndDir(props, attacker, bodyModel, myPos)
 		local attRoot = (bodyModel and GameAdapter.getModelRoot(bodyModel))
 			or (attacker and GameAdapter.getModelRoot(attacker))
-		-- If attacker has an active RikaSoloBody, prefer RikaSoloBody root for Rika packets
 		if (not bodyModel) and attacker then
 			local soloVal = attacker:FindFirstChild("RikaSoloBody")
 			if soloVal and soloVal:IsA("ObjectValue") and soloVal.Value and soloVal.Value:IsA("Model") then
-				-- caller passes useSoloRoot if needed via origin override
 			end
 		end
-
 		local origin, live = nil, false
 		for _, k in ipairs({ "Origin", "From", "Start", "Muzzle", "At", "Position", "Center", "Spot", "C" }) do
 			local v = props[k]
@@ -6847,10 +6091,8 @@ do
 		end
 		if not origin and attRoot then
 			origin = attRoot.Position
-			-- the packet names no place, so the attack starts wherever the attacker is by then
 			live = attacker ~= nil and attRoot == GameAdapter.getModelRoot(attacker)
 		end
-
 		local dir = nil
 		local inferredSpeed = nil
 		for _, k in ipairs({ "Direction", "Dir", "Look", "Normal", "Way" }) do
@@ -6896,7 +6138,6 @@ do
 		end
 		return origin, dir, inferredSpeed, live
 	end
-
 	local function captureForensicSnapshot(myPos)
 		local snap = { nearbyAnims = {}, recentPackets = {} }
 		if myPos then
@@ -6954,7 +6195,6 @@ do
 		end
 		return snap
 	end
-
 	local function recordServerOutcome(kind, attName, note)
 		local now = os.clock()
 		engineState.lastOutcomeClock = now
@@ -6980,7 +6220,6 @@ do
 			engineState.lastHitAt = now
 			GameAdapter.onHitOutcome(now)
 		end
-
 		local last = ParryEngine.lastAction
 		local deltaMs, defSeq, matchedSrc = nil, nil, nil
 		if last and (now - last.clk) <= 0.85 then
@@ -6993,7 +6232,6 @@ do
 				attName = last.attName
 			end
 		end
-
 		local isUnhandled = (kind == "HIT" or kind == "GUARDBREAK") and (deltaMs == nil or deltaMs > 480)
 		local forensic = nil
 		if kind == "HIT" or kind == "GUARDBREAK" then
@@ -7008,13 +6246,11 @@ do
 			local _, myHrp = GameAdapter.getLocalCharacter()
 			forensic = captureForensicSnapshot(myHrp and myHrp.Position or nil)
 		end
-
 		ParryEngine.lastHudSummary = ("%s vs %s%s"):format(
 			kind,
 			tostring(attName or "Enemy"),
 			deltaMs and (" (" .. deltaMs .. "ms)") or (isUnhandled and " [UNHANDLED]" or "")
 		)
-
 		pushLog({
 			kind       = kind,
 			ev         = isUnhandled and "UNHANDLED_HIT" or kind,
@@ -7029,8 +6265,6 @@ do
 			forensic   = forensic,
 		})
 	end
-
-	-- Merge parent spec defaults with per-Index branch overrides cleanly
 	local function resolveBranchSpec(baseSpec, props)
 		local cur = baseSpec
 		if cur.byKind then
@@ -7059,7 +6293,6 @@ do
 		end
 		return merged, true
 	end
-
 	local function spawnProjectileRecord(key, spec, props, attacker, entityCat, origin, dir, speed, maxRange, radius, preElapsed, now, replId, delayOffset)
 		local pId = newThreatId()
 		local runtimeUnparry = hasRuntimeUnparryable(attacker, props)
@@ -7099,7 +6332,6 @@ do
 		}
 		return pId
 	end
-
 	local function spawnTimedThreat(key, spec, props, attacker, entityCat, origin, dir, delaySec, reach, width, shape, preElapsed, now, subKey, forceLockedOnMe)
 		local runtimeUnparry = hasRuntimeUnparryable(attacker, props)
 		local isUnparry = (spec.unparryable == true) or runtimeUnparry
@@ -7110,15 +6342,11 @@ do
 		local tKey = ("REPL:%s:%s:%s%s"):format(instUid(attacker or origin or key), key, subStr, idPart)
 		local adjDelay = math.max(0.01, (tonumber(delaySec) or 0.15) - preElapsed)
 		local newHitTime = now + adjDelay
-
-		-- One rush = one threat: Go refines Start unless Start is already being answered
 		if spec.rushLead then
 			tKey = ("REPL:%s:%s%s"):format(instUid(attacker or key), key, idPart)
 			local old = ParryEngine.activeThreats[tKey]
 			if old and old.triggered and (now - (old.triggeredAt or 0)) <= 0.38 then return end
 		end
-
-		-- Spatial dedup for attackerless Shadows:Erupt vs nearby GreatSerpent:Emerge ANIM threat
 		if key == "Abilities/Ten-Shadows/Shadows" and subStr == "Erupt" and origin then
 			local lastE = engineState.lastSerpentErupt
 			if lastE and (now - lastE.at) <= 0.48 and (lastE.pos - origin).Magnitude <= 14.0 then
@@ -7140,9 +6368,6 @@ do
 				end
 			end
 		end
-
-		-- Multi-phase same-skill deduplication (e.g. Katana:Heavy Start -> Step, Axe:Heavy Start -> Glint -> Step)
-		-- Preserve multi-object subKeys (B1..Bn, Root1..n, FR1..n, CR1..n, CL1..n) and distinct replId instances.
 		local isMultiObjSub = (subStr:match("^[A-Z]+%d+$") ~= nil) or (subStr:match("^Root%d+$") ~= nil)
 		if attacker ~= nil and replId == nil and not isMultiObjSub then
 			local lastTr = engineState.lastTriggeredBy[attacker]
@@ -7160,7 +6385,6 @@ do
 				end
 			end
 		end
-
 		ParryEngine.activeThreats[tKey] = {
 			id                  = newThreatId(),
 			key                 = tKey,
@@ -7172,7 +6396,6 @@ do
 			entityCat           = entityCat,
 			origin              = origin,
 			dir                 = dir,
-			-- Face is who a sprint slash steers at: it lands from up to 19 studs (80 recorded, live v1328)
 			lockedOnMe          = (forceLockedOnMe == true) or spec.lockedOnMe or (props.Face ~= nil and props.Face == GameAdapter.getLocalCharacter()) or nil,
 			hitTime             = newHitTime,
 			bornAt              = now,
@@ -7194,17 +6417,12 @@ do
 			jitterSec           = sampleJitterSec(),
 		}
 	end
-
-	-- Specialized handlers for multi-object / non-uniform Replicator branches
-	-- Returns true if the packet was completely handled by the special handler.
 	local function handleSpecialBranch(key, spec, props, attacker, bodyModel, entityCat, myChar, myHrp, now)
 		local sp = spec.special
 		if not sp then return false end
 		local idx = props.Index
 		local preElapsed = computeT0PreElapsed(props)
-
 		if sp == "reversal_red" then
-			-- Index=5 HomingRed Shift ({Id, S, V}): update dir at current pos, decrement maxRange (NEVER teleport to caster!)
 			if idx == 5 then
 				local v = props.V
 				for _, proj in pairs(ParryEngine.activeProjectiles) do
@@ -7222,7 +6440,6 @@ do
 				end
 				return true
 			elseif idx == 3 then
-				-- Index=3 Burst: if Through=true -> delayed HollowPurple Through pop (~0.52s); else cancel matching projectile
 				if props.Through == true and S.parry.parryAoE then
 					local pos = props.Position or props.At or props.Origin
 					if typeof(pos) == "Vector3" then
@@ -7234,7 +6451,6 @@ do
 				end
 				return true
 			elseif idx == 2 and props.Blast == true then
-				-- Point-blank / Blast instant line burst (NOT 190st/s orb)
 				local origin, dir = extractOriginAndDir(props, attacker, bodyModel, myHrp.Position)
 				if origin and dir then
 					local sc = math.max(tonumber(props.Scale) or 1, 0.1)
@@ -7283,8 +6499,6 @@ do
 			if not S.parry.parryAoE or type(props.Points) ~= "table" then return true end
 			local tell = math.clamp(tonumber(props.Tell) or 0.40, 0.08, 1.8)
 			local step = math.clamp(tonumber(props.Step) or 0.04, 0.01, 0.35)
-			-- They run towards us one after the other and only the one below us hits. Answering all 17 took 64 casts about
-			-- 1,000 presses, 27 of them met a hit
 			local nearest, nearestAt, nearestDist = nil, nil, math.huge
 			for i, pt in ipairs(props.Points) do
 				local at = (typeof(pt) == "Vector3" and pt) or (type(pt) == "table" and typeof(pt.At) == "Vector3" and pt.At) or nil
@@ -7597,7 +6811,6 @@ do
 			if attacker then
 				engineState.lastTmStart[attacker] = { at = now, pos = origin }
 			end
-			-- Cancel any duplicate short PiercingOx:Lane strip (Len<=30) emitted 0-150ms earlier by Toji's ThousandMiles:Heavy!
 			for tk, th in pairs(ParryEngine.activeThreats) do
 				if th.replKey == "Abilities/Ten-Shadows/PiercingOx"
 					and (th.reach or 90) <= 30
@@ -7610,7 +6823,6 @@ do
 			end
 			return true
 		elseif sp == "piercing_ox_lane" then
-			-- Suppress Toji's short ThousandMiles:Heavy red floor strip (Len=20) reused from PiercingOx:Lane
 			local laneLen = tonumber(props.Len or props.Range) or 90
 			if laneLen <= 30 then
 				local fromPos = typeof(props.From) == "Vector3" and props.From or nil
@@ -7630,7 +6842,6 @@ do
 			end
 			return false
 		elseif sp == "insects_step" then
-			-- Update live swarm positions from Props.Points if present
 			if type(props.Points) == "table" and #props.Points > 0 then
 				local pt = props.Points[1]
 				local pos = (typeof(pt) == "Vector3" and pt) or (type(pt) == "table" and typeof(pt.V) == "Vector3" and pt.V)
@@ -7649,22 +6860,18 @@ do
 		end
 		return false
 	end
-
 	function ParryEngine.handleVisualPacket(packet)
 		if type(packet) ~= "table" then return end
 		local visualMod = packet.Visual
 		local props = type(packet.Props) == "table" and packet.Props or {}
 		local key = ReplicatorCatalog.keyOf(visualMod)
 		if not key then return end
-
 		local myChar, myHrp = GameAdapter.getLocalCharacter()
 		local baseSpec = ReplicatorCatalog.SPECS[key]
 		if not baseSpec or baseSpec.kind == "ignore" then return end
 		if props.Index == "Summon" and myChar and props.Caster == myChar and type(props.Skill) == "string" then
 			ParryEngine.ownSummonUntil[props.Skill:gsub(" ", ""):sub(1, 6)] = os.clock() + 8
 		end
-
-		-- 1. Server combat outcomes (Parry, GuardFX Perfect, PerfectDodge, Hits/Block/Guardbreak)
 		if baseSpec.kind == "outcome" then
 			if key == "Combat/Hits" or key == "Combat/Parry" then
 				HitLearn.hitLanded(props.Attacker or props.Enemy, props.Character, os.clock())
@@ -7703,15 +6910,11 @@ do
 			end
 			return
 		end
-
 		if (not S.parry.enabled and not S.parry.showHitboxes) or not myChar or not myHrp then return end
 		if ReplicatorCatalog.isSelfAuthored(props, myChar, LocalPlayer.UserId) then return end
-
 		local attacker = ReplicatorCatalog.attackerOf(props)
 		local bodyModel = ReplicatorCatalog.bodyOf(props)
 		if attacker == myChar then return end
-
-		-- Rolling recent VisualPacket blackbox for unhandled-hit diagnostics
 		do
 			local rp = Telemetry.recentPackets
 			rp[#rp + 1] = {
@@ -7722,28 +6925,21 @@ do
 			}
 			if #rp > 16 then table.remove(rp, 1) end
 		end
-
 		local entityCat = "unknown"
 		if attacker then
 			local cat, allowed = ParryEngine.classifyEntity(attacker, true)
 			if not allowed then return end
 			entityCat = cat
 		end
-
-		-- 2. Feint handling
 		if baseSpec.kind == "feint" or key == "Combat/Feint" then
 			if attacker then
 				ParryEngine.cancelAttackerThreats(attacker, nil, "Combat/Feint", { bornBefore = os.clock() - 0.06 })
 			end
 			return
 		end
-
-		-- Resolve per-Index branch or byKind spec
 		local spec, fromBranch = resolveBranchSpec(baseSpec, props)
 		local now = os.clock()
 		local idx = props.Index
-
-		-- Universal cancel / branch cancel / legacy endIdx
 		if spec and spec.kind == "counter" then
 			if attacker then
 				if spec.clear then
@@ -7760,7 +6956,6 @@ do
 		if key == "Combat/ChargedPunch" and attacker then
 			ParryEngine.chargingUntil[attacker] = props.Index == "Charge" and now + 1.2 or nil
 		end
-		-- Ogi's first swing after Surge broke guard on every block (8 recorded, 0.4 to 3.7 s later), a parry works
 		if key == "Bosses/Ogi" and attacker and (props.Index == "Surge" or props.Index == "SurgeHit") then
 			ParryEngine.burningBladeUntil[attacker] = props.Index == "Surge" and now + 4.5 or nil
 		end
@@ -7800,7 +6995,6 @@ do
 			})
 			return
 		end
-
 		if not spec then return end
 		if spec.leave and attacker then
 			ParryEngine.dangerZones[attacker] = { till = now + spec.leave, radius = spec.radius }
@@ -7816,20 +7010,13 @@ do
 		end
 		if spec.snapLockon and attacker then
 			ParryEngine.activeThreats[("LOCK:%s:%s"):format(instUid(attacker), spec.snapLockon)] = nil
-			-- The shot arrives together with the hit its aim announced (5 of 5 on Toji), so that one was answered already
-			-- and another press would only waste the next parry
 			if now - (engineState.lastLockonBy[attacker] or 0) < 0.7 then return end
 		end
-
-		-- Special multi-object / custom prop dispatch
 		if spec.special and handleSpecialBranch(key, spec, props, attacker, bodyModel, entityCat, myChar, myHrp, now) then
 			return
 		end
-
 		local preElapsed = computeT0PreElapsed(props)
 		local runtimeUnparry = hasRuntimeUnparryable(attacker, props)
-
-		-- 3. Ranged Target Lock-On (Bow/Target, Glock/Target)
 		if spec.kind == "lockon" then
 			if not S.parry.parryProjectiles then return end
 			local targetsMe = (props.Victim == myChar) or (props.Target == myChar)
@@ -7838,7 +7025,6 @@ do
 				if atPos then targetsMe = ((atPos - myHrp.Position).Magnitude <= 6.5) end
 			end
 			if not targetsMe then return end
-
 			local lockDelay = math.clamp(tonumber(props.Time) or spec.defaultTime or 0.25, 0.06, 2.0)
 			if spec.flightSpeed and attacker then
 				local attRoot = GameAdapter.getModelRoot(attacker)
@@ -7847,8 +7033,6 @@ do
 					lockDelay = lockDelay + math.clamp(d / spec.flightSpeed, 0, 1.2)
 				end
 			end
-			-- NEVER merge Weapons/Glock/Target into a paused Glock ANIM track (spd=0 freezes skipPaused until eta=-14ms!).
-			-- Instead, cancel & suppress any competing ranged ANIM track for this attacker and own timing cleanly via LOCKON!
 			if attacker then
 				engineState.lastLockonBy[attacker] = now
 				for ak, ath in pairs(ParryEngine.activeThreats) do
@@ -7865,7 +7049,6 @@ do
 					end
 				end
 			end
-
 			local tKey = ("LOCK:%s:%s"):format(instUid(attacker or key), key)
 			ParryEngine.activeThreats[tKey] = {
 				id                  = newThreatId(),
@@ -7890,8 +7073,6 @@ do
 			}
 			return
 		end
-
-		-- 4. 3D Moving Projectiles
 		if spec.kind == "projectile" then
 			if not S.parry.parryProjectiles then return end
 			local isWindup = (spec.isWindup == true) or (spec.windupIdx and idx ~= nil and spec.windupIdx[idx] ~= nil)
@@ -7899,20 +7080,16 @@ do
 			local isLaunch = (spec.isLaunch == true)
 				or (spec.launchIdx and idx ~= nil and spec.launchIdx[idx] == true)
 				or (idx == nil and spec.defaultLaunch == true)
-
 			local origin, dir, velSpeed, live = extractOriginAndDir(props, attacker, bodyModel, myHrp.Position)
 			if not origin then return end
-
 			if key == "Abilities/Technique-Extinguishment/Angel/Judgement" and idx == "Build" and attacker and tonumber(props.Scale) then
 				engineState.judgementScale[attacker] = tonumber(props.Scale)
 			end
-
 			if isWindup and not isLaunch then
 				local baseWindup = (spec.timeField and tonumber(props[spec.timeField]))
 					or tonumber(props.Windup or props.Release or props.Blow or props.Charge or props.Build or props.Launch or props.Time)
 					or (spec.windupIdx and idx ~= nil and tonumber(spec.windupIdx[idx]))
 					or tonumber(spec.delay) or 0.40
-				-- Flood Charge uses Clasp + Hold + Kick
 				if props.Clasp or props.Hold or props.Kick then
 					baseWindup = (tonumber(props.Clasp) or 0.36) + (tonumber(props.Hold) or 0.16) + (tonumber(props.Kick) or 0.06)
 				end
@@ -7937,7 +7114,6 @@ do
 						bornAt              = now,
 						t0CompSec           = preElapsed,
 						hitTimeLockedByRepl = true,
-						-- casters turn to us while charging: two live hits began with their back to us
 						lockedOnMe          = live and wReach > 24 and npcIsAfterMe(attacker),
 						src                 = (spec.src or key) .. ":Charge",
 						lowYield            = spec.lowYield == true,
@@ -7954,7 +7130,6 @@ do
 				end
 				return
 			end
-
 			if isSteer then
 				local updated = false
 				for _, proj in pairs(ParryEngine.activeProjectiles) do
@@ -7983,7 +7158,6 @@ do
 				end
 				if updated then return end
 			end
-
 			if (isLaunch or isSteer) and dir then
 				if attacker then
 					ParryEngine.activeThreats[("PWIND:%s:%s"):format(instUid(attacker), key)] = nil
@@ -8007,8 +7181,6 @@ do
 			end
 			return
 		end
-
-		-- 5. Combat/Indicator (Glint / Red Critical Flash)
 		if spec.kind == "indicator" then
 			if not attacker then return end
 			local isCrit = (props.Spot == "Critical") or (props.Critical == true)
@@ -8021,8 +7193,6 @@ do
 				end
 				return
 			end
-			-- If attacker ALREADY has a recently triggered threat (e.g. Tanto:M1_1 we just raised Block for!),
-			-- do NOT spawn a phantom IND:* threat that would drop Block or burn Dash!
 			if not runtimeUnparry then
 				local lastTr = engineState.lastTriggeredBy[attacker]
 				if lastTr and (now - lastTr.at) <= 0.48 then
@@ -8058,12 +7228,9 @@ do
 			}
 			return
 		end
-
-		-- 6. Beams, AoEs & Phased Melee Telegraphs
 		if spec.kind == "beam" or spec.kind == "aoe" or spec.kind == "melee_tele" then
 			if spec.kind == "aoe" and not S.parry.parryAoE then return end
 			if spec.kind == "beam" and not S.parry.parryProjectiles then return end
-
 			local delaySec = nil
 			if spec.paceBase then
 				local pace = tonumber(props.Pace or props.Speed) or spec.defaultPace or 1.0
@@ -8085,7 +7252,6 @@ do
 				end
 			end
 			if not delaySec then return end
-
 			local isUnparry = runtimeUnparry or (spec.unparryable == true)
 			local isDirectVictim = (ReplicatorCatalog.victimOf(props) == myChar)
 			local origin, dir, _, live = extractOriginAndDir(props, attacker, bodyModel, myHrp.Position)
@@ -8095,20 +7261,15 @@ do
 					origin = impactPt
 				end
 			end
-			-- Dynamic dive ETA for AirKick / FistAerialDown (Movers/AirKick DiveSpeed = 82 st/s)
 			if spec.diveSpeed and origin then
 				local diveDist = (myHrp.Position - origin).Magnitude
 				local maxFly = math.clamp(tonumber(props.Fly or props.Flight) or delaySec or 0.32, 0.04, 0.80)
 				delaySec = math.clamp(diveDist / spec.diveSpeed, 0.04, maxFly)
 			end
-
-			-- An air kick hangs first: 35 recorded ones landed 0.55-0.62 s after Spin at any distance
 			if spec.kickDelay and props.Kick == true then delaySec = spec.kickDelay end
-
 			if spec.rushLead then
 				delaySec = spec.rushLead + math.max(0.03, ((myHrp.Position - (origin or myHrp.Position)).Magnitude - 6) / 75)
 			end
-
 			local shape = spec.shape or (spec.kind == "aoe" and "circle") or (spec.kind == "beam" and "ray") or "lane"
 			local reach = tonumber(props.Reach or props.Range or props.Length or props.Len or props.Half)
 				or (spec.kind == "aoe" and tonumber(props.Radius))
@@ -8126,12 +7287,9 @@ do
 			if spec.isDomain then
 				reach = math.max(reach, getLiveDomainRadius(attacker, reach))
 			end
-			-- Use explicit spec.width when provided (never double lane width by 2x!)
 			local width = tonumber(props.Width)
 				or spec.width
 				or ((tonumber(props.Radius) or spec.radius or 5.0) * (shape == "circle" and 1 or 2))
-
-			-- Deduplicate / sharpen existing ANIM threat from same attacker (or summon body)
 			local existing = (attacker or bodyModel) and findMatchingAnimThreat(attacker, bodyModel, delaySec, 1.35, now) or nil
 			if existing and math.abs(((existing.hitTime or now) - now) - delaySec) <= 0.30 then
 				existing.hitTime = now + math.max(0.01, delaySec - preElapsed)
@@ -8157,15 +7315,10 @@ do
 				if spec.aerialDive then existing.aerialDive = true end
 				return
 			end
-
 			if live and not spec.lockDir then origin, dir = nil, nil end
 			spawnTimedThreat(key, spec, props, attacker, entityCat, origin, dir, delaySec, reach, width, shape, preElapsed, now, idx, isDirectVictim)
 		end
 	end
-
-	-- ========================================================================
-	-- PER-FRAME EVALUATION & EXECUTION LOOP
-	-- ========================================================================
 	local function executeDefense(action, candidate, defState, fallbackNote, pingCompSec, windowSec, effParryWin, now)
 		local ref = candidate.ref
 		if not ref.chanceChecked then
@@ -8185,25 +7338,21 @@ do
 		elseif not ref.chancePassed then
 			return false, "chance_skip"
 		end
-
 		local fired, status = false, nil
 		local needFeint = (defState.swinging == true) and ((now - (GameAdapter.lastFeintFireAt or 0)) >= 0.24)
 		if action == "Parry" or action == "Block" then
 			local isGuardOnly = (action == "Block")
-			-- Hold guard across server-remaining ETA + HitLength (0.08s) + tick margin (avoid high-ping over-holding!)
 			local adjPing = math.max(0, (pingCompSec or 0) - math.min(ref.t0CompSec or 0, (pingCompSec or 0) * 0.55))
 			local serverRem = math.max(0, (tonumber(candidate.eta) or 0) - adjPing * 0.5)
 			local dynHold = serverRem + (isGuardOnly and 0.185 or 0.160)
 			local maxCap = isGuardOnly and 0.50 or math.clamp((effParryWin or 0.25) + 0.09, 0.34, 0.46)
 			local holdSec = math.clamp(math.max(dynHold, (tonumber(S.parry.holdMs) or 195) / 1000), 0.16, maxCap)
-			-- These land over a long span (charged punch 0.10 to 0.40 s, sprint slash 0.20 to 0.49 s): keep guarding
 			local longHit = ref.src == "Combat:ChargedPunch:Ready" or tostring(ref.src):find(":RunAttack$") ~= nil
 			if longHit then holdSec = 0.46 end
 			fired, status = GameAdapter.pressBlock(holdSec, needFeint, {
 				blockBypass = ref.blockBypass == true,
 				guardOnly   = isGuardOnly,
 				maxHold     = longHit and holdSec or nil,
-				-- A skill that lands later than planned still meets the guard. A parry lets go at the usual time
 				extraHold   = (not ref.blockBypass and not ref.guardbreak and not tostring(ref.src):find(":M1_", 1, true)) and 0.22 or 0,
 				wasSwinging = defState.swinging == true,
 				hitEta      = candidate.eta,
@@ -8350,15 +7499,12 @@ do
 		end
 		return fired, status
 	end
-
-	-- Point we must look at right now for the guard to cover the next hit, or nil
 	function ParryEngine.getFacePoint()
 		local face = ParryEngine.face
 		if not face or os.clock() > face.till then return nil end
 		local root = face.attacker and GameAdapter.getModelRoot(face.attacker)
 		return root and root.Position or face.origin
 	end
-
 	local function turnToThreat(myHrp)
 		local point = ParryEngine.getFacePoint()
 		local hum = myHrp.Parent:FindFirstChildOfClass("Humanoid")
@@ -8369,7 +7515,6 @@ do
 			end
 			return
 		end
-		-- running turns the body back toward the move direction every frame
 		if hum and hum.AutoRotate then
 			hum.AutoRotate = false
 			engineState.heldRotation = true
@@ -8378,18 +7523,14 @@ do
 		if flat.Magnitude < 0.5 or flat.Unit:Dot(myHrp.CFrame.LookVector) > 0.94 then return end
 		myHrp.CFrame = CFrame.lookAt(myHrp.Position, myHrp.Position + flat)
 	end
-
 	local function stepEngine()
 		local now = os.clock()
 		local rawDt = math.clamp(now - engineState.lastStepClock, 0.001, 0.25)
 		local frameDt = math.min(rawDt, 0.05)
 		engineState.lastStepClock = now
 		engineState.lagDt = (engineState.lagDt or 0.016) * 0.78 + math.min(rawDt, 0.085) * 0.22
-
 		local effParryWin, _, hasPerfectParry = GameAdapter.getEffectiveParryWindows()
 		GameAdapter.confirmRelease(now)
-
-		-- Release expired virtual block cleanly ONLY if no safe parryable follow-up lands inside our parry window
 		if GameAdapter.ourBlockHeld and now >= GameAdapter.ourBlockReleaseAt then
 			local keepForFollowup = false
 			if S.parry.enabled and not ClientCtx.StaffPaused then
@@ -8410,29 +7551,22 @@ do
 				GameAdapter.releaseBlock("hold_complete")
 			end
 		end
-
 		local myChar, myHrp = GameAdapter.getLocalCharacter()
 		if not myChar or not myHrp then
 			if S.parry.showHitboxes then pcall(HitboxMath.clearVisualizer) end
 			return
 		end
-
 		local myPos = myHrp.Position
 		local myVel = myHrp.AssemblyLinearVelocity
-		-- The server judges a hit by where it last heard we were, about 0.1 s behind our screen
 		local trail = engineState.posTrail
 		trail[#trail + 1] = { at = now, pos = myPos }
 		while trail[2] and now - trail[2].at >= 0.10 do table.remove(trail, 1) end
 		local serverPos = trail[1].pos
-
 		if ClientCtx.StaffPaused or (not S.parry.enabled and not S.parry.showHitboxes) then
 			if S.parry.showHitboxes then pcall(HitboxMath.clearVisualizer) end
 			return
 		end
-
 		local scanRadius = math.max((tonumber(S.parry.range) or 52) + 35, 95)
-
-		-- Periodic track sweep (30ms) + lazy multi-Animator rebind for late Beast children or replaced Animators
 		if (now - engineState.lastTrackSweepAt) >= 0.030 then
 			engineState.lastTrackSweepAt = now
 			for model, rec in pairs(ParryEngine.watchedEntities) do
@@ -8466,17 +7600,13 @@ do
 				end
 			end
 		end
-
 		local pingMs = ClientCtx.getPingMs()
 		local parryTrigSec, dodgeTrigSec, pingCompSec = ParryEngine.computeTriggerWindows(effParryWin, pingMs, S.parry, hasPerfectParry, engineState.lagDt)
 		local extraPad = tonumber(S.parry.extraRange) or 2.2
-
 		turnToThreat(myHrp)
 		table.clear(ParryEngine.visualThreats)
 		local candidates = engineState.candidates
 		table.clear(candidates)
-
-		-- 1. Evaluate active melee / lockon / AoE / beam threats
 		for k, th in pairs(ParryEngine.activeThreats) do
 			local att = th.attacker
 			if th.canceled or (att and (att == myChar or isAttackerIncapacitated(att))) then
@@ -8488,7 +7618,6 @@ do
 					local weightTgt = tonumber(th.track.WeightTarget) or 1
 					local fadedOut = (weightNow <= 0.01) and (weightTgt <= 0.01) and ((now - th.bornAt) >= 0.08)
 					if not th.track.IsPlaying or fadedOut then
-						-- Only treat as feint if clip genuinely stopped BEFORE hitAtTrack (never on natural finish or Repl-locked threats!)
 						if (not th.hitTimeLockedByRepl) and ((th.lastTrackPos or 0) < (th.hitAtTrack - 0.07)) and (((th.hitTime or now) - now) > 0.05) then
 							ParryEngine.cancelAttackerThreats(att, nil, "Track stopped before hitAt", { onlyTrack = th.track })
 						end
@@ -8500,7 +7629,6 @@ do
 						if rawSpd < 0.05 and (not th.hitTimeLockedByRepl) and (not th.lockedOnMe) then
 							skipPaused = true
 						elseif rawSpd >= 0.05 then
-							-- Detect looped clip wrap so cycle 2+ re-arms cleanly
 							if (th.looped or th.track.Looped) and tPos < ((th.lastTrackPos or 0) - 0.12) then
 								th.triggered = false
 								th.triggeredAt = nil
@@ -8515,7 +7643,6 @@ do
 						end
 					end
 				end
-
 				if th and not skipPaused then
 					local eta = (th.hitTime or now) - now
 					if eta < -0.055 then
@@ -8546,11 +7673,9 @@ do
 						local attVel = attHrp and not th.origin and attHrp.AssemblyLinearVelocity or Vector3.zero
 						th.turnsToMe = not th.origin and npcIsAfterMe(att)
 						if att and now < (ParryEngine.burningBladeUntil[att] or 0) then th.blockBypass = true end
-
 						if origin then
 							local curDist = (myPos - origin).Magnitude
 							local inBox, facingDeg = false, 0
-
 							if th.lockedOnMe then
 								inBox = curDist <= math.max((th.reach or 16) + extraPad + 4, 22)
 							elseif th.shape == "lockon" then
@@ -8567,11 +7692,7 @@ do
 									inBox = HitboxMath.evaluateMeleeOrBeam(origin, dir, attVel, serverPos, Vector3.zero, 0, th, extraPad)
 								end
 							end
-
-							-- A flying curse plays its bite while it still hovers 13 studs above. A parry spent on that costs 1.5 s of
-							-- cooldown, so wait until it comes down: the dive has its own packet
 							local above = origin.Y - myPos.Y
-							-- The same for any swing from high up: 52 of 647 presses met a hit from 7 studs above, two of three level with us
 							local tall = attHrp and math.max(1, attHrp.Size.Y / 2) or 1
 							local maxUp = math.max((th.maxUp or 7) * tall, th.maxDy or 0)
 							if inBox and th.shape == "lane" and not th.aerialDive and not th.lockedOnMe
@@ -8580,10 +7701,8 @@ do
 								inBox = false
 							end
 							th.above = above
-
 							th.lastDist = curDist
 							th.lastInBox = inBox
-
 							if S.parry.showHitboxes and curDist <= 95 then
 								ParryEngine.visualThreats[#ParryEngine.visualThreats + 1] = {
 									origin      = origin,
@@ -8595,7 +7714,6 @@ do
 									triggered   = th.triggered,
 								}
 							end
-
 							if inBox and not th.triggered and not (th.chanceChecked and not th.chancePassed) and eta >= -0.042 then
 								candidates[#candidates + 1] = {
 									ref       = th,
@@ -8613,13 +7731,10 @@ do
 				end
 			end
 		end
-
-		-- 2. Evaluate active 3D moving projectiles
 		for pId, proj in pairs(ParryEngine.activeProjectiles) do
 			if now > proj.expireAt or (proj.triggered and (now - (proj.triggeredAt or 0)) > 0.35) then
 				ParryEngine.activeProjectiles[pId] = nil
 			else
-				-- dt-scaled homing steering with maxRange decrement (never infinite range!)
 				if proj.homing and proj.homingTarget == myChar and now >= proj.bornAt then
 					local el = math.max(0, now - proj.bornAt)
 					local curP, tr = HitboxMath.getProjectilePos(proj, el)
@@ -8632,10 +7747,8 @@ do
 						proj.bornAt = now
 					end
 				end
-
 				local willHit, tEnter, closestSep = HitboxMath.solveProjectileThreat(proj, myPos, myVel, now, extraPad * 0.6)
 				local curPos = HitboxMath.getProjectilePos(proj, math.max(0, now - proj.bornAt))
-
 				if S.parry.showHitboxes and (curPos - myPos).Magnitude <= 140 then
 					ParryEngine.visualThreats[#ParryEngine.visualThreats + 1] = {
 						curPos      = curPos,
@@ -8648,7 +7761,6 @@ do
 						triggered   = proj.triggered,
 					}
 				end
-
 				if tEnter < 0 and not willHit then
 					if not proj.triggered and closestSep <= 18 then
 						recordSkip("Projectile passed outside radius", {
@@ -8673,16 +7785,11 @@ do
 				end
 			end
 		end
-
-		-- 3. Evaluate all eligible candidates sorted by earliest effEta (prevents starvation & ParryChance deadlock!)
 		if #candidates > 1 then
 			table.sort(candidates, function(a, b) return a.effEta < b.effEta end)
 		end
-
 		if S.parry.enabled and #candidates > 0 then
 			local defState = GameAdapter.getDefenseState()
-			-- Parries during our own swing: 30%, once the feint has ended it 81%, with the feint still on its way 13%. So it goes
-			-- out as soon as the attack is seen, and the wait for it never makes the press late
 			local preFeintLead = math.clamp((pingMs / 1000) + 0.12, 0.18, 0.50)
 			local feintWaitFloor = math.max(0.055, pingCompSec + 0.045)
 			local turning = false
@@ -8690,8 +7797,6 @@ do
 				local bestCandidate = candidates[i]
 				local ref = bestCandidate.ref
 				local action, fallbackNote = ParryEngine.chooseAction(ref, defState, S.parry, bestCandidate.eta, effParryWin)
-				-- Verified live v1328 (facingRule = "front_cone"): holding F while facing away takes full unblocked damage;
-				-- if the threat origin is outside our front guard cone and Dodge is available, route cleanly to Dodge.
 				if (action == "Parry" or action == "Block") and bestCandidate.origin and myHrp then
 					local toThreat = Vector3.new(bestCandidate.origin.X - myPos.X, 0, bestCandidate.origin.Z - myPos.Z)
 					local myFlatLook = Vector3.new(myHrp.CFrame.LookVector.X, 0, myHrp.CFrame.LookVector.Z)
@@ -8710,18 +7815,13 @@ do
 				end
 				if action then
 					local baseWin = (action == "Dodge") and dodgeTrigSec or ((action == "Block") and (parryTrigSec + 0.045) or parryTrigSec)
-					-- Subtract already-applied T0 downlink compensation so T0 threats never double-compensate!
 					local t0Adj = math.min(ref.t0CompSec or 0, pingCompSec * 0.55)
 					local winSec = math.max(0.045, baseWin - t0Adj)
-					-- The turn needs one ping to reach the server, like the press, plus a few frames
 					if action ~= "Dodge" and S.parry.autoFace and not turning and bestCandidate.eta <= winSec + 0.10 then
 						turning = true
 						ParryEngine.face = { attacker = ref.attacker, origin = bestCandidate.origin, till = now + bestCandidate.eta + 0.05 }
 						turnToThreat(myHrp)
 					end
-					-- Layer A Proactive Pre-Feint: cancel own M1 swing ~115-210ms BEFORE trigger window so server clears Swing first!
-					-- While we charge cursed energy a guard is refused (17% parried), and letting go takes a round trip as well
-					-- Crouched it is refused too (1 of 34)
 					if bestCandidate.effEta <= (winSec + preFeintLead) and now - (engineState.chargeCutAt or 0) > 0.25 then
 						local beh = GameAdapter.getLocalBehavior()
 						local held = GameAdapter.castingState(beh) == "ChargingCE" and "Charge"
@@ -8736,15 +7836,11 @@ do
 							GameAdapter.tapFeint()
 						end
 					end
-					-- ArenaLab v7 + live v1328 server_hit late-floor guard: do not burn whiff cooldown on an already-past hit
-					-- when our block isn't held and ping makes server arrival impossible.
-					-- A press that would arrive 120 ms after the hit parried 8% and cost the cooldown for the next one
 					if (action == "Parry" or action == "Block") and (not GameAdapter.ourBlockHeld) and pingMs >= 50
 						and bestCandidate.eta < math.max(-0.008, pingMs / 1000 - 0.12)
 					then
 						ref.lastGateReason = "late_floor_skip"
 					elseif bestCandidate.effEta <= winSec and bestCandidate.eta >= -0.042 then
-						-- Wait briefly for in-flight Feint to replicate Swing=nil instead of burning a 0ms server-dropped Block/Dash
 						if defState.swinging and S.parry.feintOwnSwing and (now - (GameAdapter.lastFeintFireAt or 0)) < 0.112 and bestCandidate.eta > feintWaitFloor then
 							ref.lastGateReason = "feint_wait"
 							break
@@ -8763,7 +7859,6 @@ do
 					end
 				elseif ref then
 					ref.lastGateReason = fallbackNote or (defState and defState.reason) or "gated"
-					-- Never sit holding a stale static Block into a grab when Parry is on CD!
 					if GameAdapter.ourBlockHeld and (ref.unparryable or ref.isGrab)
 						and (not defState.canParry) and bestCandidate.eta <= (parryTrigSec + 0.04) and bestCandidate.eta >= -0.02
 					then
@@ -8777,9 +7872,6 @@ do
 		elseif (not S.parry.enabled) and #candidates > 0 then
 			candidates[1].ref.lastGateReason = "ap_off"
 		end
-
-		-- Burst works through stun and nothing lands during it (28.9 s cooldown, live v1328). Use it on the second
-		-- hit of a chain, a broken guard, or when a parried punch left us stunned with another hit coming
 		if S.parry.enabled and S.parry.comboBreaker and now - (engineState.lastBurstAt or 0) > 0.5
 			and GameAdapter.getDefenseState().stunned
 			and ((engineState.comboHits or 0) >= 2 and now - engineState.lastHitAt < 0.6
@@ -8791,8 +7883,6 @@ do
 				pushLog({ kind = "BURST", ev = "BURST", note = "Combo breaker" })
 			end
 		end
-
-		-- 4. Render 3D Hitbox Visualizer inside pcall so visuals can NEVER disrupt combat defense
 		if S.parry.showHitboxes then
 			if #ParryEngine.visualThreats == 0 then
 				for model in pairs(ParryEngine.watchedEntities) do
@@ -8820,13 +7910,8 @@ do
 			pcall(HitboxMath.renderThreats, ParryEngine.visualThreats, myHrp)
 		end
 	end
-
-	-- ========================================================================
-	-- BIND SIGNALS & HEARTBEAT
-	-- ========================================================================
 	setupWorldEntityWatchers()
 	bindHollowNukeRemote()
-
 	local function hasActiveDotAttribute(char)
 		if not char then return false end
 		for k, v in pairs(char:GetAttributes()) do
@@ -8838,7 +7923,6 @@ do
 		end
 		return false
 	end
-
 	local function hookLocalHealthDiagnostics(char)
 		if not char then return end
 		task.spawn(function()
@@ -8875,17 +7959,13 @@ do
 	regConn(LocalPlayer.CharacterAdded:Connect(function(ch)
 		if isAliveEpoch() then hookLocalHealthDiagnostics(ch) end
 	end))
-
 	regConn(GameAdapter.connectVisualPacket(function(packet)
 		if not isAliveEpoch() then return end
-		-- NEVER call ClientCtx.elevateThread() here: VisualPacket runs on Networker.Task's coroutine pool,
-		-- and leaving identity 8 breaks Replicator:OnQueue() require() calls across the entire game!
 		local ok, err = pcall(ParryEngine.handleVisualPacket, packet)
 		if not ok then
 			warn("[Fluffy Calamity][VisualPacket] " .. tostring(err))
 		end
 	end))
-
 	regCleanup(function()
 		local toDetach = {}
 		for model in pairs(ParryEngine.watchedEntities) do
@@ -8906,7 +7986,6 @@ do
 		table.clear(engineState.thrownToolPos)
 		engineState.lastSerpentErupt = nil
 	end)
-
 	if GameAdapter.Remotes then
 		local cf = GameAdapter.Remotes:FindFirstChild("CombatFeedback")
 		if cf and cf:IsA("RemoteEvent") then
@@ -8922,7 +8001,6 @@ do
 			end))
 		end
 	end
-
 	regConn(RunService.Heartbeat:Connect(function()
 		if not isAliveEpoch() then return end
 		ClientCtx.elevateThread()
@@ -8932,14 +8010,6 @@ do
 		end
 	end))
 end
-
--- ============================================================================
--- FLUFFY (CALAMITY) — 07 COMBAT MINIGAMES & QTE SOLVER
--- Zero-hook native solvers for:
---   1. ClashChant (SwordClash, FistClash, BeamClash) — enforces >=135ms (>110ms server Least)
---   2. VeilChant  (Barrier chant sequence {Z, X, C})
---   3. MomentumQTE (Server-synced beat window via workspace:GetServerTimeNow())
--- ============================================================================
 local Minigames = {
 	activeChantToken   = nil,
 	momentumPendingUntil = 0,
@@ -8951,43 +8021,32 @@ local Minigames = {
 	},
 }
 ClientCtx.Minigames = Minigames
-
 function Minigames.isBusy(now)
 	local t = now or os.clock()
 	return (Minigames.activeChantToken ~= nil) or (t < (Minigames.momentumPendingUntil or 0))
 end
-
 do
 	local GameAdapter = ClientCtx.GameAdapter
 	local rng = Random.new()
-
-	-- Pure timing helper: strictly enforces server Config.SwordClash.Least (110ms) safety floor
 	function Minigames.computeChantDelaySec(isClash, windowSec, cfg, randUnit)
 		cfg = cfg or S.qte
-		local safeFloorMs = AC_LIMITS.qte.clashSafeMinMs -- 135ms (> 110ms server Least)
+		local safeFloorMs = AC_LIMITS.qte.clashSafeMinMs
 		local rawMin = tonumber(isClash and cfg.clashMinMs or cfg.veilMinMs) or 145
 		local rawMax = tonumber(isClash and cfg.clashMaxMs or cfg.veilMaxMs) or 210
 		local minMs = math.max(rawMin, safeFloorMs)
 		local maxMs = math.max(rawMax, minMs + 8)
-
 		local u = (type(randUnit) == "number") and math.clamp(randUnit, 0, 1) or rng:NextNumber()
 		local chosenSec = (minMs + (maxMs - minMs) * u) / 1000
-
-		-- Ensure delay fits comfortably inside server per-key window (0.80s Clash / 0.90s Veil)
 		local win = tonumber(windowSec) or (isClash and AC_LIMITS.qte.clashKeyWindowSec or AC_LIMITS.qte.veilKeyWindowSec)
 		local ceilingSec = math.max(safeFloorMs / 1000, win * 0.62)
 		return math.clamp(chosenSec, safeFloorMs / 1000, ceilingSec)
 	end
-
-	-- Pure timing helper for MomentumQTE (server-synced timestamp)
 	function Minigames.computeMomentumTriggerAt(atServerSec, forDurationSec, offsetMs, jitterMs)
 		local dur = math.max(tonumber(forDurationSec) or AC_LIMITS.qte.momentumDefaultFor, 0.12)
 		local rawOffsetSec = ((tonumber(offsetMs) or 68) + (tonumber(jitterMs) or 0)) / 1000
 		local clampedOffset = math.clamp(rawOffsetSec, 0.048, math.max(0.055, dur * 0.65))
 		return atServerSec + clampedOffset, clampedOffset
 	end
-
-	-- Trigger ChantUI slot button cleanly so CursedVeil updates UI, unbinds CAS & fires remote natively
 	local MOCK_TOUCH_INPUT = {
 		UserInputType  = Enum.UserInputType.Touch,
 		UserInputState = Enum.UserInputState.Begin,
@@ -8995,19 +8054,16 @@ do
 		Position       = Vector3.zero,
 		Delta          = Vector3.zero,
 	}
-
 	local function triggerChantSlot(index, keyName)
 		local pg = LocalPlayer:FindFirstChild("PlayerGui")
 		local chantGui = pg and pg:FindFirstChild("CursedChant")
 		if not chantGui or not chantGui.Enabled then
 			return false, "gui_closed"
 		end
-
 		local v2 = chantGui:FindFirstChild("ChantV2")
 		local holder = v2 and v2:FindFirstChild("Chant")
 		local slot = holder and holder:FindFirstChild("Key" .. tostring(index) .. "Slot")
 		local tapBtn = slot and slot:FindFirstChild("Tap")
-
 		if tapBtn and tapBtn:IsA("GuiButton") then
 			if type(getconnections) == "function" then
 				local ok, conns = pcall(getconnections, tapBtn.InputBegan)
@@ -9035,8 +8091,6 @@ do
 				end
 			end
 		end
-
-		-- Fallback: VirtualInputManager key press into CursedVeil's ContextActionService binding
 		local kc = keyName and Enum.KeyCode[tostring(keyName)]
 		if kc then
 			local okVim, vim = pcall(game.GetService, game, "VirtualInputManager")
@@ -9052,38 +8106,27 @@ do
 				end
 			end
 		end
-
 		return false, "no_dispatch"
 	end
-
 	local function handleChantEvent(isClash, token, keys, windowSec)
 		if type(token) ~= "string" then return end
-
-		-- Server sends keys == nil when clash/chant is broken or canceled
 		if keys == nil then
 			if Minigames.activeChantToken == token then
 				Minigames.activeChantToken = nil
 			end
 			return
 		end
-
 		if type(keys) ~= "table" or #keys == 0 then return end
 		if ClientCtx.StaffPaused then return end
-
-		-- A quest that raises a veil needs its chant, whatever the toggle says
 		local forQuest = not isClash and os.clock() - (Minigames.questVeilAt or -100) < 20
 		local enabled = forQuest or isClash and (S.qte.autoClash == true) or (S.qte.autoVeilChant == true)
 		if not enabled then return end
-
 		Minigames.activeChantToken = token
-
 		regTask(task.spawn(function()
-			-- Yield one frame first so PlayerScripts/CursedVeil finishes building Key1Slot..KeyNSlot
 			task.wait()
 			for i = 1, #keys do
 				local delaySec = Minigames.computeChantDelaySec(isClash, windowSec, S.qte)
 				task.wait(delaySec)
-
 				if not isAliveEpoch() or ClientCtx.StaffPaused then
 					return
 				end
@@ -9092,13 +8135,11 @@ do
 				end
 				local stillOn = forQuest or isClash and (S.qte.autoClash == true) or (S.qte.autoVeilChant == true)
 				if not stillOn then return end
-
 				local okTap = triggerChantSlot(i, keys[i])
 				if not okTap then
 					return
 				end
 			end
-
 			if Minigames.activeChantToken == token then
 				Minigames.activeChantToken = nil
 				if isClash then
@@ -9111,12 +8152,9 @@ do
 			end
 		end))
 	end
-
-	-- Bind ClashChant & VeilChant remotes
 	local function bindChantRemotes()
 		local remotes = GameAdapter.Remotes or (ReplicatedStorage:FindFirstChild("Titan") and ReplicatedStorage.Titan:FindFirstChild("Remotes"))
 		if not remotes then return end
-
 		local hooked = {}
 		local function connectChant(name, isClash)
 			local rem = remotes:FindFirstChild(name)
@@ -9127,7 +8165,6 @@ do
 				handleChantEvent(isClash, token, keys, windowSec)
 			end))
 		end
-
 		connectChant("ClashChant", true)
 		connectChant("VeilChant", false)
 		regConn(remotes.ChildAdded:Connect(function(ch)
@@ -9139,8 +8176,6 @@ do
 			end
 		end))
 	end
-
-	-- Bind MomentumQTE watcher on LocalPlayer.Character
 	local charMomentumConn = nil
 	local function attachCharacterMomentum(char)
 		if charMomentumConn then
@@ -9148,11 +8183,9 @@ do
 			charMomentumConn = nil
 		end
 		if not char then return end
-
 		local function checkMomentum()
 			if not isAliveEpoch() or ClientCtx.StaffPaused then return end
 			if not S.qte.autoMomentum then return end
-
 			local atTime = tonumber(char:GetAttribute("MomentumAt"))
 			if not atTime or atTime <= 0 or atTime == Minigames.lastMomentumSolved then
 				return
@@ -9160,17 +8193,14 @@ do
 			local dur = tonumber(char:GetAttribute("MomentumFor")) or AC_LIMITS.qte.momentumDefaultFor
 			local moveName = tostring(char:GetAttribute("MomentumMove") or "")
 			if moveName == "" then return end
-
 			local nowSrv = Workspace:GetServerTimeNow()
 			if nowSrv > atTime + dur then
 				return
 			end
-
 			Minigames.lastMomentumSolved = atTime
 			local jitterMs = rng:NextNumber(-8, 12)
 			local targetSrv, clampedOff = Minigames.computeMomentumTriggerAt(atTime, dur, S.qte.momentumOffsetMs, jitterMs)
 			Minigames.momentumPendingUntil = os.clock() + math.max(0.15, (targetSrv - nowSrv) + 0.08)
-
 			regTask(task.spawn(function()
 				while isAliveEpoch() do
 					local curSrv = Workspace:GetServerTimeNow()
@@ -9192,11 +8222,9 @@ do
 				end
 			end))
 		end
-
 		charMomentumConn = regConn(char:GetAttributeChangedSignal("MomentumAt"):Connect(checkMomentum))
 		task.defer(checkMomentum)
 	end
-
 	bindChantRemotes()
 	if LocalPlayer.Character then
 		attachCharacterMomentum(LocalPlayer.Character)
@@ -9207,16 +8235,10 @@ do
 		end
 	end))
 end
-
--- ============================================================================
--- FLUFFY (CALAMITY) — 08 STAFF PROTECTION, MOVEMENT/TWEEN, QUEST ARROW & ESP
--- All visual layers live strictly inside gethui()/CoreGui (zero Workspace/PlayerGui edits).
--- ============================================================================
 local Guards = {
 	hopping = false,
 }
 ClientCtx.Guards = Guards
-
 local Movement = {
 	tweenActive      = false,
 	farmDriving      = false,
@@ -9229,18 +8251,15 @@ local Movement = {
 	destinationMap   = {},
 }
 ClientCtx.Movement = Movement
-
 ClientCtx.QuestState = {
 	summary = "No active objective",
 	count   = 0,
 }
-
 do (function()
 	local Lighting    = game:GetService("Lighting")
 	local GameAdapter = ClientCtx.GameAdapter
 	local ParryEngine = ClientCtx.ParryEngine
 	local Minigames   = ClientCtx.Minigames
-
 	local MissionMarkersMod = nil
 	local MissionPickupMod = nil
 	local StoryMod = nil
@@ -9278,13 +8297,8 @@ do (function()
 			if titan:FindFirstChild("BossWhere") then BossWhereMod = require(titan.BossWhere) end
 		end
 	end)
-
-	-- ========================================================================
-	-- NATIVE CALAMITY ART DIRECTION (UIKit.luau + MomentumQTE + MissionMarkers.Art)
-	-- ========================================================================
 	local FONT_BOLD = Font.new("rbxasset://fonts/families/Sarpanch.json", Enum.FontWeight.Bold)
 	local FONT_SEMI = Font.new("rbxasset://fonts/families/Sarpanch.json", Enum.FontWeight.SemiBold)
-
 	local PAL = {
 		Ink   = Color3.fromRGB(12, 11, 10),
 		Plate = Color3.fromRGB(16, 15, 14),
@@ -9298,7 +8312,6 @@ do (function()
 		Curse = Color3.fromRGB(186, 152, 214),
 		Sage  = Color3.fromRGB(164, 210, 176),
 	}
-
 	local MARKER_SHEET = "rbxassetid://93830898841247"
 	local MARKER_RECTS = {
 		pin        = { 0, 0, 21, 21 },
@@ -9317,7 +8330,6 @@ do (function()
 		up         = { 91, 23, 9, 8 },
 		down       = { 102, 23, 9, 8 },
 	}
-
 	local KIND_TO_ICON = {
 		boss     = "ico_boss",
 		curse    = "ico_curse",
@@ -9335,7 +8347,6 @@ do (function()
 		exit     = "ico_exit",
 		onward   = "ico_onward",
 	}
-
 	local function applyMarkerRect(img, key)
 		local r = MARKER_RECTS[key] or MARKER_RECTS.ico_onward
 		img.Image = MARKER_SHEET
@@ -9343,7 +8354,6 @@ do (function()
 		img.ImageRectOffset = Vector2.new(r[1], r[2])
 		img.ImageRectSize = Vector2.new(r[3], r[4])
 	end
-
 	local function addInkStroke(lbl, thickness, transparency)
 		local st = Instance.new("UIStroke")
 		st.Color = PAL.Ink
@@ -9353,12 +8363,6 @@ do (function()
 		st.Parent = lbl
 		return st
 	end
-
-	-- ========================================================================
-	-- 0. UI CURSOR RESTORER (Defeats TitanCrosshair MouseIconEnabled = false)
-	-- Renders a sub-pixel-accurate tactical pointer above CoreGui/gethui()
-	-- AND unlocks ShiftLock/mouse-lock via Modal button ONLY while UI is open.
-	-- ========================================================================
 	local cursorGui, cursorModalBtn, cursorRoot
 	local function ensureCursorOverlay()
 		ClientCtx.elevateThread()
@@ -9371,7 +8375,6 @@ do (function()
 		cursorGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 		cursorGui:SetAttribute("FluffyOwner", "Calamity")
 		cursorGui.Parent = ClientCtx.getOverlayParent()
-
 		cursorModalBtn = Instance.new("TextButton")
 		cursorModalBtn.Name = "ModalUnlock"
 		cursorModalBtn.Size = UDim2.fromOffset(1, 1)
@@ -9382,7 +8385,6 @@ do (function()
 		cursorModalBtn.Modal = true
 		cursorModalBtn.Visible = false
 		cursorModalBtn.Parent = cursorGui
-
 		cursorRoot = Instance.new("ImageLabel")
 		cursorRoot.Name = "Pointer"
 		cursorRoot.Image = "rbxasset://textures/Cursors/KeyboardMouse/ArrowFarCursor.png"
@@ -9394,18 +8396,12 @@ do (function()
 		cursorRoot.Visible = false
 		cursorRoot.ZIndex = 100
 		cursorRoot.Parent = cursorGui
-
 		return cursorGui
 	end
-
-	-- ========================================================================
-	-- 1. SERVER HOPPER & MODERATOR PROTECTION
-	-- ========================================================================
 	function Guards.serverHop()
 		if Guards.hopping then return false end
 		Guards.hopping = true
 		ClientCtx.notify("Server Hop", "Finding a new public server...", 4)
-
 		task.spawn(function()
 			local targetJob = nil
 			pcall(function()
@@ -9426,7 +8422,6 @@ do (function()
 					end
 				end
 			end)
-
 			if targetJob then
 				local ok = pcall(function()
 					TeleportService:TeleportToPlaceInstance(game.PlaceId, targetJob, LocalPlayer)
@@ -9442,15 +8437,12 @@ do (function()
 		end)
 		return true
 	end
-
-	-- Hop through the game's own server list, the only one that says which version a server runs. Returns what it is doing.
-	-- maxVersion: the newest version we want, 0 for any
 	local VISITED_FILE, vHop = "Fluffy/calamity/visited_servers.json", nil
 	local function visitedServers()
 		local ok, list = pcall(function() return HttpService:JSONDecode(readfile(VISITED_FILE)) end)
 		local fresh = {}
 		for job, at in pairs(ok and type(list) == "table" and list or {}) do
-			if type(at) == "number" and os.time() - at < 420 then fresh[job] = at end -- most bosses are back after that
+			if type(at) == "number" and os.time() - at < 420 then fresh[job] = at end
 		end
 		return fresh
 	end
@@ -9469,8 +8461,7 @@ do (function()
 		local hop = { status = "Looking for a server...", till = now + 12 }
 		vHop = hop
 		local queue, visited = nil, visitedServers()
-		visited[game.JobId] = os.time() + (ClientCtx.getPingMs() > 250 and 3600 or 0) -- not back to a slow one for an hour
-
+		visited[game.JobId] = os.time() + (ClientCtx.getPingMs() > 250 and 3600 or 0)
 		local function joinNext()
 			if not isAliveEpoch() or vHop ~= hop then return end
 			local server = table.remove(queue, 1)
@@ -9487,7 +8478,6 @@ do (function()
 			hop.status, hop.till = ("Joining a v%d server (%d/%d)"):format(server.Version, server.Players, server.Max), os.clock() + 30
 			remote:FireServer("join", server.Job)
 		end
-
 		hop.conn = regConn(remote.OnClientEvent:Connect(function(kind, data)
 			if vHop ~= hop or type(data) ~= "table" then return end
 			if kind == "list" and not queue then
@@ -9498,7 +8488,6 @@ do (function()
 					if s.Here then mode = s.Mode end
 					if version > 0 then oldest = math.min(oldest or version, version) end
 				end
-				-- The last v1339 server closed in December 2026, and whoever still asks for one would wait forever
 				if oldest and maxVersion > 0 and oldest > maxVersion then maxVersion, Guards.oldServersGone = 0, true end
 				for _, s in pairs(data.Servers or {}) do
 					local version, players = tonumber(s.Version) or 0, tonumber(s.Players) or 0
@@ -9508,15 +8497,15 @@ do (function()
 						queue[#queue + 1] = s
 					end
 				end
-				table.sort(queue, function(a, b) return a.Players < b.Players end) -- fewer players, fewer bosses taken
+				table.sort(queue, function(a, b) return a.Players < b.Players end)
 				while #queue > 12 do table.remove(queue) end
 				joinNext()
 			elseif kind == "hop" and queue and (data.Kind == "refused" or data.Kind == "failed") then
 				local why = tostring(data.Why)
-				if why == "full" or why == "gone" or why == "failed" then -- the list lags behind, old servers close all the time
+				if why == "full" or why == "gone" or why == "failed" then
 					hop.status, hop.till = "That server was " .. why .. ", next one...", os.clock() + 30
 					task.delay(why == "gone" and 1.5 or 4, joinNext)
-				else -- just out of a fight, or asked too soon: the server itself is fine
+				else
 					visited[hop.job] = nil
 					pcall(writefile, VISITED_FILE, HttpService:JSONEncode(visited))
 					if why == "busy" then GameAdapter.unstick() end
@@ -9527,7 +8516,6 @@ do (function()
 		remote:FireServer("list")
 		return hop.status
 	end
-
 	function Guards.refreshStaffAction()
 		local count = 0
 		local names = {}
@@ -9535,7 +8523,6 @@ do (function()
 			count = count + 1
 			names[#names + 1] = label
 		end
-
 		if not S.guard.staffGuard or count == 0 then
 			if ClientCtx.StaffPaused then
 				ClientCtx.StaffPaused = false
@@ -9543,7 +8530,6 @@ do (function()
 			end
 			return
 		end
-
 		local action = S.guard.staffAction or "Pause"
 		local joinedList = table.concat(names, ", ")
 		if action == "Pause" then
@@ -9576,7 +8562,6 @@ do (function()
 			ClientCtx.notify("Staff Alert", "Moderator in server: " .. joinedList, 6)
 		end
 	end
-
 	local function evaluatePlayerForStaff(plr)
 		if not plr or plr == LocalPlayer then return end
 		local uid = plr.UserId
@@ -9585,7 +8570,6 @@ do (function()
 			Guards.refreshStaffAction()
 			return
 		end
-
 		task.spawn(function()
 			local ok, rank = pcall(plr.GetRankInGroup, plr, STAFF_META.groupId)
 			if not isAliveEpoch() or not plr.Parent then return end
@@ -9595,7 +8579,6 @@ do (function()
 			end
 		end)
 	end
-
 	for _, plr in ipairs(Players:GetPlayers()) do
 		evaluatePlayerForStaff(plr)
 	end
@@ -9609,10 +8592,6 @@ do (function()
 			Guards.refreshStaffAction()
 		end
 	end))
-
-	-- ========================================================================
-	-- 2. ANTI-AFK
-	-- ========================================================================
 	regConn(LocalPlayer.Idled:Connect(function()
 		if not isAliveEpoch() or not S.guard.antiAfk then return end
 		pcall(function()
@@ -9621,10 +8600,6 @@ do (function()
 			vu:ClickButton2(Vector2.zero)
 		end)
 	end))
-
-	-- ========================================================================
-	-- 3. NATIVE TACTICAL STATUS BAR (SHARP 0PX CALAMITY HUD CARD)
-	-- ========================================================================
 	local hudGui, hudFrame, hudAccent, hudTitle, hudStats
 	local function ensureStatusHud()
 		ClientCtx.elevateThread()
@@ -9636,7 +8611,6 @@ do (function()
 		hudGui.DisplayOrder = 150
 		hudGui:SetAttribute("FluffyOwner", "Calamity")
 		hudGui.Parent = ClientCtx.getOverlayParent()
-
 		hudFrame = Instance.new("Frame")
 		hudFrame.Name = "Card"
 		hudFrame.Size = UDim2.fromOffset(264, 48)
@@ -9646,21 +8620,18 @@ do (function()
 		hudFrame.BorderSizePixel = 0
 		hudFrame.Active = true
 		hudFrame.Parent = hudGui
-
 		local stroke = Instance.new("UIStroke")
 		stroke.Color = PAL.Line
 		stroke.Thickness = 1
 		stroke.Transparency = 0.62
 		stroke.LineJoinMode = Enum.LineJoinMode.Miter
 		stroke.Parent = hudFrame
-
 		hudAccent = Instance.new("Frame")
 		hudAccent.Name = "LeftRule"
 		hudAccent.Size = UDim2.new(0, 2, 1, 0)
 		hudAccent.BackgroundColor3 = PAL.Gold
 		hudAccent.BorderSizePixel = 0
 		hudAccent.Parent = hudFrame
-
 		hudTitle = Instance.new("TextLabel")
 		hudTitle.BackgroundTransparency = 1
 		hudTitle.Position = UDim2.fromOffset(10, 5)
@@ -9672,7 +8643,6 @@ do (function()
 		hudTitle.Text = "AUTO PARRY  //  READY"
 		hudTitle.Parent = hudFrame
 		addInkStroke(hudTitle, 1.5, 0.1)
-
 		hudStats = Instance.new("TextLabel")
 		hudStats.BackgroundTransparency = 1
 		hudStats.Position = UDim2.fromOffset(10, 25)
@@ -9684,7 +8654,6 @@ do (function()
 		hudStats.Text = "PARRY 0   DODGE 0   CLASH 0"
 		hudStats.Parent = hudFrame
 		addInkStroke(hudStats, 1.3, 0.15)
-
 		local dragging, dragStart, startPos = false, nil, nil
 		regConn(hudFrame.InputBegan:Connect(function(inp)
 			if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
@@ -9704,13 +8673,8 @@ do (function()
 				hudFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
 			end
 		end))
-
 		return hudGui
 	end
-
-	-- ========================================================================
-	-- 4. QUEST ARROW & TRAIL NAVIGATOR (ZERO-HOOK LIVE QUEST/MISSION RESOLVER)
-	-- ========================================================================
 	local PRETTY_WEAPON = {
 		SplitSoul     = "Split Soul",
 		PlayfulCloud  = "Playful Cloud",
@@ -9722,7 +8686,6 @@ do (function()
 		if not w or w == "" then return "Fist" end
 		return PRETTY_WEAPON[w] or w
 	end
-
 	local function vecFromArr(a)
 		if type(a) == "table" and #a >= 3 then
 			local x, y, z = tonumber(a[1]), tonumber(a[2]), tonumber(a[3])
@@ -9730,7 +8693,6 @@ do (function()
 		end
 		return nil
 	end
-
 	local function getModelPos(inst)
 		if not inst or not inst.Parent then return nil end
 		if inst:IsA("BasePart") then return inst.Position end
@@ -9743,7 +8705,6 @@ do (function()
 		end
 		return nil
 	end
-
 	local function findStoryPersonModel(personId)
 		if type(personId) ~= "string" or personId == "" then return nil end
 		local pInfo = StoryMod and StoryMod.People and StoryMod.People[personId]
@@ -9771,7 +8732,6 @@ do (function()
 		end
 		return nil
 	end
-
 	local function findKaisenById(kId)
 		local world = Workspace:FindFirstChild("World")
 		local entities = world and world:FindFirstChild("Entities")
@@ -9790,12 +8750,10 @@ do (function()
 		end
 		return nil
 	end
-
 	local StoryHelper = {
 		gatherCache   = {},
 		gatherCacheAt = 0,
 	}
-
 	function StoryHelper.pointPos(markerName)
 		if type(markerName) ~= "string" or markerName == "" then return nil end
 		local titan = ReplicatedStorage:FindFirstChild("Titan")
@@ -9808,7 +8766,6 @@ do (function()
 		end
 		return nil
 	end
-
 	function StoryHelper.personPos(personId)
 		if type(personId) ~= "string" or personId == "" then return nil, nil end
 		local mdl = findStoryPersonModel(personId)
@@ -9820,7 +8777,6 @@ do (function()
 		end
 		return nil, nil
 	end
-
 	function StoryHelper.regionAnchor(whereStr)
 		if type(whereStr) ~= "string" or whereStr == "" then return nil end
 		local wl = whereStr:lower()
@@ -9851,7 +8807,6 @@ do (function()
 		end
 		return nil
 	end
-
 	function StoryHelper.refreshGatherCache(now)
 		if (now - StoryHelper.gatherCacheAt) < 1.0 and #StoryHelper.gatherCache > 0 then
 			return
@@ -9876,7 +8831,6 @@ do (function()
 			end
 		end
 	end
-
 	function StoryHelper.findNearestGather(keywords, myPos, skipTable)
 		local now = os.clock()
 		StoryHelper.refreshGatherCache(now)
@@ -9916,7 +8870,6 @@ do (function()
 		end
 		return bestPr, bestPos, bestAct, bestDist
 	end
-
 	local MISSION_KIND_RANK = {
 		boss     = 1,
 		item     = 2,
@@ -9932,7 +8885,6 @@ do (function()
 		exit     = 6,
 		talk     = 7,
 	}
-
 	local KIND_COLORS = {
 		boss   = PAL.Ember,
 		curse  = PAL.Curse,
@@ -9944,14 +8896,12 @@ do (function()
 		offer  = PAL.Bone,
 		onward = PAL.Gold,
 	}
-
 	local cachedQuestBookRaw = nil
 	local cachedQuestBook = nil
 	local cachedGuideRaw = nil
 	local cachedGuide = nil
 	local cachedTrialRaw = nil
 	local cachedTrial = nil
-
 	local function getDecodedQuestBook()
 		local raw = LocalPlayer:GetAttribute("QuestBook")
 		if type(raw) ~= "string" or raw == "" then
@@ -9965,7 +8915,6 @@ do (function()
 		end
 		return cachedQuestBook
 	end
-
 	local function getDecodedGuideNext()
 		local raw = LocalPlayer:GetAttribute("GuideNext")
 		if type(raw) ~= "string" or raw == "" then
@@ -9979,7 +8928,6 @@ do (function()
 		end
 		return cachedGuide
 	end
-
 	local function getDecodedGradeTrial()
 		local raw = LocalPlayer:GetAttribute("GradeTrial")
 		if type(raw) ~= "string" or raw == "" then
@@ -9993,20 +8941,13 @@ do (function()
 		end
 		return cachedTrial
 	end
-
-	local activeQuestPins = {}   -- array of { pos, title, sub, kind, color, isPrimary }
-	local activeTrailNodes = {}  -- array of Vector3 for 3D residue path
-
-	-- onlyQuest limits the result to that one entry of the quest book
+	local activeQuestPins = {}
+	local activeTrailNodes = {}
 	local function resolveQuestTargets(myPos, modeOverride, onlyQuest)
 		table.clear(activeQuestPins)
 		table.clear(activeTrailNodes)
-
 		local mode = modeOverride or S.quest.mode or "Active Quest & Mission"
-
 		if onlyQuest then mode = "Active Quest & Mission" end
-
-		-- 0. Waiting Mission Pickup Car (MissionPickup._cars -> exact Park.Position / PickupZone)
 		if not onlyQuest and mode ~= "Nearby Quest Givers" and MissionPickupMod and type(MissionPickupMod._cars) == "table" then
 			for _, car in pairs(MissionPickupMod._cars) do
 				if type(car) == "table" and car.mine == true and not car.boardAt and not car.leaving and not car.gone then
@@ -10028,8 +8969,6 @@ do (function()
 				end
 			end
 		end
-
-		-- 1. Active Mission / Dungeon Targets (MissionMarkers.State().targets — verified v1301 schema)
 		if not onlyQuest and mode ~= "Nearby Quest Givers" and MissionMarkersMod and type(MissionMarkersMod.State) == "function" then
 			local okSt, st = pcall(MissionMarkersMod.State)
 			if okSt and type(st) == "table" and st.on == true and type(st.targets) == "table" then
@@ -10064,8 +9003,6 @@ do (function()
 				end
 			end
 		end
-
-		-- 1b. Active Clan Work objective / residue trail (PlayerScripts/ClanWork.luau)
 		if not onlyQuest and mode ~= "Nearby Quest Givers" and LocalPlayer:GetAttribute("ClanJob") ~= nil then
 			local clanExtra = MissionMarkersMod and type(MissionMarkersMod.Extra) == "table" and MissionMarkersMod.Extra["clan_work"] or nil
 			local cPos = clanExtra and (getModelPos(clanExtra.model) or (typeof(clanExtra.base) == "Vector3" and clanExtra.base)) or nil
@@ -10094,8 +9031,6 @@ do (function()
 				end
 			end
 		end
-
-		-- 2. Carry Objectives owned by LocalPlayer
 		local storyCarry = Workspace:FindFirstChild("StoryCarry")
 		if mode ~= "Nearby Quest Givers" and storyCarry then
 			for _, ch in ipairs(storyCarry:GetChildren()) do
@@ -10115,11 +9050,8 @@ do (function()
 				end
 			end
 		end
-
 		local book = getDecodedQuestBook()
 		local trackedId = tostring(LocalPlayer:GetAttribute("Quest") or (book and book.t) or "")
-
-		-- 3. Nearby Quest Givers Mode
 		if mode == "Nearby Quest Givers" then
 			local offers = {}
 			if book and type(book.o) == "table" then
@@ -10163,8 +9095,6 @@ do (function()
 			end
 			return
 		end
-
-		-- 4. Accepted Quests from QuestBook (Direct Pins, Residue Trails, Search Props, Spawns, Kagemura)
 		if book and type(book.q) == "table" then
 			local orderedQuests = {}
 			for _, q in ipairs(book.q) do
@@ -10179,7 +9109,6 @@ do (function()
 				if a.tracked ~= b.tracked then return a.tracked end
 				return false
 			end)
-
 			for idx, entry in ipairs(orderedQuests) do
 				local q = entry.q
 				local qTitle = tostring(q.ti or "Quest")
@@ -10195,7 +9124,6 @@ do (function()
 				if stepText == "" then
 					stepText = tostring((type(q.p) == "table" and q.p.n) or q.w or q.li or "Objective")
 				end
-
 				local resolvedPos = nil
 				local resolvedKind = tostring(q.k or "onward")
 				local resolvedSub = stepText
@@ -10203,8 +9131,6 @@ do (function()
 				local resolvedGatherPrompt = nil
 				local qDef = StoryMod and StoryMod.Quests and StoryMod.Quests[q.id] or nil
 				local giverId = (qDef and type(qDef.Giver) == "string") and qDef.Giver or nil
-
-				-- A. Residue / Footprint Trail Quest (q.tr)
 				if type(q.tr) == "table" and #q.tr > 0 then
 					local pts = {}
 					for _, node in ipairs(q.tr) do
@@ -10231,7 +9157,6 @@ do (function()
 						resolvedPos = pts[targetIdx]
 						resolvedKind = "trail"
 						resolvedSub = ("%s (Trail %d/%d)"):format(stepText, targetIdx, #pts)
-
 						if #activeQuestPins == 0 and S.quest.showTrail then
 							local startNode = math.max(1, targetIdx - 1)
 							for i = startNode, math.min(#pts, startNode + 18) do
@@ -10243,8 +9168,6 @@ do (function()
 						end
 					end
 				end
-
-				-- B. Direct Pin / NPC (q.p) — preserves semantic step kind (veil, lower, hold, curse, lurk, talk, report, go, stay, boss, take)
 				if not resolvedPos and type(q.p) == "table" then
 					local npcPos = resolvedPersonId and StoryHelper.personPos(resolvedPersonId) or nil
 					resolvedPos = npcPos or vecFromArr(q.p.a)
@@ -10258,29 +9181,21 @@ do (function()
 						resolvedSub = q.p.n
 					end
 				end
-
-				-- C. Search Prop (q.pr)
 				if not resolvedPos and type(q.pr) == "table" then
 					resolvedPos = vecFromArr(q.pr.a)
 					resolvedKind = "search"
 					resolvedSub = tostring(q.pr.pt or "Search area") .. " · " .. stepText
 				end
-
-				-- D. Spawned Encounter / People (q.sp)
 				if not resolvedPos and type(q.sp) == "table" then
 					resolvedPos = vecFromArr(q.sp.a)
 					resolvedKind = (q.k == "curse" or q.k == "lurk" or q.k == "hold" or q.k == "boss") and q.k or "talk"
 				end
-
-				-- E. Kagemura Black Market objective (q.kg)
 				if not resolvedPos and q.kg == true then
 					resolvedPos = StoryHelper.personPos("kagemura")
 					resolvedPersonId = "kagemura"
 					resolvedKind = "talk"
 					resolvedSub = "Talk to Kagemura (Black Market)"
 				end
-
-				-- F. Gather / Bring Material Quests (Short on Stock: Mushrooms/Herbs, Wood, Bamboo, Stone, Ice)
 				if not resolvedPos and (q.k == "bring" or q.s == "gather") then
 					local needWords = {}
 					local progressParts = {}
@@ -10319,8 +9234,6 @@ do (function()
 						resolvedSub = "Return to " .. tostring((StoryMod and StoryMod.People and StoryMod.People[giverId] and StoryMod.People[giverId].Name) or giverId)
 					end
 				end
-
-				-- G. Fallback for Talk / Report / Hunt / Raid / Go / Stay / Curse without inline coordinates
 				if not resolvedPos then
 					if q.k == "raid" then
 						resolvedPos = myPos
@@ -10334,7 +9247,6 @@ do (function()
 						resolvedPos = StoryHelper.regionAnchor(q.w) or (giverId and StoryHelper.personPos(giverId))
 					end
 				end
-
 				if resolvedPos then
 					activeQuestPins[#activeQuestPins + 1] = {
 						pos          = resolvedPos,
@@ -10353,12 +9265,9 @@ do (function()
 				end
 			end
 		end
-
 		if onlyQuest or (#activeQuestPins > 0 and mode ~= "All Active Quests") then
 			return
 		end
-
-		-- 5. Fallback / Guide Objectives (GradeTrial, GuideNext & MissionMarkers.Extra: Vouch, Gojo, Shrine, SensePlace)
 		if mode ~= "Tracked Quest Only" then
 			local trial = (LocalPlayer:GetAttribute("MissionCover") ~= true) and getDecodedGradeTrial() or nil
 			if trial and type(trial.Pin) == "table" and #trial.Pin == 3 then
@@ -10378,7 +9287,6 @@ do (function()
 					end
 				end
 			end
-
 			local gn = getDecodedGuideNext()
 			for _, g in ipairs(gn or {}) do
 				if type(g) == "table" then
@@ -10420,7 +9328,6 @@ do (function()
 					end
 				end
 			end
-
 			if #activeQuestPins == 0 and MissionMarkersMod and type(MissionMarkersMod.Extra) == "table" then
 				for k, ex in pairs(MissionMarkersMod.Extra) do
 					if type(ex) == "table" and not tostring(k):find("offer", 1, true) then
@@ -10442,15 +9349,12 @@ do (function()
 			end
 		end
 	end
-
-	-- Quest Arrow UI & 3D World Beacon Adornments (Native CALAMITY MissionMarkers.Art + Sarpanch)
 	local questGui, arrowRoot, arrowChevronL, arrowChevronR, arrowTail, arrowCard, arrowRule, arrowTitle, arrowSub
 	local questPinCards = {}
 	local questWorldFolder = nil
 	local beaconAdorn = nil
 	local beaconRingAdorn = nil
 	local trailAdorns = {}
-
 	local function ensureQuestOverlay()
 		ClientCtx.elevateThread()
 		if questGui and questGui.Parent then
@@ -10463,7 +9367,6 @@ do (function()
 			return
 		end
 		local parent = ClientCtx.getOverlayParent()
-
 		questGui = Instance.new("ScreenGui")
 		questGui.Name = "CalamityQuestOverlay"
 		questGui.ResetOnSpawn = false
@@ -10471,8 +9374,6 @@ do (function()
 		questGui.DisplayOrder = 145
 		questGui:SetAttribute("FluffyOwner", "Calamity")
 		questGui.Parent = parent
-
-		-- Razor-sharp 0px tactical directional reticle (no rounded capsule bars)
 		arrowRoot = Instance.new("Frame")
 		arrowRoot.Name = "CompassArrow"
 		arrowRoot.Size = UDim2.fromOffset(32, 32)
@@ -10481,7 +9382,6 @@ do (function()
 		arrowRoot.Visible = false
 		arrowRoot.ZIndex = 10
 		arrowRoot.Parent = questGui
-
 		arrowChevronL = Instance.new("Frame")
 		arrowChevronL.Size = UDim2.fromOffset(2, 14)
 		arrowChevronL.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -10495,7 +9395,6 @@ do (function()
 		stL.Color = PAL.Ink
 		stL.Thickness = 1.4
 		stL.LineJoinMode = Enum.LineJoinMode.Miter
-
 		arrowChevronR = Instance.new("Frame")
 		arrowChevronR.Size = UDim2.fromOffset(2, 14)
 		arrowChevronR.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -10509,7 +9408,6 @@ do (function()
 		stR.Color = PAL.Ink
 		stR.Thickness = 1.4
 		stR.LineJoinMode = Enum.LineJoinMode.Miter
-
 		arrowTail = Instance.new("Frame")
 		arrowTail.Size = UDim2.fromOffset(4, 4)
 		arrowTail.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -10523,8 +9421,6 @@ do (function()
 		stT.Color = PAL.Ink
 		stT.Thickness = 1.2
 		stT.LineJoinMode = Enum.LineJoinMode.Miter
-
-		-- Minimalist flat readout plate with 2px left rule (0px corners, Sarpanch font)
 		arrowCard = Instance.new("Frame")
 		arrowCard.Name = "QuestReadout"
 		arrowCard.Size = UDim2.fromOffset(224, 36)
@@ -10535,13 +9431,11 @@ do (function()
 		arrowCard.Visible = false
 		arrowCard.ZIndex = 10
 		arrowCard.Parent = questGui
-
 		local cardEdge = Instance.new("UIStroke", arrowCard)
 		cardEdge.Color = PAL.Line
 		cardEdge.Thickness = 1
 		cardEdge.Transparency = 0.68
 		cardEdge.LineJoinMode = Enum.LineJoinMode.Miter
-
 		arrowRule = Instance.new("Frame")
 		arrowRule.Name = "LeftRule"
 		arrowRule.Size = UDim2.new(0, 2, 1, 0)
@@ -10549,7 +9443,6 @@ do (function()
 		arrowRule.BorderSizePixel = 0
 		arrowRule.ZIndex = 11
 		arrowRule.Parent = arrowCard
-
 		arrowTitle = Instance.new("TextLabel")
 		arrowTitle.BackgroundTransparency = 1
 		arrowTitle.Position = UDim2.fromOffset(9, 2)
@@ -10562,7 +9455,6 @@ do (function()
 		arrowTitle.ZIndex = 11
 		arrowTitle.Parent = arrowCard
 		addInkStroke(arrowTitle, 1.5, 0.1)
-
 		arrowSub = Instance.new("TextLabel")
 		arrowSub.BackgroundTransparency = 1
 		arrowSub.Position = UDim2.fromOffset(9, 18)
@@ -10575,17 +9467,14 @@ do (function()
 		arrowSub.ZIndex = 11
 		arrowSub.Parent = arrowCard
 		addInkStroke(arrowSub, 1.3, 0.15)
-
 		questWorldFolder = Instance.new("Folder")
 		questWorldFolder.Name = "CalamityQuestWorld"
 		questWorldFolder:SetAttribute("FluffyOwner", "Calamity")
 		questWorldFolder.Parent = ClientCtx.get3dOverlayParent()
 	end
-
 	local function getQuestPinCard(idx)
 		local slot = questPinCards[idx]
 		if slot and slot.root and slot.root.Parent then return slot end
-
 		local root = Instance.new("Frame")
 		root.Name = "WorldPin" .. idx
 		root.Size = UDim2.fromOffset(210, 62)
@@ -10594,8 +9483,6 @@ do (function()
 		root.Visible = false
 		root.ZIndex = 8
 		root.Parent = questGui
-
-		-- Native CALAMITY pixel-art pin frame & icon from MissionMarkers/Art.luau
 		local pinImg = Instance.new("ImageLabel")
 		pinImg.Name = "PinFrame"
 		pinImg.BackgroundTransparency = 1
@@ -10605,7 +9492,6 @@ do (function()
 		applyMarkerRect(pinImg, "pin_lit")
 		pinImg.ZIndex = 9
 		pinImg.Parent = root
-
 		local icoImg = Instance.new("ImageLabel")
 		icoImg.Name = "PinIcon"
 		icoImg.BackgroundTransparency = 1
@@ -10615,7 +9501,6 @@ do (function()
 		applyMarkerRect(icoImg, "ico_onward")
 		icoImg.ZIndex = 10
 		icoImg.Parent = pinImg
-
 		local elevImg = Instance.new("ImageLabel")
 		elevImg.Name = "ElevSprite"
 		elevImg.BackgroundTransparency = 1
@@ -10626,7 +9511,6 @@ do (function()
 		elevImg.Visible = false
 		elevImg.ZIndex = 10
 		elevImg.Parent = pinImg
-
 		local title = Instance.new("TextLabel")
 		title.BackgroundTransparency = 1
 		title.Position = UDim2.fromOffset(0, 0)
@@ -10637,7 +9521,6 @@ do (function()
 		title.ZIndex = 9
 		title.Parent = root
 		addInkStroke(title, 1.6, 0.08)
-
 		local sub = Instance.new("TextLabel")
 		sub.BackgroundTransparency = 1
 		sub.Position = UDim2.fromOffset(0, 15)
@@ -10648,12 +9531,10 @@ do (function()
 		sub.ZIndex = 9
 		sub.Parent = root
 		addInkStroke(sub, 1.4, 0.12)
-
 		slot = { root = root, pinImg = pinImg, icoImg = icoImg, elevImg = elevImg, title = title, sub = sub }
 		questPinCards[idx] = slot
 		return slot
 	end
-
 	local function hideAllQuestVisuals()
 		if arrowRoot then arrowRoot.Visible = false end
 		if arrowCard then arrowCard.Visible = false end
@@ -10666,16 +9547,11 @@ do (function()
 			if a then a.Visible = false end
 		end
 	end
-
-	-- ========================================================================
-	-- 5. TACTICAL CALAMITY-NATIVE 2D L-BRACKET + CHAMS ESP (ZERO AI CLUTTER)
-	-- ========================================================================
 	local espGui = nil
 	local chamsFolder = nil
-	local espSlots = {}       -- pooled 2D viewport HUD slots
-	local chamsPool = {}      -- pooled Highlight instances in CoreGui
-	local trackedTargets = {} -- refreshed at 4 Hz
-
+	local espSlots = {}
+	local chamsPool = {}
+	local trackedTargets = {}
 	local ESP_COLORS = {
 		player   = PAL.Bone,
 		boss     = PAL.Ember,
@@ -10686,16 +9562,7 @@ do (function()
 		drop     = PAL.Gold,
 		shrine   = PAL.Slate,
 	}
-
-	-- ========================================================================
-	-- 4B. WORLD / SHOPKEEPER / BROKER / STORY CATALOG & SPEED-CAPPED MOVEMENT
-	-- Verified PlaceVersion 1295/1297 Limits:
-	--   Fly <= 95 studs/s, Tween <= 92 studs/s (Nue Fast ceiling = 96.2 studs/s)
-	--   Walk Boost <= 65 studs/s (Controller overwrites WalkSpeed on PreRender)
-	--   Zero BodyMovers inserted (FloatFree.luau safe), Velocity.Y >= 0 (FallDamage.luau safe)
-	-- ========================================================================
 	local KAISEN_GRADES = { "Grade 4", "Grade 3", "Grade 2", "Semi-Grade 1", "Grade 1", "Special Grade" }
-
 	local function formatShortGrade(g)
 		if type(g) == "number" then
 			g = KAISEN_GRADES[g]
@@ -10708,7 +9575,6 @@ do (function()
 		if num then return "G" .. num end
 		return g:upper()
 	end
-
 	local function followWorkspacePath(pathList)
 		local cur = Workspace
 		for _, seg in ipairs(pathList) do
@@ -10719,7 +9585,6 @@ do (function()
 		if cur:IsA("BasePart") then return cur.Position end
 		return getModelPos(cur)
 	end
-
 	local function isLocalInCombat(ch)
 		local beh = GameAdapter.getLocalBehavior()
 		if beh then
@@ -10733,10 +9598,8 @@ do (function()
 		end
 		return false
 	end
-
 	local cachedWorldPoints = {}
 	local lastWorldPointsAt = 0
-
 	function Movement.collectWorldPoints(myPos, forceRefresh)
 		local now = os.clock()
 		if not forceRefresh and (now - lastWorldPointsAt) < 1.2 and #cachedWorldPoints > 0 then
@@ -10744,7 +9607,6 @@ do (function()
 		end
 		lastWorldPointsAt = now
 		table.clear(cachedWorldPoints)
-
 		local refPos = myPos or Vector3.zero
 		local dedup = {}
 		local function addPoint(order, label, espName, espRole, pos, liveFn, showInEsp)
@@ -10767,8 +9629,6 @@ do (function()
 			dedup[#dedup + 1] = entry
 			cachedWorldPoints[#cachedWorldPoints + 1] = entry
 		end
-
-		-- 1. Black Market Broker (Kagemura)
 		do
 			local bmPos, bmModel = nil, nil
 			for _, inst in ipairs(CollectionService:GetTagged("BM_Vendor")) do
@@ -10786,8 +9646,6 @@ do (function()
 				end, true)
 			end
 		end
-
-		-- 2. Weapon & Gear Shops (Live Keepers + ReplicatedStorage.ShopPins1129 + Fight Club Oda)
 		for _, inst in ipairs(CollectionService:GetTagged("WeaponShop_Keeper")) do
 			if inst:IsDescendantOf(Workspace) then
 				local p = getModelPos(inst)
@@ -10823,8 +9681,6 @@ do (function()
 				or Vector3.new(786.8, 3.8, 1174.7)
 			addPoint(3, "[Fight Club] Oda", "Oda", "Fight Club Broker", odaPos, nil, true)
 		end
-
-		-- 3. Tailor (Tsumugi) & Bathhouses (ShopPins.luau verified coordinates)
 		for _, inst in ipairs(CollectionService:GetTagged("Tailor_Keeper")) do
 			if inst:IsDescendantOf(Workspace) then
 				local p = getModelPos(inst)
@@ -10842,8 +9698,6 @@ do (function()
 			addPoint(4, "[Bathhouse] Kagenuma", "Bathhouse (Kagenuma)", "Rest & Heal Bones", Vector3.new(84.2, 0.8, 798.4), nil, true)
 			addPoint(4, "[Bathhouse] Shimonuma", "Bathhouse (Shimonuma)", "Rest & Heal Bones", Vector3.new(796, 23.6, -1663.8), nil, true)
 		end
-
-		-- 4. Food Shops (Live FoodShop_Keeper + ReplicatedStorage.FoodShopPins)
 		for _, inst in ipairs(CollectionService:GetTagged("FoodShop_Keeper")) do
 			if inst:IsDescendantOf(Workspace) then
 				local p = getModelPos(inst)
@@ -10867,8 +9721,6 @@ do (function()
 				end
 			end
 		end
-
-		-- 5. Story People & Friendly Named Townsfolk / Quest NPCs
 		if StoryMod and type(StoryMod.People) == "table" then
 			for pid, pInfo in pairs(StoryMod.People) do
 				if type(pInfo) == "table" and tostring(pid) ~= "kagemura" then
@@ -10919,8 +9771,6 @@ do (function()
 				end
 			end
 		end
-
-		-- 6. Boss Entrances & Nearest Shrine (for Fast Travel dropdown convenience)
 		if JournalMod and type(JournalMod.Bosses) == "table" then
 			for _, b in ipairs(JournalMod.Bosses) do
 				if typeof(b.Door) == "Vector3" then
@@ -10945,7 +9795,6 @@ do (function()
 				addPoint(8, "[Shrine] Nearest Upgrade Shrine", "Shrine", "Upgrade & Meditate", bestShrine, nil, false)
 			end
 		end
-
 		table.sort(cachedWorldPoints, function(a, b)
 			if a.order ~= b.order then return a.order < b.order end
 			if math.abs(a.dist - b.dist) > 25 then return a.dist < b.dist end
@@ -10953,12 +9802,10 @@ do (function()
 		end)
 		return cachedWorldPoints
 	end
-
 	function Movement.refreshDestinations()
 		local _, myHrp = GameAdapter.getLocalCharacter()
 		local myPos = myHrp and myHrp.Position or Vector3.zero
 		local pts = Movement.collectWorldPoints(myPos, true)
-
 		local names = { "[Quest] Current Objective" }
 		local map = {}
 		map["[Quest] Current Objective"] = {
@@ -10971,7 +9818,6 @@ do (function()
 				return activeQuestPins[1] and activeQuestPins[1].pos or nil
 			end,
 		}
-
 		for _, pt in ipairs(pts) do
 			local lbl = pt.label
 			if not map[lbl] then
@@ -10984,7 +9830,6 @@ do (function()
 				}
 			end
 		end
-
 		Movement.destinationNames = names
 		Movement.destinationMap = map
 		if not map[S.move.tweenTarget] then
@@ -10992,8 +9837,6 @@ do (function()
 		end
 		return names
 	end
-
-	-- Noclip & WallSweep state management (restores 100% cleanly on toggle-off / respawn / unload)
 	local savedCanCollide = setmetatable({}, { __mode = "k" })
 	local cachedChar = nil
 	local cachedCharParts = {}
@@ -11002,8 +9845,7 @@ do (function()
 	local wallSweepOverridden = false
 	local wallSweepOrigOn = true
 	local softLandUntil = 0
-	local tweenState = nil -- { targetEntry, shortLabel }
-
+	local tweenState = nil
 	local function bindCachedCharParts(ch)
 		if cachedChar == ch then return end
 		for _, c in ipairs(cachedCharConns) do pcall(function() c:Disconnect() end) end
@@ -11031,7 +9873,6 @@ do (function()
 		cachedCharConns[1] = cAdd
 		cachedCharConns[2] = cRem
 	end
-
 	local function restoreCharacterCollision()
 		for part, orig in pairs(savedCanCollide) do
 			if typeof(part) == "Instance" and part.Parent then
@@ -11045,8 +9886,6 @@ do (function()
 		end
 		noclipActiveNow = false
 	end
-
-	-- Safely lifts character back above terrain/floor after dismounting "Stay Below"
 	function Movement.snapAboveFloor(ch, hrp, liftStuds)
 		if not ch or not hrp then return end
 		local rp = RaycastParams.new()
@@ -11057,7 +9896,6 @@ do (function()
 		local lift = math.max(tonumber(liftStuds) or 10, 8)
 		local probeTop = cur + Vector3.new(0, lift + 4, 0)
 		local res = Workspace:Raycast(probeTop, Vector3.new(0, -(lift + 10), 0), rp)
-		-- Only snap upward when a solid floor/ceiling is actually above/around the player; never float upward in open air
 		if res and (res.Position.Y + 3.4) > cur.Y then
 			hrp.CFrame = CFrame.new(cur.X, res.Position.Y + 3.4, cur.Z) * (hrp.CFrame - hrp.CFrame.Position)
 			hrp.AssemblyLinearVelocity = Vector3.zero
@@ -11065,7 +9903,6 @@ do (function()
 		end
 		softLandUntil = math.max(softLandUntil, os.clock() + 0.65)
 	end
-
 	function Movement.stopTween(reason)
 		local wasActive = Movement.tweenActive
 		Movement.tweenActive = false
@@ -11079,7 +9916,6 @@ do (function()
 			ClientCtx.notify("Arrived", reason, 3)
 		end
 	end
-
 	function Movement.startTween(targetKey)
 		if ClientCtx.StaffPaused then
 			ClientCtx.notify("Mod Protection", "Fast travel is paused while a moderator is in server.", 3.5)
@@ -11090,7 +9926,6 @@ do (function()
 			ClientCtx.notify("Cannot Travel", "Spawn your character before starting fast travel.", 3)
 			return false
 		end
-
 		if not next(Movement.destinationMap) then
 			Movement.refreshDestinations()
 		end
@@ -11104,7 +9939,6 @@ do (function()
 			ClientCtx.notify("Destination Not Found", "Click Refresh Destinations and pick a valid target.", 3)
 			return false
 		end
-
 		local destPos = (type(entry.liveFn) == "function" and entry.liveFn()) or entry.pos
 		if typeof(destPos) ~= "Vector3" then
 			ClientCtx.notify("No Target Position", (key == "[Quest] Current Objective")
@@ -11112,8 +9946,6 @@ do (function()
 				or "Target NPC is currently unloaded or unavailable.", 3.5)
 			return false
 		end
-
-		-- SafeZoneBarrier.luau guard: prevent slamming into a SafeZone while InCombat
 		if isLocalInCombat(myChar) and GameAdapter.SafeZone and type(GameAdapter.SafeZone.At) == "function" then
 			local okSz, inSz = pcall(GameAdapter.SafeZone.At, destPos)
 			if okSz and inSz == true then
@@ -11122,7 +9954,6 @@ do (function()
 				return false
 			end
 		end
-
 		tweenState = {
 			entry = entry,
 			short = tostring(entry.short or key),
@@ -11133,7 +9964,6 @@ do (function()
 		Movement.tweenStatus = ("Moving to %s (%dm)"):format(tweenState.short, d)
 		return true
 	end
-
 	Movement.startTravel         = Movement.startTween
 	Movement.stopTravel          = Movement.stopTween
 	Movement.isTraveling         = function() return Movement.tweenActive == true end
@@ -11143,7 +9973,6 @@ do (function()
 	Movement.setTravelSpeed      = function(v) S.move.tweenSpeed = v end
 	Movement.getTravelTarget     = function() return S.move.tweenTarget end
 	Movement.setTravelTarget     = function(v) S.move.tweenTarget = v end
-
 	local function isBlueFloatWindow(ch)
 		local blueAt = ch and ch:GetAttribute("BlueLetAt")
 		if type(blueAt) == "number" then
@@ -11154,16 +9983,13 @@ do (function()
 		end
 		return false
 	end
-
 	Movement.isLocalInCombat = isLocalInCombat
 	Movement.isBlueFloatWindow = isBlueFloatWindow
 	Movement.getModelPos = getModelPos
 	Movement.findStoryPersonModel = findStoryPersonModel
-
 	function Movement.armSoftLanding(durationSec)
 		softLandUntil = math.max(softLandUntil, os.clock() + (tonumber(durationSec) or 0.45))
 	end
-
 	function Movement.setFarmDriving(active)
 		if Movement.farmDriving == (active == true) then return end
 		Movement.farmDriving = (active == true)
@@ -11174,27 +10000,21 @@ do (function()
 			end
 		end
 	end
-
 	function Movement.isManualOverrideActive()
 		return (S.move.flyEnabled == true) or (Movement.tweenActive == true) or (Movement.permaEvading == true)
 	end
-
 	function Movement.resolvePrimaryQuestPin(myPos, mode, onlyQuest)
 		resolveQuestTargets(myPos or Vector3.zero, mode, onlyQuest)
 		return activeQuestPins[1], activeQuestPins, activeTrailNodes
 	end
-
 	Movement.findNearestGatherNode = StoryHelper.findNearestGather
 	Movement.resolveStoryPersonPos = StoryHelper.personPos
 	Movement.resolveStoryRegionPos = StoryHelper.regionAnchor
 	Movement.getDecodedQuestBook   = getDecodedQuestBook
-
-	-- Teleport travel: jump once, then hold still until the ground has streamed in under us
 	local teleport = { pin = nil, from = nil, startedAt = 0, checkUntil = 0, refused = 0, blockedUntil = 0 }
 	Movement.teleport = teleport
 	local teleportRay = RaycastParams.new()
 	teleportRay.FilterType = Enum.RaycastFilterType.Exclude
-
 	function Movement.tryTeleport(ch, hrp, goalPos, walkOnly)
 		if teleport.pin then return true end
 		local limits = AC_LIMITS.movement
@@ -11211,7 +10031,6 @@ do (function()
 			local okSz, inSz = pcall(GameAdapter.SafeZone.At, goalPos)
 			if okSz and inSz == true then return false end
 		end
-		-- Let the place load first. Jumping into an unloaded one freezes the whole game with "Gameplay Paused"
 		local prep = teleport.prep
 		if not prep or (prep.goal - goalPos).Magnitude > 40 or now - prep.at > 12 then
 			prep = { goal = goalPos, at = now }
@@ -11229,8 +10048,6 @@ do (function()
 		hrp.CFrame = hrp.CFrame.Rotation + goalPos
 		return true
 	end
-
-	-- Returns true while the jump still owns the character
 	local function stepTeleportPin(ch, hrp, now)
 		local limits = AC_LIMITS.movement
 		if teleport.pin then
@@ -11250,7 +10067,6 @@ do (function()
 			return true
 		end
 		if teleport.checkUntil > 0 then
-			-- Back where we jumped from means the server refused it
 			if (hrp.Position - teleport.from).Magnitude < 20 and (hrp.Position - teleport.landed).Magnitude > 25 then
 				teleport.checkUntil = 0
 				teleport.refused = teleport.refused + 1
@@ -11266,9 +10082,6 @@ do (function()
 		end
 		return false
 	end
-
-	-- Shared speed-clamped, void-floor-guarded CFrame stepper for Fast Travel & Auto Farm
-	-- walkOnly keeps the trip on foot speed, for leading an ally who has to follow
 	function Movement.stepTowardPoint(ch, hrp, goalPos, reqSpeed, dt, liftClearance, lookTarget, walkOnly)
 		lookTarget = ParryEngine.getFacePoint() or lookTarget
 		if not ch or not hrp or typeof(goalPos) ~= "Vector3" then return false, 999 end
@@ -11278,14 +10091,12 @@ do (function()
 		end
 		local voidFloor = (AC_LIMITS.automation and AC_LIMITS.automation.voidFloorY) or -180
 		local safeGoal = Vector3.new(goalPos.X, math.max(goalPos.Y, voidFloor), goalPos.Z)
-
 		local speed = math.clamp(tonumber(reqSpeed) or 74, 25, AC_LIMITS.movement.safeTweenMaxSpeed)
 		local stepDt = math.clamp(tonumber(dt) or 0.016, 0.001, 0.05)
 		local curPos = hrp.Position
 		local flatVec = Vector3.new(safeGoal.X - curPos.X, 0, safeGoal.Z - curPos.Z)
 		local flatDist = flatVec.Magnitude
 		local totalDist = (safeGoal - curPos).Magnitude
-
 		local lift = tonumber(liftClearance) or 0
 		local waypoint = safeGoal
 		if lift > 0 and flatDist > 28 then
@@ -11296,7 +10107,6 @@ do (function()
 				waypoint = Vector3.new(safeGoal.X, cruiseY, safeGoal.Z)
 			end
 		end
-
 		local toWay = waypoint - curPos
 		local maxStep = speed * stepDt
 		local nextPos = (toWay.Magnitude <= maxStep) and waypoint or (curPos + toWay.Unit * maxStep)
@@ -11315,8 +10125,6 @@ do (function()
 		softLandUntil = math.max(softLandUntil, os.clock() + 0.45)
 		return (totalDist <= 3.4), totalDist
 	end
-
-	-- Global Boss Spawn & Reward Timer Resolver (BossTimers.luau without 150-stud line-of-sight hide)
 	local cachedBossList = {}
 	local lastBossScanAt = 0
 	function Movement.getBossStatuses(forceRefresh)
@@ -11326,21 +10134,17 @@ do (function()
 		end
 		lastBossScanAt = now
 		table.clear(cachedBossList)
-
 		local okSrv, srvNow = pcall(Workspace.GetServerTimeNow, Workspace)
 		if not okSrv then srvNow = os.time() end
-
 		local bosses = (JournalMod and type(JournalMod.Bosses) == "table") and JournalMod.Bosses or {}
 		local readyNames = {}
 		local detailLines = {}
 		local soonestText = nil
 		local soonestSec = math.huge
-
 		local function fmtClock(sec)
 			local s = math.max(0, math.ceil(sec))
 			return ("%d:%02d"):format(math.floor(s / 60), s % 60)
 		end
-
 		for _, b in ipairs(bosses) do
 			local key = string.lower(tostring(b.Key or ""))
 			if key ~= "" then
@@ -11351,12 +10155,10 @@ do (function()
 					for _, seg in ipairs(b.Gate) do cur = cur and cur:FindFirstChild(seg) end
 					if cur and cur ~= Workspace then gateInst = cur end
 				end
-
 				local backAt = tonumber(ReplicatedStorage:GetAttribute("BossBack_" .. key))
 					or (gateInst and tonumber(gateInst:GetAttribute("BackAt")))
 				local openAt = gateInst and tonumber(gateInst:GetAttribute("OpenAt")) or nil
 				local sealed = (gateInst ~= nil) and (gateInst:GetAttribute("Sealed") ~= nil) and (b.Kind ~= "WorldBoss")
-
 				local payWait = 0
 				for attrName, attrVal in pairs(LocalPlayer:GetAttributes()) do
 					if attrName:sub(1, 9) == "BossPaid_"
@@ -11367,41 +10169,33 @@ do (function()
 						payWait = math.max(payWait, attrVal - srvNow)
 					end
 				end
-
 				local spot = nil
-				-- A gate keeps its position in attributes even while unloaded. The arena is on its Out side and the
-				-- mist only starts the fight from the other one. The journal's Door can be far off (Choso's is the cave entrance)
 				local center, out = gateInst and gateInst:GetAttribute("Center"), gateInst and gateInst:GetAttribute("Out")
 				if typeof(center) == "Vector3" and typeof(out) == "Vector3" then
 					spot = center - out * 5.5
 				elseif gateInst and gateInst:IsA("PVInstance") and b.Kind ~= "WorldBoss" then
 					local okP, cf = pcall(gateInst.GetPivot, gateInst)
-					-- A gate that isn't streamed in has no parts, and its pivot reads as the map origin
 					if okP and typeof(cf) == "CFrame" and cf.Position.Magnitude > 1 then spot = cf.Position end
 				end
 				if not spot and BossWhereMod then
 					local okW, res = pcall(BossWhereMod, b.Key)
 					if okW and typeof(res) == "Vector3" then spot = res end
 				end
-				-- The journal only knows the cave entrance, Megumi sits 270 studs further in
 				if not spot and key == "megumi" then
 					local seat = followWorkspacePath({ "Map", "Setup", "ChallengeGrounds", "Megumi" })
 					if typeof(seat) == "Vector3" then spot = seat end
 				end
 				if not spot and typeof(b.Door) == "Vector3" then spot = b.Door end
 				if not spot and typeof(gate) == "Vector3" then spot = gate end
-
 				local waitSec = 0
 				if backAt and srvNow < backAt then
 					waitSec = backAt - srvNow
 				elseif openAt and srvNow < openAt then
 					waitSec = openAt - srvNow
 				end
-
 				local isUp = (waitSec <= 0) and (not sealed)
 				local fullReward = (payWait <= 0)
 				local bName = tostring(b.Name or b.Key)
-
 				cachedBossList[#cachedBossList + 1] = {
 					key        = key,
 					rawKey     = b.Key,
@@ -11415,7 +10209,6 @@ do (function()
 					payWaitSec = payWait,
 					fullReward = fullReward,
 				}
-
 				local statusTag
 				if sealed then
 					statusTag = "In Fight (Busy)"
@@ -11427,7 +10220,6 @@ do (function()
 					statusTag = "READY"
 				end
 				detailLines[#detailLines + 1] = ("%s: %s"):format(bName, statusTag)
-
 				if isUp and fullReward then
 					readyNames[#readyNames + 1] = bName
 				elseif waitSec > 0 and waitSec < soonestSec then
@@ -11439,7 +10231,6 @@ do (function()
 				end
 			end
 		end
-
 		Movement.bossDetailLines = (#detailLines > 0) and table.concat(detailLines, "\n") or "No boss data found."
 		if #readyNames > 0 then
 			Movement.bossSummary = "Boss Ready: " .. table.concat(readyNames, ", ")
@@ -11450,14 +10241,11 @@ do (function()
 		end
 		return cachedBossList
 	end
-
-	-- PreSimulation: enforce Noclip CanCollide=false before physics step & prevent downward velocity fall-arming
 	regConn(RunService.PreSimulation:Connect(function()
 		if not isAliveEpoch() then return end
 		local wantNoclip = (not ClientCtx.StaffPaused)
 			and (S.move.noclipEnabled or Movement.tweenActive or Movement.farmDriving or Movement.permaEvading or teleport.pin ~= nil)
 		local ch, hrp = GameAdapter.getLocalCharacter()
-
 		if wantNoclip and ch then
 			noclipActiveNow = true
 			if not wallSweepOverridden and WallSweepMod and type(WallSweepMod.K) == "table" then
@@ -11480,7 +10268,6 @@ do (function()
 		elseif noclipActiveNow or wallSweepOverridden then
 			restoreCharacterCollision()
 		end
-
 		local now = os.clock()
 		local activeAirControl = (not ClientCtx.StaffPaused)
 			and (S.move.flyEnabled or Movement.tweenActive or Movement.farmDriving or Movement.permaEvading or now < softLandUntil)
@@ -11489,14 +10276,11 @@ do (function()
 				hrp.AssemblyLinearVelocity = Vector3.zero
 				hrp.AssemblyAngularVelocity = Vector3.zero
 			elseif hrp.AssemblyLinearVelocity.Y < -18 then
-				-- Soft-landing cushion so FallDamage.luau (Y < -40) never triggers after dismount
 				local v = hrp.AssemblyLinearVelocity
 				hrp.AssemblyLinearVelocity = Vector3.new(v.X * 0.5, -12, v.Z * 0.5)
 			end
 		end
 	end))
-
-	-- Heartbeat: Speed-capped Fly (<= 95), World/NPC Tween (<= 92), and Controller-safe Speed Boost (<= 65)
 	regConn(RunService.Heartbeat:Connect(function(dt)
 		if not isAliveEpoch() then return end
 		if ClientCtx.StaffPaused then
@@ -11505,7 +10289,6 @@ do (function()
 			end
 			return
 		end
-
 		local ch, hrp, hum = GameAdapter.getLocalCharacter()
 		if not ch or not hrp or not hum then
 			teleport.pin = nil
@@ -11519,19 +10302,15 @@ do (function()
 			teleport.pin = nil
 			return
 		end
-
 		local now = os.clock()
 		if stepTeleportPin(ch, hrp, now) then return end
 		local stepDt = math.clamp(dt, 0.001, 0.05)
 		local limits = AC_LIMITS.movement
-
-		-- 0. Perma-Death Slot Protection (Lives.luau + anti-combat-log Sky Evade -> safe Server Hop; OFF by default & skipped on Infinite slots / Raids)
 		local lifeMode = tostring(LocalPlayer:GetAttribute("LifeMode") or ""):lower()
 		if S.guard.permaProtect and lifeMode ~= "infinite" and ClientCtx.PlaceRole == "gameplay" and not Guards.hopping then
 			local hpRatio = hum.Health / math.max(hum.MaxHealth, 1)
 			local isDownedRisk = (ch:GetAttribute("Limp") == true and hpRatio <= 0.30) or (hpRatio > 0 and hpRatio <= 0.16)
 			local inCombatNow = isLocalInCombat(ch)
-
 			if Movement.permaEvading then
 				if hpRatio >= 0.62 and not isDownedRisk then
 					Movement.permaEvading = false
@@ -11543,7 +10322,6 @@ do (function()
 					Guards.serverHop()
 					return
 				else
-					-- Hold safely above danger while keeping velocity 0 so nobody can Grip/Execute us
 					local capSkyY = math.max(360, hrp.Position.Y + 60)
 					local safeSkyPos = Vector3.new(hrp.Position.X, math.min(math.max(hrp.Position.Y, 40) + math.min(78 * stepDt, 3.5), capSkyY), hrp.Position.Z)
 					hrp.CFrame = hrp.CFrame.Rotation + safeSkyPos
@@ -11553,7 +10331,6 @@ do (function()
 					return
 				end
 			elseif isDownedRisk and (LocalPlayer:GetAttribute("InRaid") == nil or LocalPlayer:GetAttribute("InRaid") == false) then
-				-- Confirm an active threat exists within 65 studs before triggering emergency escape
 				local nearThreat = inCombatNow
 				if not nearThreat then
 					local world = Workspace:FindFirstChild("World")
@@ -11585,8 +10362,6 @@ do (function()
 		elseif Movement.permaEvading then
 			Movement.permaEvading = false
 		end
-
-		-- 1. World & NPC Speed-Capped Tween (<= 92 studs/s, Nue sustained flight envelope)
 		if Movement.tweenActive and tweenState then
 			if isBlueFloatWindow(ch) then return end
 			local entry = tweenState.entry
@@ -11603,7 +10378,6 @@ do (function()
 					return
 				end
 			end
-
 			local speed = math.clamp(tonumber(S.move.tweenSpeed) or 74, 30, limits.safeTweenMaxSpeed)
 			local goalPos = destPos + Vector3.new(0, 3.0, 0)
 			local curPos = hrp.Position
@@ -11611,7 +10385,6 @@ do (function()
 			local flatDist = flatVec.Magnitude
 			local totalDist = (goalPos - curPos).Magnitude
 			if Movement.tryTeleport(ch, hrp, goalPos) then return end
-
 			if totalDist <= 3.2 then
 				hrp.CFrame = hrp.CFrame.Rotation + goalPos
 				hrp.AssemblyLinearVelocity = Vector3.zero
@@ -11619,8 +10392,6 @@ do (function()
 				Movement.stopTween("Arrived at " .. tweenState.short)
 				return
 			end
-
-			-- Elevated cruise arc (+24 studs clearance) over obstacles when > 28 studs away
 			local waypoint = goalPos
 			if flatDist > 28 then
 				local cruiseY = math.max(curPos.Y, goalPos.Y + 24)
@@ -11630,7 +10401,6 @@ do (function()
 					waypoint = Vector3.new(goalPos.X, cruiseY, goalPos.Z)
 				end
 			end
-
 			local toWay = waypoint - curPos
 			local maxStep = speed * stepDt
 			local nextPos = (toWay.Magnitude <= maxStep) and waypoint or (curPos + toWay.Unit * maxStep)
@@ -11644,20 +10414,16 @@ do (function()
 			hrp.AssemblyLinearVelocity = Vector3.zero
 			hrp.AssemblyAngularVelocity = Vector3.zero
 			softLandUntil = now + 0.45
-
 			local eta = totalDist / math.max(speed, 1)
 			Movement.tweenStatus = ("Moving to %s (%dm · %.1fs)"):format(
 				tweenState.short, math.floor(totalDist + 0.5), eta
 			)
 			return
 		end
-
-		-- 2. Zero-BodyMover Camera-Guided Fly (<= 95 studs/s, Nue Fast flight ceiling 96.2)
 		if S.move.flyEnabled then
 			if isBlueFloatWindow(ch) then return end
 			local cam = Workspace.CurrentCamera
 			if not cam then return end
-
 			local fwd, right, up = 0, 0, 0
 			local typing = (UserInputService:GetFocusedTextBox() ~= nil) or GameAdapter.isMenuBlocked()
 			if not typing then
@@ -11670,14 +10436,11 @@ do (function()
 					up = up - 1
 				end
 			end
-
 			local camCF = cam.CFrame
 			local moveVec = (camCF.LookVector * fwd) + (camCF.RightVector * right) + Vector3.new(0, up, 0)
 			if moveVec.Magnitude < 0.05 and not typing and hum.MoveDirection.Magnitude > 0.05 then
-				-- Mobile / gamepad thumbstick fallback
 				moveVec = hum.MoveDirection + Vector3.new(0, camCF.LookVector.Y * hum.MoveDirection.Magnitude, 0)
 			end
-
 			local flySpeed = math.clamp(tonumber(S.move.flySpeed) or 72, 20, limits.safeFlyMaxSpeed)
 			local curPos = hrp.Position
 			local nextPos = curPos
@@ -11690,7 +10453,6 @@ do (function()
 					end
 				end
 			end
-
 			local flatLook = Vector3.new(camCF.LookVector.X, 0, camCF.LookVector.Z)
 			if flatLook.Magnitude > 0.01 then
 				hrp.CFrame = CFrame.lookAt(nextPos, nextPos + flatLook.Unit)
@@ -11702,8 +10464,6 @@ do (function()
 			softLandUntil = now + 0.45
 			return
 		end
-
-		-- 3. Controller-Safe Ground Speed Boost (<= 65 studs/s; Controller resets WalkSpeed on PreRender)
 		if S.move.speedEnabled and hum.MoveDirection.Magnitude > 0.05 then
 			if not GameAdapter.isMenuBlocked()
 				and not GameAdapter.ourBlockHeld
@@ -11730,10 +10490,6 @@ do (function()
 			end
 		end
 	end))
-
-	-- ========================================================================
-	-- 4C. ZERO-FLICKER LIGHTING & FPS BOOSTER (Runs after WorldSky RenderPriority.First)
-	-- ========================================================================
 	local savedLightingState = {
 		shadowsOverridden = false,
 		origShadows       = true,
@@ -11742,7 +10498,6 @@ do (function()
 		postFxOverridden  = false,
 		postFxStates      = {},
 	}
-
 	local function restoreWorldVisuals()
 		if savedLightingState.shadowsOverridden then
 			pcall(function() Lighting.GlobalShadows = savedLightingState.origShadows end)
@@ -11765,13 +10520,11 @@ do (function()
 			savedLightingState.postFxOverridden = false
 		end
 	end
-
 	local function applyWorldVisualsFrame()
 		local fb = (S.world.fullbright == true)
 		local ultra = (S.perf.ultra == true)
 		local nf = (S.world.noFog == true) or ultra
 		local dp = (S.world.disablePostFx == true) or ultra
-
 		if fb or dp then
 			if not savedLightingState.shadowsOverridden then
 				savedLightingState.origShadows = Lighting.GlobalShadows
@@ -11784,7 +10537,6 @@ do (function()
 			pcall(function() Lighting.GlobalShadows = savedLightingState.origShadows end)
 			savedLightingState.shadowsOverridden = false
 		end
-
 		if fb then
 			Lighting.Brightness = 2.4
 			Lighting.ClockTime = 13.5
@@ -11792,7 +10544,6 @@ do (function()
 			Lighting.Ambient = Color3.fromRGB(178, 180, 188)
 			Lighting.OutdoorAmbient = Color3.fromRGB(178, 180, 188)
 		end
-
 		if nf then
 			Lighting.FogStart = 100000
 			Lighting.FogEnd = 100000
@@ -11817,7 +10568,6 @@ do (function()
 			end
 			savedLightingState.cloudsOverridden = false
 		end
-
 		if dp then
 			savedLightingState.postFxOverridden = true
 			for _, eff in ipairs(Lighting:GetChildren()) do
@@ -11840,7 +10590,6 @@ do (function()
 			savedLightingState.postFxOverridden = false
 		end
 	end
-
 	local function ensureEspOverlay()
 		ClientCtx.elevateThread()
 		if not chamsFolder or not chamsFolder.Parent then
@@ -11858,26 +10607,21 @@ do (function()
 		espGui:SetAttribute("FluffyOwner", "Calamity")
 		espGui.Parent = ClientCtx.getOverlayParent()
 	end
-
 	local CORNER_SIGNS = {
-		{ ax = 0, ay = 0, px = 0, py = 0 }, -- Top-Left
-		{ ax = 1, ay = 0, px = 1, py = 0 }, -- Top-Right
-		{ ax = 0, ay = 1, px = 0, py = 1 }, -- Bottom-Left
-		{ ax = 1, ay = 1, px = 1, py = 1 }, -- Bottom-Right
+		{ ax = 0, ay = 0, px = 0, py = 0 },
+		{ ax = 1, ay = 0, px = 1, py = 0 },
+		{ ax = 0, ay = 1, px = 0, py = 1 },
+		{ ax = 1, ay = 1, px = 1, py = 1 },
 	}
-
 	local function getEspSlot(idx)
 		local slot = espSlots[idx]
 		if slot and slot.holder and slot.holder.Parent then return slot end
-
 		local holder = Instance.new("Frame")
 		holder.Name = "EspSlot" .. idx
 		holder.BackgroundTransparency = 1
 		holder.Visible = false
 		holder.ZIndex = 4
 		holder.Parent = espGui
-
-		-- 4 sharp L-shaped corner brackets (MomentumQTE tactical style, 0px corners)
 		local box = Instance.new("Frame")
 		box.Name = "CornerFrame"
 		box.Size = UDim2.fromScale(1, 1)
@@ -11885,7 +10629,6 @@ do (function()
 		box.BorderSizePixel = 0
 		box.ZIndex = 5
 		box.Parent = holder
-
 		local corners = {}
 		for ci, cs in ipairs(CORNER_SIGNS) do
 			local hArm = Instance.new("Frame")
@@ -11901,7 +10644,6 @@ do (function()
 			hSt.Color = PAL.Ink
 			hSt.Thickness = 1
 			hSt.LineJoinMode = Enum.LineJoinMode.Miter
-
 			local vArm = Instance.new("Frame")
 			vArm.Name = "V" .. ci
 			vArm.AnchorPoint = Vector2.new(cs.ax, cs.ay)
@@ -11915,11 +10657,8 @@ do (function()
 			vSt.Color = PAL.Ink
 			vSt.Thickness = 1
 			vSt.LineJoinMode = Enum.LineJoinMode.Miter
-
 			corners[ci] = { h = hArm, v = vArm }
 		end
-
-		-- Sharp rotated 0px diamond tick for point items (Loot, Drops, Shrines)
 		local pointTick = Instance.new("Frame")
 		pointTick.Name = "PointTick"
 		pointTick.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -11935,8 +10674,6 @@ do (function()
 		ptSt.Color = PAL.Ink
 		ptSt.Thickness = 1.4
 		ptSt.LineJoinMode = Enum.LineJoinMode.Miter
-
-		-- Vertical HP Micro-Bar (BossBar bone-white/gold/ember palette, 1px ink rim)
 		local hpBg = Instance.new("Frame")
 		hpBg.Size = UDim2.new(0, 2, 1, 0)
 		hpBg.Position = UDim2.fromOffset(-6, 0)
@@ -11948,7 +10685,6 @@ do (function()
 		local hpSt = Instance.new("UIStroke", hpBg)
 		hpSt.Color = PAL.Ink
 		hpSt.Thickness = 1
-
 		local hpFill = Instance.new("Frame")
 		hpFill.AnchorPoint = Vector2.new(0, 1)
 		hpFill.Position = UDim2.fromScale(0, 1)
@@ -11957,8 +10693,6 @@ do (function()
 		hpFill.BorderSizePixel = 0
 		hpFill.ZIndex = 6
 		hpFill.Parent = hpBg
-
-		-- Horizontal Posture Micro-Bar (below frame)
 		local posBg = Instance.new("Frame")
 		posBg.Size = UDim2.new(1, 0, 0, 2)
 		posBg.Position = UDim2.new(0, 0, 1, 3)
@@ -11970,15 +10704,12 @@ do (function()
 		local posSt = Instance.new("UIStroke", posBg)
 		posSt.Color = PAL.Ink
 		posSt.Thickness = 1
-
 		local posFill = Instance.new("Frame")
 		posFill.Size = UDim2.fromScale(0, 1)
 		posFill.BackgroundColor3 = PAL.Slate
 		posFill.BorderSizePixel = 0
 		posFill.ZIndex = 6
 		posFill.Parent = posBg
-
-		-- Top Name + Distance + Tactical Tag Label (Sarpanch Bold)
 		local topLbl = Instance.new("TextLabel")
 		topLbl.BackgroundTransparency = 1
 		topLbl.AnchorPoint = Vector2.new(0.5, 1)
@@ -11990,8 +10721,6 @@ do (function()
 		topLbl.ZIndex = 7
 		topLbl.Parent = holder
 		addInkStroke(topLbl, 1.6, 0.08)
-
-		-- Bottom Weapon / Metadata Sub-Readout Label (Sarpanch SemiBold)
 		local botLbl = Instance.new("TextLabel")
 		botLbl.BackgroundTransparency = 1
 		botLbl.AnchorPoint = Vector2.new(0.5, 0)
@@ -12003,7 +10732,6 @@ do (function()
 		botLbl.ZIndex = 7
 		botLbl.Parent = holder
 		addInkStroke(botLbl, 1.4, 0.12)
-
 		slot = {
 			holder    = holder,
 			box       = box,
@@ -12019,7 +10747,6 @@ do (function()
 		espSlots[idx] = slot
 		return slot
 	end
-
 	local function getChamSlot(idx)
 		ClientCtx.elevateThread()
 		local hl = chamsPool[idx]
@@ -12040,7 +10767,6 @@ do (function()
 		chamsPool[idx] = hl
 		return hl
 	end
-
 	local function hideAllEspVisuals()
 		for _, s in ipairs(espSlots) do
 			if s.holder then s.holder.Visible = false end
@@ -12052,7 +10778,6 @@ do (function()
 			end
 		end
 	end
-
 	regCleanup(function()
 		ClientCtx.elevateThread()
 		Movement.stopTween("Unloaded")
@@ -12065,17 +10790,14 @@ do (function()
 		end
 		cursorGui, hudGui, questGui, questWorldFolder, espGui, chamsFolder = nil, nil, nil, nil, nil, nil
 	end)
-
 	local function myMissionRunId()
 		local mw = LocalPlayer:GetAttribute("MissionWith")
 		return (type(mw) == "number") and mw or LocalPlayer.UserId
 	end
-
 	local function scanEspWorld(myChar, myPos)
 		table.clear(trackedTargets)
 		local maxDist = tonumber(S.esp.maxDistance) or 650
 		local seenModels = {}
-
 		local function considerModel(model)
 			if not model or model == myChar or seenModels[model] or not model:IsA("Model") then return end
 			seenModels[model] = true
@@ -12086,13 +10808,10 @@ do (function()
 			if not hrp then return end
 			if hum and hum.Health <= 0 then return end
 			if not hum and (not curHp or curHp <= 0) and not CollectionService:HasTag(model, "Boss") then return end
-
 			local dist = (hrp.Position - myPos).Magnitude
 			if dist > maxDist then return end
-
 			local ownerId = model:GetAttribute("SummonOf") or model:GetAttribute("OwnerId") or model:GetAttribute("OwnerUserId")
 			if ownerId == LocalPlayer.UserId then return end
-
 			local plr = Players:GetPlayerFromCharacter(model)
 			local kGradeIdx = tonumber(model:GetAttribute("KaisenGrade"))
 			local isBoss = (not plr) and (
@@ -12101,7 +10820,7 @@ do (function()
 				or model:GetAttribute("BossId") ~= nil
 				or model:GetAttribute("ChallengeBoss") ~= nil
 				or model:GetAttribute("Mammoth") ~= nil
-				or (kGradeIdx ~= nil and kGradeIdx >= 6) -- 6 = Special Grade in Kaisen.luau:9
+				or (kGradeIdx ~= nil and kGradeIdx >= 6)
 			)
 			local isCurse = (not plr) and (not isBoss) and (
 				model:GetAttribute("CursePersona") ~= nil
@@ -12112,7 +10831,6 @@ do (function()
 			local isFriendlyFolk = (not plr) and (not isBoss) and (not isCurse)
 				and (model:GetAttribute("KaisenFolk") == true)
 				and (tonumber(model:GetAttribute("KaisenAggro") or 0) == 0)
-
 			local category, allowed, rank = nil, false, 5
 			if plr then
 				category = "player"
@@ -12131,7 +10849,6 @@ do (function()
 				allowed = (S.esp.showBosses == true)
 				rank = 3
 			end
-
 			if allowed then
 				local dispName = plr and plr.DisplayName
 					or tostring(model:GetAttribute("Boss") or model:GetAttribute("KaisenName") or model:GetAttribute("CursePersona") or model.Name)
@@ -12140,8 +10857,6 @@ do (function()
 				end
 				local isStealth = (plr and plr:GetAttribute("Energy") == "none")
 					or (model:GetAttribute("GuardUnseen") == true)
-
-				-- Build rich tactical sub-label (Player: Grade · Technique · Clan · Weapon | NPC: Title · Grade · Weapon)
 				local metaParts = {}
 				if plr then
 					local gShort = formatShortGrade(plr:GetAttribute("Grade"))
@@ -12181,7 +10896,6 @@ do (function()
 						end
 					end
 				end
-
 				trackedTargets[#trackedTargets + 1] = {
 					isChar   = true,
 					model    = model,
@@ -12200,8 +10914,6 @@ do (function()
 				}
 			end
 		end
-
-		-- 1. Living Entities (World.Entities + Boss-tagged + TenShadows)
 		local world = Workspace:FindFirstChild("World")
 		local entities = world and world:FindFirstChild("Entities")
 		if entities then
@@ -12222,8 +10934,6 @@ do (function()
 				considerModel(model)
 			end
 		end
-
-		-- 2. Loot Bags, Dropped Items/Yen, Cursed Tools, Domain Shards & Mission Pickups
 		if S.esp.showLoot then
 			local runId = myMissionRunId()
 			for _, bag in ipairs(CollectionService:GetTagged("LootBag")) do
@@ -12244,7 +10954,6 @@ do (function()
 					end
 				end
 			end
-
 			for _, drop in ipairs(CollectionService:GetTagged("Dropped")) do
 				local pos = getModelPos(drop)
 				if pos and (pos - myPos).Magnitude <= maxDist then
@@ -12265,7 +10974,6 @@ do (function()
 					}
 				end
 			end
-
 			for _, tagInfo in ipairs({
 				{ "CursedTool",    "Cursed Tool" },
 				{ "DomainShard",   "Domain Shard" },
@@ -12289,8 +10997,6 @@ do (function()
 				end
 			end
 		end
-
-		-- 3. Shops, Black Market Broker, Tailor, Bathhouse & Story NPCs
 		if S.esp.showNpcs then
 			local pts = Movement.collectWorldPoints(myPos, false)
 			for _, pt in ipairs(pts) do
@@ -12314,8 +11020,6 @@ do (function()
 				end
 			end
 		end
-
-		-- 4. Shrines
 		if S.esp.showShrines then
 			for _, sh in ipairs(CollectionService:GetTagged("Shrine")) do
 				local pos = getModelPos(sh)
@@ -12333,16 +11037,11 @@ do (function()
 				end
 			end
 		end
-
 		table.sort(trackedTargets, function(a, b)
 			if a.rank ~= b.rank then return a.rank < b.rank end
 			return a.dist < b.dist
 		end)
 	end
-
-	-- ========================================================================
-	-- 6. PERIODIC DATA SCAN (4 Hz) + SMOOTH 60 FPS VIEWPORT RENDERER
-	-- ========================================================================
 	local lastScanAt = 0
 	regConn(RunService.Heartbeat:Connect(function()
 		if not isAliveEpoch() then return end
@@ -12350,8 +11049,6 @@ do (function()
 		local now = os.clock()
 		if (now - lastScanAt) < 0.22 then return end
 		lastScanAt = now
-
-		-- Status Card (Native CALAMITY Sarpanch style)
 		if S.parry.threatHud then
 			ensureStatusHud()
 			hudGui.Enabled = true
@@ -12376,7 +11073,6 @@ do (function()
 		elseif hudGui then
 			hudGui.Enabled = false
 		end
-
 		local myChar, myHrp = GameAdapter.getLocalCharacter()
 		if not myChar or not myHrp then
 			ClientCtx.QuestState.summary = "Waiting for character..."
@@ -12386,7 +11082,6 @@ do (function()
 			table.clear(trackedTargets)
 			return
 		end
-
 		if S.quest.enabled then
 			resolveQuestTargets(myHrp.Position)
 			if #activeQuestPins > 0 then
@@ -12402,19 +11097,15 @@ do (function()
 			table.clear(activeQuestPins)
 			table.clear(activeTrailNodes)
 		end
-
 		if S.esp.enabled then
 			scanEspWorld(myChar, myHrp.Position)
 		else
 			table.clear(trackedTargets)
 		end
 	end))
-
 	regConn(RunService.RenderStepped:Connect(function()
 		if not isAliveEpoch() then return end
 		ClientCtx.elevateThread()
-
-		-- 0. Render Custom UI Mouse Pointer & Modal Mouse-Unlock whenever Fluffy UI is visible
 		do
 			local lib = ClientCtx.Library
 			local mPos = UserInputService:GetMouseLocation()
@@ -12432,7 +11123,6 @@ do (function()
 				cursorGui.Enabled = false
 			end
 		end
-
 		local cam = Workspace.CurrentCamera
 		local myChar, myHrp = GameAdapter.getLocalCharacter()
 		if not cam or not myChar or not myHrp then
@@ -12440,30 +11130,24 @@ do (function()
 			hideAllEspVisuals()
 			return
 		end
-
 		local vpSize = cam.ViewportSize
 		if vpSize.X < 20 or vpSize.Y < 20 then return end
 		local center = vpSize * 0.5
 		local myPos = myHrp.Position
 		local baseCF = myHrp.CFrame
 		local now = os.clock()
-
-		-- A. Render Quest Arrow, Native MissionMarkers.Art World Pins & 3D Trail Rings
 		if S.quest.enabled and #activeQuestPins > 0 then
 			ensureQuestOverlay()
 			questGui.Enabled = true
-
 			local primary = activeQuestPins[1]
 			local pPos = primary.pos
 			local dist = math.floor((pPos - myPos).Magnitude + 0.5)
 			local dy = pPos.Y - myPos.Y
 			local elevTag = (dy > 18 and "  //  UP") or (dy < -18 and "  //  DOWN") or ""
-
 			local vp, onScreen = cam:WorldToViewportPoint(pPos + Vector3.new(0, 2.6, 0))
 			local screenPt = Vector2.new(vp.X, vp.Y)
 			local delta2D = screenPt - center
 			local ringRadius = math.clamp(math.min(vpSize.X, vpSize.Y) * 0.21, 110, 168)
-
 			local showCompassArrow = (vp.Z <= 0) or (not onScreen) or (delta2D.Magnitude > ringRadius * 0.85 and dist > 20)
 			if showCompassArrow then
 				local dir2D
@@ -12474,7 +11158,6 @@ do (function()
 					local proj = Vector2.new(rel.X, -rel.Y + 0.35 * math.abs(rel.Z))
 					dir2D = (proj.Magnitude > 1e-3) and proj.Unit or Vector2.new(0, 1)
 				end
-
 				local arrowPos = center + dir2D * ringRadius
 				local deg = math.deg(math.atan2(dir2D.Y, dir2D.X)) + 90
 				arrowRoot.Position = UDim2.fromOffset(arrowPos.X, arrowPos.Y)
@@ -12483,7 +11166,6 @@ do (function()
 				arrowChevronR.BackgroundColor3 = primary.color
 				if arrowTail then arrowTail.BackgroundColor3 = PAL.Bone end
 				arrowRoot.Visible = true
-
 				local cardPos = arrowPos + Vector2.new(0, (dir2D.Y > 0.35) and -34 or 34)
 				cardPos = Vector2.new(
 					math.clamp(cardPos.X, 122, vpSize.X - 122),
@@ -12498,8 +11180,6 @@ do (function()
 				arrowRoot.Visible = false
 				arrowCard.Visible = false
 			end
-
-			-- Render on-screen native MissionMarkers.Art sprite pins
 			local pinUsed = 0
 			for i = 1, math.min(#activeQuestPins, 6) do
 				local qPin = activeQuestPins[i]
@@ -12532,8 +11212,6 @@ do (function()
 					questPinCards[j].root.Visible = false
 				end
 			end
-
-			-- 3D Destination Hairline Beacon + Ground Ring (Adorneed to myHrp so it renders 100% reliably!)
 			if S.quest.showBeacon then
 				if not beaconAdorn or not beaconAdorn.Parent then
 					beaconAdorn = Instance.new("CylinderHandleAdornment")
@@ -12560,7 +11238,6 @@ do (function()
 				beaconAdorn.Color3 = primary.color
 				beaconAdorn.CFrame = baseCF:ToObjectSpace(CFrame.new(pPos + Vector3.new(0, 12, 0)) * CFrame.Angles(math.rad(90), 0, 0))
 				beaconAdorn.Visible = (dist >= 12)
-
 				beaconRingAdorn.Adornee = myHrp
 				beaconRingAdorn.Color3 = primary.color
 				beaconRingAdorn.CFrame = baseCF:ToObjectSpace(CFrame.new(pPos + Vector3.new(0, 0.2, 0)) * CFrame.Angles(math.rad(90), 0, 0))
@@ -12569,8 +11246,6 @@ do (function()
 				if beaconAdorn then beaconAdorn.Visible = false end
 				if beaconRingAdorn then beaconRingAdorn.Visible = false end
 			end
-
-			-- 3D Flat Tactical Ground Ring Steps for residue/clue trails (Adorneed to myHrp)
 			local trailUsed = 0
 			if S.quest.showTrail and #activeTrailNodes > 0 then
 				for i, pt in ipairs(activeTrailNodes) do
@@ -12601,15 +11276,11 @@ do (function()
 		else
 			hideAllQuestVisuals()
 		end
-
-		-- B. Render Tactical CALAMITY L-Bracket + Chams ESP
 		if S.esp.enabled and #trackedTargets > 0 then
 			ensureEspOverlay()
 			espGui.Enabled = true
-
 			local slotUsed = 0
 			local chamUsed = 0
-
 			for i = 1, math.min(#trackedTargets, 36) do
 				local t = trackedTargets[i]
 				if t.isChar then
@@ -12620,8 +11291,6 @@ do (function()
 					if hrp and hrp.Parent and curHp > 0 then
 						local wPos = hrp.Position
 						local dist = math.floor((wPos - myPos).Magnitude + 0.5)
-
-						-- Subtle muted character Highlight Chams (nearest 16 characters)
 						if S.esp.showChams and chamUsed < 16 and t.model and t.model.Parent then
 							chamUsed = chamUsed + 1
 							local hl = getChamSlot(chamUsed)
@@ -12632,7 +11301,6 @@ do (function()
 							hl.OutlineTransparency = 0.32
 							hl.Enabled = true
 						end
-
 						local topVp = cam:WorldToViewportPoint(wPos + Vector3.new(0, 3.1, 0))
 						local botVp = cam:WorldToViewportPoint(wPos - Vector3.new(0, 3.0, 0))
 						if topVp.Z > 0 and botVp.Z > 0
@@ -12645,14 +11313,11 @@ do (function()
 							local w = math.clamp(h * 0.58, 10, vpSize.X * 0.45)
 							local x = math.floor((topVp.X + botVp.X) * 0.5 - w * 0.5 + 0.5)
 							local y = math.floor(topVp.Y + 0.5)
-
 							slot.holder.Position = UDim2.fromOffset(x, y)
 							slot.holder.Size = UDim2.fromOffset(w, h)
 							slot.pointTick.Visible = false
-
 							local inCounter = S.esp.showAlerts and ParryEngine.isInCounterStance(t.model, now)
 							local frameColor = inCounter and PAL.Ember or t.color
-
 							local showBoxNow = S.esp.showBoxes and (dist <= 360) and (h >= 16)
 							slot.box.Visible = showBoxNow
 							if showBoxNow then
@@ -12664,7 +11329,6 @@ do (function()
 									c.v.BackgroundColor3 = frameColor
 								end
 							end
-
 							local stateTag = ""
 							if inCounter then
 								stateTag = "  //  COUNTER"
@@ -12673,12 +11337,10 @@ do (function()
 							elseif t.isBoss then
 								stateTag = "  //  BOSS"
 							end
-
 							slot.topLbl.Text = ("%s   %dM%s"):format(t.name, dist, stateTag)
 							slot.topLbl.TextColor3 = inCounter and PAL.Ember
 								or (t.stealth and S.esp.showAlerts and PAL.Gold)
 								or t.color
-
 							if S.esp.showBars and h >= 18 then
 								local hpRatio = math.clamp(curHp / math.max(maxHp, 1), 0, 1)
 								slot.hpBg.Visible = true
@@ -12686,7 +11348,6 @@ do (function()
 								slot.hpFill.BackgroundColor3 = (hpRatio <= 0.28 and PAL.Ember)
 									or (hpRatio <= 0.58 and PAL.Gold)
 									or PAL.Bone
-
 								local posture = math.clamp((tonumber(t.model:GetAttribute("Posture")) or 0) / 100, 0, 1)
 								if posture > 0.02 then
 									slot.posBg.Visible = true
@@ -12701,7 +11362,6 @@ do (function()
 								slot.hpBg.Visible = false
 								slot.posBg.Visible = false
 							end
-
 							if S.esp.showWeapon then
 								local detailTxt = t.detail
 								if not detailTxt or detailTxt == "" then
@@ -12712,18 +11372,15 @@ do (function()
 							else
 								slot.botLbl.Visible = false
 							end
-
 							slot.holder.Visible = true
 						end
 					end
 				elseif t.pos then
-					-- World Item / Shop / Story NPC / Loot / Shrine Sharp Diamond Marker
 					local pVp = cam:WorldToViewportPoint(t.pos + Vector3.new(0, 1.5, 0))
 					if pVp.Z > 0 and pVp.X >= -40 and pVp.X <= vpSize.X + 40 and pVp.Y >= -40 and pVp.Y <= vpSize.Y + 40 then
 						slotUsed = slotUsed + 1
 						local slot = getEspSlot(slotUsed)
 						local dist = math.floor((t.pos - myPos).Magnitude + 0.5)
-
 						slot.holder.Position = UDim2.fromOffset(math.floor(pVp.X - 6 + 0.5), math.floor(pVp.Y - 6 + 0.5))
 						slot.holder.Size = UDim2.fromOffset(12, 12)
 						slot.box.Visible = false
@@ -12743,7 +11400,6 @@ do (function()
 					end
 				end
 			end
-
 			for j = slotUsed + 1, #espSlots do
 				if espSlots[j] and espSlots[j].holder then
 					espSlots[j].holder.Visible = false
@@ -12758,38 +11414,23 @@ do (function()
 		else
 			hideAllEspVisuals()
 		end
-
-		-- C. Apply Fullbright / No Fog / Post-FX Booster cleanly after WorldSky's RenderPriority.First step
 		applyWorldVisualsFrame()
 	end))
 end)() end
-
--- ============================================================================
--- FLUFFY (CALAMITY) - 08b ULTRA FPS BOOST
--- Strips everything that is only there to be looked at, for farming while away. Parts keep their shape and collision,
--- characters keep their animations, so farms and Auto Parry see the same game. Measured on v1349: images went from
--- 996 to 140 MB, draw calls from 286 to 164. The game's own menus cost next to nothing, so they stay. What is stripped
--- stays gone until the next join.
--- ============================================================================
 do (function()
 	local Boost = { on = false, done = 0 }
 	ClientCtx.FpsBoost = Boost
-
-	local BUDGET_SEC = 0.002 -- per frame, so a busy server joining in doesn't cost the frames we came to save
+	local BUDGET_SEC = 0.002
 	local Material = Enum.Material.SmoothPlastic
 	local queue, first, last = {}, 1, 0
 	local connections = {}
-
 	local function add(inst)
 		last = last + 1
 		queue[last] = inst
 	end
-
-	-- Invisible menus whose only job is to keep effect images loaded, 300 of them. As long as they do, nothing is freed
 	local function isPin(gui)
 		return gui:IsA("ScreenGui") and (gui.Name:find("Hold$") or gui.Name:find("Pin$") or gui.Name:find("Preload$")) ~= nil
 	end
-
 	local map
 	local strip = {
 		Decal = function(d) d.Texture = "" end,
@@ -12813,17 +11454,14 @@ do (function()
 	end
 	local function off(d) d.Enabled = false end
 	for _, class in ipairs({ "PointLight", "SpotLight", "SurfaceLight", "Fire", "Smoke", "Sparkles" }) do strip[class] = off end
-
 	local function stripPart(part)
 		part.CastShadow = false
 		if part:IsA("MeshPart") and part.TextureID ~= "" then part.TextureID = "" end
 		if not (map and part:IsDescendantOf(map)) then return end
 		if part.Material ~= Material then part.Material = Material end
 		part.Reflectance = 0
-		-- plants, pebbles and trims: nothing stands on them or runs into them
 		if not part.CanCollide and part.Transparency < 1 then part.Transparency = 1 end
 	end
-
 	local function stripOne(inst)
 		local fn = strip[inst.ClassName] or inst:IsA("BasePart") and not inst:IsA("Terrain") and stripPart
 		if fn then
@@ -12831,7 +11469,6 @@ do (function()
 			Boost.done = Boost.done + 1
 		end
 	end
-
 	local function work()
 		local stop = os.clock() + BUDGET_SEC
 		while first <= last do
@@ -12843,7 +11480,6 @@ do (function()
 		end
 		first, last = 1, 0
 	end
-
 	local function stop()
 		Boost.on = false
 		for _, con in ipairs(connections) do con:Disconnect() end
@@ -12851,7 +11487,6 @@ do (function()
 		table.clear(queue)
 		first, last = 1, 0
 	end
-
 	function Boost.set(on)
 		if (on == true) == Boost.on then return end
 		if not on then return stop() end
@@ -12864,7 +11499,6 @@ do (function()
 		end)
 		local roots = { game:GetService("MaterialService"), game:GetService("Lighting"), Workspace, ReplicatedStorage }
 		for _, root in ipairs(roots) do
-			-- effects are copied from ReplicatedStorage: stripped there, their images are never loaded at all
 			connections[#connections + 1] = regConn(root.DescendantAdded:Connect(add))
 			for _, inst in ipairs(root:GetDescendants()) do add(inst) end
 		end
@@ -12880,18 +11514,9 @@ do (function()
 		end
 		connections[#connections + 1] = regConn(RunService.Heartbeat:Connect(work))
 	end
-
 	function Boost.left() return last - first + 1 end
-
 	table.insert(ClientCtx.Cleanups, stop)
 end)() end
-
--- ============================================================================
--- FLUFFY (CALAMITY) — 09 UNIFIED PROGRESSION & AUTOMATION ENGINE
--- Defense-first state machine: yields 100% priority to Auto Parry & Auto QTE,
--- reuses zero-BodyMover speed-capped flight (<= 92 st/s), and enforces all
--- verified server preconditions (Shrine Kneeling, RaidZone, SafeZone, Networker).
--- ============================================================================
 local Automation = {
 	status          = "Idle",
 	activeTask      = "None",
@@ -12908,18 +11533,10 @@ local Automation = {
 	},
 }
 ClientCtx.Automation = Automation
-
-local InstaKill = {
+local Assist = {
 	status      = "Off",
-	ownedNearby = 0,
-	totalNearby = 0,
-	kills       = 0,
-	attempts    = 0,
-	punch       = nil,  -- the first punch of a boss fight: { boss, weapon, at, promptAt, freeAt, hurtAt, ours }
-	punchShift  = {},   -- per weapon, how much earlier (+) or later (-) that punch has to go out than planned
 }
-ClientCtx.InstaKill = InstaKill
-
+ClientCtx.Assist = Assist
 do (function()
 	local GameAdapter = ClientCtx.GameAdapter
 	local ParryEngine = ClientCtx.ParryEngine
@@ -12928,7 +11545,6 @@ do (function()
 	local rng         = Random.new()
 	local okVim, VIM  = pcall(function() return game:GetService("VirtualInputManager") end)
 	if not okVim then VIM = nil end
-
 	local function tapKeyCodeSafe(kc)
 		if not VIM or not kc then return false end
 		local ok = pcall(function()
@@ -12939,13 +11555,11 @@ do (function()
 		end)
 		return ok
 	end
-
 	local ShrineMod        = nil
 	local RaidsMod         = nil
 	local MissionsMod      = nil
 	local MissionMarkers   = nil
 	local MissionPickupMod = nil
-
 	pcall(function()
 		local titan = ReplicatedStorage:FindFirstChild("Titan")
 		if titan then
@@ -12962,8 +11576,6 @@ do (function()
 			if vis:FindFirstChild("MissionPickup") then MissionPickupMod = require(vis.MissionPickup) end
 		end
 	end)
-
-	-- List without the missing entries; ipairs would stop at the first one
 	local function present(...)
 		local list = {}
 		for i = 1, select("#", ...) do
@@ -12972,12 +11584,10 @@ do (function()
 		end
 		return list
 	end
-
 	local function getRemotes()
 		return GameAdapter.Remotes
 			or (ReplicatedStorage:FindFirstChild("Titan") and ReplicatedStorage.Titan:FindFirstChild("Remotes"))
 	end
-
 	local function getRemote(name, className)
 		local remFolder = getRemotes()
 		local r = remFolder and remFolder:FindFirstChild(name)
@@ -12986,91 +11596,13 @@ do (function()
 		end
 		return nil
 	end
-
 	local function myMissionRunId()
 		local mw = LocalPlayer:GetAttribute("MissionWith")
 		return (type(mw) == "number") and mw or LocalPlayer.UserId
 	end
-
-	-- ========================================================================
-	-- RUNTIME STATE, ANTI-STUCK BLACKLIST & CLEANUP
-	-- ========================================================================
-	local targetBlacklist   = setmetatable({}, { __mode = "k" }) -- [Instance] = expireClock
-	local promptAttempts    = setmetatable({}, { __mode = "k" }) -- [ProximityPrompt] = count
-	local promptBlacklist   = setmetatable({}, { __mode = "k" }) -- [ProximityPrompt] = expireClock
-	local ikPending         = setmetatable({}, { __mode = "k" }) -- [Model] = { hum, beforeHp, tries, nextTryAt, restoreAt, backoffUntil }
-	local lastSimPulseAt    = 0
-
-	-- Insta Kill Network-Ownership Glow (Green = owned by us, Red = not owned)
-	local IK_COL_OWNED      = Color3.fromRGB(88, 232, 136)
-	local IK_COL_UNOWNED    = Color3.fromRGB(238, 82, 82)
-	local ikChamsFolder     = nil
-	local ikChamsPool       = {}
-
-	local function ensureIkChamsFolder()
-		ClientCtx.elevateThread()
-		if ikChamsFolder and ikChamsFolder.Parent then return ikChamsFolder end
-		ikChamsFolder = Instance.new("Folder")
-		ikChamsFolder.Name = "CalamityInstaKillChams"
-		ikChamsFolder:SetAttribute("FluffyOwner", "Calamity")
-		ikChamsFolder.Parent = ClientCtx.get3dOverlayParent()
-		return ikChamsFolder
-	end
-
-	local function getIkChamSlot(idx)
-		local hl = ikChamsPool[idx]
-		if hl and hl.Parent then return hl end
-		hl = Instance.new("Highlight")
-		hl.Name = "IkOwnerGlow" .. idx
-		hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-		hl.FillTransparency = 0.72
-		hl.OutlineTransparency = 0.12
-		hl.Enabled = false
-		hl.Parent = ensureIkChamsFolder()
-		ikChamsPool[idx] = hl
-		return hl
-	end
-
-	local function clearIkChams(destroyFolder)
-		ClientCtx.elevateThread()
-		for i = 1, #ikChamsPool do
-			local hl = ikChamsPool[i]
-			if hl then
-				pcall(function()
-					hl.Enabled = false
-					hl.Adornee = nil
-				end)
-			end
-		end
-		if destroyFolder then
-			if ikChamsFolder then
-				pcall(function() ikChamsFolder:Destroy() end)
-				ikChamsFolder = nil
-			end
-			table.clear(ikChamsPool)
-		end
-	end
-
-	local function resetInstaKillState()
-		clearIkChams(false)
-		for model, rec in pairs(ikPending) do
-			if type(rec) == "table" and rec.hum and rec.hum.Parent
-				and model and model.Parent and model:GetAttribute("Died") ~= true
-				and rec.hum.Health <= 0 and (tonumber(rec.beforeHp) or 0) > 0
-			then
-				pcall(function() rec.hum.Health = rec.beforeHp end)
-			end
-			ikPending[model] = nil
-		end
-		InstaKill.ownedNearby = 0
-		InstaKill.totalNearby = 0
-		if not S.farm.instaKill then
-			InstaKill.status = "Off"
-		end
-	end
-	InstaKill.reset = resetInstaKillState
-
-	-- Unified active-farm predicates supporting BOTH Priority Queue AND dedicated per-tab toggles
+	local targetBlacklist   = setmetatable({}, { __mode = "k" })
+	local promptAttempts    = setmetatable({}, { __mode = "k" })
+	local promptBlacklist   = setmetatable({}, { __mode = "k" })
 	local function isFarmRunning()
 		return (S.farm.enabled == true)
 			or (S.farm.autoBoss == true)
@@ -13080,7 +11612,6 @@ do (function()
 			or (S.farm.autoHeavenly == true)
 	end
 	Automation.isFarmRunning = isFarmRunning
-
 	local function isPriorityActivityConfigured(name)
 		local prio = type(S.farm.priority) == "table" and S.farm.priority or {}
 		for i = 1, 6 do
@@ -13088,16 +11619,13 @@ do (function()
 		end
 		return false
 	end
-
 	local function isPhoneJobsRequested()
 		return (S.farm.autoPhoneJobs == true)
 			or ((S.farm.enabled == true) and isPriorityActivityConfigured("Phone Jobs"))
 	end
-
 	local engagedTarget     = nil
 	local engagedBestHp     = math.huge
 	local engagedLastDropAt = 0
-
 	local lastM1At          = 0
 	local lastHeavyAt       = 0
 	local lastSkillAt       = 0
@@ -13108,14 +11636,11 @@ do (function()
 	local lastSenseAt       = 0
 	local lastBandageAt     = 0
 	local lastSimpleDomAt   = 0
-
 	local postKillLootUntil  = 0
 	local lowHpRetreating    = false
 	local chargingCeNow      = false
 	local underneathActive   = false
 	local activePromptHoldTo = 0
-
-	-- Phone / Pickup Car / Mission / Raid / Bounty / Shrine state
 	local lastPhoneClockAt  = 0
 	local lastPhoneAnswerAt = 0
 	local phoneRingPending  = false
@@ -13126,26 +11651,21 @@ do (function()
 	local shrineBusy        = false
 	local shrineBackoffTo   = 0
 	local cappedAtStatCap   = -1
-
-	-- Raid instance state & strict RaidArena bounds helper (InRaid attribute is a string: "pit" | "vault" | "ton")
 	local RaidHelper = {
 		restSince     = 0,
 		votedWave     = nil,
 		arenaCache    = nil,
 		arenaCachedAt = 0,
 	}
-
 	function RaidHelper.getActiveId()
 		local v = LocalPlayer:GetAttribute("InRaid")
 		if type(v) == "string" and v ~= "" then return v end
 		if v == true then return "raid" end
 		return nil
 	end
-
 	function RaidHelper.isActive()
 		return RaidHelper.getActiveId() ~= nil
 	end
-
 	function RaidHelper.getArenaBounds(now)
 		local arena = Workspace:FindFirstChild("RaidArena")
 		if not arena then
@@ -13156,7 +11676,6 @@ do (function()
 		if cached and cached.arena == arena and (now - (RaidHelper.arenaCachedAt or 0)) < 0.75 then
 			return cached
 		end
-
 		local markers = arena:FindFirstChild("Markers")
 		local midPart = markers and markers:FindFirstChild("Middle")
 		local floorM  = arena:FindFirstChild("Floor")
@@ -13169,7 +11688,6 @@ do (function()
 		elseif floorM and floorM:IsA("BasePart") then
 			floorCf, floorSz = floorM.CFrame, floorM.Size
 		end
-
 		local center = nil
 		if midPart and midPart:IsA("BasePart") then
 			center = midPart.Position
@@ -13180,13 +11698,11 @@ do (function()
 			if okP and piv then center = piv end
 		end
 		if not center then return nil end
-
 		local floorY = floorCf and (floorCf.Position.Y + floorSz.Y * 0.5) or (center.Y - 3)
 		local floorHalfX = floorSz and (floorSz.X * 0.5) or nil
 		local floorHalfZ = floorSz and (floorSz.Z * 0.5) or nil
 		local halfX = tonumber(arena:GetAttribute("HalfX")) or floorHalfX or 115
 		local halfZ = tonumber(arena:GetAttribute("HalfZ")) or floorHalfZ or 115
-
 		local bounds = {
 			arena     = arena,
 			center    = center,
@@ -13204,7 +11720,6 @@ do (function()
 		RaidHelper.arenaCachedAt = now
 		return bounds
 	end
-
 	function RaidHelper.isPointInArena(pos, forScan, now)
 		if not pos then return false end
 		local b = RaidHelper.getArenaBounds(now)
@@ -13216,7 +11731,6 @@ do (function()
 			and pos.Y >= (b.floorY - 18)
 			and pos.Y <= (b.floorY + 60)
 	end
-
 	function RaidHelper.clampPos(pos, now)
 		if not pos then return pos end
 		local b = RaidHelper.getArenaBounds(now)
@@ -13227,7 +11741,6 @@ do (function()
 			math.clamp(pos.Z, b.center.Z - b.moveHalfZ, b.center.Z + b.moveHalfZ)
 		)
 	end
-
 	function RaidHelper.stepAutoSkip(now)
 		if S.farm.raidAutoSkip ~= true or not RaidHelper.isActive() then
 			RaidHelper.restSince = 0
@@ -13265,7 +11778,6 @@ do (function()
 		end
 		return false
 	end
-
 	function RaidHelper.formatSummary()
 		local activeId = RaidHelper.getActiveId()
 		if not activeId then
@@ -13293,7 +11805,6 @@ do (function()
 		end
 		return ("Inside Raid (%s)"):format(prettyArena)
 	end
-
 	local missionState = {
 		active           = false,
 		traveling        = false,
@@ -13308,11 +11819,11 @@ do (function()
 		stage            = 1,
 		rows             = {},
 		rawPins          = {},
-		route            = nil, -- { key, ok, via, points, walk, at }
+		route            = nil,
 		doorFadeUntil    = 0,
 		bossSpotArrived  = 0,
 		friendlyModels   = setmetatable({}, { __mode = "k" }),
-		doorUseCooldown  = setmetatable({}, { __mode = "k" }), -- [ProximityPrompt] = expireClock
+		doorUseCooldown  = setmetatable({}, { __mode = "k" }),
 		pendingTalk      = nil,
 		askedTalks       = {},
 		pickupCar        = nil,
@@ -13334,7 +11845,6 @@ do (function()
 		},
 	}
 	Automation.missionFsm = missionState.fsm
-
 	local sustainState = {
 		kneelSeenAt     = 0,
 		retreatAnchor   = nil,
@@ -13346,7 +11856,6 @@ do (function()
 		lastStoryDiagAt = 0,
 		lastVeilCastAt  = 0,
 	}
-
 	local vouchState = {
 		promoCache     = nil,
 		promoCheckedAt = 0,
@@ -13354,7 +11863,6 @@ do (function()
 		vouchTried     = {},
 		arrivedAt      = nil,
 	}
-
 	local function releaseActivePromptHold()
 		if missionState.activeHoldPrompt then
 			local pr = missionState.activeHoldPrompt
@@ -13370,7 +11878,6 @@ do (function()
 		end
 		activePromptHoldTo = 0
 	end
-
 	local function dismountUnderneathIfNeeded(myChar, myHrp)
 		if underneathActive then
 			underneathActive = false
@@ -13383,14 +11890,12 @@ do (function()
 			end
 		end
 	end
-
 	local function stopChargingCe()
 		if chargingCeNow then
 			chargingCeNow = false
 			GameAdapter.setHoldAction("Charge", false)
 		end
 	end
-
 	local function leaveShrineIfOwned()
 		if shrineKneelOwned or (shrineBusy and LocalPlayer:GetAttribute("Kneeling") ~= nil) then
 			shrineKneelOwned = false
@@ -13407,13 +11912,11 @@ do (function()
 			end
 		end
 	end
-
 	local function haltAllAutomation(statusMsg)
 		stopChargingCe()
 		leaveShrineIfOwned()
 		dismountUnderneathIfNeeded()
 		releaseActivePromptHold()
-		resetInstaKillState()
 		Movement.setFarmDriving(false)
 		lowHpRetreating = false
 		engagedTarget = nil
@@ -13422,25 +11925,16 @@ do (function()
 			Automation.status = statusMsg
 		end
 	end
-
 	function Automation.onStaffPause()
 		haltAllAutomation("Paused (Moderator in server)")
 	end
-
 	regCleanup(function()
 		Automation.unlockingShrine = false
 		haltAllAutomation("Unloaded")
-		clearIkChams(true)
 	end)
-
-	-- ========================================================================
-	-- PROGRESSION & BOSS ROOM / CHALLENGE / MISSION EVENT LISTENERS
-	-- ========================================================================
 	do
-		-- Level & Grade Up Discord Webhook Alerts
 		local prevLevel = tonumber(LocalPlayer:GetAttribute("Level")) or 1
 		local prevGrade = tostring(LocalPlayer:GetAttribute("Grade") or "")
-
 		regConn(LocalPlayer:GetAttributeChangedSignal("Level"):Connect(function()
 			if not isAliveEpoch() then return end
 			local lv = tonumber(LocalPlayer:GetAttribute("Level")) or prevLevel
@@ -13452,7 +11946,6 @@ do (function()
 				), 0xE8C882)
 			end
 		end))
-
 		regConn(LocalPlayer:GetAttributeChangedSignal("Grade"):Connect(function()
 			if not isAliveEpoch() then return end
 			local gr = tostring(LocalPlayer:GetAttribute("Grade") or "")
@@ -13462,8 +11955,6 @@ do (function()
 				ClientCtx.sendWebhook("Grade Promoted!", ("Promoted to **%s**!"):format(gr), 0xA4D2B0)
 			end
 		end))
-
-		-- Auto-confirm BossRoom invites (EC-087)
 		local bossRoomRem = getRemote("BossRoom", "RemoteEvent")
 		if bossRoomRem then
 			regConn(bossRoomRem.OnClientEvent:Connect(function(opts)
@@ -13478,12 +11969,8 @@ do (function()
 						end
 					end)
 				end
-				-- Never answer "Done" to a cutscene for the game: that starts the fight while the cutscene still holds us
-				-- for 4 s, exactly the seconds the boss's body is ours. The game says it itself once we can move
 			end))
 		end
-
-		-- Auto-ready Challenge Boss arena after floor raycast settles (EC-089)
 		local challengeRem = getRemote("Challenge", "RemoteEvent")
 		if challengeRem then
 			regConn(challengeRem.OnClientEvent:Connect(function(opts)
@@ -13513,8 +12000,6 @@ do (function()
 				end
 			end))
 		end
-
-		-- Auto-pick Cursed Spirit Manipulation absorption cards & track Mission Completion
 		local csRem = getRemote("CursedSpirits", "RemoteEvent")
 		if csRem then
 			regConn(csRem.OnClientEvent:Connect(function(kind, token, cards)
@@ -13532,7 +12017,6 @@ do (function()
 				end
 			end))
 		end
-
 		local compRem = getRemote("Completion", "RemoteEvent")
 		if compRem then
 			regConn(compRem.OnClientEvent:Connect(function(payload)
@@ -13544,7 +12028,6 @@ do (function()
 				ClientCtx.sendWebhook("Job Completed", ("Finished **%s** (Session total: %d)."):format(title, Automation.stats.missions), 0xA4D2B0)
 			end))
 		end
-
 		local phoneListen = getRemote("Phone", "RemoteEvent")
 		if phoneListen then
 			regConn(phoneListen.OnClientEvent:Connect(function(kind, payload)
@@ -13561,7 +12044,6 @@ do (function()
 				end
 			end))
 		end
-
 		local exorciseRem = getRemote("CurseExorcised", "RemoteEvent")
 		if exorciseRem then
 			regConn(exorciseRem.OnClientEvent:Connect(function(info)
@@ -13573,8 +12055,6 @@ do (function()
 				end
 			end))
 		end
-
-		-- Rebuild friendly NPC lookup from server mission pins (never swing at witnesses/allies/bodies!)
 		local function rebuildMissionFriendlies(pins)
 			table.clear(missionState.friendlyModels)
 			if type(pins) ~= "table" then return end
@@ -13587,12 +12067,9 @@ do (function()
 				end
 			end
 		end
-
-		-- Smart Witness / Case dialogue responder (Missions.luau:781-888, Crowd/Case.luau)
 		local missionEv  = getRemote("MissionEvent", "RemoteEvent")
 		local missionAct = getRemote("MissionAction", "RemoteEvent")
 		local pickupEv   = getRemote("PickupEvent", "RemoteEvent")
-
 		local function scheduleMissionTalkResponse(ev)
 			if not isFarmRunning() or ClientCtx.StaffPaused or not missionAct then return end
 			local askId = (type(ev.Ask) == "string" and ev.Ask ~= "") and ev.Ask or nil
@@ -13600,12 +12077,10 @@ do (function()
 			local npcName = tostring(ev.Name or "witness")
 			local talkStamp = os.clock()
 			missionState.pendingTalk = { ask = askId, choices = choices, name = npcName, at = talkStamp }
-
 			regTask(task.spawn(function()
 				task.wait(0.38 + rng:NextNumber() * 0.22)
 				if not isAliveEpoch() or not isFarmRunning() or ClientCtx.StaffPaused then return end
 				if not missionState.pendingTalk or missionState.pendingTalk.at ~= talkStamp then return end
-
 				if askId and choices then
 					local bestChoice = nil
 					local bestScore = -999
@@ -13622,11 +12097,11 @@ do (function()
 							elseif low == "noproof" or wordLow:find("no proof", 1, true) then
 								score = -50
 							elseif low == "accuse" or low == "yes" then
-								score = already and -30 or 5 -- Gather clues/stories first before accusing
+								score = already and -30 or 5
 							elseif low == "more" then
 								score = already and -20 or 15
 							else
-								score = already and -10 or 50 -- Investigative / proof choices first
+								score = already and -10 or 50
 							end
 							if score > bestScore then
 								bestScore = score
@@ -13634,7 +12109,6 @@ do (function()
 							end
 						end
 					end
-
 					if bestChoice and tostring(bestChoice.Id):lower() ~= "leave" and bestScore > -80 then
 						local cid = tostring(bestChoice.Id)
 						missionState.askedTalks[npcName .. ":" .. cid] = true
@@ -13642,8 +12116,6 @@ do (function()
 						return
 					end
 				end
-
-				-- Pure text dialogue or only "leave" left -> advance/close cleanly so ProximityPrompts re-enable
 				if LocalPlayer:GetAttribute("InDialogue") == true then
 					tapKeyCodeSafe(Enum.KeyCode.Q)
 					task.wait(0.18)
@@ -13654,8 +12126,6 @@ do (function()
 				missionState.pendingTalk = nil
 			end))
 		end
-
-		-- Phone incoming call handler (PlayerScripts/Missions.luau:175-306 -> CallAction:Fire("answer"))
 		local function handlePhoneCall()
 			if phoneRingPending or not isPhoneJobsRequested() or ClientCtx.StaffPaused then return end
 			local callState = LocalPlayer:GetAttribute("MissionCall")
@@ -13664,7 +12134,6 @@ do (function()
 			if now - lastPhoneAnswerAt < 1.8 then return end
 			phoneRingPending = true
 			lastPhoneAnswerAt = now
-
 			regTask(task.spawn(function()
 				local lim = AC_LIMITS.automation
 				if LocalPlayer:GetAttribute("MissionCall") == "ringing" then
@@ -13674,7 +12143,6 @@ do (function()
 						phoneRingPending = false
 						return
 					end
-					-- Prefer Missions.luau's own CallAction BindableEvent so ringtone & UI state sync cleanly!
 					local ps = LocalPlayer:FindFirstChild("PlayerScripts")
 					local mScript = ps and ps:FindFirstChild("Missions")
 					local callAction = mScript and mScript:FindFirstChild("CallAction")
@@ -13685,9 +12153,6 @@ do (function()
 					end
 					task.wait(0.35)
 				end
-
-				-- While talking, step through lines cleanly via E (Missions.luau MissionPhone binding)
-				-- so Missions.luau itself sends MissionAction("go") and hides the phone UI!
 				local talkStart = os.clock()
 				local taps = 0
 				while isAliveEpoch() and isPhoneJobsRequested() and not ClientCtx.StaffPaused
@@ -13699,15 +12164,12 @@ do (function()
 					tapKeyCodeSafe(Enum.KeyCode.E)
 					task.wait(0.28)
 				end
-
-				-- Fallback only if VIM wasn't available and call is still open in talking state
 				if isAliveEpoch() and isPhoneJobsRequested() and LocalPlayer:GetAttribute("MissionCall") == "talking" and missionAct then
 					pcall(function() missionAct:FireServer("go") end)
 				end
 				phoneRingPending = false
 			end))
 		end
-
 		regConn(LocalPlayer:GetAttributeChangedSignal("MissionCall"):Connect(function()
 			if not isAliveEpoch() then return end
 			local st = LocalPlayer:GetAttribute("MissionCall")
@@ -13715,8 +12177,6 @@ do (function()
 				handlePhoneCall()
 			end
 		end))
-
-		-- MissionEvent.OnClientEvent sends a SINGLE table argument `ev` with `ev.Kind` (verified v1301)
 		if missionEv then
 			regConn(missionEv.OnClientEvent:Connect(function(ev)
 				if not isAliveEpoch() or type(ev) ~= "table" then return end
@@ -13800,7 +12260,6 @@ do (function()
 						at     = os.clock(),
 					}
 				elseif kind == "Door" then
-					-- Server teleporting us through a mission door / freight elevator (Missions.luau:1873 doorFade)
 					missionState.doorFadeUntil = os.clock() + (tonumber(ev.In) or 0.22) + 0.65
 					missionState.route = nil
 				elseif kind == "Talk" then
@@ -13837,8 +12296,6 @@ do (function()
 				end
 			end))
 		end
-
-		-- PickupEvent.OnClientEvent mirrors MissionPickup._cars so we ALWAYS catch our ride (verified v1301)
 		if pickupEv then
 			regConn(pickupEv.OnClientEvent:Connect(function(ev)
 				if not isAliveEpoch() or type(ev) ~= "table" then return end
@@ -13859,10 +12316,6 @@ do (function()
 			end))
 		end
 	end
-
-	-- ========================================================================
-	-- DEFENSE-FIRST YIELD & AUTO SIMPLE DOMAIN (EC-011..EC-020)
-	-- ========================================================================
 	function Automation.shouldYieldToDefense(now)
 		if GameAdapter.ourBlockHeld then
 			return true, "blocking"
@@ -13884,7 +12337,6 @@ do (function()
 				end
 			end
 		end
-		-- A charged hit can land any moment, and our own punch would leave us open for it
 		local _, myHrp = GameAdapter.getLocalCharacter()
 		for model, till in pairs(ParryEngine.chargingUntil) do
 			local root = now < till and model.Parent and GameAdapter.getModelRoot(model)
@@ -13894,7 +12346,6 @@ do (function()
 		end
 		return false, nil
 	end
-
 	local DOMAIN_KEYWORDS = {
 		"MalevolentShrine", "UnlimitedVoid", "ChimeraShadowGarden",
 		"CoffinoftheIronMountain", "TimeCellMoonPalace", "AuthenticMutualLove",
@@ -13932,17 +12383,11 @@ do (function()
 			end
 		end
 	end
-
-	-- ========================================================================
-	-- UNIVERSAL PROXIMITYPROMPT & LOOT / CURSED ORB HARVESTER (EC-043..EC-050)
-	-- ========================================================================
 	local firePromptFn = (type(fireproximityprompt) == "function" and fireproximityprompt) or nil
-
 	local function triggerPromptSafe(prompt, now)
 		if not prompt or not prompt.Parent or not prompt:IsA("ProximityPrompt") or not prompt.Enabled then
 			return false
 		end
-		-- Never cancel or restart our own in-progress hold prompt!
 		if missionState.activeHoldPrompt == prompt and now < activePromptHoldTo then
 			return true
 		end
@@ -13951,14 +12396,12 @@ do (function()
 		if (now - lastPromptAt) < AC_LIMITS.automation.promptCooldownSec then
 			return false
 		end
-
 		local isCritical = (prompt:GetAttribute("MissionPrompt") == true)
 			or (prompt:GetAttribute("StoryPrompt") == true)
 			or (prompt.Name == "Door")
 			or (prompt.Name == "ItemPrompt")
 			or (prompt.Name == "Gather")
 			or (prompt.Name == "EscortUp")
-
 		local tries = (promptAttempts[prompt] or 0) + 1
 		promptAttempts[prompt] = tries
 		if not isCritical then
@@ -13971,11 +12414,8 @@ do (function()
 			promptBlacklist[prompt] = now + 2.5
 			return false
 		end
-
 		lastPromptAt = now
 		local holdDur = math.clamp(tonumber(prompt.HoldDuration) or 0, 0, 6.0)
-
-		-- Fast-path: try fireproximityprompt on attempt 1 (works instantly even for HoldDuration=1.0 ItemPrompt!)
 		if firePromptFn and (holdDur <= 0.15 or tries == 1) then
 			local ok = pcall(firePromptFn, prompt)
 			if ok then
@@ -13986,9 +12426,6 @@ do (function()
 				return true
 			end
 		end
-
-		-- Fallback / real hold prompts (e.g. Lacquered box Seal it = 3.0s, Gather = 0.4..1.6s, Revive):
-		-- Perform an authentic locked InputHoldBegin + VIM key hold so the server accepts the full hold!
 		if holdDur > 0.05 then
 			releaseActivePromptHold()
 			activePromptHoldTo = now + holdDur + 0.30
@@ -14020,7 +12457,6 @@ do (function()
 		end)
 		return true
 	end
-
 	local function findFirstEnabledPrompt(rootInst, requiredAttr)
 		if not rootInst then return nil end
 		for _, d in ipairs(rootInst:GetDescendants()) do
@@ -14035,12 +12471,10 @@ do (function()
 		end
 		return nil
 	end
-
 	local function findNearestClaimableLoot(myPos, maxRadius)
 		local now = os.clock()
 		local runId = myMissionRunId()
 		local bestPrompt, bestPos, bestLabel, bestDist = nil, nil, nil, maxRadius or 95
-
 		local function considerContainer(inst, prompt, label)
 			if not prompt then return end
 			local p = Movement.getModelPos(prompt.Parent) or Movement.getModelPos(inst)
@@ -14053,8 +12487,6 @@ do (function()
 				bestLabel = label
 			end
 		end
-
-		-- 1. Owned LootBags (EC-043)
 		for _, bag in ipairs(CollectionService:GetTagged("LootBag")) do
 			local forAttr = bag:GetAttribute("For")
 			if forAttr == nil or forAttr == runId then
@@ -14062,16 +12494,12 @@ do (function()
 				considerContainer(bag, pr, "Loot Bag")
 			end
 		end
-
-		-- 2. Cursed Spirit Manipulation Orbs owned by LocalPlayer
 		for _, orb in ipairs(CollectionService:GetTagged("CursedOrb")) do
 			if orb:GetAttribute("OrbFor") == LocalPlayer.UserId then
 				local pr = findFirstEnabledPrompt(orb, nil)
 				considerContainer(orb, pr, "Cursed Orb")
 			end
 		end
-
-		-- 3. Dropped Yen / Items / Heads not yet Taken or Gone (EC-044)
 		for _, drop in ipairs(CollectionService:GetTagged("Dropped")) do
 			if not drop:GetAttribute("Taken") and not drop:GetAttribute("Gone") then
 				local pr = findFirstEnabledPrompt(drop, nil)
@@ -14080,39 +12508,27 @@ do (function()
 				end
 			end
 		end
-
-		-- 4. Severed Head Bounties
 		for _, head in ipairs(CollectionService:GetTagged("SeveredHeadCopy")) do
 			local pr = findFirstEnabledPrompt(head, nil)
 			considerContainer(head, pr, "Bounty Head")
 		end
-
 		return bestPrompt, bestPos, bestLabel, bestDist
 	end
-
-	-- ========================================================================
-	-- SHRINE AUTO-STATS & 1-CLICK SHRINE UNLOCKER (EC-071..EC-080)
-	-- ========================================================================
 	local STAT_CASCADE_ORDER = { "Strength", "Defense", "Agility", "Intelligence", "Barrier" }
-
 	local function pickSpendableStat()
 		local pts = tonumber(LocalPlayer:GetAttribute("InvestmentPoints")) or 0
 		if pts <= 0 then return nil, 0 end
-
 		local globalCap = tonumber(LocalPlayer:GetAttribute("StatCap")) or 100
 		if cappedAtStatCap == globalCap then
 			return nil, 0
 		end
 		local noCe = (LocalPlayer:GetAttribute("Energy") == "none")
-
-		-- Intelligence adds 0.4% EXP per point (Stats.ExpGain), so the reroll farm fills it first
 		local ordered = { S.farm.rerollFarm and "Intelligence" or tostring(S.farm.focusStat or "Strength") }
 		for _, st in ipairs(STAT_CASCADE_ORDER) do
 			if st ~= ordered[1] then
 				ordered[#ordered + 1] = st
 			end
 		end
-
 		for _, statName in ipairs(ordered) do
 			if not (noCe and statName == "Barrier") then
 				local curVal = tonumber(LocalPlayer:GetAttribute(statName)) or 0
@@ -14124,11 +12540,9 @@ do (function()
 				end
 			end
 		end
-
 		cappedAtStatCap = globalCap
 		return nil, 0
 	end
-
 	local function findNearestShrine(myPos)
 		local bestModel, bestKneelPos, bestDist = nil, nil, math.huge
 		for _, sh in ipairs(CollectionService:GetTagged("Shrine")) do
@@ -14147,18 +12561,15 @@ do (function()
 		end
 		return bestModel, bestKneelPos, bestDist
 	end
-
 	local function runShrineStatSession(myChar, myHrp, dt, now)
 		if now < shrineBackoffTo then return false end
 		if Movement.isLocalInCombat(myChar) or RaidHelper.isActive() then
 			if shrineKneelOwned then leaveShrineIfOwned() end
 			return false
 		end
-
 		local pts = tonumber(LocalPlayer:GetAttribute("InvestmentPoints")) or 0
 		local minBatch = math.max(1, tonumber(S.farm.statBatch) or 3)
 		local targetStat, chunk = pickSpendableStat()
-		-- Map quests stay closed until Aina's first scene was seen to the end
 		local meetAina = LocalPlayer:GetAttribute("AinaNext") == 1
 		if meetAina then
 			targetStat, minBatch = targetStat or "skills", 0
@@ -14167,19 +12578,14 @@ do (function()
 			if shrineKneelOwned then leaveShrineIfOwned() end
 			return false
 		end
-
 		local shrineModel, kneelPos, dist = findNearestShrine(myHrp.Position)
 		if not shrineModel or not kneelPos then return false end
-
-		-- Travel to exact Shrine.KneelOf position (EC-073)
 		if dist > AC_LIMITS.automation.shrineReach then
 			Movement.setFarmDriving(true)
 			Movement.stepTowardPoint(myChar, myHrp, kneelPos + Vector3.new(0, 2.5, 0), S.move.tweenSpeed, dt, 22)
 			Automation.status = ("Visiting Shrine to upgrade %s (%dm)"):format(targetStat, math.floor(dist + 0.5))
 			return true
 		end
-
-		-- Trigger ShrinePrompt & wait for server Kneeling attribute (EC-071)
 		if LocalPlayer:GetAttribute("Kneeling") == nil then
 			Movement.setFarmDriving(false)
 			local pr = findFirstEnabledPrompt(shrineModel, "ShrinePrompt") or findFirstEnabledPrompt(shrineModel, nil)
@@ -14192,8 +12598,6 @@ do (function()
 			end
 			return true
 		end
-
-		-- Server confirmed Kneeling ~= nil -> safe to invoke InvestStat (EC-071, EC-075)
 		if not shrineBusy then
 			shrineBusy = true
 			shrineKneelOwned = true
@@ -14225,7 +12629,7 @@ do (function()
 					while os.clock() - since < 7 and LocalPlayer:GetAttribute("Kneeling") ~= nil do task.wait(0.2) end
 					local story = getRemote("StoryAct", "RemoteFunction")
 					if story and LocalPlayer:GetAttribute("Kneeling") ~= nil then pcall(story.InvokeServer, story, "aina", "1") end
-					shrineBackoffTo = os.clock() + 15 -- the attribute needs a moment
+					shrineBackoffTo = os.clock() + 15
 				end
 				leaveShrineIfOwned()
 				shrineBusy = false
@@ -14233,8 +12637,6 @@ do (function()
 		end
 		return true
 	end
-
-	-- 1-Click Unlock All Shrines utility button action
 	function Automation.unlockAllShrines()
 		if Automation.unlockingShrine then
 			ClientCtx.notify("Shrine Unlocker", "Already unlocking shrines...", 2.5)
@@ -14249,7 +12651,6 @@ do (function()
 			ClientCtx.notify("Cannot Start", "Leave combat and spawn your character first.", 3.5)
 			return
 		end
-
 		local shrines = {}
 		local knownStr = tostring(LocalPlayer:GetAttribute("ShrinesKnown") or "")
 		for _, sh in ipairs(CollectionService:GetTagged("Shrine")) do
@@ -14268,7 +12669,6 @@ do (function()
 			ClientCtx.notify("All Shrines Unlocked", "Every Shrine in this area is already unlocked!", 3.5)
 			return
 		end
-
 		Automation.unlockingShrine = true
 		ClientCtx.notify("Unlocking Shrines", ("Visiting %d undiscovered shrines..."):format(#shrines), 3.5)
 		regTask(task.spawn(function()
@@ -14310,36 +12710,23 @@ do (function()
 			ClientCtx.notify("Shrines Unlocked", ("Unlocked %d shrines for fast travel."):format(unlocked), 4)
 		end))
 	end
-
-	-- ========================================================================
-	-- TARGET FILTERING, COMBAT POSITIONING & OFFENSIVES (EC-031..EC-042)
-	-- ========================================================================
 	local function getEntityHealth(model)
 		local hum = model:FindFirstChildOfClass("Humanoid")
 		if hum then
 			local cur = hum.Health
-			local rec = ikPending[model]
-			if cur <= 0 and rec and (rec.tries or 0) > 0 and model:GetAttribute("Died") ~= true and (tonumber(rec.beforeHp) or 0) > 0 then
-				cur = rec.beforeHp
-			end
 			return cur, math.max(hum.MaxHealth, 1), hum
 		end
 		local cur = tonumber(model:GetAttribute("Health"))
 		local mx  = tonumber(model:GetAttribute("MaxHealth")) or 100
 		return cur, math.max(mx, 1), nil
 	end
-
-	local EXECUTE_REACH = 5.2 -- GripPrompt.luau
-
+	local EXECUTE_REACH = 5.2
 	local function isDownedExecuteTarget(model, curHp)
 		if not curHp or curHp <= 0 or model:GetAttribute("Died") == true then
 			return false
 		end
-		-- All the game's own Grip prompt checks. Limp is only the ragdoll of a heavy hit, on healthy enemies too
 		return model:GetAttribute("KnockedDown") == true
 	end
-
-	-- onlyBosses: true = bosses only, "none" = no world bosses, false = anything hostile
 	local function isHostilePvETarget(model, myChar, onlyBosses, now)
 		if not model or model == myChar or not model:IsA("Model") or not model.Parent then
 			return false
@@ -14347,16 +12734,14 @@ do (function()
 		local exp = targetBlacklist[model]
 		if exp and now < exp then return false end
 		local questOf = model:GetAttribute("StoryQuestFoe")
-		if questOf ~= nil and questOf ~= LocalPlayer.UserId then return false end -- someone else's quest, pays us nothing
-		if Players:GetPlayerFromCharacter(model) ~= nil then return false end -- PvE farm never attacks players (EC-034)
+		if questOf ~= nil and questOf ~= LocalPlayer.UserId then return false end
+		if Players:GetPlayerFromCharacter(model) ~= nil then return false end
 		if model:GetAttribute("SpawnProtected") == true
 			or model:GetAttribute("Died") == true
 			or model:GetAttribute("Dead") == true
 		then
 			return false
 		end
-
-		-- Strict Mission Civilian / Witness / Escort Ally / Assessor / Peaceful Kaisen / Story NPC protection (live verified v1304)
 		local faction = tostring(model:GetAttribute("Faction") or "")
 		if faction == "Ally"
 			or faction == "Civilian"
@@ -14377,10 +12762,8 @@ do (function()
 		then
 			return false
 		end
-
 		local ownerId = model:GetAttribute("SummonOf") or model:GetAttribute("OwnerId") or model:GetAttribute("OwnerUserId")
-		if ownerId == LocalPlayer.UserId or ownerId == myMissionRunId() then return false end -- EC-032
-
+		if ownerId == LocalPlayer.UserId or ownerId == myMissionRunId() then return false end
 		if CollectionService:HasTag(model, "WeaponShop_Keeper")
 			or CollectionService:HasTag(model, "FoodShop_Keeper")
 			or CollectionService:HasTag(model, "Tailor_Keeper")
@@ -14388,7 +12771,6 @@ do (function()
 		then
 			return false
 		end
-
 		local isRaidFoe = (model:GetAttribute("RaidFoe") ~= nil)
 		local isBoss = CollectionService:HasTag(model, "Boss")
 			or model:GetAttribute("Boss") ~= nil
@@ -14397,12 +12779,8 @@ do (function()
 			or model:GetAttribute("ChallengeBoss") ~= nil
 			or model:GetAttribute("Mammoth") ~= nil
 			or ((tonumber(model:GetAttribute("KaisenGrade")) or 0) >= 6 and (tonumber(model:GetAttribute("KaisenAggro") or 0) > 0))
-
 		if onlyBosses == "none" and model:GetAttribute("ChallengeBoss") ~= nil then return false end
 		if onlyBosses == true and not isBoss then return false end
-
-		-- Peaceful townsfolk, Jujutsu Tech Instructors & passive Kaisen NPCs (EC-033 + live v1304 Kaisen/Assessor fix)
-		-- Note: RaidFoe enemies (Kukuru Unit, Warehouse Intruders, Raid Curses) carry NoReward=true and are always hostile!
 		if not isBoss and not isRaidFoe then
 			if model:GetAttribute("KaisenFolk") == true and (tonumber(model:GetAttribute("KaisenAggro") or 0) == 0) then
 				return false
@@ -14421,17 +12799,13 @@ do (function()
 				return false
 			end
 		end
-
 		local hrp = GameAdapter.getModelRoot(model)
-		if not hrp or hrp.Position.Y < AC_LIMITS.automation.voidFloorY then return false end -- EC-029
-
+		if not hrp or hrp.Position.Y < AC_LIMITS.automation.voidFloorY then return false end
 		local curHp, maxHp = getEntityHealth(model)
 		if not curHp or (curHp <= 0 and not isBoss) then return false end
 		if curHp <= 0 then return false end
-
 		return true, hrp, curHp, maxHp, isBoss
 	end
-
 	local function isBlockedByMissionVeil(fromPos, toPos)
 		if typeof(fromPos) ~= "Vector3" or typeof(toPos) ~= "Vector3" then return false end
 		local world = Workspace:FindFirstChild("World")
@@ -14464,11 +12838,9 @@ do (function()
 		end
 		return false
 	end
-
 	local function scanNearestEnemy(myChar, refPos, maxRadius, onlyBosses, now)
 		local bestModel, bestHrp, bestHp, bestMaxHp, bestDist = nil, nil, 0, 100, maxRadius or 900
 		local candidates = {}
-
 		local world = Workspace:FindFirstChild("World")
 		local entities = world and world:FindFirstChild("Entities")
 		if entities then
@@ -14483,7 +12855,6 @@ do (function()
 				candidates[#candidates + 1] = b.Parent
 			end
 		end
-
 		local checkVeil = (LocalPlayer:GetAttribute("MissionCallId") ~= nil and tostring(LocalPlayer:GetAttribute("MissionCallId")) ~= "")
 		for _, m in ipairs(candidates) do
 			local ok, hrp, curHp, maxHp, isBoss = isHostilePvETarget(m, myChar, onlyBosses, now)
@@ -14493,7 +12864,6 @@ do (function()
 				end
 				local d = (hrp.Position - refPos).Magnitude
 				local scoreDist = isBoss and (d * 0.65) or d
-				-- Finish one before starting the next. In a group the others stand closer to us than the one we knocked back
 				if m == engagedTarget then scoreDist = d <= 45 and 0 or scoreDist * 0.45 end
 				if scoreDist < bestDist then
 					bestDist = scoreDist
@@ -14506,7 +12876,6 @@ do (function()
 		end
 		return bestModel, bestHrp, bestHp, bestMaxHp
 	end
-
 	local function getPrettyEnemyName(model)
 		local raw = tostring(model:GetAttribute("CurseName") or model:GetAttribute("CurseUserName") or model:GetAttribute("Boss") or model:GetAttribute("KaisenName") or model:GetAttribute("CursePersona") or model.Name)
 		if raw:match("^%x+%-%x+%-%x+") then
@@ -14514,315 +12883,17 @@ do (function()
 		end
 		return raw
 	end
-
-	-- ========================================================================
-	-- NETWORK-OWNERSHIP INSTA KILL ENGINE (ANTI-POISONING & RECOVERY-AWARE)
-	-- ========================================================================
-	local hasIsNetOwner    = (type(isnetworkowner) == "function")
-	local hasSetSimRadius  = (type(setsimulationradius) == "function")
-	local hasSetHiddenProp = (type(sethiddenproperty) == "function")
-
-	local function isEntityNetworkOwned(hrp)
-		if not hrp or not hrp.Parent or hrp.Anchored then
-			return false
-		end
-		-- isnetworkowner alone also says yes to other players; a body we really simulate is never received
-		local okAge, recAge = pcall(function() return hrp.ReceiveAge end)
-		if not okAge or recAge ~= 0 then return false end
-		if hasIsNetOwner then
-			local ok, owned = pcall(isnetworkowner, hrp)
-			return ok and owned == true
-		end
-		return true
-	end
-	InstaKill.isEntityNetworkOwned = isEntityNetworkOwned
-
-	local function claimSimulationRadius(now)
-		if (now - lastSimPulseAt) < 0.15 then return end
-		lastSimPulseAt = now
-		if hasSetHiddenProp then
-			pcall(sethiddenproperty, LocalPlayer, "MaximumSimulationRadius", 1000)
-			pcall(sethiddenproperty, LocalPlayer, "SimulationRadius", 1000)
-		end
-		if hasSetSimRadius then
-			pcall(setsimulationradius, 1000, 1000)
-		end
-	end
-
-	-- "Mei Mei" and "meimei" are the same boss
 	local function bossWord(s) return (tostring(s or ""):lower():gsub("[^%a]", "")) end
-
-	-- The main loop can be a frame or more behind, and that is most of the time there is. So the body we are about to
-	-- fight is watched on its own: finished the moment it is let go, ours and hurt. Unhurt it dies as well (Naoya, Jogo on
-	-- v1347), but then nobody is paid and it stays away for minutes
-	-- A grab joins the boss to our own character, and while it is joined the server leaves its body to us: Hook Shot held Jogo
-	-- for 1.45 s in the middle of a fight (v1347), and the grab itself does the damage. A boss that is awake hits us out of it
-	-- (0 of 5), so it is the first thing that lands once the boss is let go
-	-- Fists have a stance as well, and without it a grab is refused
-	function InstaKill.handsReady(char)
+	function Assist.handsReady(char)
 		return char:GetAttribute("HasWeapon") == true
 	end
-	InstaKill.GRABS = { "Hook Shot", "Suplex", "Repress", "Piledriver", "Drop Down Kick" }
-	InstaKill.GRAB_LANDS = 0.38
-	InstaKill.grabTill, InstaKill.grabNext = 0, 0
-	function InstaKill.ownsGrab()
-		local bag = LocalPlayer:FindFirstChildOfClass("Backpack")
-		for _, name in ipairs(InstaKill.GRABS) do
-			if bag and bag:FindFirstChild(name) then return true end
-		end
-		return false
-	end
-	-- "Auto": a grab where it can open the fight, else a punch and then the grab. "Grab": never a punch first. "Punch": no grab
-	function InstaKill.method()
-		return "Punch"
-	end
-	function InstaKill.grabReady(now)
-		if now < InstaKill.grabNext or S.farm.instaKillMethod == "Punch" then return nil end
-		for _, name in ipairs(InstaKill.GRABS) do
-			if GameAdapter.isMoveReady(name) then return name end
-		end
-		return nil
-	end
-	-- A grab is refused while we are busy with anything else (0 of 17 in these states). One the server took in the middle of a
-	-- fight held 9 of 11 times
-	InstaKill.BUSY = { "Swing", "Stun", "Blocking", "Dashing", "Guardbreak", "Ragdolled", "KnockedDown", "HookShotGrabbed" }
-	function InstaKill.canGrab()
-		local beh = GameAdapter.getLocalBehavior()
-		if not beh then return false end
-		-- We see our own punch a ping after the server does, so the last one sent counts as well
-		if os.clock() - (GameAdapter.lastM1FireAt or -100) < 0.45 + ClientCtx.getPingMs() / 1000 then return false end
-		for _, state in ipairs(InstaKill.BUSY) do
-			if beh:GetBehavior(state) ~= nil then return false end
-		end
-		return true
-	end
-	-- again: seconds until the next press. One that comes while the cutscene still holds us is refused and costs no cooldown
-	function InstaKill.grab(myHrp, at, now, again)
-		local name = InstaKill.grabReady(now)
-		if not name or not InstaKill.canGrab() then return false end
-		myHrp.CFrame = CFrame.lookAt(myHrp.Position, Vector3.new(at.X, myHrp.Position.Y, at.Z))
-		if not GameAdapter.fireHotbarMove(name, at) then return false end
-		InstaKill.grabTill, InstaKill.grabNext = now + 0.7 + ClientCtx.getPingMs() / 1000, now + (again or 1.5)
-		InstaKill.grabs = (InstaKill.grabs or 0) + 1
-		InstaKill.grabAt, InstaKill.grabName = now, name
-		return true
-	end
-	-- Now and then the server just ignores one (Higuruma, 223 ms: the next came 1.5 s later and the fight took 7 s). No sign of
-	-- it a ping later: it cost nothing, so press again right away
-	-- Naoya always jumps 2.2 to 2.4 s after the release and grabs us 0.4 s later. Dodged when we saw the jump, it came too late
-	-- at 295 ms and more (caught 5 of 6 times), and then our own grab can't start. So the dash goes out by the clock, with
-	-- free hands. True while we have to keep still: from then on until our own grab. Punches do nothing to him yet, and one that
-	-- was still going had the first grab refused in all of 9 fights: the second landed 0.7 s later, just as he struck again
-	function InstaKill.stepShield(now)
-		local at = InstaKill.shieldAt
-		if not at then return false end
-		local due = at + 2.5 - ClientCtx.getPingMs() / 1000
-		if InstaKill.shieldDashed then return LocalPlayer:GetAttribute("InBossFight") ~= nil and now < at + 4.6 end
-		if LocalPlayer:GetAttribute("InBossFight") == nil or now > due + 0.4 or now - (GameAdapter.lastDashFireAt or 0) < 0.4 then
-			InstaKill.shieldDashed = LocalPlayer:GetAttribute("InBossFight") == nil or now > due - 0.4
-			return now >= due - 0.5
-		end
-		if now >= due and GameAdapter.fireDodge("S", false, { hitEta = 0.3 }) then InstaKill.shieldDashed = true end
-		return now >= due - 0.5
-	end
-	-- A grab doesn't mind a high ping, but one that jumps, or a game that stutters, moves the press and the release apart
-	-- (just after joining, 416 and 671 ms with frames of 0.2 s: both lost). Two slow frames in a row usually mean more to come:
-	-- Yuta and Choso got away three times in 25 s while the map loaded, with 204 slow frames in 40 s
-	InstaKill.hitchAt, InstaKill.slowAt, InstaKill.slowBefore, InstaKill.usualGap = -100, -100, -100, 0.017
-	function InstaKill.watchLink(now)
-		local ping, gap = ClientCtx.getPingMs(), now - (InstaKill.linkAt or now)
-		if gap > 0.12 then InstaKill.hitchAt = now end
-		if gap > math.max(0.045, InstaKill.usualGap * 2.2) then InstaKill.slowBefore, InstaKill.slowAt = InstaKill.slowAt, now end
-		InstaKill.usualGap = InstaKill.usualGap + (math.min(gap, 0.1) - InstaKill.usualGap) * 0.02
-		InstaKill.linkAt = now
-		InstaKill.usualPing = InstaKill.usualPing and InstaKill.usualPing + (ping - InstaKill.usualPing) * math.min(gap / 1.2, 1) or ping
-	end
-	function InstaKill.isSteady(now)
-		local usual = InstaKill.usualPing or 0
-		return now - InstaKill.hitchAt > 0.8 and now - InstaKill.slowBefore > 1.2 and math.abs(ClientCtx.getPingMs() - usual) <= math.max(40, usual * 0.15)
-	end
-	function InstaKill.checkGrab(now)
-		if not InstaKill.grabAt then return end
-		local beh = GameAdapter.getLocalBehavior()
-		local state = string.gsub(InstaKill.grabName, "%s", "") .. "State"
-		if (beh and beh:GetBehavior(state) ~= nil) or not GameAdapter.isMoveReady(InstaKill.grabName) then
-			InstaKill.grabAt = nil
-		elseif now - InstaKill.grabAt > ClientCtx.getPingMs() / 1000 + 0.22 then
-			InstaKill.grabAt, InstaKill.grabTill, InstaKill.grabNext = nil, 0, 0
-		end
-	end
-
-	-- Some bosses start in an arena, 26 to 140 studs away, behind a cutscene that holds us and them. The server lets us walk up
-	-- and swing during it. So: stand in front of the boss and swing so early that the punch lands right after the boss is let
-	-- go (v1347: Choso died 0.16 s after it, Naoya 0.25 s). How long each one is held is learned from every fight
-	InstaKill.heldFor = { choso = 0.35, hanami = 0.31, jogo = 0.5, naoyazenin = 3.47 }
-	-- A grab lands 0.38 s after the server gets it, and it is taken during the hold as well: too early and it closes on a boss
-	-- that is still locked (Naoya, 0.5 s early: 0 of 2), too late and the boss has moved on. What it has to be timed by:
-	-- * Choso, Hanami and Jogo: the server lets go once our client says the scene is over, and that is ours to say. It refuses
-	--   a grab that arrives less than 0.35 s after the hold began. So press after 0.9 s and end the scene 0.1 s after that
-	--   (steerScene): the grab then starts 0.2 s before the release. From 0.15 to 0.31 s it held, at 0.35 to 0.49 s 0 of 6 did. A fixed length went wrong as soon as the game stuttered (Jogo, 0.3 s off)
-	-- * Naoya can't be hurt or grabbed from 0.3 to 3.9 s after the release (19 fights: first damage at 0.25 or from 3.9 on, 0 of
-	--   5 grabs held). So he gets the punch at the start and the grab right after that
-	-- * Sukuna: skills are refused, at no cost, until 0.9 s after he lets us go, and he moves 0.2 s later
-	InstaKill.ARENAS = { choso = "scene", hanami = "scene", jogo = "scene", naoyazenin = "shielded", ryomensukuna = "stands" }
-	-- The game ends a scene once its camera clip has less than EndEarly left, and looks at that every frame
-	function InstaKill.steerScene(now)
-		local knobs = InstaKill.sceneKnobs
-		if not knobs then return end
-		if LocalPlayer:GetAttribute("BossHold") ~= true then
-			InstaKill.sceneFrom, InstaKill.scenePress = nil, nil
-			if InstaKill.spotAt and now - InstaKill.spotAt > 1.5 then InstaKill.bossSpot, InstaKill.spotAt = nil, nil end
-			knobs.EndEarly = S.farm.instaKill and InstaKill.method() ~= "Punch" and 0.05 or 99
-			return
-		end
-		InstaKill.sceneFrom = InstaKill.sceneFrom or now
-		local pressed, ping = InstaKill.scenePress, ClientCtx.getPingMs() / 1000
-		local over
-		if InstaKill.ARENAS[bossWord(LocalPlayer:GetAttribute("InBossFight"))] ~= "scene" or now - InstaKill.sceneFrom > 3.6 then
-			over = true
-		elseif pressed then -- with a good ping we know by then whether the server took it. If not, the next press counts
-			over = now - pressed >= 0.1 and (InstaKill.grabAt == nil or ping > 0.1)
-		else
-			over = InstaKill.method() == "Punch" or InstaKill.grabReady(now) == nil
-		end
-		knobs.EndEarly = over and 99 or 0.05
-	end
-	function InstaKill.inArena(name)
-		return InstaKill.ARENAS[bossWord(name)] ~= nil
-	end
-	function InstaKill.stepArena(this, m, hum, hrp, full, now)
-		local _, root = GameAdapter.getLocalCharacter()
-		local name = bossWord(m:GetAttribute("Boss"))
-		if not root or bossWord(LocalPlayer:GetAttribute("InBossFight")) ~= name then return false end
-		if LocalPlayer:GetAttribute("BossHold") == true and not this.heldAt then
-			local seen = InstaKill.firstPunch(tostring(root.Parent:GetAttribute("Weapon") or "Fist")) + ClientCtx.getPingMs() / 1000 * 0.8
-			this.heldAt = InstaKill.holdAt or now
-			-- Sukuna can be hurt while he still stands there: swing right away
-			this.swingAt = m:GetAttribute("BossHeld") == true and this.heldAt + math.max((InstaKill.heldFor[name] or 0.4) - seen + 0.08, 0) or now
-		end
-		if not this.heldAt then return false end
-		local open = not hrp.Anchored and m:GetAttribute("BossHeld") ~= true
-		if open and not this.openAt then
-			this.openAt = now
-			if InstaKill.ARENAS[name] == "shielded" then
-				InstaKill.grabNext, InstaKill.shieldAt, InstaKill.shieldDashed = now + 3.63 - ClientCtx.getPingMs() / 1000, now, nil
-			end
-			local held, usual = now - this.heldAt, InstaKill.heldFor[name]
-			-- Naoya's long scene, 9 s instead of 3.7, says nothing about the next one
-			if not usual or held < usual * 2 + 0.6 then InstaKill.heldFor[name] = ((usual or held) + held) / 2 end
-		end
-		if now - (this.openAt or now) > 0.6 or now - this.heldAt > 14 then return false end
-		local ping = ClientCtx.getPingMs() / 1000
-		local arena = InstaKill.ARENAS[name]
-		if LocalPlayer:GetAttribute("BossHold") == true and Workspace.CurrentCamera.CameraType == Enum.CameraType.Scriptable then
-			this.sceneAt = this.sceneAt or now
-		end
-		local early = arena == "scene" and this.sceneAt ~= nil and now - this.heldAt >= 0.9
-			-- The scene stays open until we press, so let the game load the arena first. It starts to stutter 0.4 s after we
-			-- arrive, right after an early press (Jogo, frames of up to 0.24 s: missed 3 times)
-			and (InstaKill.isSteady(now) or now - this.heldAt > 3)
-		this.walkAt = this.walkAt or LocalPlayer:GetAttribute("BossHold") ~= true and now or nil
-		local stands = not open and this.walkAt and m:GetAttribute("BossHeld") ~= true and InstaKill.grabReady(now) ~= nil
-		if stands and now - this.walkAt > 0.85 - ping then InstaKill.grab(root, hrp.Position, now, 0.07) end
-		-- a grab that is ready goes alone: a punch before it only gets in its way
-		local waits = arena ~= nil and arena ~= "shielded" and InstaKill.method() ~= "Punch" and (now < InstaKill.grabTill or InstaKill.grabReady(now) ~= nil)
-		local bossAt = hrp.Position
-		if hum.Health > full - 1 or stands or now < InstaKill.grabTill then
-			-- The scene carries the boss's body away on our screen only (Choso 67 studs, for 0.2 s), and we ran after it and
-			-- grabbed at nothing. The server never moved it, and tells us its real place as the scene begins
-			local spot = LocalPlayer:GetAttribute("BossHold") == true and InstaKill.bossSpot or hrp.CFrame
-			bossAt = spot.Position
-			local look = spot.LookVector * Vector3.new(1, 0, 1)
-			look = look.Magnitude > 0.05 and look.Unit or Vector3.new(0, 0, -1)
-			local at = bossAt + look * 3 + Vector3.new(0, 0.3, 0)
-			root.Anchored = false
-			root.CFrame = CFrame.lookAt(at, Vector3.new(bossAt.X, at.Y, bossAt.Z))
-			root.AssemblyLinearVelocity = Vector3.zero
-			-- a skill is refused while the cutscene holds us, a punch isn't
-			if early and InstaKill.grabReady(now) then
-				if InstaKill.grab(root, bossAt, now) then InstaKill.scenePress = now end -- once: pressed over and over it held 5 of 8, pressed once 5 of 5
-			elseif open and InstaKill.grabReady(now) then -- no second punch now, the grab has to wait for each one to end
-				InstaKill.grab(root, hrp.Position, now)
-			elseif not waits and now >= this.swingAt and now >= InstaKill.grabTill and InstaKill.method() ~= "Grab"
-				and not (stands and (now - this.walkAt > 0.3 or hum.Health <= full - 1))
-			then
-				this.swingAt = now + 0.5
-				GameAdapter.strikeAt(bossAt)
-			end
-		end
-		return not open
-	end
-
-	-- stepArena picks the moment there. Anybody else's grab would go off while the boss still stands locked
-	function InstaKill.arenaRuns(now)
-		local this = InstaKill.armed
-		return this ~= nil and this.heldAt ~= nil and now - (this.openAt or now) < 0.3 and now - this.heldAt < 12
-	end
-
-	function InstaKill.armBoss(m)
-
-	end
-
-	-- From v1343 on the server takes a boss's body back 0.10 to 0.20 s after it lets it go (v1339: 1.6 s). So the first
-	-- punch has to land right then, and every fight says how far off it was
-	function InstaKill.watchFirstPunch(m, hrp, curHp, maxHp, owned, now)
-		local punch = InstaKill.punch
-		if not punch or m:GetAttribute("BossHeld") == true then return end
-		if now - punch.at > 6 then InstaKill.punch = nil return end
-		if not hrp.Anchored and not punch.freeAt then punch.freeAt = now end
-		if owned then punch.ours = (punch.ours or 0) + 1 end
-		if curHp >= maxHp - 0.1 or not punch.freeAt then return end
-		InstaKill.punch = nil
-		local late, took = now - punch.freeAt, now - punch.at
-		local shift = InstaKill.punchShift[punch.weapon] or 0
-		-- Much later than a punch takes: the first one came before the boss could be hurt, this is another
-		local first = took < punch.lands + 0.45
-		shift = shift + (first and math.clamp((late - 0.03) * 0.5, -0.03, 0.03) or -0.02)
-		InstaKill.punchShift[punch.weapon] = math.clamp(shift, -0.12, 0.02)
-		if ClientCtx.Diag then
-			ClientCtx.Diag.log("opening", { boss = tostring(m:GetAttribute("Boss")), weapon = punch.weapon, first = first, took = took, late = late,
-				answer = punch.freeAt - (punch.promptAt or punch.at), ours = punch.ours, shift = shift, ping = ClientCtx.getPingMs() }, true)
-		end
-	end
-
-
-	-- A flat step in front of somebody, whatever way the body leans
 	local function frontOf(root, studs)
 		local look = root.CFrame.LookVector * Vector3.new(1, 0, 1)
 		look = look.Magnitude > 0.05 and look.Unit or Vector3.new(0, 0, -1)
 		return root.Position + look * studs + Vector3.new(0, 0.4, 0)
 	end
-
-	-- We run a boss's body only at the start of the fight, for 0.55 s on Naoya and about 3 s on Toji, and Insta Kill needs
-	-- one hit inside that time. So punch without a pause until the first one lands, already while the fight is starting
-	local lastOpenerAt = 0
-	local function swingOpener(myHrp, targetPos, now)
-		if now - lastOpenerAt < 0.16 or InstaKill.still or now < InstaKill.grabTill or InstaKill.arenaRuns(now) then return end
-		if InstaKill.grabReady(now) then
-			InstaKill.grab(myHrp, targetPos, now)
-			return
-		end
-		lastOpenerAt, lastM1At = now, now
-		local dir = targetPos - myHrp.Position
-		GameAdapter.tapAction("M1", "Default", dir.Magnitude > 0.05 and dir.Unit or myHrp.CFrame.LookVector)
-	end
-
-	-- When the first punch of the weapon in hand lands, by our own catalog
-	local firstHitAt = {}
-	function InstaKill.firstPunch(weapon)
-		if firstHitAt[weapon] == nil then
-			firstHitAt[weapon] = 0.35
-			for _, spec in pairs(ClientCtx.AnimCatalog.ATTACKS) do
-				if spec.src == weapon .. ":M1_1" then firstHitAt[weapon] = spec.hitAt end
-			end
-		end
-		return firstHitAt[weapon]
-	end
-
 	local function engageEnemy(myChar, myHrp, targetModel, targetHrp, curHp, maxHp, dt, now)
 		local lim = AC_LIMITS.automation
-
-		-- 12-second zero-damage anti-stuck watchdog (QoL #4, EC-039). Time spent defending doesn't count
 		local yieldDef, yieldReason = Automation.shouldYieldToDefense(now)
 		if yieldDef then engagedLastDropAt = engagedLastDropAt + dt end
 		if engagedTarget ~= targetModel then
@@ -14840,54 +12911,7 @@ do (function()
 			engagedTarget = nil
 			return false
 		end
-
 		stopChargingCe()
-
-		-- The first seconds of a boss fight belong to the first punch, before dodging or guarding
-		local opening = sustainState.bossOpening
-		if S.farm.instaKill and Automation.activeTask == "Boss Farm" and curHp >= maxHp - 0.1 and InstaKill.handsReady(myChar)
-			and (targetHrp.Position - myHrp.Position).Magnitude <= 11.5
-		then
-			local myHum = myChar:FindFirstChildOfClass("Humanoid")
-			local myHp = myHum and myHum.Health or 0
-			if not opening or opening.name ~= targetModel.Name or now - opening.at > 30 then
-				opening = { name = targetModel.Name, at = now, hp = myHp }
-				sustainState.bossOpening = opening
-			end
-			-- Only until its first hit on us: from then on guarding matters more than the first punch
-			-- A body that is still ours can still be finished, for up to 4.5 s after a cutscene
-			-- Sukuna stands there anchored for 2 s after his cutscene and can be hurt already: that hit wins the fight
-			local long = (targetHrp.Anchored or isEntityNetworkOwned(targetHrp)) and 5 or 1.5 + ClientCtx.getPingMs() / 1000
-			if now - opening.at < long and myHp >= opening.hp - 0.5 then
-				swingOpener(myHrp, targetHrp.Position, now)
-				Movement.setFarmDriving(true)
-				Movement.stepTowardPoint(myChar, myHrp, frontOf(targetHrp, 3.2), S.move.tweenSpeed, dt, 0, targetHrp.Position)
-				Automation.status = ("Opening on %s..."):format(getPrettyEnemyName(targetModel))
-				return true
-			end
-		end
-		if S.farm.instaKill and Automation.activeTask == "Boss Farm" and (now < InstaKill.grabTill
-			or (targetHrp.Position - myHrp.Position).Magnitude < 7 and not InstaKill.arenaRuns(now) and InstaKill.grabReady(now)
-			and (InstaKill.grab(myHrp, targetHrp.Position, now) or not InstaKill.canGrab()))
-		then
-			Movement.setFarmDriving(true)
-			Movement.stepTowardPoint(myChar, myHrp, frontOf(targetHrp, 3.2), S.move.tweenSpeed, dt, 0, targetHrp.Position)
-			Automation.status = ("Grabbing %s..."):format(getPrettyEnemyName(targetModel))
-			return true
-		end
-		-- Of 23 fights Insta Kill hadn't won after 8 s, 20 ended with us dead, up to a minute later. Unless the boss is
-		-- really losing health, starting over is faster
-		-- With the grab gone and a high ping there is nothing left to wait for (Naoya's comes 4 s into the fight). Never while
-		-- it still holds: Sukuna was in our hands when we started over
-		local lost = InstaKill.method() ~= "Punch" and not InstaKill.grabReady(now) and now >= InstaKill.grabTill + 1.2 and ClientCtx.getPingMs() > 150
-			and InstaKill.ARENAS[bossWord(targetModel:GetAttribute("Boss"))] ~= "shielded"
-		if S.farm.instaKill and Automation.activeTask == "Boss Farm" and opening and opening.name == targetModel.Name
-			and now - opening.at > (lost and 3 or 9) and now >= InstaKill.grabTill + 1.2 and now - opening.at < 30 and curHp > maxHp * 0.9 and not isEntityNetworkOwned(targetHrp)
-		then
-			sustainState.giveUpAt = now
-		end
-
-		-- Step out of a burst or burning ground; guard and dash keep working on the way
 		local zone = ParryEngine.dangerZones[targetModel]
 		if zone and now < zone.till and (now - (GameAdapter.lastDashFireAt or 0)) >= lim.dodgeYieldSec then
 			local away = (myHrp.Position - targetHrp.Position) * Vector3.new(1, 0, 1)
@@ -14899,15 +12923,11 @@ do (function()
 			Automation.status = "Stepping out of danger..."
 			return true
 		end
-
-		-- Yield CFrame lock during directional dodge roll so we evade unblockables cleanly (EC-016)
 		if yieldReason == "rolling" then
 			Movement.setFarmDriving(false)
 			Automation.status = "Evading unblockable attack..."
 			return true
 		end
-
-		-- Downed enemy -> approach within 4.2st & Execute (B) (EC-041)
 		local downed = isDownedExecuteTarget(targetModel, curHp)
 		if downed and sustainState.spareDowned then
 			targetBlacklist[targetModel] = now + 30.0
@@ -14919,7 +12939,6 @@ do (function()
 		local style = tostring(bossFight and S.farm.bossStyle or S.farm.style or "Stay Below")
 		local tCF = targetHrp.CFrame
 		local tPos = tCF.Position
-
 		local desiredPos
 		if downed then
 			dismountUnderneathIfNeeded(myChar, myHrp)
@@ -14929,7 +12948,6 @@ do (function()
 			backFlat = (backFlat.Magnitude > 0.01) and backFlat.Unit or Vector3.new(0, 0, -1)
 			local yOff = math.clamp(distSetting, 3.0, 8.0)
 			local floorMin = (AC_LIMITS.automation.voidFloorY or -180) + 6
-			-- Tiny 0.45-stud horizontal offset prevents CFrame.lookAt vertical singularity while keeping us directly beneath target
 			desiredPos = Vector3.new(
 				tPos.X - backFlat.X * 0.45,
 				math.max(tPos.Y - yOff, floorMin),
@@ -14941,7 +12959,7 @@ do (function()
 			desiredPos = frontOf(targetHrp, math.min(distSetting, 4.5))
 		elseif style == "Hover Above" then
 			dismountUnderneathIfNeeded(myChar, myHrp)
-			desiredPos = tPos + Vector3.new(0, math.clamp(distSetting, 5.0, 7.5), 0) -- EC-040
+			desiredPos = tPos + Vector3.new(0, math.clamp(distSetting, 5.0, 7.5), 0)
 		elseif style == "Circle Around" then
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			local ang = now * 1.85
@@ -14950,14 +12968,11 @@ do (function()
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			desiredPos = (tCF * CFrame.new(0, 0.4, distSetting)).Position
 		end
-
 		local inRaidNow = RaidHelper.isActive()
 		if inRaidNow then
 			desiredPos = RaidHelper.clampPos(desiredPos, now)
 		end
-
 		local rawDist = (tPos - myHrp.Position).Magnitude
-		-- Server rubberband guard: if moving toward target snaps us backward >=14 studs repeatedly, blacklist target
 		local rb = missionState.rbTrack
 		if not rb or rb.target ~= targetModel or (now - (rb.at or 0)) > 4.0 then
 			rb = { target = targetModel, lastDist = rawDist, count = 0, at = now }
@@ -14981,45 +12996,31 @@ do (function()
 			local lift = (rawDist > 38 and style ~= "Stay Below" and not missionState.active and not inRaidNow) and 22 or 0
 			Movement.stepTowardPoint(myChar, myHrp, desiredPos, S.move.tweenSpeed, dt, lift, tPos)
 		end
-
-		-- Aim camera toward target when Hover Above or Stay Below so vertical M1 & skill raycasts connect cleanly
 		local cam = Workspace.CurrentCamera
 		if (style == "Hover Above" or style == "Stay Below") and rawDist <= 16 and cam and cam.CameraType == Enum.CameraType.Custom then
 			pcall(function()
 				cam.CFrame = CFrame.lookAt(cam.CFrame.Position, tPos)
 			end)
 		end
-
 		local enemyLabel = getPrettyEnemyName(targetModel)
 		local hpPct = math.clamp(math.floor((curHp / math.max(maxHp, 1)) * 100 + 0.5), 0, 100)
 		Automation.status = downed
 			and ("Finishing %s..."):format(enemyLabel)
 			or ("Fighting %s (%d%% HP)"):format(enemyLabel, hpPct)
-
-		-- Auto-equip combat stance / unsheathe weapon (Z) early on approach — applies to ALL weapons including Fist & Feral (EC-036, ChargedPunch:166)
 		if rawDist <= 45 and myChar:GetAttribute("HasWeapon") ~= true and not yieldDef then
 			if (now - lastUnsheatheAt) >= 0.85 then
 				lastUnsheatheAt = now
 				GameAdapter.tapAction("Weapon")
 			end
 		end
-
-		-- Offensive actions (skills up to 26st, melee M1/Critical inside close range; clear of defense-yield and counter-stance)
 		if rawDist > 26 then return true end
-		if bossFight and S.farm.instaKill and curHp >= maxHp - 0.1 and rawDist <= 11.5 and InstaKill.handsReady(myChar) then
-			swingOpener(myHrp, tPos, now)
-			return true
-		end
 		if yieldDef then return true end
-		if ParryEngine.isInCounterStance(targetModel, now) then -- EC-014
+		if ParryEngine.isInCounterStance(targetModel, now) then
 			Automation.status = ("Waiting out %s's counter..."):format(enemyLabel)
 			return true
 		end
-
 		local defState = GameAdapter.getDefenseState()
 		if not defState.ok then return true end
-
-		-- Ensure combat stance / weapon (Z) is drawn before swinging
 		if myChar:GetAttribute("HasWeapon") ~= true then
 			if (now - lastUnsheatheAt) >= 0.85 then
 				lastUnsheatheAt = now
@@ -15027,7 +13028,6 @@ do (function()
 			end
 			return true
 		end
-
 		if downed then
 			if (now - lastExecuteAt) >= 0.65 and rawDist <= EXECUTE_REACH then
 				lastExecuteAt = now
@@ -15035,16 +13035,12 @@ do (function()
 			end
 			return true
 		end
-
-		-- Critical (R) only on an enemy we just parried: it can't be cancelled, and otherwise 8 of 43 got parried back (EC-037)
 		local staggered = now < (ParryEngine.staggeredUntil[targetModel] or 0)
 		if staggered and (now - lastHeavyAt) >= lim.heavyCooldownSec and rawDist <= 10.5 then
 			lastHeavyAt = now
 			GameAdapter.tapAction("Critical")
 			return true
 		end
-
-		-- Optimized round-robin Hotbar Skill Rotation (Slot 1..Slot 8, real CD/CE check & target Aim lock) (EC-038)
 		if type(S.farm.skills) == "table" and not defState.inAction and (now - lastSkillAt) >= lim.skillGapSec then
 			local startIdx = ((sustainState.skillCursor or 0) % 8) + 1
 			for offset = 0, 7 do
@@ -15060,41 +13056,30 @@ do (function()
 				end
 			end
 		end
-
-		-- Standard M1 Combo String. Without Feint (1.48 s cooldown) a punch can't be cancelled into a block, so wait for it
-		if (staggered or not defState.feintCd) and (now - lastM1At) >= lim.attackCadenceSec and rawDist <= 11.5 and not InstaKill.still then
+		local clear = true
+		if (staggered or not defState.feintCd) and (now - lastM1At) >= lim.attackCadenceSec and rawDist <= 11.5 and clear then
 			lastM1At = now
 			local lookDir = (tPos - myHrp.Position)
 			lookDir = (lookDir.Magnitude > 0.05) and lookDir.Unit or myHrp.CFrame.LookVector
 			GameAdapter.tapAction("M1", "Default", lookDir)
 		end
-
 		return true
 	end
-
-	-- ========================================================================
-	-- ACTIVITY SOLVERS (BOSSES, RAIDS, PHONE JOBS, BOUNTIES, VEILS, QUESTS)
-	-- ========================================================================
 	local RAID_NAME_TO_ID = {
 		["Disciplinary Pit (Endless)"] = "pit",
 		["Cursed Warehouse"]           = "vault",
 		["Ton Room"]                   = "ton",
 	}
-
-	-- Verified overworld compound anchors (PlaceVersion 1299 NegativityState) so StreamingEnabled
-	-- streams Workspace.Map.Setup.RaidZones in when approaching from across the map:
 	local RAID_STREAM_ANCHORS = {
-		pit   = Vector3.new(1170, 140, -646), -- The Zen'in Estate
-		ton   = Vector3.new(1170, 140, -646), -- The Zen'in Estate
-		vault = Vector3.new(-1540, 30, 660),  -- Jujutsu High Main Hall
+		pit   = Vector3.new(1170, 140, -646),
+		ton   = Vector3.new(1170, 140, -646),
+		vault = Vector3.new(-1540, 30, 660),
 	}
-
 	local function scanRaidEnemy(myChar, activeRaidId, myPos, now)
 		local bounds = RaidHelper.getArenaBounds(now)
 		local refCenter = (bounds and bounds.center) or myPos
 		local bestModel, bestHrp, bestHp, bestMaxHp, bestScore = nil, nil, 0, 100, math.huge
 		local candidates = {}
-
 		local world = Workspace:FindFirstChild("World")
 		local entities = world and world:FindFirstChild("Entities")
 		if entities then
@@ -15109,17 +13094,14 @@ do (function()
 				candidates[#candidates + 1] = b.Parent
 			end
 		end
-
 		for _, m in ipairs(candidates) do
 			local ok, hrp, curHp, maxHp, isBoss = isHostilePvETarget(m, myChar, false, now)
 			if ok and hrp and RaidHelper.isPointInArena(hrp.Position, true, now) then
 				local rf = m:GetAttribute("RaidFoe")
 				local isOurRaidFoe = (rf ~= nil and (type(rf) ~= "string" or rf == activeRaidId))
-				-- If no RaidFoe tag, require strictly inside tight inner arena so we never lock onto outside/other-room NPCs
 				if isOurRaidFoe or rf ~= nil or (bounds and math.abs(hrp.Position.X - bounds.center.X) <= bounds.halfX and math.abs(hrp.Position.Z - bounds.center.Z) <= bounds.halfZ) then
 					local dSelf = (hrp.Position - myPos).Magnitude
 					local dCenter = (hrp.Position - refCenter).Magnitude
-					-- In Cursed Warehouse ("vault"), blend proximity to center vault so thieves near cursed objects are prioritized
 					local score = (activeRaidId == "vault") and (dSelf * 0.65 + dCenter * 0.35) or dSelf
 					if isBoss then score = score * 0.72 end
 					if not isOurRaidFoe then score = score + (rf ~= nil and 80 or 350) end
@@ -15135,21 +13117,17 @@ do (function()
 		end
 		return bestModel, bestHrp, bestHp, bestMaxHp
 	end
-
 	local function stepWaveRaids(myChar, myHrp, myHum, dt, now, questRaid)
 		local raidsRem = getRemote("Raids", "RemoteEvent")
 		if not raidsRem then return false end
-
-		-- Inside active Raid Arena (InRaid is a string: "pit" | "vault" | "ton"; live verified v1304)
 		local activeRaidId = RaidHelper.getActiveId()
 		if activeRaidId ~= nil then
-			if LocalPlayer:GetAttribute("RaidDown") == true then -- EC-068
+			if LocalPlayer:GetAttribute("RaidDown") == true then
 				dismountUnderneathIfNeeded(myChar, myHrp)
 				Movement.setFarmDriving(false)
 				Automation.status = "Downed in raid, waiting for revive"
 				return true
 			end
-
 			local rl = ReplicatedStorage:FindFirstChild("RaidLive")
 			local rState = (rl and tostring(rl:GetAttribute("State") or "")) or ""
 			if rState == "won" or rState == "lost" then
@@ -15158,20 +13136,14 @@ do (function()
 				Automation.status = ("Raid finished (%s)"):format(rState)
 				return true
 			end
-
-			-- Immediately draw weapon / combat stance (Z) upon entering Raid so first wave starts fighting instantly
 			if myChar:GetAttribute("HasWeapon") ~= true and (now - lastUnsheatheAt) >= 0.85 then
 				lastUnsheatheAt = now
 				GameAdapter.tapAction("Weapon")
 			end
-
-			-- Strictly scan enemies INSIDE the current RaidArena bounds only (never tween to another room!)
 			local enemy, eHrp, eHp, eMax = scanRaidEnemy(myChar, activeRaidId, myHrp.Position, now)
 			if enemy and eHrp then
 				return engageEnemy(myChar, myHrp, enemy, eHrp, eHp, eMax, dt, now)
 			end
-
-			-- Between waves: sweep loot strictly inside RaidArena bounds
 			local lPr, lPos, lName, lDist = findNearestClaimableLoot(myHrp.Position, 95)
 			if lPr and lPos and RaidHelper.isPointInArena(lPos, false, now) then
 				dismountUnderneathIfNeeded(myChar, myHrp)
@@ -15186,13 +13158,9 @@ do (function()
 				Automation.status = "Collecting Raid " .. tostring(lName)
 				return true
 			end
-
-			-- Auto Skip Wave during rest phase (if enabled)
 			if rState == "rest" then
 				RaidHelper.stepAutoSkip(now)
 			end
-
-			-- Stay anchored inside current RaidArena center if we drifted near walls/breaches; never leave room
 			local bounds = RaidHelper.getArenaBounds(now)
 			if bounds then
 				local homePos = Vector3.new(bounds.center.X, bounds.floorY + 3.0, bounds.center.Z)
@@ -15205,7 +13173,6 @@ do (function()
 					return true
 				end
 			end
-
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			Movement.setFarmDriving(false)
 			if rState == "rest" then
@@ -15215,8 +13182,6 @@ do (function()
 			end
 			return true
 		end
-
-		-- Outside Raid: cannot enter lobby while InCombat (EC-061)
 		if Movement.isLocalInCombat(myChar) then
 			local nearFoe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, 55, false, now)
 			if nearFoe and fHrp then
@@ -15225,13 +13190,11 @@ do (function()
 			Automation.status = "Waiting to leave combat before entering Raid..."
 			return true
 		end
-
 		local wantId = questRaid or RAID_NAME_TO_ID[tostring(S.farm.raidArena or "")] or "pit"
 		local myLv = tonumber(LocalPlayer:GetAttribute("Level")) or 1
-		if wantId == "ton" and myLv < 40 then -- EC-063
+		if wantId == "ton" and myLv < 40 then
 			wantId = "pit"
 		end
-
 		local bestZone, bestZonePos, bestDist = nil, nil, math.huge
 		for _, z in ipairs(CollectionService:GetTagged("RaidZone")) do
 			if z:IsDescendantOf(Workspace) then
@@ -15261,7 +13224,6 @@ do (function()
 			end
 			return false
 		end
-
 		local rawDist = (bestZonePos - myHrp.Position).Magnitude
 		if rawDist > 7.0 then
 			Movement.setFarmDriving(true)
@@ -15269,9 +13231,8 @@ do (function()
 			Automation.status = ("Heading to Raid (%dm)"):format(math.floor(rawDist + 0.5))
 			return true
 		end
-
 		Movement.setFarmDriving(false)
-		if (now - lastRaidStartAt) >= 3.8 then -- EC-064
+		if (now - lastRaidStartAt) >= 3.8 then
 			lastRaidStartAt = now
 			local pickIdx = 1
 			if RaidsMod and type(RaidsMod.Power) == "function" and type(RaidsMod.Recommend) == "function" then
@@ -15299,19 +13260,13 @@ do (function()
 		end
 		return true
 	end
-
 	Automation.dismountUnderneath = dismountUnderneathIfNeeded
-
-	-- ========================================================================
-	-- BOSS FARM (PER-BOSS FILTER + REWARD COOLDOWN CHECK + WORLD/MIST GATES)
-	-- ========================================================================
 	local function isBossTargetEnabled(nameOrKey)
 		if Automation.questBoss then return tostring(nameOrKey or ""):lower():find(Automation.questBoss, 1, true) ~= nil end
 		local bt = type(S.farm.bossTargets) == "table" and S.farm.bossTargets or nil
 		if not bt then return true end
 		local low = tostring(nameOrKey or ""):lower()
 		if low == "" then return false end
-		-- Gojo only takes a fight from level 50
 		if low:find("gojo", 1, true) and (tonumber(LocalPlayer:GetAttribute("Level")) or 1) < 50 then return false end
 		for label, on in pairs(bt) do
 			if on == true then
@@ -15327,22 +13282,15 @@ do (function()
 		end
 		return false
 	end
-
-	local BOSS_REST_SEC = 240 -- a boss we challenged stands there again sooner, but turns us down until then, won or lost
+	local BOSS_REST_SEC = 240
 	local bossState = { skipUntil = {}, restUntil = {}, restKey = nil, refused = 0, losses = {}, beaten = {}, opener = nil, last = nil, killedAt = -100, endedAt = -100, started = nil, fight = nil }
-
 	local function bossKeyOf(m)
 		return tostring(m:GetAttribute("BossId") or m:GetAttribute("ChallengeBoss") or ""):lower()
 	end
-
-	-- Boss cutscenes take 6 to 10 s each. The game ends one once its camera clip has less than EndEarly left, so with a big
-	-- EndEarly it ends on its first frame, frees us and starts the fight the normal way
 	local cutscene = { short = { EndEarly = 99, Lead = 0, SoundWait = 0 }, knobs = nil, was = nil }
 	local function setShortCutscenes(on)
-		if on and cutscene.was then InstaKill.steerScene(os.clock()) end
 		if on == (cutscene.was ~= nil) then return end
 		if not on then
-			InstaKill.sceneKnobs = nil
 			for name, value in pairs(cutscene.was) do cutscene.knobs[name] = value end
 			cutscene.was = nil
 			return
@@ -15355,12 +13303,10 @@ do (function()
 			end)
 		end
 		if not cutscene.knobs then return end
-		InstaKill.sceneKnobs = cutscene.knobs
 		local room = not cutscene.listening and getRemote("BossRoom", "RemoteEvent")
 		if room then
 			cutscene.listening = regConn(room.OnClientEvent:Connect(function(scene)
 				if type(scene) == "table" and scene.K == "Cutscene" and typeof(scene.BossSpot) == "CFrame" then
-					InstaKill.bossSpot, InstaKill.spotAt = scene.BossSpot, os.clock()
 				end
 			end))
 		end
@@ -15368,9 +13314,6 @@ do (function()
 		for name, value in pairs(cutscene.short) do cutscene.was[name], cutscene.knobs[name] = cutscene.knobs[name], value end
 	end
 	ClientCtx.Cleanups[#ClientCtx.Cleanups + 1] = function() setShortCutscenes(false) end
-
-	-- The death screen waits for Continue, and a knockdown leaves us lying for 9 s to get up with 1 HP. Both are cut short
-	-- with the game's own buttons. Only with endless lives, and the reset only while farming bosses
 	local respawnState = { char = nil, deadAt = -100, sentAt = -100, resetAt = -100 }
 	local function stepFastRespawn(now)
 		local ch = LocalPlayer.Character
@@ -15386,8 +13329,7 @@ do (function()
 				local key = bossState.last and bossKeyOf(bossState.last)
 				if key then
 					bossState.losses[key] = (bossState.losses[key] or 0) + 1
-					if bossState.losses[key] >= 2 then -- twice in a row is enough, the others come first
-						-- beaten again after that: it is not going to work on this server, look again much later
+					if bossState.losses[key] >= 2 then
 						bossState.beaten[key] = (bossState.beaten[key] or 0) + 1
 						bossState.losses[key], bossState.skipUntil[key] = nil, now + (bossState.beaten[key] > 1 and 1200 or 300)
 					end
@@ -15406,7 +13348,6 @@ do (function()
 				respawnState.resetAt = now
 				local packet = GameAdapter.HealthPacket
 				if packet and packet.ResetRequest then pcall(function() packet.ResetRequest:Fire() end) end
-				-- turned down while in combat, so our own body ends it
 				if hum then
 					pcall(hum.ChangeState, hum, Enum.HumanoidStateType.Dead)
 					hum.Health = 0
@@ -15416,9 +13357,6 @@ do (function()
 		end
 		return false
 	end
-
-	-- A boss belongs to whoever challenged it, and only their party gets paid. Ours: the game wrote its name on us
-	-- (InBossFight = "Hanami"), or we just pressed the prompt for it. The body can stream out and back in, its name stays
 	local function isOurBossFight(m, now)
 		if bossState.fight == m.Name then return true end
 		local started = bossState.started
@@ -15428,8 +13366,6 @@ do (function()
 		if ours then bossState.fight = m.Name end
 		return ours == true
 	end
-
-	-- Somebody else is on it: their InBossFight carries its name, which we see from anywhere, or its body is up and fighting
 	local function isBossBusy(key, name, now)
 		if bossWord(LocalPlayer:GetAttribute("InBossFight")) == bossWord(name) then return false end
 		local world = Workspace:FindFirstChild("World")
@@ -15447,7 +13383,6 @@ do (function()
 		end
 		return false
 	end
-
 	local function findLiveSelectedBoss(myChar, refPos, now)
 		local bestModel, bestHrp, bestHp, bestMaxHp, bestDist = nil, nil, 0, 100, 2600
 		local candidates = {}
@@ -15462,10 +13397,8 @@ do (function()
 		end
 		for _, m in ipairs(candidates) do
 			local ok, hrp, curHp, maxHp, isBoss = isHostilePvETarget(m, myChar, true, now)
-			-- BossHeld: still waiting to be challenged, or behind the mist
 			if ok and hrp and isBoss and m:GetAttribute("BossHeld") ~= true then
 				local tag = tostring(m:GetAttribute("Boss") or m:GetAttribute("BossId") or m:GetAttribute("ChallengeBoss") or m.Name)
-				-- Roaming monsters (Ice Serpent, Reaper Mantis) count as bosses too, but nobody picked them and one took 6 minutes
 				if (isBossTargetEnabled(tag) or tag == "Mahoraga") and isOurBossFight(m, now) then
 					local d = (hrp.Position - refPos).Magnitude
 					if d < bestDist then
@@ -15480,8 +13413,6 @@ do (function()
 		end
 		return bestModel, bestHrp, bestHp, bestMaxHp
 	end
-
-	-- The boss that stands around until somebody challenges it
 	local function findWaitingBoss(key)
 		local world = Workspace:FindFirstChild("World")
 		local ents = world and world:FindFirstChild("Entities")
@@ -15494,8 +13425,6 @@ do (function()
 			end
 		end
 	end
-
-	-- What starts the fight: the boss's own prompt, the one on its gate or seat, else a challenge right next to us
 	local function findBossPrompt(entry, waiting, myPos)
 		local pr = findFirstEnabledPrompt(waiting, nil) or findFirstEnabledPrompt(entry.gate, nil)
 		if pr then return pr end
@@ -15514,8 +13443,6 @@ do (function()
 		end
 		return best
 	end
-
-	-- A beaten boss leaves a sealed remnant with the reward in it ("Break the seal", held for 1.2 s)
 	local function findRemnant(myPos, radius)
 		local best, bestPrompt, bestPos, bestDist, taken = nil, nil, nil, radius, 0
 		for _, m in ipairs(CollectionService:GetTagged("BossRemnant")) do
@@ -15529,17 +13456,12 @@ do (function()
 		end
 		return best, bestPrompt, bestPos, bestDist, taken
 	end
-
-	-- Until when the game counts us as paid for this boss, a new value after every win
 	local function paidFor(m) return LocalPlayer:GetAttribute("BossPaid_" .. bossWord(m:GetAttribute("Boss"))) end
-
 	local function stepRemnant(myChar, myHrp, dt, now)
 		local last = bossState.last
-		-- "Slain" also marks a boss that beat us and left. Only a fight we were paid for has a remnant
 		local slain = last and last:GetAttribute("Slain") == true
 			and (now - respawnState.deadAt > 15 or paidFor(last) ~= bossState.paidBefore)
 		if last and (not last.Parent or slain or last:GetAttribute("Slain") == true or last:GetAttribute("Dead") == true) then
-			-- a body that is simply gone (we died, or it streamed out) leaves no remnant to wait for
 			bossState.last, bossState.killedAt, bossState.fight = nil, slain and now or bossState.killedAt, nil
 			bossState.endedAt = now
 			if bossState.restKey then bossState.restUntil[bossState.restKey], bossState.restKey = now + BOSS_REST_SEC, nil end
@@ -15554,13 +13476,10 @@ do (function()
 		local remnant, prompt, at, dist, taken = findRemnant(myHrp.Position, 160)
 		if taken > 0 then bossState.killedAt, bossState.lootPos = -100, nil end
 		if taken > (bossState.taken or 0) then
-			-- The sure sign of a win. One that dies in its first frame never was "the last boss": 150 s and five wins into a
-			-- server the stall guard hopped away from an unopened remnant
 			bossState.wonAt, bossState.stalled = now, nil
 			if bossState.refusedKey then bossState.losses[bossState.refusedKey], bossState.beaten[bossState.refusedKey] = nil, nil end
 		end
-		bossState.taken = taken -- an opened one lies there for a while, it counts once
-		-- One that won't open within 10 s isn't for us
+		bossState.taken = taken
 		if remnant and bossState.remnant ~= remnant then bossState.remnant, bossState.remnantAt = remnant, now end
 		if remnant and now - bossState.remnantAt < 10 then
 			Automation.activeTask = "Boss Farm"
@@ -15575,9 +13494,8 @@ do (function()
 			Automation.status = "Opening the boss remnant..."
 			return true
 		end
-		-- We went down with the boss: back from the respawn point for what it dropped
 		if bossState.lootPos and ((bossState.lootPos - myHrp.Position).Magnitude <= 60 or now - bossState.endedAt > 40) then
-			bossState.lootPos = nil -- one trip, no more
+			bossState.lootPos = nil
 		elseif bossState.lootPos and respawnState.deadAt > bossState.endedAt - 3 then
 			Automation.activeTask = "Boss Farm"
 			bossState.killedAt = now
@@ -15586,7 +13504,7 @@ do (function()
 			Automation.status = "Going back for the boss remnant..."
 			return true
 		end
-		if now - bossState.killedAt < 5 then -- it takes a moment to appear
+		if now - bossState.killedAt < 5 then
 			Automation.activeTask = "Boss Farm"
 			Movement.setFarmDriving(false)
 			Automation.status = "Waiting for the boss remnant..."
@@ -15594,8 +13512,6 @@ do (function()
 		end
 		return false
 	end
-
-	-- Every selected boss is down or taken: on to another server, unless one is back within 20 s
 	function bossState.soonest(now)
 		local soonest, name = math.huge, nil
 		for _, b in ipairs(Movement.getBossStatuses(false)) do
@@ -15606,9 +13522,6 @@ do (function()
 		end
 		return soonest, name
 	end
-
-	-- Every boss is down: wait at the school, where nothing attacks. Out in the open we took on a roaming curse we couldn't
-	-- beat and died to it. True while it is on the way or waiting there
 	function bossState.waitSafely(myChar, myHrp, dt, now)
 		local zone = GameAdapter.SafeZone
 		if not (zone and type(zone.At) == "function") or Movement.isLocalInCombat(myChar) or now < (bossState.noSafeTill or 0) then return false end
@@ -15620,9 +13533,9 @@ do (function()
 			Automation.status = "Waiting in a safe place, " .. back
 			return true
 		end
-		if soonest < 20 then return false end -- not worth the trip
+		if soonest < 20 then return false end
 		bossState.safeSince = bossState.safeSince or now
-		if now - bossState.safeSince > 40 then -- they won't let us in
+		if now - bossState.safeSince > 40 then
 			bossState.safeSince, bossState.noSafeTill = nil, now + 300
 			return false
 		end
@@ -15638,9 +13551,6 @@ do (function()
 		Automation.status = "Going to a safe place, " .. back
 		return true
 	end
-
-	-- The game lets nobody leave in the middle of a fight, and whatever roams about kept us in one for minutes. So while a
-	-- server change is due we wait high up, and stay there until it had time to go through
 	function bossState.keepClear(myChar, myHrp, dt, now)
 		if Movement.isLocalInCombat(myChar) then
 			bossState.clearAt = bossState.clearAt or myHrp.Position + Vector3.new(0, 150, 0)
@@ -15655,7 +13565,6 @@ do (function()
 		Movement.stepTowardPoint(myChar, myHrp, bossState.clearAt, S.move.tweenSpeed, dt, 0)
 		return true
 	end
-
 	local function stepBossHop(now)
 		bossState.emptySince = bossState.emptySince or now
 		local soonest, name = bossState.soonest(now)
@@ -15666,9 +13575,6 @@ do (function()
 		if now - bossState.emptySince < 5 then return "Nothing left here, switching server soon" end
 		return Guards.versionHop(S.farm.bossHopVersion)
 	end
-
-	-- Gojo has no prompt to press, he wants to be asked: "Fight me for real." Nothing else he offers is ever answered,
-	-- one of his lines makes us leave the school
 	local gojoAsk = { busy = false, nextAt = 0, misses = 0, seenAt = -100 }
 	local function askGojo(now)
 		local remote = getRemote("StoryAct", "RemoteFunction")
@@ -15695,9 +13601,6 @@ do (function()
 			gojoAsk.busy = false
 		end))
 	end
-
-	-- Whatever holds the farm up, it doesn't hold it for long: no win in 150 s means letting go of everything and moving on.
-	-- Returns a status while it is changing servers
 	local function stepStallGuard(now, on)
 		if not on or RaidHelper.isActive() then
 			bossState.wonAt = nil
@@ -15706,7 +13609,7 @@ do (function()
 		bossState.wonAt = bossState.wonAt or now
 		if now - bossState.wonAt < 150 or bossState.remnantAt and now - bossState.remnantAt < 10 then return nil end
 		if LocalPlayer:GetAttribute("InBossFight") ~= nil then
-			if now - bossState.wonAt > 240 then sustainState.giveUpAt = now end -- no fight lasts this long, a fresh body ends it
+			if now - bossState.wonAt > 240 then sustainState.giveUpAt = now end
 			return nil
 		end
 		if not bossState.stalled then
@@ -15720,9 +13623,7 @@ do (function()
 		bossState.wonAt, bossState.stalled = now, nil
 		return nil
 	end
-
 	local function stepBossFarm(myChar, myHrp, dt, now)
-		-- 1. Live spawned matching Boss entity in Workspace
 		local liveBoss, bHrp, bHp, bMax = findLiveSelectedBoss(myChar, myHrp.Position, now)
 		if liveBoss and bHrp then
 			Automation.activeTask = "Boss Farm"
@@ -15733,20 +13634,16 @@ do (function()
 			return engageEnemy(myChar, myHrp, liveBoss, bHrp, bHp, bMax, dt, now)
 		end
 		if stepRemnant(myChar, myHrp, dt, now) then return true end
-
-		-- Accepted, but the cutscene or the arena still holds the boss: don't wander off to the next one
 		local pressed = bossState.opener
 		if pressed and (LocalPlayer:GetAttribute("BossHold") == true and now - pressed.at < 40
 			and bossWord(LocalPlayer:GetAttribute("InBossFight")) == bossWord(pressed.name)
-			or pressed.slow and now - pressed.at < 15) -- Gojo takes us to his own place first
+			or pressed.slow and now - pressed.at < 15)
 		then
 			Automation.status = "Starting the fight with " .. pressed.name .. "..."
 			Automation.activeTask = "Boss Farm"
 			Movement.setFarmDriving(false)
 			return true
 		end
-
-		-- Started on a newer server than we want: leave first. With none to go to, the bosses here will do
 		if S.farm.bossHop and not Guards.oldServersGone and not Automation.questBoss and S.farm.bossHopVersion > 0 and game.PlaceVersion > S.farm.bossHopVersion then
 			local hopping = Guards.versionHop(S.farm.bossHopVersion)
 			if not hopping:find("^No ") then
@@ -15756,8 +13653,6 @@ do (function()
 				return true
 			end
 		end
-
-		-- 2. Global BossTimers check filtered by S.farm.bossTargets & S.farm.bossSkipRewardCd
 		local bosses = Movement.getBossStatuses(false)
 		local skipRewardCd = S.farm.bossSkipRewardCd == true and not Automation.questBoss
 		local bestEntry, bestDist = nil, math.huge
@@ -15771,7 +13666,6 @@ do (function()
 					and not isBossBusy(b.key, b.name, now)
 				then
 					local d = (b.pos - myHrp.Position).Magnitude
-					-- Gojo turns down anybody still in combat, and we can't jump into his safe zone then either
 					if b.key == "gojo" and inCombat then d = d + 1e6 end
 					if d < bestDist then
 						bestDist = d
@@ -15784,9 +13678,7 @@ do (function()
 			return false, anySelected and "Bosses busy or on cooldown" or "No bosses selected", anySelected
 		end
 		bossState.emptySince = nil
-		-- Counted per boss. One that died in its first frame left its count behind, and the next boss got a punch, no grab
 		if bossState.refusedKey ~= bestEntry.key then bossState.refusedKey, bossState.refused = bestEntry.key, 0 end
-
 		Automation.activeTask = "Boss Farm"
 		if bestEntry.key ~= "gojo" or not inCombat then
 			bossState.calmSince = nil
@@ -15798,7 +13690,6 @@ do (function()
 				return true
 			end
 		end
-		-- Stand right in front of a boss that waits: whoever is closest when the fight starts gets to run its body
 		local waiting, wRoot = findWaitingBoss(bestEntry.key)
 		local goal = wRoot and frontOf(wRoot, 3.2) or bestEntry.pos + Vector3.new(0, 3.0, 0)
 		if wRoot then bestDist = (goal - myHrp.Position).Magnitude end
@@ -15810,18 +13701,13 @@ do (function()
 			Automation.status = ("Heading to %s (%dm)"):format(bestEntry.name, math.floor(bestDist + 0.5))
 			return true
 		end
-
 		dismountUnderneathIfNeeded(myChar, myHrp)
-		-- Every swing carries us forward, past the boss, and the first punch of the fight went by its side. So stay put
-		-- right in front, facing it, until the fight starts
 		Movement.setFarmDriving(wRoot ~= nil)
 		if wRoot then Movement.stepTowardPoint(myChar, myHrp, goal, S.move.tweenSpeed, dt, 0, wRoot.Position) end
-		-- The weapon comes out before the fight, so the first punch isn't spent on drawing it
-		-- A guard or dash that never ended keeps it sheathed (103 s once): let go of those, and after 8 s fight without it
-		local sheathed = not InstaKill.handsReady(myChar)
+		local sheathed = not Assist.handsReady(myChar)
 		bossState.sheathedAt = sheathed and (bossState.sheathedAt or now) or nil
 		if sheathed and now - bossState.sheathedAt < 8 then
-			if now - lastUnsheatheAt >= 1.4 then -- a second press before the first one is done puts it away again
+			if now - lastUnsheatheAt >= 1.4 then
 				lastUnsheatheAt = now
 				if now - bossState.sheathedAt > 3 then GameAdapter.unstick() end
 				GameAdapter.tapAction("Weapon")
@@ -15829,15 +13715,12 @@ do (function()
 			Automation.status = "Getting ready for " .. bestEntry.name .. "..."
 			return true
 		end
-		-- Accepted: the game wrote the boss's name on us. Some move to an arena first (Naoya, 3.5 s). No punch in between, a
-		-- swing still running when its body comes free would be the one that arrives too late
 		local opener = bossState.opener
 		local accepted = bossWord(LocalPlayer:GetAttribute("InBossFight")) == bossWord(bestEntry.name)
 		if opener and opener.key == bestEntry.key and now < opener.at + ((accepted or opener.slow) and 15 or math.max(1, 0.6 + ClientCtx.getPingMs() / 1000)) then
 			Automation.status = "Starting the fight with " .. bestEntry.name .. "..."
 			return true
 		end
-		-- The server turns down a challenge while the last fight is still on us, up to 6 s after the kill
 		local stillOn = not accepted and (LocalPlayer:GetAttribute("InBossFight") ~= nil or LocalPlayer:GetAttribute("CombatTheme") == "ThemeBoss")
 		bossState.stillOnAt = stillOn and (bossState.stillOnAt or now) or nil
 		if stillOn and now - bossState.stillOnAt < 12 then
@@ -15846,121 +13729,48 @@ do (function()
 			return true
 		end
 		if bestEntry.key == "gojo" and gojoAsk.misses < 3 then
-			if now - gojoAsk.seenAt > 2 then gojoAsk.nextAt = math.max(gojoAsk.nextAt, now + 0.6) end -- too soon after a jump is "too far"
+			if now - gojoAsk.seenAt > 2 then gojoAsk.nextAt = math.max(gojoAsk.nextAt, now + 0.6) end
 			gojoAsk.seenAt = now
 			askGojo(now)
 			Automation.status = "Asking Gojo for a fight..."
 			return true
 		end
 		local pr = findBossPrompt(bestEntry, waiting, myHrp.Position)
-		-- A boss that turned us down cost us a grab. With a good ping it gets a punch from then on, else only the next grab
-		-- will do (Megumi, 424 ms: punched after a refusal, and we died)
-		local wantGrab = InstaKill.method() ~= "Punch" and now >= (bossState.noGrabTill or 0) and (bossState.refused == 0 or ClientCtx.getPingMs() > 120)
-		-- Sukuna leaves us bleeding, 10 HP a second: Toji was challenged at 34 of 150 HP and killed us. With endless lives a new body
-		-- is the fastest cure, else wait a while
 		local myHum = myChar:FindFirstChildOfClass("Humanoid")
 		local hurt = pr and not accepted and myHum and myHum.Health < myHum.MaxHealth * 0.5
 		bossState.hurtAt = hurt and (bossState.hurtAt or now) or nil
 		if hurt and now - bossState.hurtAt < 30 then
 			bossState.swing = nil
-			if S.farm.instaKill and S.farm.fastRespawn and LocalPlayer:GetAttribute("LifeMode") == "infinite" then
-				sustainState.giveUpAt, bossState.last = now, nil -- not a loss against the boss before
-			end
 			Automation.status = "Healing up for " .. bestEntry.name .. "..."
 			return true
 		end
-		-- The trip here loads the map and the ping jumps from 70 to 200 or 450 ms for a few seconds. Toji was hit and finished
-		-- in the first frame at 253 ms and still got away, so let it settle first
-		if pr and S.farm.instaKill and not bossState.swing then
-			if bossState.settleKey ~= bestEntry.key or now - (bossState.settleSeen or -100) > 2 then
-				bossState.settleKey, bossState.settleAt = bestEntry.key, now
-			end
-			bossState.settleSeen = now
-			local ok, ping = pcall(function() return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue() end)
-			-- A grab holds the boss at any ping (v1347: 15 of 16 at 280 to 365 ms), a punch needs the best this server gives
-			if ok then bossState.leastPing = math.min(bossState.leastPing or ping, ping) end
-			if ok and InstaKill.method() == "Punch" and ping > math.max(110, bossState.leastPing * 1.25) and now - bossState.settleAt < 10 then
-				Automation.status = ("Waiting for the ping to settle (%d ms)..."):format(ping)
-				return true
-			end
-			-- With a grab in the hotbar it is worth the wait: it wins fights the first punch alone would lose
-			if wantGrab and not InstaKill.grabReady(now) and now - bossState.settleAt < 20 then
-				Automation.status = "Waiting for the grab to recharge..."
-				return true
-			end
-			bossState.shakyAt = wantGrab and not InstaKill.isSteady(now) and (bossState.shakyAt or now) or nil
-			if bossState.shakyAt and now - bossState.shakyAt < 6 then
-				Automation.status = "Waiting for the connection to calm down..."
-				return true
-			end
-		end
 		if pr then
-			-- Swing first and press while the punch is on its way, so it lands just after the fight has started. Punch and
-			-- press travel the same way, so the ping doesn't matter. A punch that lands first starts the fight as well, but
-			-- often without hurting the boss
-			local weapon = tostring(myChar:GetAttribute("Weapon") or "Fist")
-			local grabbing = wantGrab and InstaKill.grabReady(now) ~= nil or now < InstaKill.grabTill
-			-- These take us to an arena first, or hold us in a scene: a grab from before that hits nothing and is gone for 19 s
-			local arena = InstaKill.method() ~= "Punch" and InstaKill.inArena(bestEntry.name)
-			if grabbing then weapon = "Grab" end
-			local lands = grabbing and InstaKill.GRAB_LANDS or InstaKill.firstPunch(weapon)
-			-- A grab holds on by itself, so it may come a little later. Too early it misses and is gone for 19 s. Started 0.25 to
-			-- 0.4 s before the release 52 of 53 held, at 0.1 to 0.25 s 70 of 75: the boss was already jumping or hitting
-			local pressAfter = grabbing and lands - 0.11 or lands - 0.03 + (InstaKill.punchShift[weapon] or 0)
-			if wRoot and S.farm.instaKill and not arena then
-				local swing = bossState.swing
-				if not swing or swing.key ~= bestEntry.key or now - swing.at > 1.2 then
-					if now - lastM1At < 1 then return true end -- a fresh combo, so it is the first punch again
-					lastM1At = now
-					bossState.swing = { key = bestEntry.key, at = now }
-					InstaKill.punch = not grabbing and { boss = bestEntry.key, weapon = weapon, lands = lands, at = now } or nil
-					if not grabbing then
-						GameAdapter.tapAction("M1", "Default", (wRoot.Position - myHrp.Position).Unit)
-						bossState.busyAt = nil
-					elseif InstaKill.grab(myHrp, wRoot.Position, now) then
-						bossState.busyAt = nil
-					else -- busy for a moment: try the grab again, a punch would waste it. After 3 s the punch has to do
-						bossState.busyAt = bossState.busyAt or now
-						bossState.swing, lastM1At = nil, now - 1
-						if now - bossState.busyAt > 3 then bossState.noGrabTill, bossState.busyAt = now + 5, nil end
-					end
-					return true
-				elseif now - swing.at < pressAfter then
-					return true -- one press only: three in a row lost Mei Mei, Toji and Higuruma on one server, else 2 of 43 failed
-				end
-			end
-			promptAttempts[pr] = nil -- the same prompt comes back with every respawn
+			promptAttempts[pr] = nil
 			if triggerPromptSafe(pr, now) then
 				bossState.swing, bossState.settleKey = nil, nil
-				if InstaKill.punch then InstaKill.punch.promptAt = now end
 				bossState.restKey = wRoot and bestEntry.key or nil
 				bossState.refused = bossState.refused + 1
-				if bossState.refused > 4 then -- it won't have us now: let go of whatever holds us, and try the others first
+				if bossState.refused > 4 then
 					bossState.refused, bossState.restKey, bossState.skipUntil[bestEntry.key] = 0, nil, now + 20
 					GameAdapter.unstick()
 					return true
 				end
 				bossState.opener = { key = bestEntry.key, name = bestEntry.name, at = now }
-				bossState.started, bossState.fight = { key = bestEntry.key, till = now + 40 }, nil -- a cutscene can come first
+				bossState.started, bossState.fight = { key = bestEntry.key, till = now + 40 }, nil
 			end
 			Automation.status = "Challenging " .. bestEntry.name .. "..."
 			return true
 		end
 		sustainState.bossArrivedAt = sustainState.bossArrivedAt or now
-		if now - sustainState.bossArrivedAt < 6 then -- the gate or the challenger loads in after we arrive
+		if now - sustainState.bossArrivedAt < 6 then
 			Automation.status = "Waiting for " .. bestEntry.name
 			return true
 		end
-		-- Nothing to press here: on to the next one, and look again later
 		bossState.skipUntil[bestEntry.key] = now + 60
 		sustainState.bossArrivedAt = nil
 		gojoAsk.misses = 0
 		return false, bestEntry.name .. " can't be started now"
 	end
-
-	-- ========================================================================
-	-- PHONE JOBS, PICKUP CAR BOARDING & FULL 6-KIND MISSION BRAIN (v1301)
-	-- ========================================================================
 	local MISSION_KIND_PRIORITY = {
 		help     = 1,
 		exit     = 2,
@@ -15977,7 +13787,6 @@ do (function()
 		vengeful = 9,
 		curse    = 9,
 	}
-
 	local function getActivePickupCar()
 		if MissionPickupMod and type(MissionPickupMod._cars) == "table" then
 			for _, car in pairs(MissionPickupMod._cars) do
@@ -15991,9 +13800,6 @@ do (function()
 		end
 		return nil
 	end
-
-	-- Reconcile client-side transit / completion flags against authoritative MissionCover, MissionMarkers & MissionWith
-	-- so we NEVER remain stuck on "In transit" after arriving in a job OR after returning to town!
 	local function reconcileMissionTransitState(now)
 		local coverOn = (LocalPlayer:GetAttribute("MissionCover") == true)
 		local hasRun = (LocalPlayer:GetAttribute("MissionWith") ~= nil)
@@ -16012,7 +13818,6 @@ do (function()
 				end
 			end
 		end
-
 		if missionState.traveling and not coverOn then
 			local elapsed = now - (missionState.travelingSince or 0)
 			if mmHasOwn or (not missionState.returning and mmOn and elapsed >= 1.2) or elapsed >= 2.2 then
@@ -16027,7 +13832,6 @@ do (function()
 				end
 			end
 		end
-
 		if missionState.completePending and not coverOn then
 			local cElapsed = now - (missionState.completeSince or 0)
 			if (not mmOn and not hasRun and cElapsed >= 2.5) or cElapsed >= 18.0 then
@@ -16041,7 +13845,6 @@ do (function()
 				end
 			end
 		end
-
 		if missionState.active and not coverOn and not mmOn and not hasRun and getActivePickupCar() == nil then
 			if (now - (missionState.arriveAt or 0)) >= 4.0 then
 				missionState.active = false
@@ -16051,7 +13854,6 @@ do (function()
 			end
 		end
 	end
-
 	local function isInActiveMission()
 		reconcileMissionTransitState(os.clock())
 		if LocalPlayer:GetAttribute("MissionCover") == true or missionState.traveling or missionState.completePending then
@@ -16068,8 +13870,6 @@ do (function()
 		end
 		return false
 	end
-
-	-- Resolve the active MissionKit folder inside Workspace.Locations.<Place> (verified 8/8 Places v1301)
 	local function resolveActiveMissionKit()
 		local job = nil
 		if MissionsMod then
@@ -16115,7 +13915,6 @@ do (function()
 		end
 		return nil, nil, job
 	end
-
 	local function findMissionBossRoomPos(kit)
 		if not kit then return nil end
 		local bossSpots = kit:FindFirstChild("BossSpots")
@@ -16126,7 +13925,6 @@ do (function()
 				end
 			end
 		end
-		-- Fallback: highest Zone box inside MissionKit.Areas (boss arena is always the final zone)
 		local areas = kit:FindFirstChild("Areas")
 		if areas then
 			local bestZone, bestPos = -1, nil
@@ -16143,13 +13941,11 @@ do (function()
 		end
 		return nil
 	end
-
 	local function findMissionPromptNear(targetModel, targetPos, maxRadius)
 		local runId = myMissionRunId()
 		local contractRun = LocalPlayer:GetAttribute("ContractRun")
 		local now = os.clock()
 		local bestPrompt, bestDist = nil, maxRadius or 18
-
 		local function considerPrompt(pr)
 			if not pr or not pr:IsA("ProximityPrompt") or not pr.Enabled then return end
 			if pr:GetAttribute("ShopPrompt") or pr:GetAttribute("ShrinePrompt") or pr:GetAttribute("BountyPrompt") then return end
@@ -16171,16 +13967,14 @@ do (function()
 				bestPrompt = pr
 			end
 		end
-
 		if targetModel and targetModel.Parent then
 			for _, d in ipairs(targetModel:GetDescendants()) do considerPrompt(d) end
 			if bestPrompt then return bestPrompt end
 		end
-
 		local kit, placeFolder = resolveActiveMissionKit()
 		local world = Workspace:FindFirstChild("World")
 		for _, folder in ipairs(present(
-			world and world:FindFirstChild("Missions"), -- items, bodies and people of this very job
+			world and world:FindFirstChild("Missions"),
 			kit and kit:FindFirstChild("Doors"),
 			kit,
 			placeFolder,
@@ -16200,14 +13994,11 @@ do (function()
 		end
 		return bestPrompt
 	end
-
-	-- Find an enabled forward Mission Door / Freight Elevator prompt in the active MissionKit or Locations
 	local function findForwardMissionDoor(kit, placeFolder, myPos, preferNearPos)
 		local runId = myMissionRunId()
 		local contractRun = LocalPlayer:GetAttribute("ContractRun")
 		local now = os.clock()
 		local bestPr, bestPos, bestScore = nil, nil, math.huge
-
 		local function scanContainer(container)
 			if not container then return end
 			for _, d in ipairs(container:GetDescendants()) do
@@ -16247,7 +14038,6 @@ do (function()
 				end
 			end
 		end
-
 		scanContainer(kit and kit:FindFirstChild("Doors"))
 		if not bestPr then scanContainer(placeFolder) end
 		if not bestPr then
@@ -16256,12 +14046,6 @@ do (function()
 		end
 		return bestPr, bestPos
 	end
-
-	-- ========================================================================
-	-- UNIFIED MISSION NAVIGATOR, FSM & OBJECTIVE HANDLERS (v3.1 Rework)
-	-- Single door cooldown (18s), unified carry safe-lift, explicit FSM states,
-	-- and centralized objective progress watchdog.
-	-- ========================================================================
 	local MISSION_CFG = {
 		DOOR_COOLDOWN_SEC   = 18.0,
 		ROUTE_MAX_AGE_SEC   = 18.0,
@@ -16272,9 +14056,7 @@ do (function()
 		STUCK_STAGE2_SEC    = 10.5,
 		PROGRESS_DIST_DELTA = 2.5,
 	}
-
 	local MissionNav = {}
-
 	function MissionNav.resetFsm(stateName, now)
 		local f = missionState.fsm
 		f.state = stateName or "IDLE"
@@ -16285,7 +14067,6 @@ do (function()
 		f.bestDist = math.huge
 		f.stuckStage = 0
 	end
-
 	function MissionNav.trackFsm(stateName, objKind, objKey, dist, now)
 		local f = missionState.fsm
 		local keyChanged = (f.state ~= stateName) or (f.objKind ~= objKind) or (f.objKey ~= objKey)
@@ -16313,7 +14094,6 @@ do (function()
 		end
 		return f.stuckStage
 	end
-
 	function MissionNav.travelTo(myChar, myHrp, destPos, dt, opts)
 		dismountUnderneathIfNeeded(myChar, myHrp)
 		Movement.setFarmDriving(true)
@@ -16322,7 +14102,6 @@ do (function()
 		local yOff = (opts and opts.yOffset) or 2.0
 		Movement.stepTowardPoint(myChar, myHrp, destPos + Vector3.new(0, yOff, 0), spd, dt, lift, nil, opts and opts.walk)
 	end
-
 	function MissionNav.stopAndLand(myChar, myHrp, softLand)
 		dismountUnderneathIfNeeded(myChar, myHrp)
 		Movement.setFarmDriving(false)
@@ -16330,7 +14109,6 @@ do (function()
 			Movement.armSoftLanding(0.5)
 		end
 	end
-
 	function MissionNav.activateDoor(myChar, myHrp, doorPr, doorPos, dt, now, statusPrefix, speedOverride)
 		if not doorPr or not doorPos then return false end
 		local dDoor = (doorPos - myHrp.Position).Magnitude
@@ -16354,8 +14132,7 @@ do (function()
 		Automation.jobSummary = "Job: Riding lift / entering room..."
 		return true
 	end
-
-	local INVASION_RANGE = 1500 -- raid rings and world bosses in town have boss pins too, thousands of studs away
+	local INVASION_RANGE = 1500
 	function MissionNav.findInvasionBossPin()
 		local _, root = GameAdapter.getLocalCharacter()
 		if not MissionMarkers or type(MissionMarkers.Extra) ~= "table" then return nil, nil end
@@ -16370,23 +14147,18 @@ do (function()
 		end
 		return nil, nil
 	end
-
-	-- With teleport the doors don't matter. The place lists every spot something can hide in, and the job
-	-- says which zones belong to this stage, so visit those one by one until something shows itself
 	local SWEEP_STAY_SEC = 1.4
 	local function sweepMissionSpots(myChar, myHrp, dt, now)
 		local kit, _, job = resolveActiveMissionKit()
 		if not kit then return false end
 		local stage = job and type(job.Stages) == "table" and job.Stages[missionState.stage]
 		local zones = stage and type(stage.Zones) == "table" and stage.Zones or nil
-
 		local sweep = missionState.sweep
 		local key = tostring(missionState.jobId) .. ":" .. tostring(missionState.stage)
 		if not sweep or sweep.key ~= key then
 			sweep = { key = key, visited = {}, at = nil }
 			missionState.sweep = sweep
 		end
-
 		local best, bestScore, total = nil, math.huge, 0
 		for _, folderName in ipairs({ "Spots", "BossSpots" }) do
 			local folder = kit:FindFirstChild(folderName)
@@ -16407,7 +14179,6 @@ do (function()
 			return true
 		end
 		if sweep.spot ~= best then sweep.spot, sweep.at = best, nil end
-
 		local dist = (best.Position - myHrp.Position).Magnitude
 		if dist > 8 then
 			MissionNav.travelTo(myChar, myHrp, best.Position, dt, { lift = 0, yOffset = 2.5 })
@@ -16425,16 +14196,12 @@ do (function()
 		Automation.jobSummary = "Job: Searching " .. tostring(stage and stage.Name or "the area")
 		return true
 	end
-
-	-- Navigate to and activate a Mission Door / Freight Elevator when server Route.Via requires room transition
 	local function stepMissionRouteDoor(myChar, myHrp, dt, now)
 		if S.move.travelMode == "Teleport" then return false end
-		-- Never abandon a live curse/boss on our current floor to ride a lift/door (prevents Main City/Undercity lift ping-pong)
 		local floorFoe, floorHrp = scanNearestEnemy(myChar, myHrp.Position, 180, false, now)
 		if floorFoe and floorHrp and math.abs(floorHrp.Position.Y - myHrp.Position.Y) <= MISSION_CFG.FLOOR_DY_MAX then
 			return false
 		end
-
 		local route = missionState.route
 		local viaFromMarkers = false
 		if (not route or not route.ok or not route.via or (now - (route.at or 0)) > MISSION_CFG.ROUTE_MAX_AGE_SEC)
@@ -16448,7 +14215,6 @@ do (function()
 		end
 		if not route or not route.ok or not route.via then return false end
 		if not viaFromMarkers and (now - (route.at or 0)) > MISSION_CFG.ROUTE_MAX_AGE_SEC then return false end
-
 		local doorPos = nil
 		if typeof(route.via) == "Vector3" then
 			doorPos = route.via
@@ -16473,7 +14239,6 @@ do (function()
 			end
 		end
 		if not doorPos then return false end
-
 		local dist = (doorPos - myHrp.Position).Magnitude
 		if dist > 6.0 then
 			MissionNav.travelTo(myChar, myHrp, doorPos, dt, { lift = 0, yOffset = 2.0 })
@@ -16481,7 +14246,6 @@ do (function()
 			Automation.jobSummary = ("Job: Taking door/lift (%dm)"):format(math.floor(dist + 0.5))
 			return true
 		end
-
 		local pr = findMissionPromptNear(nil, doorPos, 20)
 		if not pr then
 			local kit, placeFolder = resolveActiveMissionKit()
@@ -16492,12 +14256,10 @@ do (function()
 		end
 		return false
 	end
-
 	local function collectMissionTargets(myPos)
 		local merged = {}
 		local function addEntry(kind, name, sub, pos, model, sense, tracked, own)
 			if typeof(pos) ~= "Vector3" then return end
-			-- Deduplicate entries pointing to the same spot & kind
 			for _, ex in ipairs(merged) do
 				if ex.kind == kind and (ex.pos - pos).Magnitude < 4.5 then
 					if model and not ex.model then ex.model = model end
@@ -16518,8 +14280,6 @@ do (function()
 				dist    = (pos - myPos).Magnitude,
 			}
 		end
-
-		-- 1. Raw server pins from MissionEvent (includes hidden pin.Sense == true pins & live Model refs!)
 		local okSrv, srvNow = pcall(Workspace.GetServerTimeNow, Workspace)
 		if not okSrv then srvNow = os.time() end
 		for _, pin in ipairs(missionState.rawPins or {}) do
@@ -16532,8 +14292,6 @@ do (function()
 				end
 			end
 		end
-
-		-- 2. Live computed targets from MissionMarkers.State().targets (includes `onward` veil crossings & tracked pin!)
 		if MissionMarkers and type(MissionMarkers.State) == "function" then
 			local okSt, st = pcall(MissionMarkers.State)
 			if okSt and type(st) == "table" and st.on == true and type(st.targets) == "table" then
@@ -16547,8 +14305,6 @@ do (function()
 				end
 			end
 		end
-
-		-- 3. CrowdFight disguised Curse User detection (Missions.luau:1214 -> Disguised == true in World.Entities)
 		local world = Workspace:FindFirstChild("World")
 		local ents = world and world:FindFirstChild("Entities")
 		if ents and missionState.active then
@@ -16561,28 +14317,22 @@ do (function()
 				end
 			end
 		end
-
 		return merged
 	end
-
 	local function stepPickupCar(myChar, myHrp, dt, now)
 		local car = getActivePickupCar()
 		if not car then return false end
-
 		Automation.activeTask = "Phone Jobs"
 		dismountUnderneathIfNeeded(myChar, myHrp)
-
 		if car.boardAt ~= nil then
 			Movement.setFarmDriving(false)
 			Automation.status = "Boarding ride to mission..."
 			Automation.jobSummary = "Ride: Boarding & departing..."
 			return true
 		end
-
 		local parkPos = (car.pin and typeof(car.pin.base) == "Vector3" and car.pin.base)
 			or (car.plan and typeof(car.plan.Park) == "CFrame" and car.plan.Park.Position)
 		if not parkPos then return false end
-
 		local dist = (parkPos - myHrp.Position).Magnitude
 		if dist > 4.8 then
 			Movement.setFarmDriving(true)
@@ -16592,20 +14342,14 @@ do (function()
 			Automation.jobSummary = ("Pickup car %dm away"):format(math.floor(dist + 0.5))
 			return true
 		end
-
-		-- Stand cleanly on the ground inside PickupZone so the server fires PickupEvent("Board") & teleports us!
 		Movement.setFarmDriving(false)
 		Movement.armSoftLanding(0.5)
 		Automation.status = "Standing in pickup circle, departing"
 		Automation.jobSummary = "Inside pickup circle, waiting"
 		return true
 	end
-
-	-- Handler 0: No visible pins while inside an active mission -> floor combat -> roaming boss -> door/lift -> boss room -> sense
 	local function handleMissionScanFallback(myChar, myHrp, dt, now)
 		MissionNav.trackFsm("SCAN_FALLBACK", "NONE", "scan", nil, now)
-
-		-- 1. Prioritize same-floor curse first (260st, |dy| <= 22), then wide Veil-filtered mission scan (1000st)
 		local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, 260, false, now)
 		if foe and fHrp and math.abs(fHrp.Position.Y - myHrp.Position.Y) > MISSION_CFG.FLOOR_DY_MAX then
 			foe = nil
@@ -16618,8 +14362,6 @@ do (function()
 			Automation.jobSummary = "Job: Clearing area curses"
 			return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
 		end
-
-		-- 2. Track roaming Curse User / Invasion boss pins in MissionMarkers.Extra (e.g. Natsu Ogura)
 		local invPos, invName = MissionNav.findInvasionBossPin()
 		if invPos then
 			local dInv = (invPos - myHrp.Position).Magnitude
@@ -16631,10 +14373,7 @@ do (function()
 				return true
 			end
 		end
-
 		if S.move.travelMode == "Teleport" and sweepMissionSpots(myChar, myHrp, dt, now) then return true end
-
-		-- 3. Forward MissionKit Door/Lift OR enter BossSpots room to wake the Final Boss
 		local kit, placeFolder = resolveActiveMissionKit()
 		local bossRoomPos = findMissionBossRoomPos(kit)
 		local doorPr, doorPos = findForwardMissionDoor(kit, placeFolder, myHrp.Position, nil)
@@ -16642,7 +14381,6 @@ do (function()
 			Automation.activeTask = "Phone Jobs"
 			return MissionNav.activateDoor(myChar, myHrp, doorPr, doorPos, dt, now, "Heading to lift / boss door")
 		end
-
 		if bossRoomPos then
 			local dBoss = (bossRoomPos - myHrp.Position).Magnitude
 			if dBoss > 5.0 then
@@ -16662,7 +14400,6 @@ do (function()
 			Automation.jobSummary = "Triggering final boss"
 			return true
 		end
-
 		if (now - lastSenseAt) >= 4.0 then
 			lastSenseAt = now
 			GameAdapter.tapAction("CursedSense")
@@ -16673,8 +14410,6 @@ do (function()
 		Automation.jobSummary = "Job: Scanning area for objective..."
 		return true
 	end
-
-	-- Handler A: Carrying item/body -> fly cleanly over obstacles (lift=24 when >36st) straight to exit van
 	local function handleMissionCarryExtract(myChar, myHrp, target, dist, dt, now)
 		MissionNav.trackFsm("OBJECTIVE", "CARRY_EXTRACT", "exit:" .. target.name, dist, now)
 		if dist > 5.2 then
@@ -16689,8 +14424,6 @@ do (function()
 		Automation.status = "Delivering objective at exit..."
 		return true
 	end
-
-	-- Handler B: Hidden / Masked / Presence target -> approach & tap CursedSense (J)
 	local function handleMissionSenseHidden(myChar, myHrp, target, dist, dt, now)
 		MissionNav.trackFsm("OBJECTIVE", "SENSE_HIDDEN", target.kind .. ":" .. target.name, dist, now)
 		local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, target.pos, 60, false, now)
@@ -16710,8 +14443,6 @@ do (function()
 		Automation.status = "Sensing hidden target: " .. target.name
 		return true
 	end
-
-	-- Handler C: Combat & Boss Wake objectives (`boss`, `curse`, `vengeful`, `seen`)
 	local function handleMissionCombatObjective(myChar, myHrp, target, dist, dt, now)
 		local kind = target.kind
 		local tPos = target.pos
@@ -16729,10 +14460,8 @@ do (function()
 			MissionNav.trackFsm("OBJECTIVE", "COMBAT", kind .. ":" .. target.name, (fHrp.Position - myHrp.Position).Magnitude, now)
 			return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
 		end
-
 		local stuckStage = MissionNav.trackFsm("OBJECTIVE", "BOSS_WAKE", kind .. ":" .. target.name, dist, now)
 		if kind == "boss" then
-			-- If stalled waking a boss, check roaming invasion pin before staying glued to static pin
 			if stuckStage >= 1 then
 				local invPos, invName = MissionNav.findInvasionBossPin()
 				if invPos and (invPos - myHrp.Position).Magnitude > 10.0 then
@@ -16749,7 +14478,6 @@ do (function()
 				end
 			end
 		end
-
 		local enterDist = (kind == "boss") and 4.5 or 7.5
 		if dist > enterDist then
 			MissionNav.travelTo(myChar, myHrp, tPos, dt, { lift = 0, yOffset = 1.8 })
@@ -16758,8 +14486,6 @@ do (function()
 				or ("Hunting %s (%dm)"):format(target.name, math.floor(dist + 0.5))
 			return true
 		end
-
-		-- Touch down on the Boss/Room floor so server room-entry trigger activates the Boss
 		MissionNav.stopAndLand(myChar, myHrp, true)
 		local nearDoor = findMissionPromptNear(target.model, tPos, 18)
 		if nearDoor then
@@ -16790,8 +14516,6 @@ do (function()
 			or ("Searching for " .. target.name .. "...")
 		return true
 	end
-
-	-- Handler D1: Escort Ally detection, protection, revive (`EscortUp`), and PathfindingService guidance
 	local function detectMissionEscort(myHrp, targets)
 		local escortAlly, escortModel = nil, nil
 		local myRun = myMissionRunId()
@@ -16836,18 +14560,15 @@ do (function()
 		end
 		return escortAlly, escortUpPrompt
 	end
-
 	local ESCORT = {
-		LEG         = 150, -- studs planned at once
+		LEG         = 150,
 		LEG_SEC     = 12,
-		SPEED       = 38,  -- allies run at up to 46 (Escort.Follow.RunMost)
+		SPEED       = 38,
 		GAP_WAIT    = 42,
 		GAP_OK      = 22,
 		GAP_FETCH   = 90,
 		WAIT_SEC    = 8,
 	}
-
-	-- Ground point one leg closer to the exit; every failed path turns it a little
 	local escortRay = RaycastParams.new()
 	escortRay.FilterType = Enum.RaycastFilterType.Exclude
 	local function escortLegGoal(myChar, from, exit, fails)
@@ -16859,13 +14580,10 @@ do (function()
 		local hit = Workspace:Raycast(goal + Vector3.new(0, 200, 0), Vector3.new(0, -500, 0), escortRay)
 		return hit and hit.Position or goal
 	end
-
 	local function handleMissionEscort(myChar, myHrp, target, dist, escortAlly, escortUpPrompt, dt, now)
 		local kind = target.kind
 		local tPos = target.pos
 		MissionNav.trackFsm("OBJECTIVE", "ESCORT_ALLY", kind .. ":" .. target.name, dist, now)
-
-		-- 1. Clear only enemies genuinely threatening the ally or blocking our floor (|dy| <= 14)
 		local allyNeedsUp = (kind == "help" or escortUpPrompt ~= nil)
 		local allyScanR = allyNeedsUp and 26 or 32
 		local allyFoe, afHrp, afHp, afMax = scanNearestEnemy(myChar, escortAlly.pos, allyScanR, false, now)
@@ -16882,8 +14600,6 @@ do (function()
 			Automation.jobSummary = "Escort: clearing nearby threat"
 			return true, engageEnemy(myChar, myHrp, allyFoe, afHrp, afHp, afMax, dt, now)
 		end
-
-		-- 2. Revive / get ally up (`EscortUp` / `HelpHold`)
 		if escortUpPrompt then
 			local upPos = Movement.getModelPos(escortUpPrompt.Parent) or escortAlly.pos
 			local upDist = (upPos - myHrp.Position).Magnitude
@@ -16897,24 +14613,18 @@ do (function()
 			Automation.status = "Getting ally back up..."
 			return true, true
 		end
-
-		-- 3. Smooth Ground Pathfinding Escort Guidance when leading ally to exit
 		if kind ~= "exit" then
 			return false, false
 		end
-
 		dismountUnderneathIfNeeded(myChar, myHrp)
 		local ep = missionState.escortPath
 		local gap = escortAlly.dist
-
 		if dist <= 9.5 then
 			MissionNav.stopAndLand(myChar, myHrp, true)
 			Automation.status = ("At exit, waiting for ally (%dm)"):format(math.floor(gap + 0.5))
 			Automation.jobSummary = "Escort: waiting at exit"
 			return true, true
 		end
-
-		-- The ally runs after us but is never pulled along, so wait when they drop back and fetch them if that takes long
 		ep.waiting = gap > (ep.waiting and ESCORT.GAP_OK or ESCORT.GAP_WAIT)
 		if ep.waiting then
 			ep.waitSince = ep.waitSince or now
@@ -16930,8 +14640,6 @@ do (function()
 			return true, true
 		end
 		ep.waitSince = nil
-
-		-- Plan one leg at a time: a path across the whole map fails
 		if not ep.computing and (not ep.wps or ep.idx > #ep.wps or now - ep.at > ESCORT.LEG_SEC) then
 			ep.computing = true
 			ep.at = now
@@ -16945,12 +14653,11 @@ do (function()
 					ep.wps, ep.idx, ep.fails = path:GetWaypoints(), 2, 0
 				else
 					ep.wps, ep.idx = { { Position = from }, { Position = to } }, 2
-					ep.fails = ((ep.fails or 0) + 1) % 5 -- try another direction next time
+					ep.fails = ((ep.fails or 0) + 1) % 5
 				end
 				ep.computing = false
 			end))
 		end
-
 		while ep.wps and ep.wps[ep.idx] and ((ep.wps[ep.idx].Position - myHrp.Position) * Vector3.new(1, 0, 1)).Magnitude <= 4.5 do
 			ep.idx = ep.idx + 1
 		end
@@ -16964,16 +14671,12 @@ do (function()
 		Automation.jobSummary = ("Escort: %dm to go, ally %dm behind"):format(math.floor(dist + 0.5), math.floor(gap + 0.5))
 		return true, true
 	end
-
-	-- Handler D2: Generic interactive objectives (`help`, `body`, `item`, `ally`, `clue`, `search`, `talk`, `onward`, `exit`)
 	local function handleMissionInteract(myChar, myHrp, target, carrying, dt, now)
 		local kind = target.kind
 		local tPos = target.pos
 		local pr = findMissionPromptNear(target.model, tPos, 24) or findMissionPromptNear(target.model, tPos, 55)
 		local prPos = (pr and Movement.getModelPos(pr.Parent)) or tPos
 		local prHold = (pr and tonumber(pr.HoldDuration)) or 0
-
-		-- Clear close attackers before Hold-E interactions (`Seal it`, `BodyLift`, `ItemPrompt`)
 		if not carrying and kind ~= "help" then
 			local clearRadius = (prHold > 0.15 or kind == "item" or kind == "body") and 52 or 22
 			local clearAnchor = (prHold > 0.15) and prPos or myHrp.Position
@@ -16982,12 +14685,9 @@ do (function()
 				return engageEnemy(myChar, myHrp, closeFoe, cfHrp, cfHp, cfMax, dt, now)
 			end
 		end
-
 		local goalPos = (pr and prPos) or tPos
 		local goalDist = (goalPos - myHrp.Position).Magnitude
 		local stuckStage = MissionNav.trackFsm("OBJECTIVE", "INTERACT", kind .. ":" .. target.name, goalDist, now)
-
-		-- Stuck watchdog escalation: if no prompt & stalled >= 5.5s, re-sense & check forward door/lift
 		if not pr and stuckStage >= 1 then
 			if (now - lastSenseAt) >= 3.0 then
 				lastSenseAt = now
@@ -17001,11 +14701,9 @@ do (function()
 				end
 			end
 		end
-
 		local maxReach = pr and math.min((tonumber(pr.MaxActivationDistance) or 8) - 2.0, 4.2)
 			or ((kind == "onward" or kind == "exit") and 4.5 or 5.5)
 		local arriveDist = math.max(maxReach, 3.2)
-
 		if goalDist > arriveDist then
 			local travelSpd = (kind == "exit" and not carrying) and math.min(S.move.tweenSpeed, 44) or S.move.tweenSpeed
 			local travelLift = (carrying and goalDist > MISSION_CFG.CARRY_LIFT_MIN_DIST) and MISSION_CFG.CARRY_SAFE_LIFT or 0
@@ -17013,7 +14711,6 @@ do (function()
 			Automation.status = ("Mission: %s (%dm)"):format(target.name, math.floor(goalDist + 0.5))
 			return true
 		end
-
 		MissionNav.stopAndLand(myChar, myHrp, kind == "onward" or kind == "exit" or prHold > 0.15)
 		if not pr then
 			pr = findMissionPromptNear(target.model, tPos, 24) or findMissionPromptNear(target.model, tPos, 55)
@@ -17028,19 +14725,14 @@ do (function()
 				or ("Interacting: " .. target.name)
 			return true
 		end
-
 		if (kind == "body" or kind == "item" or kind == "ally") and not carrying then
 			GameAdapter.tapAction("Carry")
 		end
 		Automation.status = "Completing objective: " .. target.name
 		return true
 	end
-
-	-- Explicit FSM Dispatcher for Active Phone Missions
 	local function stepActiveMission(myChar, myHrp, dt, now)
 		reconcileMissionTransitState(now)
-
-		-- Gate 1: Transit / MissionCover
 		if LocalPlayer:GetAttribute("MissionCover") == true or missionState.traveling then
 			MissionNav.trackFsm("TRANSIT", nil, missionState.returning and "return" or "depart", nil, now)
 			releaseActivePromptHold()
@@ -17050,8 +14742,6 @@ do (function()
 			Automation.jobSummary = missionState.returning and "In transit back to town..." or "In transit to mission..."
 			return true
 		end
-
-		-- Gate 2: Job Complete Pending Return
 		if missionState.completePending then
 			MissionNav.trackFsm("COMPLETE", nil, "complete", nil, now)
 			releaseActivePromptHold()
@@ -17061,8 +14751,6 @@ do (function()
 			Automation.jobSummary = "Job complete, returning"
 			return true
 		end
-
-		-- Gate 3: Door / Elevator Fade Transition
 		if now < (missionState.doorFadeUntil or 0) then
 			MissionNav.trackFsm("DOOR_FADE", nil, "door_fade", nil, now)
 			releaseActivePromptHold()
@@ -17072,8 +14760,6 @@ do (function()
 			Automation.jobSummary = "Job: Entering next area..."
 			return true
 		end
-
-		-- Gate 4: Active Hold-E Prompt Lock
 		if now < activePromptHoldTo then
 			local hpPr = missionState.activeHoldPrompt
 			if Automation.shouldYieldToDefense(now) or (hpPr and (not hpPr.Parent or not hpPr.Enabled)) then
@@ -17086,15 +14772,11 @@ do (function()
 				return true
 			end
 		end
-
-		-- Gate 5: Server Route.Via Door / Freight Elevator
 		if stepMissionRouteDoor(myChar, myHrp, dt, now) then
 			MissionNav.trackFsm("ROUTE_DOOR", nil, "route_via", nil, now)
 			Automation.activeTask = "Phone Jobs"
 			return true
 		end
-
-		-- Gate 6: Collect & Prioritize Authoritative Mission Targets
 		local targets = collectMissionTargets(myHrp.Position)
 		if #targets == 0 then
 			if not isInActiveMission() then
@@ -17103,17 +14785,14 @@ do (function()
 			end
 			return handleMissionScanFallback(myChar, myHrp, dt, now)
 		end
-
 		Automation.activeTask = "Phone Jobs"
 		local carrying = (myChar:GetAttribute("CarryBox") ~= nil)
 			or (myChar:GetAttribute("MissionItem") ~= nil)
 			or (myChar:GetAttribute("Carrying") ~= nil)
-		-- The van stays marked after the body was dropped on the way, so the body comes first again
 		local bodyDropped = false
 		for _, t in ipairs(targets) do
 			if t.kind == "body" and t.own and not carrying then bodyDropped = true end
 		end
-
 		table.sort(targets, function(a, b)
 			local pa = MISSION_KIND_PRIORITY[a.kind] or 10
 			local pb = MISSION_KIND_PRIORITY[b.kind] or 10
@@ -17128,12 +14807,10 @@ do (function()
 			if a.tracked ~= b.tracked then return a.tracked end
 			return a.dist < b.dist
 		end)
-
 		local target = targets[1]
 		local kind = target.kind
 		local dist = (target.pos - myHrp.Position).Magnitude
 		Automation.jobSummary = ("%s (%dm)"):format(target.name, math.floor(dist + 0.5))
-
 		if carrying and kind == "exit" then
 			return handleMissionCarryExtract(myChar, myHrp, target, dist, dt, now)
 		end
@@ -17143,7 +14820,6 @@ do (function()
 		if kind == "boss" or kind == "curse" or kind == "vengeful" or kind == "seen" then
 			return handleMissionCombatObjective(myChar, myHrp, target, dist, dt, now)
 		end
-
 		if not carrying then
 			local escortAlly, escortUpPrompt = detectMissionEscort(myHrp, targets)
 			if escortAlly then
@@ -17151,23 +14827,16 @@ do (function()
 				if handled then return res end
 			end
 		end
-
 		return handleMissionInteract(myChar, myHrp, target, carrying, dt, now)
 	end
-
 	local function stepPhoneJobs(myChar, myHrp, dt, now, allowWaitingFallback)
-		-- 1. Waiting / boarding MissionPickup car takes absolute priority!
 		if stepPickupCar(myChar, myHrp, dt, now) then
 			MissionNav.trackFsm("PICKUP_CAR", nil, "pickup", nil, now)
 			return true
 		end
-
-		-- 2. Active mission (transit, objectives, dialogue, extraction)
 		if isInActiveMission() then
 			return stepActiveMission(myChar, myHrp, dt, now)
 		end
-
-		-- 3. Phone ringing / talking right now -> yield briefly while CallAction answers
 		local callState = LocalPlayer:GetAttribute("MissionCall")
 		if callState == "ringing" or callState == "talking" then
 			MissionNav.trackFsm("RINGING", nil, tostring(callState), nil, now)
@@ -17177,8 +14846,6 @@ do (function()
 			Automation.jobSummary = "Phone: " .. tostring(callState)
 			return true
 		end
-
-		-- 4. Clock in on Jujutsu Tech phone app so Ijichi dispatches a job (Phone.luau)
 		local realPhoneState = tostring(LocalPlayer:GetAttribute("PhoneState") or missionState.phoneState or "off")
 		local phoneNote = tostring(missionState.phoneNote or "")
 		if realPhoneState == "off" and phoneNote:lower():find("vouch", 1, true) then
@@ -17186,7 +14853,6 @@ do (function()
 			Automation.jobSummary = "Phone blocked: needs Grade vouch"
 			return false, "Grade vouch required before Phone Jobs"
 		end
-
 		if realPhoneState ~= "waiting" and (now - lastMissionDoneAt) >= 1.8 and (now - lastPhoneClockAt) >= 8.5 then
 			lastPhoneClockAt = now
 			local phoneRem = getRemote("Phone", "RemoteEvent")
@@ -17197,11 +14863,9 @@ do (function()
 		MissionNav.trackFsm("CLOCK_IN", nil, realPhoneState, nil, now)
 		Automation.jobSummary = (realPhoneState == "waiting") and "Clocked in, waiting for call"
 			or ((phoneNote ~= "") and ("Phone: " .. phoneNote:sub(1, 44)) or "Clocking in on phone...")
-
 		if not allowWaitingFallback then
 			return false, "Waiting for phone call"
 		end
-
 		if S.farm.jobWaitEnemies == true then
 			local waitEnemy, wHrp, wHp, wMax = scanNearestEnemy(myChar, myHrp.Position, 160, false, now)
 			if waitEnemy and wHrp then
@@ -17214,15 +14878,11 @@ do (function()
 		Automation.status = "Waiting for next call"
 		return true
 	end
-
-	-- Boss lairs, which also count as heavy ground
 	local LAIRS = {
 		["The Depths"] = true, ["The Great Stair"] = true, ["The Throne"] = true, ["The Deep Seam"] = true,
 		["The Cave"] = true, ["The Old Mine"] = true, ["The Black Market"] = true,
 	}
-	local GROUND_WAIT_SEC = 6.0 -- curses appear a few seconds after we arrive
-
-	-- Highest negativity first. Low levels stay near 0.6, where Grade 4 to 3 curses live
+	local GROUND_WAIT_SEC = 6.0
 	local function pickCursedGround(myPos, now)
 		local titan = ReplicatedStorage:FindFirstChild("Titan")
 		local negFolder = titan and titan:FindFirstChild("NegativityState")
@@ -17245,22 +14905,18 @@ do (function()
 		end
 		return bestName, bestAnchor
 	end
-
 	local function stepCursedGrounds(myChar, myHrp, dt, now)
-		-- Kill any live curse already close to us before moving on
 		local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, 220, "none", now)
 		if foe and fHrp then
 			sustainState.groundSince = nil
 			return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
 		end
-
 		local name, anchor = sustainState.groundName, sustainState.groundAnchor
 		if not name or now < (sustainState.emptyGrounds[name] or 0) then
 			name, anchor = pickCursedGround(myHrp.Position, now)
 			sustainState.groundName, sustainState.groundAnchor, sustainState.groundSince = name, anchor, nil
 		end
 		if not name then return false, "No high-heat cursed ground" end
-
 		local flat = Vector3.new(anchor.X - myHrp.Position.X, 0, anchor.Z - myHrp.Position.Z).Magnitude
 		if flat > 60 then
 			dismountUnderneathIfNeeded(myChar, myHrp)
@@ -17279,8 +14935,6 @@ do (function()
 		sustainState.groundName = nil
 		return true
 	end
-
-	-- All 16 story quest step kinds and grade trials (Story/Quests.luau). Clan work and new offers live in 09b
 	local function stepStoryQuest(myChar, myHrp, myHum, dt, now, questId)
 		if now < activePromptHoldTo then
 			local hpPr = missionState.activeHoldPrompt
@@ -17293,26 +14947,17 @@ do (function()
 				return true
 			end
 		end
-
-		-- 2. Active Story Quests & Grade Trials (ALL 16 step kinds: bring/gather, search, residue, talk, report, veil, lower, take, go, stay, curse, lurk, hold, boss, hunt, raid)
-		-- Never the arrow's own mode setting, which can point at quest givers instead
 		local pin = Movement.resolvePrimaryQuestPin(myHrp.Position, "Active Quest & Mission", questId)
 		if not pin or typeof(pin.pos) ~= "Vector3" then
 			return false, "No active quest pin"
 		end
-
 		local qKind = tostring(pin.kind or "onward")
 		local qData = type(pin.qData) == "table" and pin.qData or nil
 		local carrying = (myChar:GetAttribute("CarryBox") ~= nil) or (myChar:GetAttribute("StoryCarry") ~= nil)
-
-		-- World bosses wander into quest areas; only fight one when the step asks for it
 		local bossFilter = (qKind ~= "boss") and "none" or false
-
-		-- 2A. Raid Quest Step
 		if qKind == "raid" then
 			return stepWaveRaids(myChar, myHrp, myHum, dt, now, questId == "awk4" and "ton" or nil)
 		end
-		-- Naoya stands there until somebody challenges him, so the boss farm takes this one, whatever bosses are picked
 		if qKind == "boss" and questId == "awk4" then
 			Automation.questBoss = "naoya"
 			local ok, ran, why = pcall(stepBossFarm, myChar, myHrp, dt, now)
@@ -17320,24 +14965,17 @@ do (function()
 			if not ok then error(ran, 0) end
 			return ran, why
 		end
-
-		-- 2A2. Exorcise curses anywhere: the step has no place of its own
 		if qKind == "hunt" then
 			return stepCursedGrounds(myChar, myHrp, dt, now)
 		end
-
-		-- 2B. Gather / Bring Materials (Mushrooms, Herbs, Bamboo, Stone, Ice, Wood)
 		if qKind == "gather" or qKind == "gather_stream" then
 			local gPr = (pin.gatherPrompt and pin.gatherPrompt.Parent and pin.gatherPrompt.Enabled) and pin.gatherPrompt or nil
 			local gPos = (gPr and Movement.getModelPos(gPr.Parent)) or pin.pos
 			local distG = (gPos - myHrp.Position).Magnitude
-
-			-- Self-defend only if an enemy is right on top of us
 			local nearFoe, nfHrp, nfHp, nfMax = scanNearestEnemy(myChar, myHrp.Position, 22, bossFilter, now)
 			if nearFoe and nfHrp then
 				return engageEnemy(myChar, myHrp, nearFoe, nfHrp, nfHp, nfMax, dt, now)
 			end
-
 			local reachG = gPr and math.min((tonumber(gPr.MaxActivationDistance) or 10) - 2.0, 4.5) or 18.0
 			if distG > math.max(reachG, 3.5) then
 				dismountUnderneathIfNeeded(myChar, myHrp)
@@ -17346,7 +14984,6 @@ do (function()
 				Automation.status = ("%s (%dm)"):format(tostring(pin.sub or pin.title or "Gathering"), math.floor(distG + 0.5))
 				return true
 			end
-
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			Movement.setFarmDriving(false)
 			if gPr then
@@ -17357,8 +14994,6 @@ do (function()
 			Automation.status = "Scanning " .. tostring((qData and qData.w) or "woods") .. " for materials..."
 			return true
 		end
-
-		-- 2C. Veil Raise / Lower Quest Steps (Story/Quests.luau:295-331)
 		if qKind == "veil" or qKind == "lower" then
 			local dV = (pin.pos - myHrp.Position).Magnitude
 			if qKind == "veil" and dV > 12.0 then
@@ -17371,7 +15006,6 @@ do (function()
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			Movement.setFarmDriving(false)
 			local curCe = tonumber(myChar:GetAttribute("CursedEnergy") or LocalPlayer:GetAttribute("CursedEnergy")) or 100
-			-- Cursed Sense from the trail before this one drains energy faster than charging fills it, and blocks the charge
 			if qKind == "veil" and LocalPlayer:GetAttribute("CursedSensing") == true then
 				stopChargingCe()
 				if now - lastSenseAt >= 1.5 then
@@ -17381,8 +15015,6 @@ do (function()
 				Automation.status = "Turning Cursed Sense off for the Veil..."
 				return true
 			end
-			-- The chant decides whether the veil goes up. Pressing Veil or Charge again meanwhile breaks it, and right after it
-			-- would lower the veil again
 			if qKind == "veil" then
 				Minigames.questVeilAt = now
 				local chanting = Minigames.activeChantToken ~= nil or LocalPlayer:GetAttribute("InVeilChant") ~= nil
@@ -17395,7 +15027,6 @@ do (function()
 				end
 			end
 			if qKind == "veil" and LocalPlayer:GetAttribute("Energy") ~= "none" and curCe < 42 then
-				-- A press the game ignored still counts as held: let go and press again
 				if LocalPlayer:GetAttribute("CursedCharging") == true or not chargingCeNow then
 					sustainState.veilChargeAt = now
 				elseif now - (sustainState.veilChargeAt or now) > 1.5 then
@@ -17416,19 +15047,14 @@ do (function()
 			Automation.status = (qKind == "veil") and "Casting Veil..." or "Lowering Veil..."
 			return true
 		end
-
-		-- 2D. Residue / Footprint Trail Step -> Keep CursedSense (J) active while following trail!
 		if qKind == "trail" or qKind == "residue" then
 			if LocalPlayer:GetAttribute("CursedSensing") ~= true and (now - lastSenseAt) >= 2.5 then
 				lastSenseAt = now
 				GameAdapter.tapAction("CursedSense")
 			end
-			-- Standing at the last mark finishes the step, seen live on v1328
 			local last = S.move.travelMode == "Teleport" and qData and type(qData.tr) == "table" and qData.tr[#qData.tr]
 			if last then pin.pos = Vector3.new(last[1], last[2], last[3]) end
 		end
-
-		-- 2E. Combat Quest Steps (`curse`, `lurk`, `hold`, `boss`, `hunt`)
 		local isCombatStep = (qKind == "curse" or qKind == "lurk" or qKind == "hold" or qKind == "boss" or qKind == "hunt")
 		local d = (pin.pos - myHrp.Position).Magnitude
 		if not carrying then
@@ -17438,7 +15064,7 @@ do (function()
 				if foe and fHrp then
 					return engageEnemy(myChar, myHrp, foe, fHrp, fHp, fMax, dt, now)
 				end
-			elseif d <= 45 or S.move.travelMode ~= "Teleport" then -- further away, leaving is quicker than fighting
+			elseif d <= 45 or S.move.travelMode ~= "Teleport" then
 				local closeR = (qKind == "go" or qKind == "stay") and 42 or 20
 				local foe, fHrp, fHp, fMax = scanNearestEnemy(myChar, myHrp.Position, closeR, bossFilter, now)
 				if foe and fHrp then
@@ -17446,7 +15072,6 @@ do (function()
 				end
 			end
 		end
-
 		local arriveDist = (qKind == "talk" or qKind == "report" or qKind == "lead" or qKind == "search" or qKind == "take" or qKind == "item") and 5.2 or 8.0
 		if d > arriveDist then
 			dismountUnderneathIfNeeded(myChar, myHrp)
@@ -17455,18 +15080,14 @@ do (function()
 			Automation.status = ("Quest: %s (%dm)"):format(tostring(pin.title or "Objective"), math.floor(d + 0.5))
 			return true
 		end
-
 		dismountUnderneathIfNeeded(myChar, myHrp)
 		Movement.setFarmDriving(false)
 		Movement.armSoftLanding(0.5)
-
 		if (qKind == "talk" or qKind == "report" or qKind == "lead") and pin.personId then
 			Automation.status = "Talking to " .. tostring(pin.title or "quest target")
 			ClientCtx.SideQuests.talk(pin.personId)
 			return true
 		end
-
-		-- 2F. Clues and quest items are both taken with "search"; an item lying around carries its id itself
 		local searchId = qKind == "search" and qData and type(qData.pr) == "table" and qData.pr.sid or nil
 		local items = Workspace:FindFirstChild("StoryCarry")
 		for _, item in ipairs(items and items:GetChildren() or {}) do
@@ -17486,8 +15107,6 @@ do (function()
 				return true
 			end
 		end
-
-		-- 2G. Trigger StorySearch / StoryTalk / StoryQuestTalk / StoryCarry prompts
 		for _, container in ipairs(present(Workspace:FindFirstChild("StoryCarry"), Workspace:FindFirstChild("StoryPeople"), Workspace:FindFirstChild("StoryClient"), Workspace:FindFirstChild("World"))) do
 			if container then
 				for _, desc in ipairs(container:GetDescendants()) do
@@ -17505,7 +15124,6 @@ do (function()
 				end
 			end
 		end
-
 		if isCombatStep or qKind == "go" or qKind == "stay" then
 			Automation.status = (qKind == "hold" or qKind == "stay")
 				and ("Holding area: " .. tostring(pin.title or "Quest"))
@@ -17514,8 +15132,6 @@ do (function()
 		end
 		return false, "Quest objective waiting"
 	end
-
-	-- What 09b needs from this file
 	Automation.kit = {
 		remote    = getRemote,
 		running   = function() return isFarmRunning() and not ClientCtx.StaffPaused end,
@@ -17543,51 +15159,37 @@ do (function()
 			return true
 		end,
 	}
-
-	-- ========================================================================
-	-- MAIN AUTOMATION HEARTBEAT COORDINATOR (ORDERED COOLDOWN PRIORITY QUEUE)
-	-- ========================================================================
 	regConn(RunService.Heartbeat:Connect(function(dt)
 		if not isAliveEpoch() then return end
-		ClientCtx.elevateThread() -- EC-001
-
+		ClientCtx.elevateThread()
 		local now = os.clock()
 		local myChar, myHrp, myHum = GameAdapter.getLocalCharacter()
-
-		-- Keep Raid sub-tab status fresh & run independent Auto Skip Wave during Raid rest phases
 		Automation.raidSummary = RaidHelper.formatSummary()
 		if not ClientCtx.StaffPaused and ClientCtx.PlaceRole ~= "menu" then
 			RaidHelper.stepAutoSkip(now)
 		end
-
-		-- Auto Simple Domain runs whenever Auto Parry or any Auto Farm is active
 		local farmOn = isFarmRunning()
 		if myChar and myHrp and (S.parry.enabled or farmOn) and not ClientCtx.StaffPaused then
 			checkAutoSimpleDomain(myChar, myHrp.Position, now)
 		end
-
 		if Automation.unlockingShrine then
 			return
 		end
-
-		if ClientCtx.StaffPaused then -- EC-093
+		if ClientCtx.StaffPaused then
 			haltAllAutomation("Paused (Moderator in server)")
-			InstaKill.status = "Paused (Moderator in server)"
+			Assist.status = "Paused (Moderator in server)"
 			return
 		end
-		if ClientCtx.PlaceRole == "menu" then -- EC-007
+		if ClientCtx.PlaceRole == "menu" then
 			haltAllAutomation("Waiting to enter game...")
-			InstaKill.status = "Waiting to enter game..."
+			Assist.status = "Waiting to enter game..."
 			return
 		end
-		if ClientCtx.PlaceRole == "ranked" then -- EC-008
+		if ClientCtx.PlaceRole == "ranked" then
 			haltAllAutomation("Disabled in Ranked PvP")
-			InstaKill.status = "Disabled in Ranked PvP"
+			Assist.status = "Disabled in Ranked PvP"
 			return
 		end
-
-		-- Standalone + Auto Farm Insta Kill runs every Heartbeat in PvE gameplay
-
 		setShortCutscenes(farmOn and S.farm.autoBoss == true)
 		local stalled = stepStallGuard(now, farmOn and S.farm.autoBoss == true)
 		if stalled then
@@ -17604,7 +15206,6 @@ do (function()
 			Automation.status = goneStatus
 			return
 		end
-
 		if not farmOn and not S.farm.autoStats then
 			if Movement.farmDriving or chargingCeNow or shrineKneelOwned or underneathActive then
 				haltAllAutomation("Idle")
@@ -17613,28 +15214,24 @@ do (function()
 			Automation.queueNote = "Auto Farm off"
 			return
 		end
-		if not myChar or not myHrp or not myHum then -- EC-009, QoL #5
+		if not myChar or not myHrp or not myHum then
 			Movement.setFarmDriving(false)
 			stopChargingCe()
 			underneathActive = false
 			Automation.status = "Waiting for character respawn..."
 			return
 		end
-
-		-- Respect manual typing, dialogue, cutscenes, MissionCover car rides & manual Fly/Fast Travel
-		-- Aina talks whenever there's news at a shrine. Points can be spent meanwhile, and standing up ends her scene
 		local ainaTalking = LocalPlayer:GetAttribute("Kneeling") ~= nil and LocalPlayer:GetAttribute("StoryScene") == "aina"
 		if UserInputService:GetFocusedTextBox() ~= nil
 			or (LocalPlayer:GetAttribute("StoryScene") ~= nil and not ainaTalking)
 			or LocalPlayer:GetAttribute("InCutscene") == true
-			or (myChar:GetAttribute("HeldAt") ~= nil and LocalPlayer:GetAttribute("Kneeling") == nil) -- a shrine holds us too
+			or (myChar:GetAttribute("HeldAt") ~= nil and LocalPlayer:GetAttribute("Kneeling") == nil)
 			or Movement.isManualOverrideActive()
 		then
 			Movement.setFarmDriving(false)
 			stopChargingCe()
 			return
 		end
-
 		if LocalPlayer:GetAttribute("InDialogue") == true and not ainaTalking then
 			Movement.setFarmDriving(false)
 			stopChargingCe()
@@ -17646,8 +15243,6 @@ do (function()
 						tapKeyCodeSafe(Enum.KeyCode.E)
 					end
 				else
-					-- Quests talk without this window, so whatever opened only needs closing.
-					-- Q closes it, except on a menu where something has to be asked first
 					Automation.status = "Closing dialogue..."
 					if (now - (sustainState.lastStoryDiagAt or 0)) >= 0.45 then
 						sustainState.lastStoryDiagAt = now
@@ -17658,9 +15253,7 @@ do (function()
 			end
 			return
 		end
-
 		reconcileMissionTransitState(now)
-
 		if LocalPlayer:GetAttribute("MissionCover") == true then
 			releaseActivePromptHold()
 			dismountUnderneathIfNeeded(myChar, myHrp)
@@ -17670,9 +15263,6 @@ do (function()
 			Automation.jobSummary = "In transit (MissionCover active)"
 			return
 		end
-
-		-- If attacked while kneeling at a Shrine, stand up immediately so Auto Parry can defend (EC-079).
-		-- Also auto-exit Shrine if stuck kneeling after a "Kneel at a shrine" quest or stalled AutoStats session!
 		if LocalPlayer:GetAttribute("Kneeling") ~= nil then
 			if sustainState.kneelSeenAt == 0 then
 				sustainState.kneelSeenAt = now
@@ -17695,11 +15285,6 @@ do (function()
 		else
 			sustainState.kneelSeenAt = 0
 		end
-
-		-- 1. Optional Low-HP Underground Breather (< 35% -> 70% HP) + Auto Bandage (S.farm.lowHpSafe)
-		--    Stays ~14 studs underground and ~24 studs offset (~28st total): unreachable by melee/AoE/poison
-		--    while remaining WELL INSIDE boss aggro/leash radius so boss HP never resets, and holds still
-		--    at the pocket so Bandaging & natural HP regen are never interrupted!
 		local hpPct = (myHum.Health / math.max(myHum.MaxHealth, 1)) * 100
 		if farmOn and S.farm.lowHpSafe == true and myHum.Health > 0 then
 			if hpPct < 35 then
@@ -17745,7 +15330,6 @@ do (function()
 				myHrp.AssemblyLinearVelocity = Vector3.zero
 				myHrp.AssemblyAngularVelocity = Vector3.zero
 				Movement.armSoftLanding(0.5)
-
 				local knocked = (myChar:GetAttribute("KnockedDown") == true)
 				if not knocked and (now - lastBandageAt) >= 8.0 then
 					lastBandageAt = now
@@ -17761,8 +15345,6 @@ do (function()
 			lowHpRetreating = false
 			sustainState.retreatAnchor = nil
 		end
-
-		-- 2. Post-Kill / Nearby Loot, Cursed Orb & Yen Sweep (skipped if carrying mission item/body!)
 		local carryingNow = (myChar:GetAttribute("CarryBox") ~= nil)
 			or (myChar:GetAttribute("MissionItem") ~= nil)
 			or (myChar:GetAttribute("Carrying") ~= nil)
@@ -17773,7 +15355,7 @@ do (function()
 			if lPrompt and lPos and (not inRaidLoot or RaidHelper.isPointInArena(lPos, false, now)) then
 				stopChargingCe()
 				dismountUnderneathIfNeeded(myChar, myHrp)
-				local maxReach = math.min((tonumber(lPrompt.MaxActivationDistance) or 10) - 1.5, 7.5) -- EC-046
+				local maxReach = math.min((tonumber(lPrompt.MaxActivationDistance) or 10) - 1.5, 7.5)
 				if lDist > math.max(maxReach, 3.5) then
 					Movement.setFarmDriving(true)
 					local targetLootPos = lPos + Vector3.new(0, 2.4, 0)
@@ -17789,18 +15371,12 @@ do (function()
 				return
 			end
 		end
-
-		-- 3. Shrine Auto-Stats when out of combat & threshold met (EC-071..EC-080)
 		if S.farm.autoStats and not RaidHelper.isActive() and not isInActiveMission() and getActivePickupCar() == nil then
 			if runShrineStatSession(myChar, myHrp, dt, now) then
 				stopChargingCe()
 				return
 			end
 		end
-
-		-- 3B. Auto-Vouch for School-Route Grade Promotion when GradeExp is 100% full
-		--     Uses GuideNext JSON pin first (works even when the marked Kaisen NPC is streamed out!),
-		--     falling back to live Workspace.World.Entities scan.
 		local phoneVouchBlocked = tostring(missionState.phoneNote or ""):lower():find("vouch", 1, true) ~= nil
 		if farmOn and not S.farm.autoHeavenly and not RaidHelper.isActive() and not isInActiveMission() and getActivePickupCar() == nil
 			and (phoneVouchBlocked or not Movement.isLocalInCombat(myChar))
@@ -17828,7 +15404,6 @@ do (function()
 				if type(prm) == "table" and not needVouch then missionState.phoneNote = nil end
 				if needVouch then
 					local bestId, bestPos, bestD, bestLabel = nil, nil, math.huge, "Sorcerer"
-					-- Priority 1: GuideNext JSON pin (exact world Vector3 + kaisenId even when streamed out!)
 					local rawGuide = LocalPlayer:GetAttribute("GuideNext")
 					if type(rawGuide) == "string" and rawGuide ~= "" then
 						local okG, decG = pcall(HttpService.JSONDecode, HttpService, rawGuide)
@@ -17853,8 +15428,6 @@ do (function()
 							end
 						end
 					end
-
-					-- Priority 2: Streamed-in Kaisen NPC in Workspace.World.Entities
 					local gradeNumMap = { ["Grade 4"] = 1, ["Grade 3"] = 2, ["Grade 2"] = 3, ["Semi-Grade 1"] = 4, ["Grade 1"] = 5, ["Special Grade"] = 6 }
 					local minG = gradeNumMap[tostring(type(prm) == "table" and prm.Min or "")] or 4
 					local world = Workspace:FindFirstChild("World")
@@ -17879,7 +15452,6 @@ do (function()
 							end
 						end
 					end
-
 					if bestPos then
 						dismountUnderneathIfNeeded(myChar, myHrp)
 						if bestD > 9.5 then
@@ -17892,7 +15464,7 @@ do (function()
 							Movement.setFarmDriving(false)
 							Automation.status = "Requesting Grade vouch..."
 							vouchState.arrivedAt = vouchState.arrivedAt or now
-							if now - vouchState.arrivedAt >= 0.6 then -- the server needs to see us standing there
+							if now - vouchState.arrivedAt >= 0.6 then
 								ClientCtx.SideQuests.askKaisen(bestId, function(choices, picked)
 									for _, choice in ipairs(choices) do
 										if choice.Option == "vouch" and not picked.vouch then return "vouch" end
@@ -17915,7 +15487,6 @@ do (function()
 				vouchState.promoCache = nil
 			end
 		end
-
 		if not farmOn then
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			Movement.setFarmDriving(false)
@@ -17925,9 +15496,6 @@ do (function()
 			Automation.queueNote = "Auto Farm off"
 			return
 		end
-
-		-- 4. Out-of-combat Sustain: Auto Charge CE (with anti-stall timeout) & Auto Eat
-		-- Only skills spend it; quests that need a veil charge on their own
 		local usesCe = false
 		for _, on in pairs(S.farm.skills) do usesCe = usesCe or on == true end
 		if usesCe and LocalPlayer:GetAttribute("Energy") ~= "none" and getActivePickupCar() == nil then
@@ -17963,15 +15531,12 @@ do (function()
 				end
 			end
 		end
-
 		if ClientCtx.SideQuests.stepFood(myChar, myHrp, dt, now, not RaidHelper.isActive() and not isInActiveMission() and getActivePickupCar() == nil) then
 			return
 		end
 		if not RaidHelper.isActive() and not isInActiveMission() and ClientCtx.RerollFarm.errand(myChar, myHrp, dt, now) then
 			return
 		end
-
-		-- 5. Sticky Instance Commitment (never abandon an active Raid, Pickup Car, or Phone Mission!)
 		if RaidHelper.isActive() then
 			Automation.activeTask = "Raids"
 			Automation.queueNote = "Sticky: Finishing active Raid"
@@ -17984,8 +15549,6 @@ do (function()
 			stepPhoneJobs(myChar, myHrp, dt, now, true)
 			return
 		end
-
-		-- The Heavenly Restriction chapters go before everything else
 		local heavenlyWait = nil
 		if S.farm.autoHeavenly then
 			local ranH, whyH = ClientCtx.SideQuests.stepHeavenly(myChar, myHrp, myHum, dt, now)
@@ -17995,8 +15558,6 @@ do (function()
 			end
 			heavenlyWait = whyH
 		end
-
-		-- 6A. Dedicated Standalone Mode (when Priority Queue toggle is OFF, run dedicated tab toggles directly!)
 		if not S.farm.enabled then
 			local skippedDirect = { heavenlyWait }
 			bossState.allDown = false
@@ -18025,7 +15586,6 @@ do (function()
 				end
 			end
 			if S.farm.autoPhoneJobs then
-				-- Stay clocked in and do side quests until the phone rings
 				if stepPhoneJobs(myChar, myHrp, dt, now, not S.farm.autoClanQuests) then
 					Automation.queueNote = "Direct: Phone Jobs"
 					return
@@ -18040,7 +15600,6 @@ do (function()
 					skippedDirect[#skippedDirect + 1] = rsn
 				end
 			end
-
 			if bossState.allDown and #skippedDirect == 1 and bossState.waitSafely(myChar, myHrp, dt, now) then
 				Automation.activeTask = "Boss Farm"
 				Automation.queueNote = "Direct: Boss Farm"
@@ -18060,12 +15619,9 @@ do (function()
 			Automation.status = (#skippedDirect > 0) and ("Waiting (" .. skippedDirect[1] .. ")...") or "Waiting for next target..."
 			return
 		end
-
-		-- 6B. Ordered Cooldown-Aware Priority Queue (Priority 1 -> Priority 5)
 		local prioList = type(S.farm.priority) == "table" and S.farm.priority or { "Boss Farm", "Phone Jobs", "Raids" }
 		local skippedNotes = {}
 		local phoneFallbackIndex = nil
-
 		for idx = 1, 5 do
 			local taskName = tostring(prioList[idx] or "None")
 			if taskName ~= "None" and taskName ~= "" then
@@ -18073,7 +15629,6 @@ do (function()
 				if taskName == "Boss Farm" then
 					ran, skipReason = stepBossFarm(myChar, myHrp, dt, now)
 				elseif taskName == "Phone Jobs" then
-					-- Pass allowWaitingFallback=false on first pass so lower-priority instant tasks can run while waiting for a call!
 					ran, skipReason = stepPhoneJobs(myChar, myHrp, dt, now, false)
 					if not ran then
 						phoneFallbackIndex = phoneFallbackIndex or idx
@@ -18084,7 +15639,7 @@ do (function()
 					if not ran then skipReason = "Raid not ready" end
 				elseif taskName == "Wanted Bounties" then
 					ran, skipReason = ClientCtx.SideQuests.stepBounty(myChar, myHrp, myHum, dt, now)
-				elseif taskName == "Side Quests" or taskName == "Clan & Quests" then -- the old name lives on in saved configs
+				elseif taskName == "Side Quests" or taskName == "Clan & Quests" then
 					ran, skipReason = ClientCtx.SideQuests.step(myChar, myHrp, myHum, dt, now)
 				elseif taskName == "Cursed Grounds" then
 					Automation.activeTask = "Cursed Grounds"
@@ -18098,7 +15653,6 @@ do (function()
 						skipReason = "No enemies nearby"
 					end
 				end
-
 				if ran then
 					if #skippedNotes > 0 then
 						Automation.queueNote = ("%s -> P%d: %s"):format(skippedNotes[1], idx, taskName)
@@ -18111,8 +15665,6 @@ do (function()
 				end
 			end
 		end
-
-		-- If Phone Jobs is in the queue and clocked in, run its waiting-for-call loop cleanly
 		if phoneFallbackIndex ~= nil then
 			if stepPhoneJobs(myChar, myHrp, dt, now, true) then
 				Automation.queueNote = (#skippedNotes > 0)
@@ -18121,8 +15673,6 @@ do (function()
 				return
 			end
 		end
-
-		-- Self-defense fallback: clear any aggroed enemy nearby while all queued tasks are on cooldown
 		local aggroFoe, aHrp, aHp, aMax = scanNearestEnemy(myChar, myHrp.Position, 85, "none", now)
 		if aggroFoe and aHrp then
 			Automation.activeTask = "Self-Defense"
@@ -18130,7 +15680,6 @@ do (function()
 			engageEnemy(myChar, myHrp, aggroFoe, aHrp, aHp, aMax, dt, now)
 			return
 		end
-
 		dismountUnderneathIfNeeded(myChar, myHrp)
 		Movement.setFarmDriving(false)
 		Automation.activeTask = "Idle"
@@ -18138,56 +15687,34 @@ do (function()
 		Automation.status = (#skippedNotes > 0) and ("Waiting (" .. skippedNotes[1] .. ")...") or "Scanning for next activity target..."
 	end))
 end)() end
-
--- ============================================================================
--- FLUFFY (CALAMITY) - 09b SIDE QUESTS
--- Titan/Pay.luau pays each activity as a share of a whole level: job 0.95, story quest 0.80,
--- clan work 0.70, bounty 0.40, curse kill 0.065. So this takes story quests while any are on offer,
--- then NPC bounties, then keeps asking the clan for work, which never runs out.
---
---   Side.step()       finish what is active, otherwise fetch the next one
---   Side.talk()       hold a story conversation and pick the answer that moves the quest on
---   Side.askKaisen()  the same for the wandering NPCs, who hand out clan work
---   Side.stepBounty() take a wanted poster and hunt that NPC down
---   Side.stepHeavenly() "Half a Restriction", the four chapters that finish a Heavenly Restriction
---
--- The server refuses clan work while a story quest is active, so only one runs at a time.
--- ============================================================================
 local Side = { status = "Idle", done = 0, xp = 0, startedAt = os.clock() }
 ClientCtx.SideQuests = Side
-
 do (function()
 	local Movement = ClientCtx.Movement
 	local kit      = ClientCtx.Automation.kit
-
 	local TALK_REACH  = 6.0
-	local LINE_SEC    = 0.45 -- time a player needs to click through one line
-	local SKIP_SEC    = 300  -- an offer that led nowhere
-	local CLAN_AGAIN  = 95   -- ClanWork.K.Again is 90
-	local CLAN_SEATS  = { Zenin = Vector3.new(942, 103, -665) } -- seen live on v1328
-
+	local LINE_SEC    = 0.45
+	local SKIP_SEC    = 300
+	local CLAN_AGAIN  = 95
+	local CLAN_SEATS  = { Zenin = Vector3.new(942, 103, -665) }
 	local StoryMod, ClansMod
 	pcall(function() StoryMod = require(ReplicatedStorage.Titan.Story) end)
 	pcall(function() ClansMod = require(ReplicatedStorage.Titan.Kaisen.Clans) end)
-
-	local skipUntil  = {}   -- [person id] = clock
-	local failures   = {}   -- [person id] = talks in a row that led nowhere
+	local skipUntil  = {}
+	local failures   = {}
 	local busy       = false
 	local nextTalkAt = 0
-	local clanAt     = 0    -- no clan work before this
-	local arrivedAt  = nil  -- standing at a clan post since
+	local clanAt     = 0
+	local arrivedAt  = nil
 	local postIndex  = 1
 	local lastTakeAt = 0
-	local shopSince  = nil  -- waiting at a food shop without a keeper
-
+	local shopSince  = nil
 	local function decode(attribute)
 		local raw = LocalPlayer:GetAttribute(attribute)
 		if type(raw) ~= "string" or raw == "" then return nil end
 		local ok, value = pcall(HttpService.JSONDecode, HttpService, raw)
 		return ok and type(value) == "table" and value or nil
 	end
-
-	-- XP earned this session. Level, Exp and ExpNext change one after another, so compare them once they settle
 	do
 		local function read()
 			return tonumber(LocalPlayer:GetAttribute("Level")) or 1, tonumber(LocalPlayer:GetAttribute("Exp")) or 0,
@@ -18201,7 +15728,6 @@ do (function()
 			task.delay(0.2, function()
 				waiting = false
 				local newLevel, newExp, newNeed = read()
-				-- shortcut: levels skipped in one go count as the first one's size, exact would need the level curve
 				local gained = newExp - exp + math.max(newLevel - level, 0) * need
 				Side.xp = Side.xp + math.max(gained, 0)
 				level, exp, need = newLevel, newExp, newNeed
@@ -18210,14 +15736,9 @@ do (function()
 		regConn(LocalPlayer:GetAttributeChangedSignal("Exp"):Connect(changed))
 		regConn(LocalPlayer:GetAttributeChangedSignal("Level"):Connect(changed))
 	end
-
 	function Side.xpPerHour()
 		return Side.xp / math.max(os.clock() - Side.startedAt, 60) * 3600
 	end
-
-	-- ---------------------------------------------------------------- talking
-
-	-- Nearest answer that does something for a quest: returns the server action and how many lines it takes
 	local function findAction(nodes, start, extraChoices)
 		local queue, seen = { { start, 1 } }, { [start] = true }
 		while #queue > 0 do
@@ -18242,8 +15763,6 @@ do (function()
 		return nil
 	end
 	Side.findAction = findAction
-
-	-- Calls onResult(true) when an answer was sent
 	function Side.talk(who, onResult)
 		local remote = kit.remote("StoryAct", "RemoteFunction")
 		if busy or os.clock() < nextTalkAt or not remote then return false end
@@ -18271,8 +15790,6 @@ do (function()
 		end))
 		return true
 	end
-
-	-- choose(choices, picked) returns the Option id to answer with, asked again on every reply until it returns nil
 	function Side.askKaisen(id, choose, onResult)
 		local remote = kit.remote("KaisenTalk", "RemoteFunction")
 		if busy or os.clock() < nextTalkAt or not remote then return false end
@@ -18296,11 +15813,7 @@ do (function()
 		end))
 		return true
 	end
-
-	-- ---------------------------------------------------------------- moving
-
-	-- true once we stand within reach; otherwise keeps travelling
-	local SETTLE_SEC = 0.6 -- the server ignored talks sent 0.1 s after a teleport
+	local SETTLE_SEC = 0.6
 	local reachedAt = nil
 	local function goTo(myChar, myHrp, pos, reach, dt, label)
 		local dist = (pos - myHrp.Position).Magnitude
@@ -18317,9 +15830,7 @@ do (function()
 		kit.setStatus(("%s (%dm)"):format(label, math.floor(dist + 0.5)))
 		return false
 	end
-
 	Side.goTo = goTo
-
 	local function kaisenModel(match)
 		local world = Workspace:FindFirstChild("World")
 		local entities = world and world:FindFirstChild("Entities")
@@ -18328,10 +15839,6 @@ do (function()
 		end
 		return nil
 	end
-
-	-- ---------------------------------------------------------------- story offers
-
-	-- Best XP per step among the quests this person can give
 	local function offerValue(who)
 		local best = 0
 		for _, quest in pairs(StoryMod.Quests) do
@@ -18341,7 +15848,6 @@ do (function()
 		end
 		return best
 	end
-
 	local function pickOffer(offers, now)
 		local bestWho, bestPos, bestValue = nil, nil, 0
 		for _, who in ipairs(offers) do
@@ -18355,7 +15861,6 @@ do (function()
 		end
 		return bestWho, bestPos
 	end
-
 	local function stepOffer(myChar, myHrp, offers, dt, now)
 		if not StoryMod then return false end
 		local who, pos = pickOffer(offers, now)
@@ -18364,22 +15869,16 @@ do (function()
 		if goTo(myChar, myHrp, pos, TALK_REACH, dt, "Quest from " .. name) then
 			kit.setStatus("Taking the quest from " .. name)
 			Side.talk(who, function(sent)
-				-- Accepted quests leave the offer list. No answer twice means it's locked for our grade
 				failures[who] = sent and 0 or (failures[who] or 0) + 1
 				skipUntil[who] = os.clock() + (sent and 20 or failures[who] >= 2 and SKIP_SEC or 5)
 			end)
 		end
 		return true
 	end
-
-	-- ---------------------------------------------------------------- accepted quests
-
-	local STUCK_SEC = 150 -- one step without any change
+	local STUCK_SEC = 150
 	local progress = { key = nil, since = 0 }
-	local setAside = {}   -- [quest id] = clock; stuck quests wait while others run
+	local setAside = {}
 	local lastTrackAt = 0
-
-	-- "Exorcise curses anywhere" depends on luck, so it waits until nothing else is left
 	local function pickQuest(quests, now)
 		local hunt
 		for _, quest in ipairs(quests) do
@@ -18390,14 +15889,12 @@ do (function()
 		end
 		return nil, hunt
 	end
-
 	local function trackQuest(book, quest, now)
 		local remote = kit.remote("StoryAct", "RemoteFunction")
 		if book.t == quest.id or now - lastTrackAt < 3 or not remote then return end
 		lastTrackAt = now
 		regTask(task.spawn(function() pcall(remote.InvokeServer, remote, "track", quest.id) end))
 	end
-
 	local function stepQuest(myChar, myHrp, myHum, quest, dt, now)
 		local counts = {}
 		for _, row in ipairs(quest.rows or {}) do counts[#counts + 1] = tostring(row.Count) end
@@ -18416,19 +15913,13 @@ do (function()
 		end
 		return true
 	end
-
-	-- ---------------------------------------------------------------- clan work
-
-	-- Clan members walk between the seat and these road posts
 	local function clanPosts(clan)
 		local posts = { CLAN_SEATS[clan] }
 		for _, stop in ipairs(ClansMod.Stops[clan] or {}) do
-			posts[#posts + 1] = Vector3.new(stop.At[1], 110, stop.At[2]) -- x and z only; we drop to the ground there
+			posts[#posts + 1] = Vector3.new(stop.At[1], 110, stop.At[2])
 		end
 		return posts
 	end
-
-	-- The clan's own story quest pays more than its errands, so it goes first
 	local function chooseWork(choices, picked)
 		local function first(pattern)
 			for _, choice in ipairs(choices) do
@@ -18438,7 +15929,6 @@ do (function()
 		end
 		return first(":take$") or first("^zo_") or first("^cw_work$")
 	end
-
 	local function stepClanOffer(myChar, myHrp, dt, now)
 		if now < clanAt then return false end
 		local clan = LocalPlayer:GetAttribute("Clan")
@@ -18473,16 +15963,14 @@ do (function()
 		if goTo(myChar, myHrp, post, 60, dt, "Looking for the clan") then
 			arrivedAt = arrivedAt or now
 			kit.setStatus("Looking for someone from the clan")
-			if now - arrivedAt > 6 then -- they load in a few seconds after we arrive
+			if now - arrivedAt > 6 then
 				arrivedAt, postIndex = nil, postIndex + 1
 			end
 		end
 		return true
 	end
-
 	local CLAN_STUCK_SEC = 120
 	local clanProgress = { key = nil, since = 0 }
-
 	local function chooseClanTalk(choices, picked)
 		local giveUp = clanProgress.stuck
 		for _, choice in ipairs(choices) do
@@ -18494,8 +15982,6 @@ do (function()
 			end
 		end
 	end
-
-	-- Any errand is a chain of pins: a person to talk to, a thing to pick up, a trail, a curse or a post to hold
 	local function stepClanJob(myChar, myHrp, job, dt, now)
 		local title = tostring(job.Title or "Clan work")
 		local key = tostring(job.Id) .. tostring(job.State) .. tostring(LocalPlayer:GetAttribute("ClanJob"))
@@ -18505,10 +15991,7 @@ do (function()
 			clanProgress.stuck = true
 			return false, "Clan work is stuck: " .. title
 		end
-
-		-- Scouts have to go down, not die
 		kit.setSpare(tostring(LocalPlayer:GetAttribute("ClanJob")):find('"scouts', 1, true) ~= nil)
-
 		local things = Workspace:FindFirstChild("ClanWork")
 		local thing = things and job.Item and things:FindFirstChild(job.Item)
 		if thing and thing:GetAttribute("ClanWorkOwner") == LocalPlayer.UserId then
@@ -18520,7 +16003,6 @@ do (function()
 			end
 			return true
 		end
-
 		local pin = type(job.Pin) == "table" and #job.Pin == 3 and Vector3.new(job.Pin[1], job.Pin[2], job.Pin[3]) or nil
 		local trail = decode("ClanJobTrail")
 		local mark = trail and type(trail.marks) == "table" and trail.marks[#trail.marks]
@@ -18529,7 +16011,6 @@ do (function()
 			kit.setStatus(title .. ": no place given yet")
 			return true
 		end
-
 		if job.PinKaisen then
 			local person = kaisenModel(function(m) return m:GetAttribute("Kaisen") == job.PinKaisen end)
 			local pos = person and person:GetPivot().Position or pin
@@ -18541,7 +16022,6 @@ do (function()
 				return true
 			end
 		end
-
 		if (pin - myHrp.Position).Magnitude <= 70 then
 			local foe, root, hp, maxHp = kit.scan(myChar, pin, 60, "none", now)
 			if foe then return kit.engage(myChar, myHrp, foe, root, hp, maxHp, dt, now) end
@@ -18552,12 +16032,7 @@ do (function()
 		end
 		return true
 	end
-
-	-- ---------------------------------------------------------------- Kagemura's first job
-
-	-- A new curse user has no map quests: Story/Pack_Finds opens them after one finished job.
-	-- Kagemura hands out drop, cleanup, collection, lift or hit at random, all as a chain of pins
-	local BROKER = Vector3.new(415, 16.5, -2495.5) -- in front of his table, seen live on v1328
+	local BROKER = Vector3.new(415, 16.5, -2495.5)
 	local brokerTalk = nil
 	local promptScanAt, nearPrompt = 0, nil
 	do
@@ -18568,7 +16043,6 @@ do (function()
 			end))
 		end
 	end
-
 	local function promptNear(pos, radius, now)
 		if now < promptScanAt and nearPrompt and nearPrompt.Parent then return nearPrompt end
 		if now < promptScanAt then return nil end
@@ -18580,17 +16054,16 @@ do (function()
 		end
 		return nil
 	end
-
 	local function askBroker(myChar, myHrp, dt, now, label)
 		if not goTo(myChar, myHrp, BROKER, 5, dt, label) or busy or now < nextTalkAt then return end
 		local prompt
-		for _, vendor in ipairs(CollectionService:GetTagged("BM_Vendor")) do -- area queries skip his body
+		for _, vendor in ipairs(CollectionService:GetTagged("BM_Vendor")) do
 			if vendor:GetAttribute("Name") == "Kagemura" then prompt = vendor:FindFirstChild("StandingTalk", true) end
 		end
 		if not prompt then return end
 		kit.setStatus(label)
 		busy, brokerTalk = true, nil
-		Side.holdDialogue = true -- this talk runs in the game's own window, so it must stay open
+		Side.holdDialogue = true
 		kit.prompt(prompt, now)
 		regTask(task.spawn(function()
 			local waited = os.clock()
@@ -18614,8 +16087,6 @@ do (function()
 			busy = false
 		end))
 	end
-
-	-- Answers that belong to Kagemura's errand mention him, the rest is small talk
 	local function chooseErrand(choices, picked)
 		for _, choice in ipairs(choices) do
 			local option = tostring(choice.Option)
@@ -18623,7 +16094,6 @@ do (function()
 			if not picked[option] and (text:find("Kagemura", 1, true) or text:find("Pay it yourself", 1, true)) then return option end
 		end
 	end
-
 	local function stepBrokerJob(myChar, myHrp, dt, now)
 		local job = decode("UnderworldJob")
 		if not job or job.State == "over" then
@@ -18660,12 +16130,8 @@ do (function()
 		end
 		return true
 	end
-
-	-- ---------------------------------------------------------------- resting
-
 	local REST_BELOW, REST_UNTIL = 0.45, 0.85
 	local resting, lastBandageAt = false, 0
-
 	local function rest(myChar, myHrp, ratio, now)
 		kit.dismount(myChar, myHrp)
 		Movement.setFarmDriving(false)
@@ -18676,27 +16142,20 @@ do (function()
 		end
 		kit.setStatus(("Resting (%d%% HP)"):format(math.floor(ratio * 100 + 0.5)))
 	end
-
-	-- Heals between fights instead of walking into the next one half dead
 	local function stepRest(myChar, myHrp, myHum, now)
 		local ratio = myHum.Health / math.max(myHum.MaxHealth, 1)
 		resting = not Movement.isLocalInCombat(myChar) and ratio < (resting and REST_UNTIL or REST_BELOW)
 		if resting then rest(myChar, myHrp, ratio, now) end
 		return resting
 	end
-
-	-- ---------------------------------------------------------------- eating
-
 	local FoodMod
 	pcall(function() FoodMod = require(ReplicatedStorage.Titan.Food) end)
 	local HUNGRY      = 35
-	local BUY_COUNT   = 5 -- Food.K.MostAtOnce
+	local BUY_COUNT   = 5
 	local eatAt       = 0
 	local bagEmpty    = false
 	local eating      = false
 	local buyingAt    = nil
-
-	-- UseItem answers true, or false and "none" when we don't carry it
 	local function eatFromBag()
 		local remote = kit.remote("UseItem", "RemoteFunction")
 		if not remote or eating then return end
@@ -18710,14 +16169,13 @@ do (function()
 			for _, id in ipairs(ids) do
 				local ok, used, why = pcall(remote.InvokeServer, remote, id)
 				if ok and used == true then ate = true break end
-				if ok and why ~= "none" then blocked = true break end -- in a fight or busy: says nothing about the bag
+				if ok and why ~= "none" then blocked = true break end
 				task.wait(0.15)
 			end
 			bagEmpty = not ate and not blocked
 			eating = false
 		end))
 	end
-
 	local function nearestShop(pos)
 		local pins = ReplicatedStorage:FindFirstChild("FoodShopPins")
 		local best, bestPos, bestDist = nil, nil, math.huge
@@ -18728,8 +16186,6 @@ do (function()
 		end
 		return best, bestPos
 	end
-
-	-- Returns true only while it's on the way to buy something
 	function Side.stepFood(myChar, myHrp, dt, now, free)
 		if (tonumber(LocalPlayer:GetAttribute("Hunger")) or 100) >= HUNGRY then return false end
 		if Movement.isLocalInCombat(myChar) then return false end
@@ -18737,22 +16193,19 @@ do (function()
 			eatAt = now + 45
 			eatFromBag()
 		end
-		-- Stay at the counter until the shop has answered. The boss farm walked off after a frame, the shop said "far", and we
-		-- crossed the map to the next one
 		if busy and buyingAt and now - buyingAt < 5 then return true end
 		if not (bagEmpty and free and S.farm.autoFood) or eating or busy then return false end
 		if (tonumber(LocalPlayer:GetAttribute("Yen")) or 0) < BUY_COUNT * 50 then return false end
 		local shop, pin = nearestShop(myHrp.Position)
 		if not shop then return false end
-
 		local keeper
 		for _, m in ipairs(CollectionService:GetTagged("FoodShop_Keeper")) do
 			if m:GetAttribute("Shop") == shop and m:IsDescendantOf(Workspace) then keeper = m end
 		end
 		if not keeper then
-			if goTo(myChar, myHrp, pin, 18, dt, "Getting food") then -- at 12 it hovered around the edge and never arrived
+			if goTo(myChar, myHrp, pin, 18, dt, "Getting food") then
 				shopSince = shopSince or now
-				if now - shopSince > 8 then -- nobody behind the counter
+				if now - shopSince > 8 then
 					shopSince = nil
 					skipUntil["food:" .. shop] = now + SKIP_SEC
 				end
@@ -18767,7 +16220,7 @@ do (function()
 			kit.setStatus("Buying food")
 			busy, buyingAt = true, now
 			regTask(task.spawn(function()
-				task.wait(1.5) -- right after arriving the shop answers "far"
+				task.wait(1.5)
 				local ok, reply = pcall(remote.InvokeServer, remote, "buy", shop, "onigiri", BUY_COUNT)
 				if ok and type(reply) == "table" and reply.Ok then
 					bagEmpty, eatAt = false, 0
@@ -18779,14 +16232,10 @@ do (function()
 		end
 		return true
 	end
-
-	-- ---------------------------------------------------------------- escaping
-
 	local ESCAPE_HP    = 0.35
 	local BOSS_NEAR    = 70
-	local BOSS_BACKOFF = 120 -- they walk back to their spot in the meantime
+	local BOSS_BACKOFF = 120
 	local refuge, refugeUntil = nil, 0
-
 	local function worldBossNear(pos)
 		for _, m in ipairs(CollectionService:GetTagged("Boss")) do
 			if m:IsA("Model") and m:IsDescendantOf(Workspace) and m:GetAttribute("ChallengeBoss") ~= nil and m:GetAttribute("Died") ~= true
@@ -18797,14 +16246,12 @@ do (function()
 		end
 		return false
 	end
-
-	-- Closest quiet place in the open world, out of reach of whoever is chasing us
 	local function findRefuge(pos)
 		local best, bestDist = nil, math.huge
 		local places = ReplicatedStorage.Titan:FindFirstChild("NegativityState")
 		for _, place in ipairs(places and places:GetChildren() or {}) do
 			local anchor = place:GetAttribute("Anchor")
-			if place:GetAttribute("Site") == "overworld" and place:GetAttribute("Kind") ~= "safe" -- no entry to safe zones in combat
+			if place:GetAttribute("Site") == "overworld" and place:GetAttribute("Kind") ~= "safe"
 				and (tonumber(place:GetAttribute("Level")) or 1) < 0.35 and typeof(anchor) == "Vector3"
 				and math.abs(anchor.X) < 4000 and math.abs(anchor.Z) < 4000 and anchor.Y > 0 and anchor.Y < 200
 			then
@@ -18814,7 +16261,6 @@ do (function()
 		end
 		return best
 	end
-
 	local function stepEscape(myChar, myHrp, myHum, dt, now)
 		local ratio = myHum.Health / math.max(myHum.MaxHealth, 1)
 		if not refuge and Movement.isLocalInCombat(myChar) then
@@ -18832,10 +16278,6 @@ do (function()
 		if goTo(myChar, myHrp, refuge, 30, dt, "Getting away") then rest(myChar, myHrp, ratio, now) end
 		return true
 	end
-
-	-- ---------------------------------------------------------------- journal
-
-	-- The journal knows where wanted people were last seen, and pays XP for codex pages nobody claimed yet
 	local JOURNAL_EVERY = 20
 	local CLAIM_EVERY   = 600
 	local journal = { entries = {}, askedAt = -math.huge, claimedAt = -math.huge }
@@ -18855,7 +16297,6 @@ do (function()
 			end))
 		end
 	end
-
 	local function askJournal(now, every)
 		local remote = kit.remote("Journal", "RemoteEvent")
 		if not remote or now - journal.askedAt < every then return end
@@ -18863,17 +16304,10 @@ do (function()
 		pcall(remote.FireServer, remote, "open")
 		task.delay(1.5, function() pcall(remote.FireServer, remote, "close") end)
 	end
-
-	-- ---------------------------------------------------------------- Heavenly Restriction
-
-	-- Titan/Awakening.luau: awk1 to awk4, for the Maki path only. The journal hands out each chapter and takes the report,
-	-- so nobody from the clan has to be found
 	local HEAVENLY_GATES = { 25, 30, 35, 40 }
 	local ACT_EVERY      = 6
 	local actAt          = -math.huge
-	Side.lastChapter     = 4 -- set lower to stop before the end
-
-	-- Presses the journal's own button on a chapter ("Take it", "Send word"). True once pressed
+	Side.lastChapter     = 4
 	local function pressJournal(now)
 		askJournal(now, ACT_EVERY)
 		if now - actAt < ACT_EVERY then return false end
@@ -18885,13 +16319,12 @@ do (function()
 				if not remote then return false end
 				actAt = now
 				pcall(remote.FireServer, remote, "act", act.Verb, entry.Id)
-				journal.entries = {} -- old now, the next list says what came of it
+				journal.entries = {}
 				return true
 			end
 		end
 		return false
 	end
-
 	function Side.stepHeavenly(myChar, myHrp, myHum, dt, now)
 		if LocalPlayer:GetAttribute("Awakened") == true then
 			local toggle = ClientCtx.Toggles.FarmAutoHeavenly
@@ -18905,14 +16338,12 @@ do (function()
 			return true
 		end
 		kit.setTask("Heavenly Restriction")
-		-- Running from Naoya would throw the fight away
 		if LocalPlayer:GetAttribute("InBossFight") == nil
 			and (stepEscape(myChar, myHrp, myHum, dt, now) or stepRest(myChar, myHrp, myHum, now))
 		then
 			return true
 		end
 		if busy then return true end
-
 		local book = decode("QuestBook") or {}
 		for _, quest in ipairs(book.q or {}) do
 			local chapter = type(quest) == "table" and tonumber(tostring(quest.id):match("^awk([1-4])$"))
@@ -18929,7 +16360,6 @@ do (function()
 				return true
 			end
 		end
-
 		Movement.setFarmDriving(false)
 		if pressJournal(now) then
 			kit.setStatus("Taking the next chapter")
@@ -18940,16 +16370,11 @@ do (function()
 		return false, level < HEAVENLY_GATES[4] and "The next Heavenly Restriction chapter needs a higher level (30, 35, 40)"
 			or "Waiting for the next Heavenly Restriction chapter"
 	end
-
-	-- ---------------------------------------------------------------- bounties
-
 	local BountyMod
 	pcall(function() BountyMod = require(ReplicatedStorage.Titan.Bounty) end)
-	local NOTICEBOARD = Vector3.new(134.5, 0.2, 1177.5) -- Kagenuma, seen live on v1328
+	local NOTICEBOARD = Vector3.new(134.5, 0.2, 1177.5)
 	local LOST_SEC    = 60
 	local searchingSince = nil
-
-	-- Wanted NPCs only. Posters of real players are never taken
 	function Side.stepBounty(myChar, myHrp, myHum, dt, now)
 		local ok, board = pcall(function() return BountyMod.Board() end)
 		if not ok or type(board) ~= "table" then return false, "No bounty board" end
@@ -18967,7 +16392,6 @@ do (function()
 		kit.setTask("Wanted Bounties")
 		if stepEscape(myChar, myHrp, myHum, dt, now) or stepRest(myChar, myHrp, myHum, now) then return true end
 		local name = tostring(row.name or "the target")
-
 		if not held then
 			if goTo(myChar, myHrp, NOTICEBOARD, 8, dt, "Going to the noticeboard") and not busy then
 				kit.setStatus("Taking the poster of " .. name)
@@ -18983,7 +16407,6 @@ do (function()
 			end
 			return true
 		end
-
 		local target = kaisenModel(function(m)
 			return tostring(m:GetAttribute("Kaisen")) == tostring(row.soulId) and m:GetAttribute("KaisenState") ~= "dead"
 		end)
@@ -18993,7 +16416,6 @@ do (function()
 			searchingSince = nil
 			return kit.engage(myChar, myHrp, target, root, hum.Health, hum.MaxHealth, dt, now)
 		end
-
 		askJournal(now, JOURNAL_EVERY)
 		searchingSince = searchingSince or now
 		if now - searchingSince > LOST_SEC then
@@ -19012,10 +16434,6 @@ do (function()
 		kit.setStatus("Waiting for a lead on " .. name)
 		return true
 	end
-
-	-- ---------------------------------------------------------------- coordinator
-
-	-- Returns true while it owns the character
 	function Side.step(myChar, myHrp, myHum, dt, now)
 		if kit.holding(now) then
 			Movement.setFarmDriving(false)
@@ -19044,7 +16462,6 @@ do (function()
 			and tostring(LocalPlayer:GetAttribute("UWRankNext")):find("(0 of", 1, true) then
 			return stepBrokerJob(myChar, myHrp, dt, now)
 		end
-		-- The reroll farm lives on map quests alone: bounties and clan work pay less for the same time
 		if not S.farm.rerollFarm and Side.stepBounty(myChar, myHrp, myHum, dt, now) then return true end
 		kit.setTask("Side Quests")
 		if hunt then
@@ -19055,57 +16472,32 @@ do (function()
 		return false, "No side quest on offer"
 	end
 end)() end
-
--- ============================================================================
--- FLUFFY (CALAMITY) - 09c REROLL FARM
--- A perma death character earns a special reroll every 20 Curse levels (Specials.Config.RollsPerCurse),
--- three by Curse 60. Its last death at Curse 20 or higher lets it start over once at level 1 with +1% EXP
--- per level reached, keeping yen and items. So: level up, buy Double EXP, end the life, do it again.
---
--- The route copies a player's video step by step:
---   1-40   map side quests only, all stat points into Intelligence, Curse Points into Heavenly Restriction
---   ~20    buy a katana
---   40-50  Ton Room raid
---   50-60  map side quests again, Mei Mei on the way for the feathers of her axe
---   60     Disciplinary Pit until 250,000 yen, lose every life, be reborn
---   reborn Double EXP, open sealed objects, absorb cores and fragments, same route again
---
--- This only decides what to run. The normal farm toggles do the work, so everything it turns on is visible.
--- Ending a life can't be undone: it needs its own toggle, a perma death slot at Curse 60 and nothing in progress.
--- ============================================================================
 local Reroll = { status = "Off" }
 ClientCtx.RerollFarm = Reroll
-
 do (function()
 	local Automation, Movement, kit = ClientCtx.Automation, ClientCtx.Movement, ClientCtx.Automation.kit
-
 	local MAX_LEVEL       = 60
 	local LEVELS_PER_ROLL = 20
-	local RAID_FROM, RAID_TO = 40, 50   -- the stretch where raids beat quests
-	local BOOST_PRICE     = 250000      -- Double EXP, 30 minutes, read live on v1328
-	local LIFE_GAP_SEC    = 9           -- a death takes about 7 s to respawn
+	local RAID_FROM, RAID_TO = 40, 50
+	local BOOST_PRICE     = 250000
+	local LIFE_GAP_SEC    = 9
 	local MEI_FROM        = 55
 	local KATANA_FROM     = 20
-	local KATANA_PRICE    = 14000       -- WeaponShop.Pool, sold in every town
+	local KATANA_PRICE    = 14000
 	local FEATHERS        = 3
-	-- Wait after each use, a little over the item's own cooldown. Sealed objects may hold cores and fragments, so they go first
 	local EXP_ITEMS       = { { "sealed_box", 5.5 }, { "special_fragment", 5.5 }, { "spirit_core", 3.2 }, { "curse_fragment", 3.2 } }
 	local AXE             = { cursed_steel = 10, meimei_feather = 3, kukuru_steel = 6, mammoth_plate = 1 }
 	local AXE_PRICE       = 24000
-	local STEEL           = { iron_ore = 4, cursed_ichor = 3, wood = 4 } -- one cursed steel, 250 yen
-	-- The first four are the video's picks in order, Limb Graft is the one it calls a must before the raid
+	local STEEL           = { iron_ore = 4, cursed_ichor = 3, wood = 4 }
 	local SKILLS          = { "hr_body", "hr_stride", "hr_hide", "hr_body.bulwark", "hr_mend", "hr_mend.limb", "hr_tools", "hr_unread", "hr_breaker", "hr_killer" }
-
 	local plan      = nil
 	local ending    = false
 	local diedAt    = 0
 	local boostAt   = 0
 	local eatingExp = false
 	local told      = {}
-
 	local function number(name) return tonumber(LocalPlayer:GetAttribute(name)) or 0 end
 	local function isPerma() return LocalPlayer:GetAttribute("LifeMode") == "perma" end
-	-- Items we carry, the drawn weapon included
 	local function bag(id)
 		local inventory = LocalPlayer:FindFirstChild("Inventory")
 		return inventory and tonumber(inventory:GetAttribute(id)) or 0
@@ -19116,18 +16508,15 @@ do (function()
 		end
 		return true
 	end
-
 	local function tellOnce(key, title, text)
 		if told[key] then return end
 		told[key] = true
 		ClientCtx.notify(title, text, 8)
 	end
-
 	local function setToggle(name, on)
 		local toggle = ClientCtx.Toggles[name]
 		if toggle and toggle.Value ~= on then toggle:SetValue(on) end
 	end
-
 	local PLANS = {
 		quests = { FarmAutoClanQuests = true, FarmAutoStats = true, FarmAutoFood = true },
 		boss   = { FarmAutoBoss = true, FarmAutoClanQuests = true, FarmAutoStats = true, FarmAutoFood = true },
@@ -19135,12 +16524,9 @@ do (function()
 		pit    = { FarmAutoRaid = true, FarmAutoStats = true, FarmAutoFood = true },
 		none   = {},
 	}
-	-- All of these belong to the farm while it runs; a raid changes server, so what we set before can't be remembered
 	local MANAGED = { "FarmAutoClanQuests", "FarmAutoPhoneJobs", "FarmAutoRaid", "FarmAutoStats", "FarmAutoFood", "FarmAutoBoss", "FarmEnabled" }
-
 	local ARENAS = { raid = "Ton Room", pit = "Disciplinary Pit (Endless)" }
 	local userBosses = nil
-
 	local function usePlan(name)
 		if plan == name then return end
 		plan = name
@@ -19154,26 +16540,20 @@ do (function()
 		if name ~= "none" then setToggle("ParryEnabled", true) end
 		for _, toggle in ipairs(MANAGED) do setToggle(toggle, PLANS[name][toggle] == true) end
 	end
-
-	-- Nothing running that a death or a teleport would ruin
 	local function isFree(char, raidIsFine)
 		return (raidIsFine or LocalPlayer:GetAttribute("InRaid") == nil) and LocalPlayer:GetAttribute("MissionWith") == nil
 			and LocalPlayer:GetAttribute("MissionCover") ~= true and LocalPlayer:GetAttribute("MissionCall") == nil
 			and not Movement.isLocalInCombat(char)
 	end
-
 	local function boostActive()
 		return number("BoostExpTill") > Workspace:GetServerTimeNow()
 	end
-
-	-- Paid with yen. "buy" is the Robux route and must never be sent
 	local function buyBoost(now)
 		if boostActive() or number("Yen") < BOOST_PRICE or now - boostAt < 60 then return end
 		boostAt = now
 		local store = kit.remote("Store", "RemoteEvent")
 		if store then pcall(store.FireServer, store, "yen", "DoubleExp") end
 	end
-
 	local function absorbItems()
 		local use = kit.remote("UseItem", "RemoteFunction")
 		if eatingExp or not use then return end
@@ -19184,7 +16564,6 @@ do (function()
 				for _ = 1, 99 do
 					if not (isAliveEpoch() and S.farm.rerollFarm and boostActive()) or bag(id) < 1 then break end
 					local _, _, hum = GameAdapter.getLocalCharacter()
-					-- A special grade fragment takes a third of our health
 					if id == "special_fragment" and not (hum and hum.Health > hum.MaxHealth * 0.7) then break end
 					local ok, used = pcall(use.InvokeServer, use, id)
 					if not ok or used ~= true then break end
@@ -19195,10 +16574,6 @@ do (function()
 			eatingExp = false
 		end))
 	end
-
-	-- ---------------------------------------------------------------- skills and weapon
-
-	-- Called while we kneel at a shrine. Skills of the Heavenly Restriction branch only
 	function Reroll.learn()
 		local tree, buy = GameAdapter.SkillTree, kit.remote("TreeBuy", "RemoteFunction")
 		if not (S.farm.rerollFarm and tree and buy) then return end
@@ -19210,13 +16585,11 @@ do (function()
 				if not ok or bought ~= true then return end
 				task.wait(0.4)
 			elseif reason == "cp" then
-				return -- save up for it instead of skipping ahead
+				return
 			end
 		end
 	end
-
 	local drawAt, errandAt, errandBusy = 0, 0, false
-
 	local function drawBest(now)
 		local best = bag("meimei_axe") > 0 and "meimei_axe" or bag("katana") > 0 and "katana" or nil
 		if not best or now < drawAt or LocalPlayer:GetAttribute("WeaponItem") == best then return end
@@ -19224,8 +16597,6 @@ do (function()
 		local use = kit.remote("UseItem", "RemoteFunction")
 		if use then regTask(task.spawn(function() pcall(use.InvokeServer, use, best) end)) end
 	end
-
-	-- Same as standing at the counter and buying, or at the forge and holding E
 	local function shopTask()
 		if bag("meimei_axe") < 1 and number("Yen") >= AXE_PRICE + 2500 then
 			local needs, steel = table.clone(AXE), {}
@@ -19245,8 +16616,6 @@ do (function()
 		end
 		return nil
 	end
-
-	-- Returns true while it owns the character
 	function Reroll.errand(char, hrp, dt, now)
 		if not S.farm.rerollFarm or ClientCtx.PlaceRole ~= "gameplay" or not isFree(char) then return false end
 		if errandBusy then return true end
@@ -19254,7 +16623,6 @@ do (function()
 		if now < errandAt then return false end
 		local label, act = shopTask()
 		if not label then return false end
-
 		local pins, target, best = ReplicatedStorage:FindFirstChild("ShopPins1129"), nil, math.huge
 		for name, at in pairs(pins and pins:GetAttributes() or {}) do
 			if typeof(at) == "Vector3" and name:match("^weapon_") and (at - hrp.Position).Magnitude < best then
@@ -19271,7 +16639,7 @@ do (function()
 			kit.setStatus(label)
 			errandBusy = true
 			regTask(task.spawn(function()
-				task.wait(1.5) -- right after arriving shops answer "far"
+				task.wait(1.5)
 				pcall(act)
 				task.wait(1)
 				errandAt, drawAt = os.clock() + 120, 0
@@ -19280,9 +16648,6 @@ do (function()
 		end
 		return true
 	end
-
-	-- ---------------------------------------------------------------- ending a life
-
 	local tengen = kit.remote("Tengen", "RemoteEvent")
 	if tengen then
 		regConn(tengen.OnClientEvent:Connect(function(kind, life)
@@ -19294,7 +16659,7 @@ do (function()
 				return
 			end
 			regTask(task.spawn(function()
-				task.wait(6) -- let him finish talking
+				task.wait(6)
 				if isAliveEpoch() and ending and S.farm.rerollFarm and S.farm.rerollReincarnate then
 					pcall(tengen.FireServer, tengen, "Choose", "reincarnate")
 					Reroll.status = "Being reborn"
@@ -19302,7 +16667,6 @@ do (function()
 			end))
 		end))
 	end
-
 	local function endLife(char, hum, now)
 		ending = true
 		Reroll.status = ("Ending this life (%d left)"):format(number("Lives"))
@@ -19317,10 +16681,6 @@ do (function()
 			if card then pcall(card.FireServer, card, "continue") end
 		end)
 	end
-
-	-- ---------------------------------------------------------------- what to do next
-
-	-- Pure, so it can be checked without the game
 	function Reroll.decide(state)
 		if state.level >= MAX_LEVEL then
 			if not state.perma then return "done", "Curse 60. Infinite lives can't be reborn" end
@@ -19331,12 +16691,10 @@ do (function()
 		end
 		local nextRoll = (math.floor(state.level / LEVELS_PER_ROLL) + 1) * LEVELS_PER_ROLL
 		local text = ("Curse %d, next reroll at %d"):format(state.level, nextRoll)
-		-- Raids are risky on the last life
 		if state.level >= RAID_FROM and state.level < RAID_TO and not (state.perma and state.lives < 2) then return "raid", text end
 		if state.level >= MEI_FROM and state.feathers < FEATHERS and not (state.perma and state.lives < 2) then return "boss", text end
 		return "quests", text
 	end
-
 	local function step()
 		if not S.farm.rerollFarm then
 			if plan then
@@ -19353,7 +16711,6 @@ do (function()
 		if LocalPlayer:GetAttribute("InTengen") == true or LocalPlayer:GetAttribute("TengenBound") == true then return end
 		local char, _, hum = GameAdapter.getLocalCharacter()
 		if not char or not hum or hum.Health <= 0 or number("Level") < 1 then return end
-
 		if not isPerma() then
 			tellOnce("infinite", "Infinite Lives", "This slot can level up, but only a perma death slot can be reborn for more rerolls.")
 		end
@@ -19381,16 +16738,11 @@ do (function()
 		end
 		usePlan(action)
 	end
-
 	ClientCtx.spawnLoop("RerollFarm", function()
 		step()
 		task.wait(1)
 	end)
 end)() end
-
--- ============================================================================
--- FLUFFY (CALAMITY) — 09 BRAND LOGO ASSET LOADER
--- ============================================================================
 do
 	local branding = {
 		asset = "assets/fluffy-logo-ui.png",
@@ -19400,15 +16752,11 @@ do
 		state = "UNRESOLVED",
 	}
 	ClientCtx.Branding = branding
-
-	-- House accent (Dusty Rose), mirrored so HUD chrome can match the palette
 	ClientCtx.AccentHex = "E8799B"
-
 	local function validLogo(data)
 		return type(data) == "string" and #data == branding.bytes
 			and data:sub(1, 8) == "\137PNG\r\n\26\n"
 	end
-
 	function ClientCtx.resolveBrandLogo(allowNetwork)
 		if branding.image then return branding.image end
 		local register = getcustomasset or getsynasset
@@ -19439,7 +16787,6 @@ do
 			end
 			return nil
 		end
-
 		for _, path in ipairs({ branding.cache, branding.asset, "calamity/" .. branding.asset, "shinobiorigins/" .. branding.asset, "linkstart/" .. branding.asset, "eldforge/" .. branding.asset }) do
 			local img = loadFile(path)
 			if img then return img end
@@ -19452,7 +16799,6 @@ do
 		end
 		return nil
 	end
-
 	function ClientCtx.styleBrandLogoImages(img)
 		if not img or not ClientCtx.Library or not ClientCtx.Library.ScreenGui then return end
 		pcall(function()
@@ -19464,17 +16810,12 @@ do
 		end)
 	end
 end
-
--- ============================================================================
--- FLUFFY (CALAMITY) — 11 HUMANIZED MINIMALIST UI BUILDER (5 TABS, ZERO BLOAT)
--- ============================================================================
 do (function()
 	_G.__ClientPreUIId = type(getthreadidentity) == "function" and getthreadidentity() or -1
 	if type(setthreadidentity) == "function" then
 		pcall(setthreadidentity, 8)
 	end
 	_G.__ClientUIErr = nil
-
 	local okUI, errUI = xpcall(function()
 		local Library      = ClientCtx.Library
 		local ThemeManager = ClientCtx.ThemeManager
@@ -19485,10 +16826,8 @@ do (function()
 		local Guards       = ClientCtx.Guards
 		local Movement     = ClientCtx.Movement
 		local Automation   = ClientCtx.Automation
-		local InstaKill    = ClientCtx.InstaKill
+		local Assist    = ClientCtx.Assist
 		local notify       = ClientCtx.notify
-
-		-- Always enforce built-in smart combat rules (no clutter toggles needed)
 		S.parry.aimPerfectParry   = true
 		S.parry.cancelOnFeint     = true
 		S.parry.feintOwnSwing     = true
@@ -19505,7 +16844,6 @@ do (function()
 		S.qte.veilMinMs           = 140
 		S.qte.veilMaxMs           = 200
 		S.qte.momentumOffsetMs    = 68
-
 		local curFps = 60
 		if ClientCtx.UIFpsConnection then ClientCtx.UIFpsConnection:Disconnect() end
 		ClientCtx.UIFpsConnection = regConn(RunService.RenderStepped:Connect(function(dt)
@@ -19513,10 +16851,8 @@ do (function()
 				curFps = curFps * 0.9 + (1 / dt) * 0.1
 			end
 		end))
-
 		local versionBadge = "v" .. tostring(S.version)
 		local brandLogo    = type(ClientCtx.resolveBrandLogo) == "function" and ClientCtx.resolveBrandLogo(false) or nil
-
 		local Window = Library:CreateWindow({
 			Title                  = "Fluffy",
 			Icon                   = brandLogo,
@@ -19555,7 +16891,6 @@ do (function()
 			},
 		})
 		ClientCtx.Window = Window
-
 		if type(ClientCtx.styleBrandLogoImages) == "function" then
 			if brandLogo then
 				ClientCtx.styleBrandLogoImages(brandLogo)
@@ -19566,7 +16901,6 @@ do (function()
 				end)
 			end
 		end
-
 		if Library.ScreenGui then
 			pcall(function() Library.ScreenGui:SetAttribute("FluffyOwner", "Calamity") end)
 		end
@@ -19580,7 +16914,6 @@ do (function()
 			})
 		end
 		pcall(function() Window:SetScriptStatus("Idle", "Calamity") end)
-
 		if type(Library.OnUnload) == "function" then
 			Library:OnUnload(function()
 				if not ClientCtx.Unloaded and not ClientCtx.Unloading then
@@ -19588,8 +16921,6 @@ do (function()
 				end
 			end)
 		end
-
-		-- Hide My Name (Stream Privacy)
 		local origNameLabels = {}
 		local function applyHideName(on)
 			S.ui.hideName = on and true or false
@@ -19630,8 +16961,6 @@ do (function()
 				end
 			end
 		end
-
-		-- Minimized Top Bar visibility
 		local islandBtnRef = nil
 		local islandGuardHooked = false
 		local function findIslandButton()
@@ -19653,7 +16982,6 @@ do (function()
 			end
 			return nil
 		end
-
 		local function applyIslandVisibility(show)
 			S.ui.showIsland = (show ~= false)
 			local btn = findIslandButton()
@@ -19677,8 +17005,6 @@ do (function()
 		task.defer(function()
 			if isAliveEpoch() then applyIslandVisibility(S.ui.showIsland ~= false) end
 		end)
-
-		-- Multi-select helper supporting 1-to-many field mappings cleanly
 		local function bindGroupedFlags(box, id, text, targetTbl, specs, tooltip)
 			local values, defaults = {}, {}
 			for _, sp in ipairs(specs) do
@@ -19705,8 +17031,6 @@ do (function()
 			ready = true
 			return opt
 		end
-
-		-- Multi-select helper binding directly to a boolean key map (e.g. S.farm.activities / S.farm.skills)
 		local function bindBooleanMap(box, id, text, targetMap, orderedValues, tooltip)
 			local defaults = {}
 			for _, label in ipairs(orderedValues) do
@@ -19728,11 +17052,7 @@ do (function()
 			ready = true
 			return opt
 		end
-
 		local ui = {}
-
-		-- Every part of the menu is built on its own: one that fails used to leave all the tabs after it empty,
-		-- and only the console knew why
 		local failedParts = {}
 		local function section(name, build)
 			local ok, err = xpcall(build, function(e)
@@ -19743,13 +17063,8 @@ do (function()
 			warn("[Fluffy Calamity UI ERROR] " .. name .. ": " .. tostring(err))
 			pcall(function() ClientCtx.Diag.error("menu: " .. name, err) end)
 		end
-
-		-- ====================================================================
-		-- 5 CLEAN TOP-LEVEL TABS (COMBAT · AUTOMATION · MOVEMENT · VISUALS · SETTINGS)
-		-- ====================================================================
 		local catMain  = (type(Window.AddCategory) == "function") and Window:AddCategory({ Name = "Main",  Order = 1 }) or Window
 		local catOther = (type(Window.AddCategory) == "function") and Window:AddCategory({ Name = "Other", Order = 2 }) or Window
-
 		if type(Window.AddHomeTemplate) == "function" then
 			Window:AddHomeTemplate({
 				Name     = "Home",
@@ -19766,30 +17081,22 @@ do (function()
 				},
 			})
 		end
-
 		local tabCombat   = catMain:AddTab({ Name = "Combat",     Icon = "swords",     Description = "Parry, dodges, clashes" })
 		local modAuto     = catMain:AddTab({ Name = "Automation", Icon = "bot",        Description = "Farms, bosses, raids, jobs" })
 		local tabMovement = catMain:AddTab({ Name = "Movement",   Icon = "navigation", Description = "Fly, speed, fast travel" })
 		local tabVisuals  = catMain:AddTab({ Name = "Visuals",    Icon = "eye",        Description = "Quest arrow, ESP, lighting" })
 		local modSettings = catOther:AddTab({ Name = "Settings",   Icon = "settings",   Description = "Safety, themes, configs" })
-
-		-- ====================================================================
-		-- TAB 1: COMBAT (LEFT: AUTO PARRY | RIGHT: AUTO MINIGAMES & COMBAT LOG)
-		-- ====================================================================
 		section("Combat", function()
 			local gbParry = tabCombat:AddGroupbox({
 				Side        = "Left",
 				Name        = "Auto Parry",
 				IconName    = "shield",
-				
 			})
 			local gbQte = tabCombat:AddGroupbox({
 				Side        = "Right",
 				Name        = "Auto Minigames",
 				IconName    = "zap",
-				
 			})
-
 			local tgParry = gbParry:AddToggle("ParryEnabled", {
 				Text    = "Auto Parry",
 				Default = S.parry.enabled,
@@ -19803,7 +17110,6 @@ do (function()
 			})
 			ClientCtx.Toggles.ParryEnabled = tgParry
 			tgParry:AddKeyPicker("ParryKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Parry" })
-
 			gbParry:AddDropdown("ParryMode", {
 				Text    = "Defense Style",
 				Default = S.parry.mode,
@@ -19811,7 +17117,6 @@ do (function()
 				Tooltip = "Smart parries normal swings and rolls away from unblockable skills or grabs.",
 				Callback = function(v) S.parry.mode = v end,
 			})
-
 			gbParry:AddSlider("ParryChance", {
 				Text     = "Parry Chance",
 				Default  = S.parry.parryChance,
@@ -19822,7 +17127,6 @@ do (function()
 				Tooltip  = "Lower slightly below 100% if you want occasional natural misses.",
 				Callback = function(v) S.parry.parryChance = v end,
 			})
-
 			gbParry:AddSlider("ParryLeadMs", {
 				Text     = "Timing Adjustment",
 				Default  = S.parry.leadMs,
@@ -19833,28 +17137,24 @@ do (function()
 				Tooltip  = "Fine-tune reaction timing (raise slightly if your ping fluctuates).",
 				Callback = function(v) S.parry.leadMs = v end,
 			})
-
 			bindGroupedFlags(gbParry, "ParryTargets", "Block Attacks From", S.parry, {
 				{ "Players",              { "parryPlayers" } },
 				{ "Sorcerers & Bosses",   { "parryNpcs" } },
 				{ "Curses & Summons",     { "parryCurses", "parryShikigami" } },
 				{ "Projectiles & Skills", { "parryProjectiles", "parryAoE" } },
 			}, "Choose which enemies and attack types trigger automatic defense.")
-
 			gbParry:AddToggle("ParryAutoFace", {
 				Text    = "Face Attacker",
 				Default = S.parry.autoFace,
 				Tooltip = "Guard only covers the front, so this turns you toward the attack first.",
 				Callback = function(v) S.parry.autoFace = v end,
 			})
-
 			gbParry:AddToggle("ParryComboBreaker", {
 				Text    = "Combo Breaker",
 				Default = S.parry.comboBreaker,
 				Tooltip = "Uses Burst when you are stuck in a combo or your guard breaks. Needs the Burst skill, rejoin after learning it.",
 				Callback = function(v) S.parry.comboBreaker = v end,
 			})
-
 			gbParry:AddToggle("ParryShowHitboxes", {
 				Text    = "Show Attack Ranges",
 				Default = S.parry.showHitboxes,
@@ -19866,37 +17166,30 @@ do (function()
 					end
 				end,
 			})
-
 			gbParry:AddToggle("ParryThreatHud", {
 				Text    = "On-Screen Status Bar",
 				Default = S.parry.threatHud,
 				Tooltip = "Shows a compact draggable defense bar on screen.",
 				Callback = function(v) S.parry.threatHud = v end,
 			})
-
-
 			gbQte:AddToggle("QteAutoClash", {
 				Text    = "Auto Clash",
 				Default = S.qte.autoClash,
 				Tooltip = "Automatically presses the screen keys to win weapon and fist clashes.",
 				Callback = function(v) S.qte.autoClash = v end,
 			})
-
 			gbQte:AddToggle("QteAutoVeil", {
 				Text    = "Auto Barrier Chant",
 				Default = S.qte.autoVeilChant,
 				Tooltip = "Automatically presses the chant keys when raising a barrier.",
 				Callback = function(v) S.qte.autoVeilChant = v end,
 			})
-
 			gbQte:AddToggle("QteAutoMomentum", {
 				Text    = "Auto Beat Combo",
 				Default = S.qte.autoMomentum,
 				Tooltip = "Automatically hits timed skill combo rings.",
 				Callback = function(v) S.qte.autoMomentum = v end,
 			})
-
-			-- Combat Log moved to its own page: Combat stays at three cards.
 			local tabLog = (type(tabCombat.AddSubTab) == "function")
 				and tabCombat:AddSubTab("Combat Log", "activity", "Session parry, dodge, block and hit counters")
 				or tabCombat
@@ -19905,10 +17198,8 @@ do (function()
 				Name        = "Combat Log",
 				IconName    = "activity",
 			})
-
 			ui.lblCombatStats = gbLog:AddLabel("Parry: 0 · Dodge: 0 · Block: 0 · Hit: 0", true)
 			ui.lblLastEvent   = gbLog:AddLabel("Last: Idle", true)
-
 			gbLog:AddButton({
 				Text    = "Copy Combat Log",
 				Tooltip = "Copy session combat log to clipboard.",
@@ -19923,7 +17214,6 @@ do (function()
 					end
 				end,
 			})
-
 			gbLog:AddButton({
 				Text    = "Save Log to File",
 				Tooltip = "Save combat log to your workspace folder.",
@@ -19938,7 +17228,6 @@ do (function()
 					end
 				end,
 			})
-
 			gbLog:AddButton({
 				Text    = "Clear Log",
 				Tooltip = "Reset session counters and log history.",
@@ -19949,10 +17238,6 @@ do (function()
 				end,
 			})
 		end)
-
-		-- ====================================================================
-		-- TAB 2: AUTOMATION (5 MODULAR SUB-TABS: PRIORITY QUEUE · BOSSES · RAIDS · JOBS · STATS)
-		-- ====================================================================
 		section("Automation", function()
 			local PRIORITY_OPTIONS = {
 				"Boss Farm",
@@ -19964,22 +17249,17 @@ do (function()
 				"Nearby Enemies",
 				"None",
 			}
-
-			-- 2A. PRIORITY QUEUE
 			local subQueue = modAuto:AddSubTab("Priority Queue", "list-ordered", "Run selected farms in order")
 			local gbQueue = subQueue:AddGroupbox({
 				Side        = "Left",
 				Name        = "Auto Farm & Order",
 				IconName    = "flame",
-				
 			})
 			local gbCombat = subQueue:AddGroupbox({
 				Side        = "Right",
 				Name        = "Combat & Status",
 				IconName    = "crosshair",
-				
 			})
-
 			local function syncFarmStopCleanup()
 				local anyOn = (Automation and type(Automation.isFarmRunning) == "function" and Automation.isFarmRunning())
 					or S.farm.enabled or S.farm.autoBoss or S.farm.autoRaid or S.farm.autoPhoneJobs or S.farm.autoClanQuests or S.farm.autoHeavenly
@@ -19996,7 +17276,6 @@ do (function()
 					end
 				end
 			end
-
 			local tgFarm = gbQueue:AddToggle("FarmEnabled", {
 				Text    = "Priority Queue Auto Farm",
 				Default = S.farm.enabled,
@@ -20008,7 +17287,6 @@ do (function()
 			})
 			ClientCtx.Toggles.FarmEnabled = tgFarm
 			tgFarm:AddKeyPicker("FarmKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Priority Queue" })
-
 			for slotIdx = 1, 5 do
 				local idxCopy = slotIdx
 				gbQueue:AddDropdown("FarmPriority" .. idxCopy, {
@@ -20024,7 +17302,6 @@ do (function()
 					end,
 				})
 			end
-
 			gbCombat:AddDropdown("FarmCombatStyle", {
 				Text    = "Combat Style",
 				Default = S.farm.style,
@@ -20037,7 +17314,6 @@ do (function()
 					end
 				end,
 			})
-
 			gbCombat:AddSlider("FarmDistance", {
 				Text     = "Keep Distance",
 				Default  = S.farm.distance,
@@ -20048,14 +17324,12 @@ do (function()
 				Tooltip  = "Distance to your target. 5 hits fastest with Stay Below.",
 				Callback = function(v) S.farm.distance = v end,
 			})
-
 			gbCombat:AddToggle("FarmLowHpSafe", {
 				Text    = "Safe Retreat on Low HP",
 				Default = S.farm.lowHpSafe == true,
 				Tooltip = "Hides underground below 35% HP and bandages until 70%. Side quests always retreat on their own.",
 				Callback = function(v) S.farm.lowHpSafe = v end,
 			})
-
 			bindBooleanMap(gbCombat, "FarmSkills", "Use Skills", S.farm.skills, {
 				"Slot 1",
 				"Slot 2",
@@ -20066,28 +17340,22 @@ do (function()
 				"Slot 7",
 				"Slot 8",
 			}, "Choose which hotbar skill slots Auto Farm weaves between weapon combos.")
-
 			gbCombat:AddDivider("Live Progress")
 			ui.lblFarmStatus = gbCombat:AddLabel("Status: Idle", true)
 			ui.lblQueueNote  = gbCombat:AddLabel("Queue: Auto Farm off", true)
 			ui.lblFarmStats  = gbCombat:AddLabel("Session: 0 Kills · 0 Jobs · 0 Loot · 0 Pts", true)
-
-			-- 2B. BOSS FARM
 			section("Boss Farm", function()
 			local subBoss = modAuto:AddSubTab("Boss Farm", "skull", "Boss farming and server timers")
 			local gbBossCfg = subBoss:AddGroupbox({
 				Side        = "Left",
 				Name        = "Boss Selection",
 				IconName    = "target",
-				
 			})
 			local gbBossLive = subBoss:AddGroupbox({
 				Side        = "Right",
 				Name        = "Live Boss Timers",
 				IconName    = "clock",
-				
 			})
-
 			local tgAutoBoss = gbBossCfg:AddToggle("FarmAutoBoss", {
 				Text    = "Auto Boss Farm",
 				Default = false,
@@ -20099,8 +17367,6 @@ do (function()
 			})
 			ClientCtx.Toggles.FarmAutoBoss = tgAutoBoss
 			tgAutoBoss:AddKeyPicker("AutoBossKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Boss Farm" })
-
-			-- By recommended level, then whatever the game's journal adds in a later update
 			local bossNames = {
 				"Choso", "Naoya Zenin", "Hanami", "Jogo", "Toji Fushiguro", "Mei Mei", "Maki Zen'in", "Hiromi Higuruma",
 				"Megumi Fushiguro", "Yuta Okkotsu", "Ryomen Sukuna", "Satoru Gojo",
@@ -20112,7 +17378,6 @@ do (function()
 			end)
 			bindBooleanMap(gbBossCfg, "FarmBossTargets", "Target Bosses", S.farm.bossTargets, bossNames,
 				"Select which bosses to farm. Satoru Gojo is skipped below level 50.")
-
 			gbBossCfg:AddDropdown("FarmBossStyle", {
 				Text    = "Boss Position",
 				Default = S.farm.bossStyle,
@@ -20120,7 +17385,6 @@ do (function()
 				Tooltip = "Where to stand in boss fights. In front works best with Auto Parry.",
 				Callback = function(v) S.farm.bossStyle = v end,
 			})
-
 			gbBossCfg:AddToggle("FarmFastRespawn", {
 				Text    = "Fast Respawn",
 				Default = S.farm.fastRespawn,
@@ -20141,35 +17405,28 @@ do (function()
 				Tooltip = "Only joins servers on this game version or older. 0 joins any, and so does a version with no servers left.",
 				Callback = function(v) S.farm.bossHopVersion = tonumber(v) or 0 end,
 			})
-
 			gbBossCfg:AddToggle("FarmBossSkipRewardCd", {
 				Text    = "Skip Reward Cooldown",
 				Default = false,
 				Tooltip = "Skip bosses while their reward cooldown is active.",
 				Callback = function(v) S.farm.bossSkipRewardCd = v end,
 			})
-
 			ui.lblBossTimers = gbBossLive:AddLabel("Checking timers...", true)
 			gbBossLive:AddDivider("Bosses")
 			ui.lblBossBoard  = gbBossLive:AddLabel("Scanning...", true)
 			end)
-
-			-- 2C. RAIDS
 			section("Raids", function()
 			local subRaid = modAuto:AddSubTab("Raids", "swords", "Wave raids and auto skip")
 			local gbRaidCfg = subRaid:AddGroupbox({
 				Side        = "Left",
 				Name        = "Raid Setup",
 				IconName    = "swords",
-				
 			})
 			local gbRaidLive = subRaid:AddGroupbox({
 				Side        = "Right",
 				Name        = "Raid Status",
 				IconName    = "activity",
-				
 			})
-
 			local tgAutoRaid = gbRaidCfg:AddToggle("FarmAutoRaid", {
 				Text    = "Auto Raid",
 				Default = false,
@@ -20181,14 +17438,12 @@ do (function()
 			})
 			ClientCtx.Toggles.FarmAutoRaid = tgAutoRaid
 			tgAutoRaid:AddKeyPicker("AutoRaidKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Raid" })
-
 			gbRaidCfg:AddToggle("FarmRaidAutoSkip", {
 				Text    = "Auto Skip Wave",
 				Default = false,
 				Tooltip = "Auto vote skip during the rest timer between raid waves.",
 				Callback = function(v) S.farm.raidAutoSkip = v end,
 			})
-
 			gbRaidCfg:AddDropdown("FarmRaidArena", {
 				Text    = "Raid Location",
 				Default = S.farm.raidArena,
@@ -20196,7 +17451,6 @@ do (function()
 				Tooltip = "Choose which raid arena to run (Ton Room requires Lv.40+).",
 				Callback = function(v) S.farm.raidArena = v end,
 			})
-
 			gbRaidCfg:AddDropdown("FarmRaidGrade", {
 				Text    = "Raid Grade",
 				Default = S.farm.raidGrade,
@@ -20212,26 +17466,20 @@ do (function()
 				Tooltip = "Auto Match picks a safe difficulty for your stats.",
 				Callback = function(v) S.farm.raidGrade = v end,
 			})
-
 			ui.lblRaidStatus = gbRaidLive:AddLabel("Status: Outside raid", true)
 			end)
-
-			-- 2D. JOBS & QUESTS
 			section("Jobs & Quests", function()
 			local subJobs = modAuto:AddSubTab("Jobs & Quests", "phone", "Phone jobs, clan work, quests")
 			local gbJobsCfg = subJobs:AddGroupbox({
 				Side        = "Left",
 				Name        = "Jobs & Quests",
 				IconName    = "phone-call",
-				
 			})
 			local gbJobsLive = subJobs:AddGroupbox({
 				Side        = "Right",
 				Name        = "Current Job",
 				IconName    = "car",
-				
 			})
-
 			local tgAutoJobs = gbJobsCfg:AddToggle("FarmAutoPhoneJobs", {
 				Text    = "Auto Phone Jobs",
 				Default = false,
@@ -20243,7 +17491,6 @@ do (function()
 			})
 			ClientCtx.Toggles.FarmAutoPhoneJobs = tgAutoJobs
 			tgAutoJobs:AddKeyPicker("AutoJobsKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Phone Jobs" })
-
 			local tgAutoQuests = gbJobsCfg:AddToggle("FarmAutoClanQuests", {
 				Text    = "Auto Side Quests",
 				Default = false,
@@ -20255,7 +17502,6 @@ do (function()
 			})
 			ClientCtx.Toggles.FarmAutoClanQuests = tgAutoQuests
 			tgAutoQuests:AddKeyPicker("AutoQuestsKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Side Quests" })
-
 			ClientCtx.Toggles.FarmAutoHeavenly = gbJobsCfg:AddToggle("FarmAutoHeavenly", {
 				Text    = "Auto Heavenly Restriction",
 				Default = false,
@@ -20265,24 +17511,20 @@ do (function()
 					if not v then syncFarmStopCleanup() end
 				end,
 			})
-
 			ClientCtx.Toggles.FarmAutoFood = gbJobsCfg:AddToggle("FarmAutoFood", {
 				Text    = "Auto Buy Food",
 				Default = false,
 				Tooltip = "Buys rice balls (50 yen each) when you're hungry and have nothing left to eat. Food you carry is eaten either way.",
 				Callback = function(v) S.farm.autoFood = v end,
 			})
-
 			gbJobsCfg:AddToggle("FarmJobWaitEnemies", {
 				Text    = "Clear Nearby While Waiting",
 				Default = false,
 				Tooltip = "Fight nearby enemies while clocked in waiting for a call.",
 				Callback = function(v) S.farm.jobWaitEnemies = v end,
 			})
-
 			ui.lblJobStatus = gbJobsLive:AddLabel("No active job", true)
 			ui.lblXpRate    = gbJobsLive:AddLabel("XP: 0", true)
-
 			local gbReroll = subJobs:AddGroupbox({
 				Side        = "Right",
 				Name        = "Reroll Farm",
@@ -20304,23 +17546,18 @@ do (function()
 			})
 			ui.lblReroll = gbReroll:AddLabel("Status: Off", true)
 			end)
-
-			-- 2E. STATS & SHRINES
 			section("Stats & Shrines", function()
 			local subStats = modAuto:AddSubTab("Stats & Shrines", "award", "Stat upgrades and shrines")
 			local gbStatCfg = subStats:AddGroupbox({
 				Side        = "Left",
 				Name        = "Stat Upgrades",
 				IconName    = "award",
-				
 			})
 			local gbShrineUtil = subStats:AddGroupbox({
 				Side        = "Right",
 				Name        = "Shrines & Points",
 				IconName    = "sparkles",
-				
 			})
-
 			local tgStats = gbStatCfg:AddToggle("FarmAutoStats", {
 				Text    = "Auto Spend Stat Points",
 				Default = S.farm.autoStats,
@@ -20328,7 +17565,6 @@ do (function()
 				Callback = function(v) S.farm.autoStats = v end,
 			})
 			ClientCtx.Toggles.FarmAutoStats = tgStats
-
 			gbStatCfg:AddDropdown("FarmFocusStat", {
 				Text    = "Focus Stat",
 				Default = S.farm.focusStat,
@@ -20336,7 +17572,6 @@ do (function()
 				Tooltip = "Primary stat to level up first (automatically rolls into backup stats when capped).",
 				Callback = function(v) S.farm.focusStat = v end,
 			})
-
 			gbStatCfg:AddSlider("FarmStatBatch", {
 				Text     = "Visit Shrine At",
 				Default  = S.farm.statBatch,
@@ -20347,7 +17582,6 @@ do (function()
 				Tooltip  = "Waits until you have at least this many unspent points before visiting a Shrine.",
 				Callback = function(v) S.farm.statBatch = v end,
 			})
-
 			ui.lblStatPoints = gbShrineUtil:AddLabel("Unspent Points: 0", true)
 			gbShrineUtil:AddButton({
 				Text    = "Unlock All Shrines",
@@ -20360,25 +17594,18 @@ do (function()
 			})
 			end)
 		end)
-
-		-- ====================================================================
-		-- TAB 3: MOVEMENT (LEFT: FLIGHT & SPEED | RIGHT: FAST TRAVEL)
-		-- ====================================================================
 		section("Movement", function()
 			local movLimits = AC_LIMITS.movement
 			local gbMove = tabMovement:AddGroupbox({
 				Side        = "Left",
 				Name        = "Flight & Speed",
 				IconName    = "wind",
-				
 			})
 			local gbTravel = tabMovement:AddGroupbox({
 				Side        = "Right",
 				Name        = "Fast Travel",
 				IconName    = "map-pin",
-				
 			})
-
 			local tgFly = gbMove:AddToggle("MoveFly", {
 				Text    = "Fly",
 				Default = S.move.flyEnabled,
@@ -20387,7 +17614,6 @@ do (function()
 			})
 			ClientCtx.Toggles.MoveFly = tgFly
 			tgFly:AddKeyPicker("MoveFlyKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Fly" })
-
 			gbMove:AddSlider("MoveFlySpeed", {
 				Text     = "Fly Speed",
 				Default  = S.move.flySpeed,
@@ -20398,7 +17624,6 @@ do (function()
 				Tooltip  = "Capped within safe in-game flight speed limits.",
 				Callback = function(v) S.move.flySpeed = v end,
 			})
-
 			local tgNoclip = gbMove:AddToggle("MoveNoclip", {
 				Text    = "Noclip",
 				Default = S.move.noclipEnabled,
@@ -20407,9 +17632,7 @@ do (function()
 			})
 			ClientCtx.Toggles.MoveNoclip = tgNoclip
 			tgNoclip:AddKeyPicker("MoveNoclipKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Noclip" })
-
 			gbMove:AddDivider("Ground Speed")
-
 			local tgSpeed = gbMove:AddToggle("MoveSpeedBoost", {
 				Text    = "Speed Boost",
 				Default = S.move.speedEnabled,
@@ -20418,7 +17641,6 @@ do (function()
 			})
 			ClientCtx.Toggles.MoveSpeedBoost = tgSpeed
 			tgSpeed:AddKeyPicker("MoveSpeedKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Speed Boost" })
-
 			gbMove:AddSlider("MoveWalkSpeed", {
 				Text     = "Run Speed",
 				Default  = S.move.walkSpeed,
@@ -20429,13 +17651,11 @@ do (function()
 				Tooltip  = "Capped within safe sprint speed limits.",
 				Callback = function(v) S.move.walkSpeed = v end,
 			})
-
 			local okDest, initDestList = pcall(Movement.refreshDestinations)
 			if not okDest then
 				pcall(function() ClientCtx.Diag.error("destinations", initDestList) end)
 				initDestList = { "[Quest] Current Objective" }
 			end
-
 			local ddDest = gbTravel:AddDropdown("MoveTravelTarget", {
 				Text       = "Destination",
 				Values     = initDestList,
@@ -20448,7 +17668,6 @@ do (function()
 					end
 				end,
 			})
-
 			gbTravel:AddDropdown("MoveTravelMode", {
 				Text     = "Travel Mode",
 				Default  = S.move.travelMode,
@@ -20456,7 +17675,6 @@ do (function()
 				Tooltip  = "Teleport jumps straight there. Fly is slower. Farms use this too.",
 				Callback = function(v) S.move.travelMode = v end,
 			})
-
 			gbTravel:AddSlider("MoveTravelSpeed", {
 				Text     = "Travel Speed",
 				Default  = Movement.getTravelSpeed(),
@@ -20467,7 +17685,6 @@ do (function()
 				Tooltip  = "Used for short trips and when Travel Mode is Fly.",
 				Callback = function(v) Movement.setTravelSpeed(v) end,
 			})
-
 			gbTravel:AddButton({
 				Text    = "Go There",
 				Tooltip = "Travels to the chosen destination.",
@@ -20477,7 +17694,6 @@ do (function()
 					end
 				end,
 			})
-
 			gbTravel:AddButton({
 				Text    = "Stop",
 				Tooltip = "Stops travel immediately and restores normal movement.",
@@ -20487,7 +17703,6 @@ do (function()
 					end
 				end,
 			})
-
 			gbTravel:AddButton({
 				Text    = "Refresh List",
 				Tooltip = "Rescan nearby NPCs, shops, and shrines.",
@@ -20504,28 +17719,20 @@ do (function()
 					end
 				end,
 			})
-
 			gbTravel:AddDivider("Travel Status")
 			ui.lblTravelStatus = gbTravel:AddLabel("Status: Idle", true)
 		end)
-
-		-- ====================================================================
-		-- TAB 4: VISUALS (LEFT: QUEST HELPER & BRIGHTNESS | RIGHT: ESP)
-		-- ====================================================================
 		section("Visuals", function()
 			local gbQuest = tabVisuals:AddGroupbox({
 				Side        = "Left",
 				Name        = "Quest Helper",
 				IconName    = "compass",
-				
 			})
 			local gbEsp = tabVisuals:AddGroupbox({
 				Side        = "Right",
 				Name        = "ESP",
 				IconName    = "eye",
-				
 			})
-
 			local tgQuest = gbQuest:AddToggle("QuestArrowEnabled", {
 				Text    = "Quest Arrow",
 				Default = false,
@@ -20534,7 +17741,6 @@ do (function()
 			})
 			ClientCtx.Toggles.QuestArrowEnabled = tgQuest
 			tgQuest:AddKeyPicker("QuestArrowKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Quest Arrow" })
-
 			gbQuest:AddDropdown("QuestTrackMode", {
 				Text    = "Track",
 				Default = S.quest.mode,
@@ -20547,43 +17753,35 @@ do (function()
 				Tooltip = "Pick which objectives the arrow tracks.",
 				Callback = function(v) S.quest.mode = v end,
 			})
-
 			bindGroupedFlags(gbQuest, "QuestDisplay", "Display", S.quest, {
 				{ "Footprint Trail", { "showTrail" } },
 				{ "Goal Beacon",     { "showBeacon" } },
 			}, "Choose which quest markers appear in world.")
-
 			gbQuest:AddDivider("Current Objective")
 			ui.lblQuestTarget = gbQuest:AddLabel("Off", true)
-
 			local gbLight = tabVisuals:AddGroupbox({
 				Side        = "Left",
 				Name        = "Lighting & FPS",
 				IconName    = "sun",
-				
 			})
-
 			gbLight:AddToggle("WorldFullbright", {
 				Text    = "Bright Map",
 				Default = S.world.fullbright,
 				Tooltip = "Makes dark nights, caves, and indoor rooms easy to see.",
 				Callback = function(v) S.world.fullbright = v end,
 			})
-
 			gbLight:AddToggle("WorldNoFog", {
 				Text    = "Clear Fog & Snow",
 				Default = S.world.noFog,
 				Tooltip = "Removes thick mist, snow haze, and distance fog.",
 				Callback = function(v) S.world.noFog = v end,
 			})
-
 			gbLight:AddToggle("WorldDisablePostFx", {
 				Text    = "Boost FPS (Low Effects)",
 				Default = S.world.disablePostFx,
 				Tooltip = "Turns off heavy shadows, blur, and glare for smoother FPS.",
 				Callback = function(v) S.world.disablePostFx = v end,
 			})
-
 			local tgEsp = gbEsp:AddToggle("EspEnabled", {
 				Text    = "Show ESP",
 				Default = S.esp.enabled,
@@ -20592,7 +17790,6 @@ do (function()
 			})
 			ClientCtx.Toggles.EspEnabled = tgEsp
 			tgEsp:AddKeyPicker("EspKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Show ESP" })
-
 			bindGroupedFlags(gbEsp, "EspCategories", "Show On Screen", S.esp, {
 				{ "Players",            { "showPlayers" } },
 				{ "Bosses & Sorcerers", { "showBosses" } },
@@ -20601,7 +17798,6 @@ do (function()
 				{ "Loot & Drops",       { "showLoot" } },
 				{ "Shrines",            { "showShrines" } },
 			}, "Pick which characters, NPCs, and items show up on screen.")
-
 			bindGroupedFlags(gbEsp, "EspDetails", "Details", S.esp, {
 				{ "Corner Box",              { "showBoxes" } },
 				{ "Health & Posture Bars",   { "showBars" } },
@@ -20609,7 +17805,6 @@ do (function()
 				{ "Counter & Hidden Alerts", { "showAlerts" } },
 				{ "Character Glow",          { "showChams" } },
 			}, "Customize boxes, bars, and player build info.")
-
 			gbEsp:AddSlider("EspMaxDist", {
 				Text     = "Max View Distance",
 				Default  = S.esp.maxDistance,
@@ -20620,25 +17815,18 @@ do (function()
 				Callback = function(v) S.esp.maxDistance = v end,
 			})
 		end)
-
-		-- ====================================================================
-		-- TAB 5A: SETTINGS -> GENERAL
-		-- ====================================================================
 		section("Settings", function()
 			local tabGen = modSettings:AddSubTab("General", "sliders", "Safety, alerts, FPS")
 			local gbSafe = tabGen:AddGroupbox({
 				Side        = "Left",
 				Name        = "Safety & Alerts",
 				IconName    = "shield-alert",
-				
 			})
 			local gbPerf = tabGen:AddGroupbox({
 				Side        = "Right",
 				Name        = "Menu & FPS",
 				IconName    = "cpu",
-				
 			})
-
 			gbSafe:AddToggle("GuardStaff", {
 				Text    = "Mod Protection",
 				Default = false,
@@ -20648,7 +17836,6 @@ do (function()
 					Guards.refreshStaffAction()
 				end,
 			})
-
 			gbSafe:AddDropdown("GuardStaffAction", {
 				Text    = "If Mod Joins",
 				Default = S.guard.staffAction,
@@ -20658,7 +17845,6 @@ do (function()
 					Guards.refreshStaffAction()
 				end,
 			})
-
 			gbSafe:AddToggle("GuardPermaProtect", {
 				Text    = "Protect Perma-Death Slot",
 				Default = false,
@@ -20670,14 +17856,12 @@ do (function()
 					end
 				end,
 			})
-
 			gbSafe:AddToggle("GuardAntiAfk", {
 				Text    = "Anti-AFK",
 				Default = false,
 				Tooltip = "Prevents idle kick.",
 				Callback = function(v) S.guard.antiAfk = v end,
 			})
-
 			gbSafe:AddToggle("UiAutoReexec", {
 				Text    = "Auto Reload on Teleport",
 				Default = S.ui.autoReexec,
@@ -20689,21 +17873,17 @@ do (function()
 					end
 				end,
 			})
-
 			gbSafe:AddButton({
 				Text = "Switch Server",
 				Func = function() Guards.serverHop() end,
 			})
-
 			gbSafe:AddDivider("Discord Alerts")
-
 			gbSafe:AddToggle("WebhookEnabled", {
 				Text    = "Discord Alerts",
 				Default = S.webhook.enabled,
 				Tooltip = "Sends Discord updates on level ups, grade promotions, boss kills, job completions, and emergency saves.",
 				Callback = function(v) S.webhook.enabled = v end,
 			})
-
 			gbSafe:AddInput("WebhookUrl", {
 				Text        = "Discord Webhook URL",
 				Default     = S.webhook.url,
@@ -20715,7 +17895,6 @@ do (function()
 					S.webhook.url = tostring(v or "")
 				end,
 			})
-
 			gbSafe:AddButton({
 				Text    = "Send Test Alert",
 				Tooltip = "Sends a quick test message to your Discord webhook.",
@@ -20731,8 +17910,6 @@ do (function()
 					end
 				end,
 			})
-
-			-- The key stays out of saved configs, people share those
 			local track = ClientCtx.Trackstat
 			if track.ready then
 				gbSafe:AddDivider("Trackstat")
@@ -20748,19 +17925,15 @@ do (function()
 				})
 				ui.lblTrackstat = gbSafe:AddLabel("Status: " .. track.state, true)
 			end
-
 			gbSafe:AddDivider("Server Status")
 			ui.lblStaffStatus = gbSafe:AddLabel("Mod Protection: Clear", true)
-
 			ui.lblProfileInfo = gbPerf:AddLabel("Character: Loading...", true)
-
 			gbPerf:AddToggle("UiHideName", {
 				Text    = "Hide My Name",
 				Default = false,
 				Tooltip = "Hides your username on the menu.",
 				Callback = function(v) applyHideName(v) end,
 			})
-
 			gbPerf:AddToggle("PerfLowPower", {
 				Text    = "Background Saver (25 FPS)",
 				Default = false,
@@ -20769,7 +17942,6 @@ do (function()
 					ClientCtx.applyPerf()
 				end,
 			})
-
 			gbPerf:AddToggle("PerfUltra", {
 				Text    = "Ultra FPS Boost",
 				Default = false,
@@ -20781,7 +17953,6 @@ do (function()
 					if was and not v then notify("Ultra FPS Boost Off", "Rejoin to get the textures back.", 4) end
 				end,
 			})
-
 			gbPerf:AddToggle("PerfDisable3d", {
 				Text    = "Turn Off 3D Rendering",
 				Default = false,
@@ -20791,7 +17962,6 @@ do (function()
 					ClientCtx.applyPerf()
 				end,
 			})
-
 			gbPerf:AddSlider("PerfFpsCap", {
 				Text     = "FPS Limit (0 = Off)",
 				Default  = S.perf.fpsCap,
@@ -20804,7 +17974,6 @@ do (function()
 					ClientCtx.applyPerf()
 				end,
 			})
-
 			gbPerf:AddToggle("SendDiagnostics", {
 				Text = "Send Diagnostics", Default = ClientCtx.Diag.enabled,
 				Tooltip = "Combat timing, your username and device info, to fix parry timings. No chat, no other players' names.",
@@ -20817,10 +17986,6 @@ do (function()
 				Func  = function() ClientCtx.Unload() end,
 			})
 		end)
-
-		-- ====================================================================
-		-- TAB 5B: SETTINGS -> THEMES & CONFIGS
-		-- ====================================================================
 		section("Themes & Configs", function()
 			local subAppear = modSettings:AddSubTab("Themes & Configs", "palette", "Themes and saved configs")
 			if ThemeManager then
@@ -20840,8 +18005,6 @@ do (function()
 				end)
 			end
 		end)
-
-		-- After a teleport the settings from before it, else the config picked as autoload, else a fresh start
 		if SaveManager then
 			local ok, err = pcall(function()
 				local resumed = getgenv().__FluffyResume and SaveManager:Load("Teleport")
@@ -20853,15 +18016,10 @@ do (function()
 		if #failedParts > 0 then
 			notify("Menu Incomplete", "These parts didn't load: " .. table.concat(failedParts, ", ") .. ". Close the script and run it again.", 10)
 		end
-
 		applyHideName(S.ui.hideName)
 		if type(ClientCtx.setupAutoReexec) == "function" then
 			ClientCtx.setupAutoReexec()
 		end
-
-		-- ====================================================================
-		-- LIVE UI HEARTBEAT
-		-- ====================================================================
 		local lastFooterRight = ""
 		local lastPulseState  = ""
 		local lastPulseDetail = ""
@@ -20871,13 +18029,11 @@ do (function()
 				pcall(lbl.SetText, lbl, txt)
 			end
 		end
-
 		ClientCtx.UIHeartbeatThread = spawnLoop("UIHeartbeat", function()
 			if not isAliveEpoch() then return end
 			local uiOpen = Library and Library.Toggled == true
 			local pingMs = ClientCtx.getPingMs()
 			local fpsInt = math.floor(curFps + 0.5)
-
 			pcall(function()
 				if uiOpen then
 					local logTbl = ParryEngine.CombatLog
@@ -20890,9 +18046,7 @@ do (function()
 						tostring(ParryEngine.lastHudSummary or "Idle"),
 						#(logTbl.logs or {})
 					))
-
 					setLbl(ui.lblTrackstat, "Status: " .. ClientCtx.Trackstat.state)
-
 					if Automation then
 						setLbl(ui.lblFarmStatus, "Status: " .. tostring(Automation.status or "Idle"))
 						setLbl(ui.lblQueueNote, "Queue: " .. tostring(Automation.queueNote or "Idle"))
@@ -20915,17 +18069,14 @@ do (function()
 						tonumber(LocalPlayer:GetAttribute("InvestmentPoints")) or 0,
 						tonumber(LocalPlayer:GetAttribute("StatCap")) or 100
 					))
-
 					if S.quest.enabled then
 						setLbl(ui.lblQuestTarget, tostring(ClientCtx.QuestState and ClientCtx.QuestState.summary or "Scanning..."))
 					else
 						setLbl(ui.lblQuestTarget, "Off")
 					end
-
 					if ui.lblTravelStatus and Movement and type(Movement.getTravelStatus) == "function" then
 						setLbl(ui.lblTravelStatus, "Status: " .. tostring(Movement.getTravelStatus()))
 					end
-
 					local staffNames = {}
 					for _, label in pairs(ClientCtx.ActiveStaff) do
 						staffNames[#staffNames + 1] = label
@@ -20935,21 +18086,18 @@ do (function()
 					else
 						setLbl(ui.lblStaffStatus, ("Moderator in Server: %s"):format(table.concat(staffNames, ", ")))
 					end
-
 					local clan = tostring(LocalPlayer:GetAttribute("Clan") or "-")
 					local lv = tostring(LocalPlayer:GetAttribute("Level") or 1)
 					local grade = tostring(LocalPlayer:GetAttribute("Grade") or "-")
 					local myChar = LocalPlayer.Character
 					local wpn = myChar and tostring(myChar:GetAttribute("Weapon") or "Fist") or "-"
 					setLbl(ui.lblProfileInfo, ("Lv.%s · %s · %s · %s"):format(lv, clan, grade, wpn))
-
 					local footerStr = ("%s · %dfps · %dms"):format(versionBadge, fpsInt, pingMs)
 					if footerStr ~= lastFooterRight then
 						lastFooterRight = footerStr
 						Window:SetFooterRight(footerStr)
 					end
 				end
-
 				local activeTags = {}
 				if ClientCtx.StaffPaused then
 					activeTags[#activeTags + 1] = "Paused"
@@ -20978,7 +18126,6 @@ do (function()
 					if S.quest.enabled then activeTags[#activeTags + 1] = "Quest" end
 					if S.esp.enabled then activeTags[#activeTags + 1] = "ESP" end
 				end
-
 				local now = os.clock()
 				if #activeTags > 0 then
 					local summary = table.concat(activeTags, " + ") .. (" · %dfps · %dms"):format(fpsInt, pingMs)
@@ -21003,13 +18150,11 @@ do (function()
 			end)
 			task.wait(uiOpen and 0.5 or 1.0)
 		end)
-
 		ClientCtx.UIReady = true
 	end, function(err)
 		local tb = debug and debug.traceback and debug.traceback(tostring(err), 2) or tostring(err)
 		return tb
 	end)
-
 	if not okUI then
 		_G.__ClientUIErr = errUI
 		warn("[Fluffy Calamity UI ERROR] " .. tostring(errUI))

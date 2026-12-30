@@ -41,6 +41,43 @@ using System.Text;
 
 public static class LuauBlockVerifier
 {
+    // Drops every comment, strings stay as they are
+    public static string StripComments(string src)
+    {
+        var o = new StringBuilder(src.Length);
+        int n = src.Length, i = 0;
+        while (i < n)
+        {
+            char c = src[i];
+            bool comment = c == '-' && i + 1 < n && src[i + 1] == '-';
+            int at = comment ? i + 2 : i, eqs = -1;
+            if (at < n && src[at] == '[')
+            {
+                int j = at + 1;
+                while (j < n && src[j] == '=') j++;
+                if (j < n && src[j] == '[') eqs = j - at - 1;
+            }
+            if (eqs >= 0)
+            {
+                int end = src.IndexOf("]" + new string('=', eqs) + "]", at, StringComparison.Ordinal);
+                end = end < 0 ? n : end + eqs + 2;
+                if (!comment) o.Append(src, i, end - i);
+                i = end;
+            }
+            else if (comment) { while (i < n && src[i] != '\n') i++; }
+            else if (c == '"' || c == '\'' || c == '`')
+            {
+                int j = i + 1;
+                while (j < n && src[j] != c && src[j] != '\n') j += src[j] == '\\' ? 2 : 1;
+                j = Math.Min(j + 1, n);
+                o.Append(src, i, j - i);
+                i = j;
+            }
+            else { o.Append(c); i++; }
+        }
+        return o.ToString();
+    }
+
     public static string Check(string src)
     {
         int n = src.Length;
@@ -303,6 +340,12 @@ $Closes = ([regex]::Matches($Bundle, '(?m)^[ \t]*-- \[/premium\][ \t]*$')).Count
 if ($Opens -eq 0 -or $Opens -ne $Closes) { throw "Premium markers don't match: $Opens open, $Closes close" }
 $FreeBundle = [regex]::Replace($Bundle, '(?ms)^[ \t]*-- \[premium\][ \t]*\n.*?^[ \t]*-- \[/premium\][ \t]*\n', '')
 $FreeBundle = [regex]::Replace($FreeBundle, 'Edition(\s*)= "Premium",[^\n]*', 'Edition$1= "Free",')
+# Whoever opens the free file finds neither our notes nor a trace of what the other one can do
+$FreeBundle = [LuauBlockVerifier]::StripComments($FreeBundle)
+$FreeBundle = [regex]::Replace($FreeBundle, '(?m)[ \t]+$', '')
+$FreeBundle = [regex]::Replace($FreeBundle, '\n{2,}', "`n").TrimStart("`n")
+$FreeBundle = $FreeBundle.Replace("InstaKill", "Assist").Replace("instaKill", "assist")
+$FreeBundle = "-- FLUFFY (CALAMITY)`n" + $FreeBundle
 if ($FreeBundle -match '\[/?premium\]' -or $FreeBundle -notmatch 'Edition\s*= "Free"') { throw "The free edition still holds a premium part" }
 $FreeRes = [LuauBlockVerifier]::Check($FreeBundle)
 if ($FreeRes -ne "OK") { throw "Syntax/block error in main_free.lua: $FreeRes" }

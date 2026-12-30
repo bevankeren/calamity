@@ -463,9 +463,11 @@ local S = {
 		autoHeavenly       = false, -- "Half a Restriction", the four chapters that finish a Heavenly Restriction
 		lowHpSafe          = false, -- Aerial safe retreat on <25% HP + Bandage (OFF by default, toggleable)
 		instaKill          = false,
+		-- [premium]
 		instaKillThreshold = 100, -- 5..100% HP threshold. Bosses need one hit of ours first, for the kill credit
 		instaKillRange     = 120, -- 15..250m scan radius
 		instaKillMethod    = "Auto", -- bosses: "Auto" | "Grab" | "Punch"
+		-- [/premium]
 		priority = {
 			"Side Quests",
 			"Phone Jobs",

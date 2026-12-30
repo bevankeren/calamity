@@ -23,12 +23,14 @@ ClientCtx.Automation = Automation
 
 local InstaKill = {
 	status      = "Off",
+	-- [premium]
 	ownedNearby = 0,
 	totalNearby = 0,
 	kills       = 0,
 	attempts    = 0,
 	punch       = nil,  -- the first punch of a boss fight: { boss, weapon, at, promptAt, freeAt, hurtAt, ours }
 	punchShift  = {},   -- per weapon, how much earlier (+) or later (-) that punch has to go out than planned
+	-- [/premium]
 }
 ClientCtx.InstaKill = InstaKill
 
@@ -110,6 +112,7 @@ do (function()
 	local targetBlacklist   = setmetatable({}, { __mode = "k" }) -- [Instance] = expireClock
 	local promptAttempts    = setmetatable({}, { __mode = "k" }) -- [ProximityPrompt] = count
 	local promptBlacklist   = setmetatable({}, { __mode = "k" }) -- [ProximityPrompt] = expireClock
+	-- [premium]
 	local ikPending         = setmetatable({}, { __mode = "k" }) -- [Model] = { hum, beforeHp, tries, nextTryAt, restoreAt, backoffUntil }
 	local lastSimPulseAt    = 0
 
@@ -181,6 +184,7 @@ do (function()
 		end
 	end
 	InstaKill.reset = resetInstaKillState
+	-- [/premium]
 
 	-- Unified active-farm predicates supporting BOTH Priority Queue AND dedicated per-tab toggles
 	local function isFarmRunning()
@@ -525,7 +529,9 @@ do (function()
 		leaveShrineIfOwned()
 		dismountUnderneathIfNeeded()
 		releaseActivePromptHold()
+		-- [premium]
 		resetInstaKillState()
+		-- [/premium]
 		Movement.setFarmDriving(false)
 		lowHpRetreating = false
 		engagedTarget = nil
@@ -542,7 +548,9 @@ do (function()
 	regCleanup(function()
 		Automation.unlockingShrine = false
 		haltAllAutomation("Unloaded")
+		-- [premium]
 		clearIkChams(true)
+		-- [/premium]
 	end)
 
 	-- ========================================================================
@@ -1430,10 +1438,12 @@ do (function()
 		local hum = model:FindFirstChildOfClass("Humanoid")
 		if hum then
 			local cur = hum.Health
+			-- [premium]
 			local rec = ikPending[model]
 			if cur <= 0 and rec and (rec.tries or 0) > 0 and model:GetAttribute("Died") ~= true and (tonumber(rec.beforeHp) or 0) > 0 then
 				cur = rec.beforeHp
 			end
+			-- [/premium]
 			return cur, math.max(hum.MaxHealth, 1), hum
 		end
 		local cur = tonumber(model:GetAttribute("Health"))
@@ -1628,6 +1638,7 @@ do (function()
 	end
 
 	-- ========================================================================
+	-- [premium]
 	-- NETWORK-OWNERSHIP INSTA KILL ENGINE (ANTI-POISONING & RECOVERY-AWARE)
 	-- ========================================================================
 	local hasIsNetOwner    = (type(isnetworkowner) == "function")
@@ -1660,20 +1671,24 @@ do (function()
 			pcall(setsimulationradius, 1000, 1000)
 		end
 	end
+	-- [/premium]
 
 	-- "Mei Mei" and "meimei" are the same boss
 	local function bossWord(s) return (tostring(s or ""):lower():gsub("[^%a]", "")) end
 
+	-- [premium]
 	-- The main loop can be a frame or more behind, and that is most of the time there is. So the body we are about to
 	-- fight is watched on its own: finished the moment it is let go, ours and hurt. Unhurt it dies as well (Naoya, Jogo on
 	-- v1347), but then nobody is paid and it stays away for minutes
 	-- A grab joins the boss to our own character, and while it is joined the server leaves its body to us: Hook Shot held Jogo
 	-- for 1.45 s in the middle of a fight (v1347), and the grab itself does the damage. A boss that is awake hits us out of it
 	-- (0 of 5), so it is the first thing that lands once the boss is let go
+	-- [/premium]
 	-- Fists have a stance as well, and without it a grab is refused
 	function InstaKill.handsReady(char)
 		return char:GetAttribute("HasWeapon") == true
 	end
+	-- [premium]
 	InstaKill.GRABS = { "Hook Shot", "Suplex", "Repress", "Piledriver", "Drop Down Kick" }
 	InstaKill.GRAB_LANDS = 0.38
 	InstaKill.grabTill, InstaKill.grabNext = 0, 0
@@ -1686,11 +1701,9 @@ do (function()
 	end
 	-- "Auto": a grab where it can open the fight, else a punch and then the grab. "Grab": never a punch first. "Punch": no grab
 	function InstaKill.method()
-		-- [premium]
 		if S.farm.instaKillMethod ~= "Punch" and InstaKill.ownsGrab() then
 			return S.farm.instaKillMethod == "Grab" and "Grab" or "Auto"
 		end
-		-- [/premium]
 		return "Punch"
 	end
 	function InstaKill.grabReady(now)
@@ -1877,7 +1890,6 @@ do (function()
 	end
 
 	function InstaKill.armBoss(m)
-		-- [premium]
 		if InstaKill.armed and InstaKill.armed.model == m then return end
 		if InstaKill.armed then InstaKill.armed.stop() end
 		local hum, hrp = m:FindFirstChildOfClass("Humanoid"), GameAdapter.getModelRoot(m)
@@ -1933,7 +1945,6 @@ do (function()
 			cons[#cons + 1] = regConn(signal:Connect(safe))
 		end
 		InstaKill.armed = this
-		-- [/premium]
 
 	end
 
@@ -1959,7 +1970,6 @@ do (function()
 		end
 	end
 
-	-- [premium]
 	local function stepInstaKill(myChar, myHrp, now)
 		InstaKill.watchLink(now)
 		-- 1. Poll pending kill confirmations & restore local HP if server rejected after 0.95s
@@ -2148,6 +2158,7 @@ do (function()
 		return root.Position + look * studs + Vector3.new(0, 0.4, 0)
 	end
 
+	-- [premium]
 	-- We run a boss's body only at the start of the fight, for 0.55 s on Naoya and about 3 s on Toji, and Insta Kill needs
 	-- one hit inside that time. So punch without a pause until the first one lands, already while the fight is starting
 	local lastOpenerAt = 0
@@ -2173,6 +2184,7 @@ do (function()
 		end
 		return firstHitAt[weapon]
 	end
+	-- [/premium]
 
 	local function engageEnemy(myChar, myHrp, targetModel, targetHrp, curHp, maxHp, dt, now)
 		local lim = AC_LIMITS.automation
@@ -2198,6 +2210,7 @@ do (function()
 
 		stopChargingCe()
 
+		-- [premium]
 		-- The first seconds of a boss fight belong to the first punch, before dodging or guarding
 		local opening = sustainState.bossOpening
 		if S.farm.instaKill and Automation.activeTask == "Boss Farm" and curHp >= maxHp - 0.1 and InstaKill.handsReady(myChar)
@@ -2241,6 +2254,7 @@ do (function()
 		then
 			sustainState.giveUpAt = now
 		end
+		-- [/premium]
 
 		-- Step out of a burst or burning ground; guard and dash keep working on the way
 		local zone = ParryEngine.dangerZones[targetModel]
@@ -2361,10 +2375,12 @@ do (function()
 
 		-- Offensive actions (skills up to 26st, melee M1/Critical inside close range; clear of defense-yield and counter-stance)
 		if rawDist > 26 then return true end
+		-- [premium]
 		if bossFight and S.farm.instaKill and curHp >= maxHp - 0.1 and rawDist <= 11.5 and InstaKill.handsReady(myChar) then
 			swingOpener(myHrp, tPos, now)
 			return true
 		end
+		-- [/premium]
 		if yieldDef then return true end
 		if ParryEngine.isInCounterStance(targetModel, now) then -- EC-014
 			Automation.status = ("Waiting out %s's counter..."):format(enemyLabel)
@@ -2417,7 +2433,11 @@ do (function()
 		end
 
 		-- Standard M1 Combo String. Without Feint (1.48 s cooldown) a punch can't be cancelled into a block, so wait for it
-		if (staggered or not defState.feintCd) and (now - lastM1At) >= lim.attackCadenceSec and rawDist <= 11.5 and not InstaKill.still then
+		local clear = true
+		-- [premium]
+		clear = not InstaKill.still
+		-- [/premium]
+		if (staggered or not defState.feintCd) and (now - lastM1At) >= lim.attackCadenceSec and rawDist <= 11.5 and clear then
 			lastM1At = now
 			local lookDir = (tPos - myHrp.Position)
 			lookDir = (lookDir.Magnitude > 0.05) and lookDir.Unit or myHrp.CFrame.LookVector
@@ -2694,10 +2714,14 @@ do (function()
 	-- EndEarly it ends on its first frame, frees us and starts the fight the normal way
 	local cutscene = { short = { EndEarly = 99, Lead = 0, SoundWait = 0 }, knobs = nil, was = nil }
 	local function setShortCutscenes(on)
+		-- [premium]
 		if on and cutscene.was then InstaKill.steerScene(os.clock()) end
+		-- [/premium]
 		if on == (cutscene.was ~= nil) then return end
 		if not on then
+			-- [premium]
 			InstaKill.sceneKnobs = nil
+			-- [/premium]
 			for name, value in pairs(cutscene.was) do cutscene.knobs[name] = value end
 			cutscene.was = nil
 			return
@@ -2710,12 +2734,16 @@ do (function()
 			end)
 		end
 		if not cutscene.knobs then return end
+		-- [premium]
 		InstaKill.sceneKnobs = cutscene.knobs
+		-- [/premium]
 		local room = not cutscene.listening and getRemote("BossRoom", "RemoteEvent")
 		if room then
 			cutscene.listening = regConn(room.OnClientEvent:Connect(function(scene)
 				if type(scene) == "table" and scene.K == "Cutscene" and typeof(scene.BossSpot) == "CFrame" then
+					-- [premium]
 					InstaKill.bossSpot, InstaKill.spotAt = scene.BossSpot, os.clock()
+					-- [/premium]
 				end
 			end))
 		end
@@ -3208,9 +3236,11 @@ do (function()
 			return true
 		end
 		local pr = findBossPrompt(bestEntry, waiting, myHrp.Position)
+		-- [premium]
 		-- A boss that turned us down cost us a grab. With a good ping it gets a punch from then on, else only the next grab
 		-- will do (Megumi, 424 ms: punched after a refusal, and we died)
 		local wantGrab = InstaKill.method() ~= "Punch" and now >= (bossState.noGrabTill or 0) and (bossState.refused == 0 or ClientCtx.getPingMs() > 120)
+		-- [/premium]
 		-- Sukuna leaves us bleeding, 10 HP a second: Toji was challenged at 34 of 150 HP and killed us. With endless lives a new body
 		-- is the fastest cure, else wait a while
 		local myHum = myChar:FindFirstChildOfClass("Humanoid")
@@ -3218,12 +3248,15 @@ do (function()
 		bossState.hurtAt = hurt and (bossState.hurtAt or now) or nil
 		if hurt and now - bossState.hurtAt < 30 then
 			bossState.swing = nil
+			-- [premium]
 			if S.farm.instaKill and S.farm.fastRespawn and LocalPlayer:GetAttribute("LifeMode") == "infinite" then
 				sustainState.giveUpAt, bossState.last = now, nil -- not a loss against the boss before
 			end
+			-- [/premium]
 			Automation.status = "Healing up for " .. bestEntry.name .. "..."
 			return true
 		end
+		-- [premium]
 		-- The trip here loads the map and the ping jumps from 70 to 200 or 450 ms for a few seconds. Toji was hit and finished
 		-- in the first frame at 253 ms and still got away, so let it settle first
 		if pr and S.farm.instaKill and not bossState.swing then
@@ -3249,7 +3282,9 @@ do (function()
 				return true
 			end
 		end
+		-- [/premium]
 		if pr then
+			-- [premium]
 			-- Swing first and press while the punch is on its way, so it lands just after the fight has started. Punch and
 			-- press travel the same way, so the ping doesn't matter. A punch that lands first starts the fight as well, but
 			-- often without hurting the boss
@@ -3284,10 +3319,13 @@ do (function()
 					return true -- one press only: three in a row lost Mei Mei, Toji and Higuruma on one server, else 2 of 43 failed
 				end
 			end
+			-- [/premium]
 			promptAttempts[pr] = nil -- the same prompt comes back with every respawn
 			if triggerPromptSafe(pr, now) then
 				bossState.swing, bossState.settleKey = nil, nil
+				-- [premium]
 				if InstaKill.punch then InstaKill.punch.promptAt = now end
+				-- [/premium]
 				bossState.restKey = wRoot and bestEntry.key or nil
 				bossState.refused = bossState.refused + 1
 				if bossState.refused > 4 then -- it won't have us now: let go of whatever holds us, and try the others first

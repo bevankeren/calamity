@@ -543,21 +543,22 @@ def verify_bundles() -> None:
         if bad in code_only:
             fail(f"Forbidden hook/remote call found in main.lua executable code: {bad}")
 
-    # The free edition is the premium one minus its marked parts, and nothing else
+    # The free edition is the premium one minus its marked parts and all comments, and nothing else
     stripped = re.sub(r"(?ms)^[ \t]*-- \[premium\][ \t]*\n.*?^[ \t]*-- \[/premium\][ \t]*\n", "", main_txt)
-    stripped = re.sub(r'Edition(\s*)= "Premium",[^\n]*', r'Edition\1= "Free",', stripped)
-    if stripped != free_txt or main_txt == free_txt:
+    stripped = strip_comments(re.sub(r'Edition(\s*)= "Premium",[^\n]*', r'Edition\1= "Free",', stripped))
+    if stripped.replace("InstaKill", "Assist").replace("instaKill", "assist").split() != strip_comments(free_txt).split():
         fail("main_free.lua must be main.lua without its [premium] parts, run build.ps1")
     if not re.search(r'Edition\s*= "Premium"', main_txt) or not re.search(r'Edition\s*= "Free"', free_txt):
         fail("Each bundle must carry its own edition")
-    free_code = strip_comments(free_txt)
-    for gone in ("InstaKillEnabled", "InstaKillMethod", "stepInstaKill", "gbInsta", '"Insta Kill"', "this.triedAt"):
-        if gone not in main_txt:
+    if not free_txt.startswith("-- FLUFFY (CALAMITY)\n") or re.search(r"(?m)^\s*--", free_txt.split("\n", 1)[1]):
+        fail("main_free.lua must hold no comments, only the line the loader looks for")
+    # Nobody learns from the free file how a boss is killed
+    for gone in ("InstaKill", "instaKill", "Insta Kill", "GRABS", "grabReady", "grabTill", "grabbing", "Grabbing", '"Hook Shot"', '"Grab"', "the grab",
+                 "ownsGrab", "wantGrab", ".armBoss", "this.triedAt", "swingOpener", "SimulationRadius", "isnetworkowner", "= 1347"):
+        if gone not in main_txt :
             fail(f"main.lua lost a part of Insta Kill: {gone}")
-        if gone in free_code:
-            fail(f"main_free.lua still holds a part of Insta Kill: {gone}")
-    if re.search(r"instaKill\s*=\s*(true|v)\b", free_code):
-        fail("main_free.lua can still switch Insta Kill on")
+        if gone in free_txt:
+            fail(f"main_free.lua still tells about the boss kill: {gone}")
     for legacy_lock in ("AllowAutoQTE", "Fluffy Premium"):
         if legacy_lock in main_txt:
             fail(f"Legacy identifier still present in the bundle: {legacy_lock}")

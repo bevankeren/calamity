@@ -1012,7 +1012,7 @@ def _():
 def _():
     ui_raw = RAW["11_ui_builder.lua"]
     ui_code = CODE["11_ui_builder.lua"]
-    assert len(FREE_TXT) < len(MAIN_TXT) and "InstaKillEnabled" not in FREE_TXT, "main_free.lua must come without Insta Kill"
+    assert len(FREE_TXT) < len(MAIN_TXT) and "AssistEnabled" not in FREE_TXT, "main_free.lua must come without Insta Kill"
 
     m_auto = re.search(r"-- TAB 2: AUTOMATION.*?(?=-- TAB 3: MOVEMENT)", ui_raw, re.S)
     assert m_auto, "Could not locate TAB 2: AUTOMATION block in 11_ui_builder.lua"
