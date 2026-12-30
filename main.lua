@@ -371,7 +371,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "4.5",
+	Version            = "4.6",
 	Edition            = "Premium", -- build.ps1 writes "Free" into main_free.lua and leaves out every [premium] part
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -20847,6 +20847,9 @@ do (function()
 		-- and only the console knew why
 		local failedParts = {}
 		local function section(name, build)
+			-- In some executors (seen in Potassium) calling a function of the game takes our access to the menu away,
+			-- and everything built after it failed. So every part asks for it again
+			ClientCtx.elevateThread()
 			local ok, err = xpcall(build, function(e)
 				return debug and debug.traceback and debug.traceback(tostring(e), 2) or tostring(e)
 			end)
@@ -21286,11 +21289,13 @@ do (function()
 				"Choso", "Naoya Zenin", "Hanami", "Jogo", "Toji Fushiguro", "Mei Mei", "Maki Zen'in", "Hiromi Higuruma",
 				"Megumi Fushiguro", "Yuta Okkotsu", "Ryomen Sukuna", "Satoru Gojo",
 			}
-			pcall(function()
+			-- On a thread of its own: this calls into the game, see section()
+			task.spawn(pcall, function()
 				for _, b in ipairs(Movement.getBossStatuses(true)) do
 					if not table.find(bossNames, b.name) then bossNames[#bossNames + 1] = b.name end
 				end
 			end)
+			ClientCtx.elevateThread()
 			bindBooleanMap(gbBossCfg, "FarmBossTargets", "Target Bosses", S.farm.bossTargets, bossNames,
 				"Select which bosses to farm. Satoru Gojo is skipped below level 50.")
 
@@ -22022,6 +22027,7 @@ do (function()
 			end
 		end)
 
+		ClientCtx.elevateThread()
 		-- After a teleport the settings from before it, else the config picked as autoload, else a fresh start
 		if SaveManager then
 			local ok, err = pcall(function()
@@ -22055,6 +22061,7 @@ do (function()
 
 		ClientCtx.UIHeartbeatThread = spawnLoop("UIHeartbeat", function()
 			if not isAliveEpoch() then return end
+			ClientCtx.elevateThread()
 			local uiOpen = Library and Library.Toggled == true
 			local pingMs = ClientCtx.getPingMs()
 			local fpsInt = math.floor(curFps + 0.5)
@@ -22096,7 +22103,8 @@ do (function()
 						))
 					end
 					if Movement and type(Movement.getBossStatuses) == "function" then
-						Movement.getBossStatuses(false)
+						task.spawn(pcall, Movement.getBossStatuses, false) -- it calls into the game, see section()
+						ClientCtx.elevateThread()
 						setLbl(ui.lblBossTimers, tostring(Movement.bossSummary or "Checking timers..."))
 						setLbl(ui.lblBossBoard, tostring(Movement.bossDetailLines or "Scanning..."))
 					end

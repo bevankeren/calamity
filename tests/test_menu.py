@@ -25,10 +25,10 @@ finish = cut("\t\t-- After a teleport the settings", "\t\tapplyHideName(S.ui.hid
 def run(broken=(), resume=None, teleport=True, manager=True, throws=False):
     rt = LuaRuntime()
     rt.execute("""
-    built, logged, loads, notes, env = {}, {}, {}, {}, {}
+    built, logged, loads, notes, env, access = {}, {}, {}, {}, {}, {}
     warn = function() end
     getgenv = function() return env end
-    ClientCtx = { Diag = { error = function(where, err) logged[#logged + 1] = where .. ": " .. tostring(err) end } }
+    ClientCtx = { elevateThread = function() access[coroutine.running()] = 8 end, Diag = { error = function(where, err) logged[#logged + 1] = where .. ": " .. tostring(err) end } }
     notify = function(_, body) notes[#notes + 1] = body end
     """)
     g = rt.globals()
@@ -63,4 +63,28 @@ assert run(manager=False)[2] == []
 _, logged, _, notes, _ = run(throws=True)
 assert len(logged) == 1 and logged[0].startswith("autoload: ") and not notes
 
-print("OK: menu parts and autoload")
+# Some executors lower a thread's access when it calls into the game. Seen in users' logs as "lacking capability Plugin"
+names = cut("\t\t\tlocal bossNames = {", "\t\t\tbindBooleanMap(gbBossCfg")
+for elevate in (True, False):  # with and without a way to ask for it back
+    rt = LuaRuntime()
+    rt.execute("""
+    access, logged, built = {}, {}, {}
+    local function me() return (coroutine.running()) end
+    warn = function() end
+    task = { spawn = function(f, ...) local co = coroutine.create(f) access[co] = access[me()] coroutine.resume(co, ...) return co end }
+    ClientCtx = { elevateThread = function() if CAN then access[me()] = 8 end end, Diag = { error = function(where) logged[#logged + 1] = where end } }
+    Movement = { getBossStatuses = function() access[me()] = 2 return { { name = "Choso" }, { name = "Somebody New" } } end }
+    table.find = function(t, x) for i, v in ipairs(t) do if v == x then return i end end end
+    function add(what) assert(access[me()] == 8, "lacking capability Plugin") built[#built + 1] = what end
+    access[me()] = 8
+    """)
+    g = rt.globals()
+    g.CAN = elevate
+    rt.execute(helper + 'section("Boss Farm", function() add("before")\n' + names + 'add(bossNames[#bossNames]) end)\nsection("Movement", function() add("movement") end)')
+    assert list(g.built.values()) == ["before", "Somebody New", "movement"] and not list(g.logged.values()), (elevate, list(g.logged.values()))
+    if elevate:  # a part that loses its access keeps the loss to itself
+        rt.execute(helper + 'section("A", function() access[(coroutine.running())] = 2 end)\nsection("B", function() add("b") end)')
+        assert list(g.built.values())[-1] == "b"
+assert text.count("getBossStatuses(") == 1 and "task.spawn(pcall, Movement.getBossStatuses, false)" in text
+
+print("OK: menu parts, access and autoload")

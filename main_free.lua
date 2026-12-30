@@ -316,7 +316,7 @@ do
 	end
 end
 local ClientCtx = {
-	Version            = "4.5",
+	Version            = "4.6",
 	Edition            = "Free",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -17055,6 +17055,7 @@ do (function()
 		local ui = {}
 		local failedParts = {}
 		local function section(name, build)
+			ClientCtx.elevateThread()
 			local ok, err = xpcall(build, function(e)
 				return debug and debug.traceback and debug.traceback(tostring(e), 2) or tostring(e)
 			end)
@@ -17371,11 +17372,12 @@ do (function()
 				"Choso", "Naoya Zenin", "Hanami", "Jogo", "Toji Fushiguro", "Mei Mei", "Maki Zen'in", "Hiromi Higuruma",
 				"Megumi Fushiguro", "Yuta Okkotsu", "Ryomen Sukuna", "Satoru Gojo",
 			}
-			pcall(function()
+			task.spawn(pcall, function()
 				for _, b in ipairs(Movement.getBossStatuses(true)) do
 					if not table.find(bossNames, b.name) then bossNames[#bossNames + 1] = b.name end
 				end
 			end)
+			ClientCtx.elevateThread()
 			bindBooleanMap(gbBossCfg, "FarmBossTargets", "Target Bosses", S.farm.bossTargets, bossNames,
 				"Select which bosses to farm. Satoru Gojo is skipped below level 50.")
 			gbBossCfg:AddDropdown("FarmBossStyle", {
@@ -18005,6 +18007,7 @@ do (function()
 				end)
 			end
 		end)
+		ClientCtx.elevateThread()
 		if SaveManager then
 			local ok, err = pcall(function()
 				local resumed = getgenv().__FluffyResume and SaveManager:Load("Teleport")
@@ -18031,6 +18034,7 @@ do (function()
 		end
 		ClientCtx.UIHeartbeatThread = spawnLoop("UIHeartbeat", function()
 			if not isAliveEpoch() then return end
+			ClientCtx.elevateThread()
 			local uiOpen = Library and Library.Toggled == true
 			local pingMs = ClientCtx.getPingMs()
 			local fpsInt = math.floor(curFps + 0.5)
@@ -18061,7 +18065,8 @@ do (function()
 						))
 					end
 					if Movement and type(Movement.getBossStatuses) == "function" then
-						Movement.getBossStatuses(false)
+						task.spawn(pcall, Movement.getBossStatuses, false)
+						ClientCtx.elevateThread()
 						setLbl(ui.lblBossTimers, tostring(Movement.bossSummary or "Checking timers..."))
 						setLbl(ui.lblBossBoard, tostring(Movement.bossDetailLines or "Scanning..."))
 					end
