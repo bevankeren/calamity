@@ -1320,6 +1320,23 @@ do (function()
 				end,
 			})
 
+			-- The key stays out of saved configs, people share those
+			local track = ClientCtx.Trackstat
+			if track.ready then
+				gbSafe:AddDivider("Trackstat")
+				gbSafe:AddToggle("TrackstatOn", {
+					Text = "Trackstat", Default = track.on,
+					Tooltip = "Shows this account on your own dashboard. Sends your username, level, yen and what the farm is doing, once a minute.",
+					Callback = function(v) track.set(v) end,
+				})
+				gbSafe:AddInput("TrackstatKey", {
+					Text = "Trackstat Key", Default = track.key, Placeholder = "flk_...", Finished = true, AllowEmpty = true,
+					Tooltip = "Make it on the website after signing in with Discord. Don't share it.",
+					Callback = function(v) track.setKey(v) end,
+				})
+				ui.lblTrackstat = gbSafe:AddLabel("Status: " .. track.state, true)
+			end
+
 			gbSafe:AddDivider("Server Status")
 			ui.lblStaffStatus = gbSafe:AddLabel("Mod Protection: Clear", true)
 
@@ -1341,6 +1358,18 @@ do (function()
 				end,
 			})
 
+			gbPerf:AddToggle("PerfUltra", {
+				Text    = "Ultra FPS Boost",
+				Default = false,
+				Tooltip = "For AFK farming. Removes textures, effects, plants and lights, farms and Auto Parry keep working. Rejoin to get them back.",
+				Callback = function(v)
+					local was = S.perf.ultra
+					S.perf.ultra = v
+					ClientCtx.FpsBoost.set(v)
+					if was and not v then notify("Ultra FPS Boost Off", "Rejoin to get the textures back.", 4) end
+				end,
+			})
+
 			gbPerf:AddToggle("PerfDisable3d", {
 				Text    = "Turn Off 3D Rendering",
 				Default = false,
@@ -1352,7 +1381,7 @@ do (function()
 			})
 
 			gbPerf:AddSlider("PerfFpsCap", {
-				Text     = "FPS Limit (0 = Uncapped)",
+				Text     = "FPS Limit (0 = Off)",
 				Default  = S.perf.fpsCap,
 				Min      = 0,
 				Max      = 240,
@@ -1393,7 +1422,7 @@ do (function()
 				pcall(function()
 					SaveManager:SetLibrary(Library)
 					SaveManager:IgnoreThemeSettings()
-					SaveManager:SetIgnoreIndexes({ "MenuKeybind", "KeybindMenuOpen", "SendDiagnostics" })
+					SaveManager:SetIgnoreIndexes({ "MenuKeybind", "KeybindMenuOpen", "SendDiagnostics", "TrackstatOn", "TrackstatKey" })
 					SaveManager:SetFolder("Fluffy/Calamity")
 					SaveManager:BuildConfigSection(subAppear, "folder-cog")
 				end)
@@ -1450,6 +1479,7 @@ do (function()
 						#(logTbl.logs or {})
 					))
 
+					setLbl(ui.lblTrackstat, "Status: " .. ClientCtx.Trackstat.state)
 					-- [premium]
 					if InstaKill then
 						setLbl(ui.lblInstaKillStatus, "Status: " .. tostring(InstaKill.status or "Off"))

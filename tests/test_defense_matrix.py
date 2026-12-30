@@ -593,9 +593,9 @@ def verify_bundles() -> None:
         if term in ui_code:
             fail(f"Technical/robotic term leaked in buyer UI (11_ui_builder.lua): {term}")
 
-    # Verify v4.3 release, clean cursor, zero em-dashes, all toggles default OFF
-    if not re.search(r'Version\s*=\s*"4.3"', main_txt):
-        fail("Bundle missing Version = 4.3")
+    # Verify v4.4 release, clean cursor, zero em-dashes, all toggles default OFF
+    if not re.search(r'Version\s*=\s*"4.4"', main_txt):
+        fail("Bundle missing Version = 4.4")
     if "—" in ui_code or "–" in ui_code:
         fail("11_ui_builder.lua must not contain em-dashes or en-dashes in UI copy")
     # Only a config the user set as autoload is loaded, without one every toggle starts OFF

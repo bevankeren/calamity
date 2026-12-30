@@ -2994,6 +2994,23 @@ do (function()
 		return true
 	end
 
+	-- The game lets nobody leave in the middle of a fight, and whatever roams about kept us in one for minutes. So while a
+	-- server change is due we wait high up, and stay there until it had time to go through
+	function bossState.keepClear(myChar, myHrp, dt, now)
+		if Movement.isLocalInCombat(myChar) then
+			bossState.clearAt = bossState.clearAt or myHrp.Position + Vector3.new(0, 150, 0)
+			bossState.clearTill = now + 12
+		end
+		if not bossState.clearAt then return false end
+		if now > bossState.clearTill then
+			bossState.clearAt = nil
+			return false
+		end
+		Movement.setFarmDriving(true)
+		Movement.stepTowardPoint(myChar, myHrp, bossState.clearAt, S.move.tweenSpeed, dt, 0)
+		return true
+	end
+
 	local function stepBossHop(now)
 		bossState.emptySince = bossState.emptySince or now
 		local soonest, name = bossState.soonest(now)
@@ -3089,7 +3106,7 @@ do (function()
 			local hopping = Guards.versionHop(S.farm.bossHopVersion)
 			if not hopping:find("^No ") then
 				Automation.activeTask = "Boss Farm"
-				Movement.setFarmDriving(false)
+				if not bossState.keepClear(myChar, myHrp, dt, now) then Movement.setFarmDriving(false) end
 				Automation.status = hopping
 				return true
 			end
@@ -4934,7 +4951,7 @@ do (function()
 		setShortCutscenes(farmOn and S.farm.autoBoss == true)
 		local stalled = stepStallGuard(now, farmOn and S.farm.autoBoss == true)
 		if stalled then
-			Movement.setFarmDriving(false)
+			if not (myChar and myHrp and bossState.keepClear(myChar, myHrp, dt, now)) then Movement.setFarmDriving(false) end
 			stopChargingCe()
 			Automation.status = stalled
 			return
@@ -5351,6 +5368,8 @@ do (function()
 				elseif allDown and S.farm.bossHop then
 					Automation.activeTask = "Boss Farm"
 					Automation.status = stepBossHop(now)
+					local leaving = not Automation.status:find("is back in", 1, true)
+					if not (leaving and bossState.keepClear(myChar, myHrp, dt, now)) then Movement.setFarmDriving(false) end
 					Automation.queueNote = "Direct: Boss Farm"
 					return
 				elseif rsn then

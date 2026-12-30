@@ -2558,8 +2558,9 @@ do (function()
 
 	local function applyWorldVisualsFrame()
 		local fb = (S.world.fullbright == true)
-		local nf = (S.world.noFog == true)
-		local dp = (S.world.disablePostFx == true)
+		local ultra = (S.perf.ultra == true)
+		local nf = (S.world.noFog == true) or ultra
+		local dp = (S.world.disablePostFx == true) or ultra
 
 		if fb or dp then
 			if not savedLightingState.shadowsOverridden then
@@ -2610,7 +2611,9 @@ do (function()
 		if dp then
 			savedLightingState.postFxOverridden = true
 			for _, eff in ipairs(Lighting:GetChildren()) do
-				if eff:IsA("BloomEffect") or eff:IsA("DepthOfFieldEffect") or eff:IsA("SunRaysEffect") or eff:IsA("BlurEffect") then
+				if eff:IsA("BloomEffect") or eff:IsA("DepthOfFieldEffect") or eff:IsA("SunRaysEffect") or eff:IsA("BlurEffect")
+					or ultra and eff:IsA("ColorCorrectionEffect")
+				then
 					if savedLightingState.postFxStates[eff] == nil then
 						savedLightingState.postFxStates[eff] = eff.Enabled
 					end

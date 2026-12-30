@@ -371,7 +371,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "4.3",
+	Version            = "4.4",
 	Edition            = "Free",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -547,6 +547,7 @@ local S = {
 		lowPower  = false,
 		fpsCap    = 0,
 		disable3d = false,
+		ultra     = false,
 	},
 	ui = {
 		hideName   = false,
@@ -730,18 +731,25 @@ local function getOneWayPingSec()
 end
 ClientCtx.getOneWayPingSec = getOneWayPingSec
 
-function ClientCtx.applyPerf()
-	pcall(function()
-		if type(setfpscap) == "function" then
-			if S.perf.lowPower then
-				setfpscap(25)
-			elseif tonumber(S.perf.fpsCap) and S.perf.fpsCap > 0 then
-				setfpscap(S.perf.fpsCap)
-			else
-				setfpscap(0)
-			end
+-- A limit of 0 means "uncapped" on paper only: with it the game ran at 36 to 46 FPS, with 60 at 60 and with 240 at 142.
+-- So nobody's limit is touched until they pick one, and afterwards the one from before comes back
+local function limitFps(wanted)
+	if type(setfpscap) ~= "function" then return end
+	if wanted then
+		if ENV.__FluffyFpsBefore == nil then
+			local ok, now = pcall(function() return getfpscap() end)
+			ENV.__FluffyFpsBefore = ok and tonumber(now) and now > 0 and now or 240
 		end
-	end)
+		setfpscap(wanted)
+	elseif ENV.__FluffyFpsBefore then
+		setfpscap(ENV.__FluffyFpsBefore)
+		ENV.__FluffyFpsBefore = nil
+	end
+end
+
+function ClientCtx.applyPerf()
+	local own = tonumber(S.perf.fpsCap) or 0
+	pcall(limitFps, S.perf.lowPower and 25 or own > 0 and own or nil)
 	pcall(function()
 		RunService:Set3dRenderingEnabled(not S.perf.disable3d)
 	end)
@@ -831,7 +839,7 @@ function ClientCtx.Unload(opts)
 	local isReexec = (type(opts) == "table" and opts.isReexec == true)
 	pcall(function() RunService:Set3dRenderingEnabled(true) end)
 	if not isReexec then
-		pcall(function() if type(setfpscap) == "function" then setfpscap(0) end end)
+		pcall(limitFps)
 	end
 	for i = #ClientCtx.Cleanups, 1, -1 do
 		pcall(ClientCtx.Cleanups[i])
@@ -4746,6 +4754,136 @@ do
 		return false
 	end
 end
+
+-- FLUFFY (CALAMITY) 04c TRACKSTAT: shows this account on the owner's own dashboard, once a minute.
+-- Shared between Beverly scripts: only the CONFIG block below belongs to one game.
+-- Off until somebody pastes their key and turns it on. Sends name, level, yen and what the farm is doing. No chat,
+-- no other players' names, no server ids.
+do (function()
+	local CONFIG = {
+		game = "Calamity",
+		endpoint = "", -- https address of the trackstat server. "" leaves the whole feature out of the menu
+		prefs = "Fluffy/trackstat.json", -- one key for every Beverly script
+	}
+	local Track = { on = false, key = "", state = "Off" }
+	ClientCtx.Trackstat = Track
+
+	local send = request or http_request
+	local busy, nextAt, wait, told = false, 0, 60, false
+
+	pcall(function()
+		local saved = HttpService:JSONDecode(readfile(CONFIG.prefs))
+		if type(saved.key) == "string" then Track.key = saved.key end
+		if type(saved.endpoint) == "string" then CONFIG.endpoint = saved.endpoint end
+		Track.on = saved.on == true
+	end)
+	Track.ready = CONFIG.endpoint ~= "" and type(send) == "function"
+	if not Track.ready then Track.on = false end
+
+	local function save()
+		pcall(function()
+			if not isfolder("Fluffy") then makefolder("Fluffy") end
+			local kept = { key = Track.key, on = Track.on }
+			local ok, saved = pcall(function() return HttpService:JSONDecode(readfile(CONFIG.prefs)) end)
+			if ok and type(saved) == "table" then kept.endpoint = saved.endpoint end
+			writefile(CONFIG.prefs, HttpService:JSONEncode(kept))
+		end)
+	end
+
+	local function looksRight(key) return key:match("^flk_%x+$") ~= nil and #key == 52 end
+
+	-- The state line can name whoever we fight. Townsfolk are fine, people are not
+	local function hideOthers(text)
+		for _, player in ipairs(Players:GetPlayers()) do
+			if player ~= LocalPlayer then
+				for _, name in ipairs({ player.Name, player.DisplayName }) do
+					local from, to = text:find(name, 1, true)
+					if from and #name > 2 then text = text:sub(1, from - 1) .. "a player" .. text:sub(to + 1) end
+				end
+			end
+		end
+		return text
+	end
+
+	local function report(bye)
+		local farm, side = ClientCtx.Automation, ClientCtx.SideQuests
+		local farming = farm and type(farm.isFarmRunning) == "function" and farm.isFarmRunning() == true or false
+		return {
+			game = CONFIG.game, version = ClientCtx.Version .. " " .. tostring(ClientCtx.Edition),
+			user_id = LocalPlayer.UserId, name = LocalPlayer.Name,
+			level = tonumber(LocalPlayer:GetAttribute("Level")) or 0, yen = math.floor(tonumber(LocalPlayer:GetAttribute("Yen")) or 0),
+			xph = side and type(side.xpPerHour) == "function" and math.floor(side.xpPerHour()) or 0,
+			farming = farming, status = farming and hideOthers(tostring(farm.status or "")) or "Not farming", bye = bye == true,
+		}
+	end
+
+	local function post(bye)
+		if busy and not bye then return end
+		busy = true
+		local ok, reply = pcall(function()
+			return send({
+				Url = CONFIG.endpoint .. "/api/report", Method = "POST",
+				Headers = { ["Content-Type"] = "application/json", Authorization = "Bearer " .. Track.key },
+				Body = HttpService:JSONEncode(report(bye)),
+			})
+		end)
+		busy = false
+		if bye then return end
+		local status = ok and type(reply) == "table" and tonumber(reply.StatusCode) or 0
+		if status == 200 then
+			Track.state, wait, told = "Connected", 60, true
+		elseif status == 401 then
+			Track.state, wait = "That key is not valid, make a new one on the website", 600
+		elseif status == 403 then
+			Track.state, wait = "Too many accounts on this key", 600
+		elseif status == 429 then
+			wait = 60
+		else -- the server is down: ask less and less often, so it isn't flooded when it comes back
+			Track.state, wait = "Can't reach the server, trying again", math.min(wait * 2, 600)
+		end
+	end
+
+	function Track.set(on)
+		Track.on = on == true and Track.ready
+		if Track.on and not looksRight(Track.key) then
+			Track.state = "Paste your key from the website first"
+		else
+			Track.state = Track.on and "Connecting..." or "Off"
+		end
+		nextAt, wait = 0, 60
+		save()
+	end
+
+	function Track.setKey(key)
+		key = tostring(key or ""):gsub("%s", "")
+		if key == Track.key then return end
+		Track.key = key
+		Track.set(Track.on)
+	end
+
+	-- called once a second
+	function Track.step(now)
+		if not Track.on or busy or now < nextAt or not looksRight(Track.key) or LocalPlayer:GetAttribute("InWorld") ~= true then return false end
+		nextAt = now + 5 -- until the answer says more
+		regTask(task.spawn(function()
+			post(false)
+			nextAt = os.clock() + wait
+		end))
+		return true
+	end
+
+	regTask(task.spawn(function()
+		while isAliveEpoch() do
+			task.wait(1)
+			pcall(Track.step, os.clock())
+		end
+	end))
+	-- switched off on purpose is no reason for an alert. A server change says nothing: it is back within five minutes
+	table.insert(ClientCtx.Cleanups, function()
+		if Track.on and told then task.spawn(post, true) end
+	end)
+	if Track.on then Track.set(true) end
+end)() end
 
 -- ============================================================================
 -- FLUFFY (CALAMITY) — 05 HITBOX GEOMETRY, TRAJECTORY SOLVER & 3D VISUALIZER
@@ -11630,8 +11768,9 @@ do (function()
 
 	local function applyWorldVisualsFrame()
 		local fb = (S.world.fullbright == true)
-		local nf = (S.world.noFog == true)
-		local dp = (S.world.disablePostFx == true)
+		local ultra = (S.perf.ultra == true)
+		local nf = (S.world.noFog == true) or ultra
+		local dp = (S.world.disablePostFx == true) or ultra
 
 		if fb or dp then
 			if not savedLightingState.shadowsOverridden then
@@ -11682,7 +11821,9 @@ do (function()
 		if dp then
 			savedLightingState.postFxOverridden = true
 			for _, eff in ipairs(Lighting:GetChildren()) do
-				if eff:IsA("BloomEffect") or eff:IsA("DepthOfFieldEffect") or eff:IsA("SunRaysEffect") or eff:IsA("BlurEffect") then
+				if eff:IsA("BloomEffect") or eff:IsA("DepthOfFieldEffect") or eff:IsA("SunRaysEffect") or eff:IsA("BlurEffect")
+					or ultra and eff:IsA("ColorCorrectionEffect")
+				then
 					if savedLightingState.postFxStates[eff] == nil then
 						savedLightingState.postFxStates[eff] = eff.Enabled
 					end
@@ -12621,6 +12762,128 @@ do (function()
 		-- C. Apply Fullbright / No Fog / Post-FX Booster cleanly after WorldSky's RenderPriority.First step
 		applyWorldVisualsFrame()
 	end))
+end)() end
+
+-- ============================================================================
+-- FLUFFY (CALAMITY) - 08b ULTRA FPS BOOST
+-- Strips everything that is only there to be looked at, for farming while away. Parts keep their shape and collision,
+-- characters keep their animations, so farms and Auto Parry see the same game. Measured on v1349: images went from
+-- 996 to 140 MB, draw calls from 286 to 164. The game's own menus cost next to nothing, so they stay. What is stripped
+-- stays gone until the next join.
+-- ============================================================================
+do (function()
+	local Boost = { on = false, done = 0 }
+	ClientCtx.FpsBoost = Boost
+
+	local BUDGET_SEC = 0.002 -- per frame, so a busy server joining in doesn't cost the frames we came to save
+	local Material = Enum.Material.SmoothPlastic
+	local queue, first, last = {}, 1, 0
+	local connections = {}
+
+	local function add(inst)
+		last = last + 1
+		queue[last] = inst
+	end
+
+	-- Invisible menus whose only job is to keep effect images loaded, 300 of them. As long as they do, nothing is freed
+	local function isPin(gui)
+		return gui:IsA("ScreenGui") and (gui.Name:find("Hold$") or gui.Name:find("Pin$") or gui.Name:find("Preload$")) ~= nil
+	end
+
+	local map
+	local strip = {
+		Decal = function(d) d.Texture = "" end,
+		ParticleEmitter = function(d) d.Enabled, d.Texture = false, "" end,
+		Trail = function(d) d.Enabled, d.Texture = false, "" end,
+		SurfaceAppearance = function(d) d:Destroy() end,
+		SpecialMesh = function(d) d.TextureId = "" end,
+		Shirt = function(d) d.ShirtTemplate = "" end,
+		Pants = function(d) d.PantsTemplate = "" end,
+		ShirtGraphic = function(d) d.Graphic = "" end,
+		MaterialVariant = function(d) d.ColorMap, d.NormalMap, d.RoughnessMap, d.MetalnessMap = "", "", "", "" end,
+		Sky = function(d)
+			d.CelestialBodiesShown, d.StarCount = false, 0
+			for _, side in ipairs({ "Bk", "Dn", "Ft", "Lf", "Rt", "Up" }) do d["Skybox" .. side] = "" end
+		end,
+	}
+	strip.Texture, strip.Beam = strip.Decal, strip.Trail
+	strip.ImageLabel = function(d)
+		local gui = d:FindFirstAncestorOfClass("ScreenGui")
+		if gui and isPin(gui) then d.Image = "" end
+	end
+	local function off(d) d.Enabled = false end
+	for _, class in ipairs({ "PointLight", "SpotLight", "SurfaceLight", "Fire", "Smoke", "Sparkles" }) do strip[class] = off end
+
+	local function stripPart(part)
+		part.CastShadow = false
+		if part:IsA("MeshPart") and part.TextureID ~= "" then part.TextureID = "" end
+		if not (map and part:IsDescendantOf(map)) then return end
+		if part.Material ~= Material then part.Material = Material end
+		part.Reflectance = 0
+		-- plants, pebbles and trims: nothing stands on them or runs into them
+		if not part.CanCollide and part.Transparency < 1 then part.Transparency = 1 end
+	end
+
+	local function stripOne(inst)
+		local fn = strip[inst.ClassName] or inst:IsA("BasePart") and not inst:IsA("Terrain") and stripPart
+		if fn then
+			fn(inst)
+			Boost.done = Boost.done + 1
+		end
+	end
+
+	local function work()
+		local stop = os.clock() + BUDGET_SEC
+		while first <= last do
+			local inst = queue[first]
+			queue[first] = nil
+			first = first + 1
+			pcall(stripOne, inst)
+			if os.clock() >= stop then return end
+		end
+		first, last = 1, 0
+	end
+
+	local function stop()
+		Boost.on = false
+		for _, con in ipairs(connections) do con:Disconnect() end
+		table.clear(connections)
+		table.clear(queue)
+		first, last = 1, 0
+	end
+
+	function Boost.set(on)
+		if (on == true) == Boost.on then return end
+		if not on then return stop() end
+		Boost.on = true
+		map = Workspace:FindFirstChild("Map")
+		pcall(function()
+			local terrain = Workspace.Terrain
+			terrain.WaterWaveSize, terrain.WaterWaveSpeed, terrain.WaterReflectance = 0, 0, 0
+			if type(sethiddenproperty) == "function" then sethiddenproperty(terrain, "Decoration", false) end
+		end)
+		local roots = { game:GetService("MaterialService"), game:GetService("Lighting"), Workspace, ReplicatedStorage }
+		for _, root in ipairs(roots) do
+			-- effects are copied from ReplicatedStorage: stripped there, their images are never loaded at all
+			connections[#connections + 1] = regConn(root.DescendantAdded:Connect(add))
+			for _, inst in ipairs(root:GetDescendants()) do add(inst) end
+		end
+		local menus = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+		local function pin(gui)
+			if not isPin(gui) then return end
+			connections[#connections + 1] = regConn(gui.DescendantAdded:Connect(add))
+			for _, inst in ipairs(gui:GetDescendants()) do add(inst) end
+		end
+		if menus then
+			connections[#connections + 1] = regConn(menus.ChildAdded:Connect(pin))
+			for _, gui in ipairs(menus:GetChildren()) do pin(gui) end
+		end
+		connections[#connections + 1] = regConn(RunService.Heartbeat:Connect(work))
+	end
+
+	function Boost.left() return last - first + 1 end
+
+	table.insert(ClientCtx.Cleanups, stop)
 end)() end
 
 -- ============================================================================
@@ -15376,6 +15639,23 @@ do (function()
 		return true
 	end
 
+	-- The game lets nobody leave in the middle of a fight, and whatever roams about kept us in one for minutes. So while a
+	-- server change is due we wait high up, and stay there until it had time to go through
+	function bossState.keepClear(myChar, myHrp, dt, now)
+		if Movement.isLocalInCombat(myChar) then
+			bossState.clearAt = bossState.clearAt or myHrp.Position + Vector3.new(0, 150, 0)
+			bossState.clearTill = now + 12
+		end
+		if not bossState.clearAt then return false end
+		if now > bossState.clearTill then
+			bossState.clearAt = nil
+			return false
+		end
+		Movement.setFarmDriving(true)
+		Movement.stepTowardPoint(myChar, myHrp, bossState.clearAt, S.move.tweenSpeed, dt, 0)
+		return true
+	end
+
 	local function stepBossHop(now)
 		bossState.emptySince = bossState.emptySince or now
 		local soonest, name = bossState.soonest(now)
@@ -15471,7 +15751,7 @@ do (function()
 			local hopping = Guards.versionHop(S.farm.bossHopVersion)
 			if not hopping:find("^No ") then
 				Automation.activeTask = "Boss Farm"
-				Movement.setFarmDriving(false)
+				if not bossState.keepClear(myChar, myHrp, dt, now) then Movement.setFarmDriving(false) end
 				Automation.status = hopping
 				return true
 			end
@@ -17311,7 +17591,7 @@ do (function()
 		setShortCutscenes(farmOn and S.farm.autoBoss == true)
 		local stalled = stepStallGuard(now, farmOn and S.farm.autoBoss == true)
 		if stalled then
-			Movement.setFarmDriving(false)
+			if not (myChar and myHrp and bossState.keepClear(myChar, myHrp, dt, now)) then Movement.setFarmDriving(false) end
 			stopChargingCe()
 			Automation.status = stalled
 			return
@@ -17728,6 +18008,8 @@ do (function()
 				elseif allDown and S.farm.bossHop then
 					Automation.activeTask = "Boss Farm"
 					Automation.status = stepBossHop(now)
+					local leaving = not Automation.status:find("is back in", 1, true)
+					if not (leaving and bossState.keepClear(myChar, myHrp, dt, now)) then Movement.setFarmDriving(false) end
 					Automation.queueNote = "Direct: Boss Farm"
 					return
 				elseif rsn then
@@ -20450,6 +20732,23 @@ do (function()
 				end,
 			})
 
+			-- The key stays out of saved configs, people share those
+			local track = ClientCtx.Trackstat
+			if track.ready then
+				gbSafe:AddDivider("Trackstat")
+				gbSafe:AddToggle("TrackstatOn", {
+					Text = "Trackstat", Default = track.on,
+					Tooltip = "Shows this account on your own dashboard. Sends your username, level, yen and what the farm is doing, once a minute.",
+					Callback = function(v) track.set(v) end,
+				})
+				gbSafe:AddInput("TrackstatKey", {
+					Text = "Trackstat Key", Default = track.key, Placeholder = "flk_...", Finished = true, AllowEmpty = true,
+					Tooltip = "Make it on the website after signing in with Discord. Don't share it.",
+					Callback = function(v) track.setKey(v) end,
+				})
+				ui.lblTrackstat = gbSafe:AddLabel("Status: " .. track.state, true)
+			end
+
 			gbSafe:AddDivider("Server Status")
 			ui.lblStaffStatus = gbSafe:AddLabel("Mod Protection: Clear", true)
 
@@ -20471,6 +20770,18 @@ do (function()
 				end,
 			})
 
+			gbPerf:AddToggle("PerfUltra", {
+				Text    = "Ultra FPS Boost",
+				Default = false,
+				Tooltip = "For AFK farming. Removes textures, effects, plants and lights, farms and Auto Parry keep working. Rejoin to get them back.",
+				Callback = function(v)
+					local was = S.perf.ultra
+					S.perf.ultra = v
+					ClientCtx.FpsBoost.set(v)
+					if was and not v then notify("Ultra FPS Boost Off", "Rejoin to get the textures back.", 4) end
+				end,
+			})
+
 			gbPerf:AddToggle("PerfDisable3d", {
 				Text    = "Turn Off 3D Rendering",
 				Default = false,
@@ -20482,7 +20793,7 @@ do (function()
 			})
 
 			gbPerf:AddSlider("PerfFpsCap", {
-				Text     = "FPS Limit (0 = Uncapped)",
+				Text     = "FPS Limit (0 = Off)",
 				Default  = S.perf.fpsCap,
 				Min      = 0,
 				Max      = 240,
@@ -20523,7 +20834,7 @@ do (function()
 				pcall(function()
 					SaveManager:SetLibrary(Library)
 					SaveManager:IgnoreThemeSettings()
-					SaveManager:SetIgnoreIndexes({ "MenuKeybind", "KeybindMenuOpen", "SendDiagnostics" })
+					SaveManager:SetIgnoreIndexes({ "MenuKeybind", "KeybindMenuOpen", "SendDiagnostics", "TrackstatOn", "TrackstatKey" })
 					SaveManager:SetFolder("Fluffy/Calamity")
 					SaveManager:BuildConfigSection(subAppear, "folder-cog")
 				end)
@@ -20580,6 +20891,7 @@ do (function()
 						#(logTbl.logs or {})
 					))
 
+					setLbl(ui.lblTrackstat, "Status: " .. ClientCtx.Trackstat.state)
 
 					if Automation then
 						setLbl(ui.lblFarmStatus, "Status: " .. tostring(Automation.status or "Idle"))

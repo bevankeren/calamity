@@ -60,4 +60,26 @@ assert run([server("me", 1347, 9, Here=True), server("new", 1347, 2)])[0][-1] ==
 run(LIST, [dict(Kind="refused", Why="busy")])
 assert UNSTUCK == 1, "a stuck guard is let go"
 assert run(LIST, ping=370)[2]["me"] == 1000 + 3600 and run(LIST)[2]["me"] == 1000, "slow servers are left alone for an hour"
+
+# nobody gets to leave in a fight: rise out of it, and stay up long enough for the change to go through
+engine = (pathlib.Path(__file__).parent.parent / "src" / "09_automation_engine.lua").read_text(encoding="utf-8").replace("\r\n", "\n")
+at = engine.index("	function bossState.keepClear(")
+rt = LuaRuntime()
+rt.execute("""
+bossState, fighting, driving, goal = {}, false, false, nil
+S = { move = { tweenSpeed = 90 } }
+local V = {} V.__index = V V.__add = function(a, b) return setmetatable({ y = a.y + b.y }, V) end
+Vector3 = { new = function(_, y) return setmetatable({ y = y }, V) end }
+Movement = { isLocalInCombat = function() return fighting end, setFarmDriving = function(on) driving = on end,
+    stepTowardPoint = function(_, _, to) goal = to.y end }
+body = { Position = Vector3.new(0, 20, 0) }
+""" + engine[at:engine.index("\n	end\n", at) + 6] + """
+function go(fight, now, y) fighting, goal, driving = fight, nil, false body.Position = Vector3.new(0, y, 0) return bossState.keepClear({}, body, 0.02, now), goal end
+""")
+go = rt.globals().go
+assert go(False, 1, 20)[0] is False, "nothing is after us, so stay put"
+assert go(True, 2, 20) == (True, 170) and go(True, 3, 100) == (True, 170), "one place, not higher and higher"
+assert go(False, 10, 170) == (True, 170) and go(False, 16, 170)[0] is False
+assert go(True, 20, 30) == (True, 180), "the next fight is a new one"
+assert engine.count("bossState.keepClear(myChar, myHrp, dt, now)") == 4
 print("OK: version hop")

@@ -371,7 +371,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "4.3",
+	Version            = "4.4",
 	Edition            = "Premium", -- build.ps1 writes "Free" into main_free.lua and leaves out every [premium] part
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -547,6 +547,7 @@ local S = {
 		lowPower  = false,
 		fpsCap    = 0,
 		disable3d = false,
+		ultra     = false,
 	},
 	ui = {
 		hideName   = false,
@@ -554,6 +555,9 @@ local S = {
 		autoReexec = false,
 	},
 }
+-- [premium]
+S.farm.bossHopVersion = 1347 -- the last version whose servers accept a boss kill, 1349 refuses it
+-- [/premium]
 ClientCtx.S = S
 if ENV.__FluffyCalamityEpoch == EPOCH then
 	ENV.__FluffyCalamityCtx = ClientCtx
@@ -730,18 +734,25 @@ local function getOneWayPingSec()
 end
 ClientCtx.getOneWayPingSec = getOneWayPingSec
 
-function ClientCtx.applyPerf()
-	pcall(function()
-		if type(setfpscap) == "function" then
-			if S.perf.lowPower then
-				setfpscap(25)
-			elseif tonumber(S.perf.fpsCap) and S.perf.fpsCap > 0 then
-				setfpscap(S.perf.fpsCap)
-			else
-				setfpscap(0)
-			end
+-- A limit of 0 means "uncapped" on paper only: with it the game ran at 36 to 46 FPS, with 60 at 60 and with 240 at 142.
+-- So nobody's limit is touched until they pick one, and afterwards the one from before comes back
+local function limitFps(wanted)
+	if type(setfpscap) ~= "function" then return end
+	if wanted then
+		if ENV.__FluffyFpsBefore == nil then
+			local ok, now = pcall(function() return getfpscap() end)
+			ENV.__FluffyFpsBefore = ok and tonumber(now) and now > 0 and now or 240
 		end
-	end)
+		setfpscap(wanted)
+	elseif ENV.__FluffyFpsBefore then
+		setfpscap(ENV.__FluffyFpsBefore)
+		ENV.__FluffyFpsBefore = nil
+	end
+end
+
+function ClientCtx.applyPerf()
+	local own = tonumber(S.perf.fpsCap) or 0
+	pcall(limitFps, S.perf.lowPower and 25 or own > 0 and own or nil)
 	pcall(function()
 		RunService:Set3dRenderingEnabled(not S.perf.disable3d)
 	end)
@@ -831,7 +842,7 @@ function ClientCtx.Unload(opts)
 	local isReexec = (type(opts) == "table" and opts.isReexec == true)
 	pcall(function() RunService:Set3dRenderingEnabled(true) end)
 	if not isReexec then
-		pcall(function() if type(setfpscap) == "function" then setfpscap(0) end end)
+		pcall(limitFps)
 	end
 	for i = #ClientCtx.Cleanups, 1, -1 do
 		pcall(ClientCtx.Cleanups[i])
