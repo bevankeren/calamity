@@ -371,7 +371,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "4.4",
+	Version            = "4.5",
 	Edition            = "Premium", -- build.ps1 writes "Free" into main_free.lua and leaves out every [premium] part
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -559,6 +559,7 @@ local S = {
 }
 -- [premium]
 S.farm.bossHopVersion = 1347 -- the last version whose servers accept a boss kill, 1349 refuses it
+S.farm.kaitun, S.farm.autoTutorial = false, false
 -- [/premium]
 ClientCtx.S = S
 if ENV.__FluffyCalamityEpoch == EPOCH then
@@ -809,7 +810,7 @@ function ClientCtx.setupAutoReexec()
 	local queued = false
 	regConn(LocalPlayer.OnTeleport:Connect(function()
 		-- A raid runs on its own server, so whatever starts one needs the hub there too
-		if not S.ui.autoReexec and not S.farm.autoRaid and not S.farm.autoHeavenly and not S.farm.rerollFarm and not (S.farm.autoBoss and S.farm.bossHop) then return end
+		if not S.ui.autoReexec and not S.farm.autoRaid and not S.farm.autoHeavenly and not S.farm.rerollFarm and not S.farm.kaitun and not (S.farm.autoBoss and S.farm.bossHop) then return end
 		pcall(function() ClientCtx.SaveManager:Save("Teleport") end)
 		if queued then return end -- this event fires several times per teleport
 		queued = pcall(qot, "getgenv().__FluffyResume = true pcall(function() " .. ClientCtx.reloadCode .. " end)")
@@ -831,6 +832,9 @@ function ClientCtx.Unload(opts)
 	S.farm.autoPhoneJobs = false
 	S.farm.autoClanQuests = false
 	S.farm.autoHeavenly = false
+	-- [premium]
+	S.farm.kaitun, S.farm.autoTutorial = false, false
+	-- [/premium]
 	S.farm.instaKill = false
 	S.farm.autoStats = false
 	S.quest.enabled = false

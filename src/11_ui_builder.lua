@@ -669,6 +669,20 @@ do (function()
 				IconName    = "target",
 				
 			})
+			-- [premium]
+			local gbKaitun = subBoss:AddGroupbox({ Side = "Right", Name = "Kaitun", IconName = "rocket" })
+			ClientCtx.Toggles.Kaitun = gbKaitun:AddToggle("Kaitun", {
+				Text = "Auto Kaitun", Default = false,
+				Tooltip = "Turn it on in the menu or in game. Makes a No Cursed Energy character in an empty slot if you have none, then tutorial, level 3, Hook Shot and Boss Farm with Insta Kill. The build is permanent. Never wipes or buys a slot. Infinite lives only.",
+				Callback = function(v) ClientCtx.Kaitun.set(v) end,
+			})
+			gbKaitun:AddToggle("AutoTutorial", {
+				Text = "Auto Tutorial", Default = false,
+				Tooltip = "Plays the tutorial of a new character and leaves before the last fight.",
+				Callback = function(v) ClientCtx.Tutor.set(v) end,
+			})
+			ui.lblKaitun = gbKaitun:AddLabel("Status: Off", true)
+			-- [/premium]
 			local gbBossLive = subBoss:AddGroupbox({
 				Side        = "Right",
 				Name        = "Live Boss Timers",
@@ -1479,6 +1493,9 @@ do (function()
 						#(logTbl.logs or {})
 					))
 
+					-- [premium]
+					setLbl(ui.lblKaitun, "Status: " .. ClientCtx.Kaitun.line())
+					-- [/premium]
 					setLbl(ui.lblTrackstat, "Status: " .. ClientCtx.Trackstat.state)
 					-- [premium]
 					if InstaKill then

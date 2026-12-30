@@ -316,7 +316,7 @@ do
 	end
 end
 local ClientCtx = {
-	Version            = "4.4",
+	Version            = "4.5",
 	Edition            = "Free",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -716,7 +716,7 @@ function ClientCtx.setupAutoReexec()
 	autoReexecQueued = true
 	local queued = false
 	regConn(LocalPlayer.OnTeleport:Connect(function()
-		if not S.ui.autoReexec and not S.farm.autoRaid and not S.farm.autoHeavenly and not S.farm.rerollFarm and not (S.farm.autoBoss and S.farm.bossHop) then return end
+		if not S.ui.autoReexec and not S.farm.autoRaid and not S.farm.autoHeavenly and not S.farm.rerollFarm and not S.farm.kaitun and not (S.farm.autoBoss and S.farm.bossHop) then return end
 		pcall(function() ClientCtx.SaveManager:Save("Teleport") end)
 		if queued then return end
 		queued = pcall(qot, "getgenv().__FluffyResume = true pcall(function() " .. ClientCtx.reloadCode .. " end)")
