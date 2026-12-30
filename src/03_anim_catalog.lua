@@ -71,15 +71,15 @@ AnimCatalog.ATTACKS = {
 	["122106435046245"] = { src = "Curse_Rat:Frenzy", cat = "curse", hitAt = 0.36, len = 1.8, reach = 4.0, width = 4.0, shape = "circle", resp = "parry", multiHits = { 0.72, 1.10 }, maxUp = 4 }, -- logs 2026-12-28, PV1339-1345, n=12 and its three Bite markers, was 0.54
 	["76088161360647"] = { src = "Curse_Serpent:Bite", cat = "curse", hitAt = 0.49, len = 1.15, reach = 15.0, width = 7.5, shape = "lane", resp = "parry" },
 	["72335489310804"] = { src = "Curse_Serpent:Coil", cat = "curse", hitAt = 0.36, len = 2.24, reach = 11.5, width = 7.5, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
-	["121866472311028"] = { src = "Curse_Serpent:Spit", cat = "skill_ranged", hitAt = 0.5, len = 1.1, reach = 26.0, width = 6.0, shape = "ray", resp = "parry", deferProjectile = true },
+	["121866472311028"] = { src = "Curse_Serpent:Spit", cat = "skill_ranged", hitAt = 0.615, len = 1.1, reach = 26.0, width = 6.0, shape = "ray", resp = "parry", deferProjectile = true }, -- logs 2026-12-30, PV1339-1351, n=53 within 15 studs (was 0.5), farther out the projectile counts
 	["80158729694011"] = { src = "Curse_Serpent:Whip", cat = "curse", hitAt = 0.64, len = 1.35, reach = 18.0, width = 7.0, shape = "lane", resp = "block" }, -- logs 2026-12-29: 0 parried, 52 blocked, 22 hits
 	["74769367821449"] = { src = "Curse_Spider:Bite", cat = "curse", hitAt = 0.5, len = 1.05, reach = 11.5, width = 7.5, shape = "lane", resp = "parry" },
 	["106802717844798"] = { src = "Curse_Spider:Pounce", cat = "curse", hitAt = 0.86, len = 1.35, reach = 8.5, width = 8.5, shape = "circle", resp = "block" }, -- logs 2026-12-29: 0 parried, 13 blocked, 7 hits
 	["118900049975677"] = { src = "Curse_Spider:Slam", cat = "curse", hitAt = 0.72, len = 1.6, reach = 15.0, width = 12.0, shape = "circle", resp = "parry", guardbreak = true },
 	["80726661054920"] = { src = "Curse_Spider:Spray", cat = "skill_ranged", hitAt = 0.6, len = 2, reach = 26.0, width = 7.5, shape = "ray", resp = "parry", deferProjectile = true, multiHits = { 1, 1.4 } },
-	["79639527463299"] = { src = "Curse_Spider:Web", cat = "skill_ranged", hitAt = 0.62, len = 1.3, reach = 34.0, width = 7.5, shape = "ray", resp = "parry", deferProjectile = true },
+	["79639527463299"] = { src = "Curse_Spider:Web", cat = "skill_ranged", hitAt = 0.72, len = 1.3, reach = 34.0, width = 7.5, shape = "ray", resp = "parry", deferProjectile = true }, -- logs 2026-12-30, PV1339-1351, n=54 within 15 studs (was 0.62), farther out the projectile counts
 	["70670447622331"] = { src = "DisasterFlames:FireBlast_Cast", cat = "skill_ranged", hitAt = 0.84, len = 1.5, reach = 12.0, width = 8.5, shape = "cone", resp = "parry", deferProjectile = true, lowYield = true }, -- logs 2026-12-28, PV1339-1345, 61 presses, 11 met a hit
-	["105885520781405"] = { src = "DisasterFlames:HeatedBurst", cat = "skill_melee", hitAt = 0.36, len = 1.2333, reach = 14.0, width = 9.0, shape = "lane", resp = "parry" },
+	["105885520781405"] = { src = "DisasterFlames:HeatedBurst", cat = "skill_melee", hitAt = 0.215, len = 1.2333, reach = 14.0, width = 9.0, shape = "lane", resp = "parry" }, -- logs 2026-12-30, PV1339-1351, n=191, 28 users, 46 parries at 0.207 (was 0.36)
 	["114956798738306"] = { src = "Domain:Disaster Flames:CoffinoftheIronMountain", cat = "domain", hitAt = 0.45, len = 0.8333, reach = 65.0, width = 65.0, shape = "circle", resp = "dodge", unparryable = true },
 	["89124265115072"] = { src = "Domain:Limitless:UnlimitedVoid", cat = "domain", hitAt = 0.3667, len = 0.6667, reach = 70.0, width = 70.0, shape = "circle", resp = "dodge", unparryable = true },
 	["88534068157670"] = { src = "Domain:Projection Sorcery:TimeCellMoonPalace", cat = "domain", hitAt = 0.1833, len = 0.3333, reach = 65.0, width = 65.0, shape = "circle", resp = "dodge", unparryable = true },
@@ -89,7 +89,7 @@ AnimCatalog.ATTACKS = {
 	["123941658087022"] = { src = "DualPistols:M1_2", cat = "weapon_ranged", hitAt = 0.2, len = 0.85, reach = 78.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true, lowYield = true }, -- logs 2026-12-28, PV1339-1345, 28 presses, 0 met a hit
 	["132525400882417"] = { src = "DualPistols:M1_3", cat = "weapon_ranged", hitAt = 0.1, len = 0.7333, reach = 78.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true, lowYield = true }, -- logs 2026-12-28, PV1339-1345, 17 presses, 0 met a hit
 	["95443048065332"] = { src = "DualPistols:M1_4", cat = "weapon_ranged", hitAt = 0.1, len = 0.7333, reach = 78.0, width = 4.5, shape = "ray", resp = "parry", deferFarProjectile = true, lowYield = true }, -- logs 2026-12-28, PV1339-1345, 13 presses, 1 met a hit
-	["98637520413602"] = { src = "Extinguishment:JudgementCross", cat = "skill_ranged", hitAt = 0.983, len = 1.4, reach = 22.0, width = 6.5, shape = "ray", resp = "parry", guardbreak = true, deferFarProjectile = true },
+	["98637520413602"] = { src = "Extinguishment:JudgementCross", cat = "skill_ranged", hitAt = 0.33, len = 1.4, reach = 22.0, width = 6.5, shape = "ray", resp = "parry", guardbreak = true, deferFarProjectile = true, multiHits = { 0.983 } }, -- logs 2026-12-30, PV1339-1351, n=226, 25 users, 83 parries at 0.36 (was 0.983 only)
 	["76738655875828"] = { src = "Feral:M1_1", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
 	["131264225104702"] = { src = "Feral:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
 	["117263180337470"] = { src = "Feral:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
@@ -127,7 +127,7 @@ AnimCatalog.ATTACKS = {
 	["138402579012853"] = { src = "Katana:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 8.2, width = 6.5, shape = "lane", resp = "parry" },
 	["106699847175089"] = { src = "Katana:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 8.2, width = 6.5, shape = "lane", resp = "parry" },
 	["114885965628069"] = { src = "Katana:M1_4", cat = "weapon_m1", hitAt = 0.3333, len = 0.75, reach = 8.2, width = 6.5, shape = "lane", resp = "parry" },
-	["122844540249568"] = { src = "Katana:MoonGuard_Cut", cat = "skill_melee", hitAt = 0.333, len = 1.0167, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" },
+	["122844540249568"] = { src = "Katana:MoonGuard_Cut", cat = "skill_melee", hitAt = 0.215, len = 1.0167, reach = 11.0, width = 8.0, shape = "lane", resp = "parry" }, -- logs 2026-12-30, PV1339-1351, n=17, spread 0.05 (was 0.333)
 	["105859478049882"] = { src = "Katana:RendingMoon", cat = "skill_melee", hitAt = 0.757, len = 1.69, reach = 13.0, width = 13.0, shape = "circle", resp = "parry" },
 	["75988948523640"] = { src = "Katana:RisingCut_Down", cat = "skill_melee", hitAt = 0.583, len = 0.7833, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
 	["92985618493313"] = { src = "Katana:RisingCut_Up", cat = "skill_melee", hitAt = 0.533, len = 1.4833, reach = 10.5, width = 7.5, shape = "lane", resp = "parry" },
@@ -141,7 +141,7 @@ AnimCatalog.ATTACKS = {
 	["77073120802806"] = { src = "MahoragaBoss:MahoCut1", cat = "boss", hitAt = 0.225, len = 0.5, reach = 12.5, width = 10.0, shape = "lane", resp = "parry" },
 	["123273141313804"] = { src = "MahoragaBoss:MahoCut2", cat = "boss", hitAt = 0.225, len = 0.5, reach = 12.5, width = 10.0, shape = "lane", resp = "parry" },
 	["113219861686838"] = { src = "MahoragaBoss:MahoCut3", cat = "boss", hitAt = 0.225, len = 0.5, reach = 12.5, width = 10.0, shape = "lane", resp = "parry" },
-	["121211124182369"] = { src = "MahoragaBoss:MahoHeavy", cat = "boss", hitAt = 0.4575, len = 1.0167, reach = 15.0, width = 10.0, shape = "cone", resp = "parry", guardbreak = true },
+	["121211124182369"] = { src = "MahoragaBoss:MahoHeavy", cat = "boss", hitAt = 0.7, len = 1.0167, reach = 15.0, width = 10.0, shape = "cone", resp = "parry", guardbreak = true }, -- logs 2026-12-30, PV1339-1351, n=52, 21 parries at 0.733 (was 0.4575)
 	["80941111839435"] = { src = "MahoragaBoss:MahoLunge", cat = "boss", hitAt = 0.3675, len = 0.8167, reach = 15.0, width = 10.0, shape = "cone", resp = "parry", guardbreak = true },
 	["124437396182610"] = { src = "MahoragaBoss:MahoLungeHit", cat = "boss", hitAt = 0.15, len = 0.3333, reach = 15.0, width = 10.0, shape = "cone", resp = "parry", guardbreak = true },
 	["104617469471946"] = { src = "MahoragaBoss:MahoPummel1", cat = "boss", hitAt = 0.27, len = 0.6, reach = 12.5, width = 10.0, shape = "lane", resp = "parry" },
