@@ -1726,6 +1726,13 @@ do (function()
 		end
 		return true
 	end
+	-- Did we hurt it? Bleeding from the last fight takes less than a point, so that alone doesn't count. But the first hit of a
+	-- grab takes only 0.8 with Strength 1 and no cursed energy (v1347: held Higuruma and Hanami 1.4 s, and we let them go).
+	-- While the grab has it, that small hit is ours
+	function InstaKill.isHurt(health, full, studs, now)
+		if health <= full - 1 then return true end
+		return health < full - 0.1 and studs <= 1.8 and now - (InstaKill.pressedAt or -100) < 1.9 + ClientCtx.getPingMs() / 1000
+	end
 	-- again: seconds until the next press. One that comes while the cutscene still holds us is refused and costs no cooldown
 	function InstaKill.grab(myHrp, at, now, again)
 		local name = InstaKill.grabReady(now)
@@ -1734,7 +1741,7 @@ do (function()
 		if not GameAdapter.fireHotbarMove(name, at) then return false end
 		InstaKill.grabTill, InstaKill.grabNext = now + 0.7 + ClientCtx.getPingMs() / 1000, now + (again or 1.5)
 		InstaKill.grabs = (InstaKill.grabs or 0) + 1
-		InstaKill.grabAt, InstaKill.grabName = now, name
+		InstaKill.grabAt, InstaKill.grabName, InstaKill.pressedAt = now, name, now
 		return true
 	end
 	-- Now and then the server just ignores one (Higuruma, 223 ms: the next came 1.5 s later and the fight took 7 s). No sign of
@@ -1927,7 +1934,10 @@ do (function()
 				local _, root = GameAdapter.getLocalCharacter()
 				if root and (root.Position - hrp.Position).Magnitude > 1.8 then return end
 			end
-			if tries == 0 and hum.Health > full - 1 then return end -- bleeding from the last fight takes less than a punch
+			if tries == 0 then
+				local _, root = GameAdapter.getLocalCharacter()
+				if not InstaKill.isHurt(hum.Health, full, root and (root.Position - hrp.Position).Magnitude or math.huge, now) then return end
+			end
 			tries = tries + 1
 			if tries == 1 then
 				InstaKill.attempts = InstaKill.attempts + 1
@@ -2067,7 +2077,7 @@ do (function()
 					local effThreshold = rawThreshold
 					local hpPct = (curHp / math.max(maxHp, 1)) * 100
 					local damaged = (curHp < maxHp - 0.1)
-					if damaged and InstaKill.armed and InstaKill.armed.model == m then damaged = curHp <= InstaKill.armed.full - 1 end
+					if damaged and InstaKill.armed and InstaKill.armed.model == m then damaged = InstaKill.isHurt(curHp, InstaKill.armed.full, dist, now) end
 					local thresholdMet = (not isBoss and rawThreshold >= 100) or (damaged and hpPct <= effThreshold)
 					local labelName = getPrettyEnemyName(m)
 
