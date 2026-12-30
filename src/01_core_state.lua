@@ -372,6 +372,7 @@ end
 -- ============================================================================
 local ClientCtx = {
 	Version            = "4.3",
+	Edition            = "Premium", -- build.ps1 writes "Free" into main_free.lua and leaves out every [premium] part
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -785,7 +786,8 @@ function ClientCtx.sendWebhook(title, description, colorInt)
 end
 
 local autoReexecQueued = false
-ClientCtx.reloadCode = 'loadstring(game:HttpGet("https://raw.githubusercontent.com/bevankeren/calamity/main/loader.lua?t=" .. tostring(os.time()), true))()'
+ClientCtx.reloadCode = ('loadstring(game:HttpGet("https://raw.githubusercontent.com/bevankeren/calamity/main/%s?t=" .. tostring(os.time()), true))()'):format(
+	ClientCtx.Edition == "Free" and "loader_free.lua" or "loader.lua")
 function ClientCtx.setupAutoReexec()
 	if autoReexecQueued then return end
 	local qot = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)

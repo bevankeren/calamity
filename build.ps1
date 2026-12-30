@@ -296,9 +296,16 @@ try {
     }
 }
 
-# Unified single edition: mirror main_free.lua directly to main.lua so all loaders deliver the full unified build.
+# Free edition: every part between "-- [premium]" and "-- [/premium]" is left out, not just hidden.
 $BuiltFree = $false
-$FreeBundle = $Bundle
+$Opens = ([regex]::Matches($Bundle, '(?m)^[ \t]*-- \[premium\][ \t]*$')).Count
+$Closes = ([regex]::Matches($Bundle, '(?m)^[ \t]*-- \[/premium\][ \t]*$')).Count
+if ($Opens -eq 0 -or $Opens -ne $Closes) { throw "Premium markers don't match: $Opens open, $Closes close" }
+$FreeBundle = [regex]::Replace($Bundle, '(?ms)^[ \t]*-- \[premium\][ \t]*\n.*?^[ \t]*-- \[/premium\][ \t]*\n', '')
+$FreeBundle = [regex]::Replace($FreeBundle, 'Edition(\s*)= "Premium",[^\n]*', 'Edition$1= "Free",')
+if ($FreeBundle -match '\[/?premium\]' -or $FreeBundle -notmatch 'Edition\s*= "Free"') { throw "The free edition still holds a premium part" }
+$FreeRes = [LuauBlockVerifier]::Check($FreeBundle)
+if ($FreeRes -ne "OK") { throw "Syntax/block error in main_free.lua: $FreeRes" }
 $FreeTempPath = Join-Path $Root (".main-free-" + [guid]::NewGuid().ToString("N") + ".tmp")
 try {
     [System.IO.File]::WriteAllText($FreeTempPath, $FreeBundle, $Utf8NoBom)

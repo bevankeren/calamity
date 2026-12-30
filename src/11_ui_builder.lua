@@ -300,7 +300,7 @@ do (function()
 			})
 		end
 
-		local tabCombat   = catMain:AddTab({ Name = "Combat",     Icon = "swords",     Description = "Parry, insta kill, clashes" })
+		local tabCombat   = catMain:AddTab({ Name = "Combat",     Icon = "swords",     Description = "Parry, dodges, clashes" })
 		local modAuto     = catMain:AddTab({ Name = "Automation", Icon = "bot",        Description = "Farms, bosses, raids, jobs" })
 		local tabMovement = catMain:AddTab({ Name = "Movement",   Icon = "navigation", Description = "Fly, speed, fast travel" })
 		local tabVisuals  = catMain:AddTab({ Name = "Visuals",    Icon = "eye",        Description = "Quest arrow, ESP, lighting" })
@@ -316,12 +316,14 @@ do (function()
 				IconName    = "shield",
 				
 			})
+			-- [premium]
 			local gbInsta = tabCombat:AddGroupbox({
 				Side        = "Right",
 				Name        = "Insta Kill",
 				IconName    = "skull",
 				
 			})
+			-- [/premium]
 			local gbQte = tabCombat:AddGroupbox({
 				Side        = "Right",
 				Name        = "Auto Minigames",
@@ -413,6 +415,7 @@ do (function()
 				Callback = function(v) S.parry.threatHud = v end,
 			})
 
+			-- [premium]
 			local tgInsta = gbInsta:AddToggle("InstaKillEnabled", {
 				Text    = "Insta Kill",
 				Default = S.farm.instaKill,
@@ -458,6 +461,7 @@ do (function()
 			})
 
 			ui.lblInstaKillStatus = gbInsta:AddLabel("Status: Off", true)
+			-- [/premium]
 
 			gbQte:AddToggle("QteAutoClash", {
 				Text    = "Auto Clash",
@@ -701,7 +705,7 @@ do (function()
 				Text    = "Boss Position",
 				Default = S.farm.bossStyle,
 				Values  = { "Stay In Front", "Stay Behind", "Stay Below", "Hover Above", "Circle Around" },
-				Tooltip = "Where to stand in boss fights. In front works best with Insta Kill and Auto Parry.",
+				Tooltip = "Where to stand in boss fights. In front works best with Auto Parry.",
 				Callback = function(v) S.farm.bossStyle = v end,
 			})
 
@@ -1446,9 +1450,11 @@ do (function()
 						#(logTbl.logs or {})
 					))
 
+					-- [premium]
 					if InstaKill then
 						setLbl(ui.lblInstaKillStatus, "Status: " .. tostring(InstaKill.status or "Off"))
 					end
+					-- [/premium]
 
 					if Automation then
 						setLbl(ui.lblFarmStatus, "Status: " .. tostring(Automation.status or "Idle"))
@@ -1512,7 +1518,9 @@ do (function()
 					activeTags[#activeTags + 1] = "Paused"
 				else
 					if S.parry.enabled then activeTags[#activeTags + 1] = "Parry" end
+					-- [premium]
 					if S.farm.instaKill then activeTags[#activeTags + 1] = "InstaKill" end
+					-- [/premium]
 					if S.farm.enabled then
 						activeTags[#activeTags + 1] = "Queue"
 					else

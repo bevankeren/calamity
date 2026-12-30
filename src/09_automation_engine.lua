@@ -1686,8 +1686,12 @@ do (function()
 	end
 	-- "Auto": a grab where it can open the fight, else a punch and then the grab. "Grab": never a punch first. "Punch": no grab
 	function InstaKill.method()
-		if S.farm.instaKillMethod == "Punch" or not InstaKill.ownsGrab() then return "Punch" end
-		return S.farm.instaKillMethod == "Grab" and "Grab" or "Auto"
+		-- [premium]
+		if S.farm.instaKillMethod ~= "Punch" and InstaKill.ownsGrab() then
+			return S.farm.instaKillMethod == "Grab" and "Grab" or "Auto"
+		end
+		-- [/premium]
+		return "Punch"
 	end
 	function InstaKill.grabReady(now)
 		if now < InstaKill.grabNext or S.farm.instaKillMethod == "Punch" then return nil end
@@ -1873,6 +1877,7 @@ do (function()
 	end
 
 	function InstaKill.armBoss(m)
+		-- [premium]
 		if InstaKill.armed and InstaKill.armed.model == m then return end
 		if InstaKill.armed then InstaKill.armed.stop() end
 		local hum, hrp = m:FindFirstChildOfClass("Humanoid"), GameAdapter.getModelRoot(m)
@@ -1928,6 +1933,8 @@ do (function()
 			cons[#cons + 1] = regConn(signal:Connect(safe))
 		end
 		InstaKill.armed = this
+		-- [/premium]
+
 	end
 
 	-- From v1343 on the server takes a boss's body back 0.10 to 0.20 s after it lets it go (v1339: 1.6 s). So the first
@@ -1952,6 +1959,7 @@ do (function()
 		end
 	end
 
+	-- [premium]
 	local function stepInstaKill(myChar, myHrp, now)
 		InstaKill.watchLink(now)
 		-- 1. Poll pending kill confirmations & restore local HP if server rejected after 0.95s
@@ -2131,6 +2139,7 @@ do (function()
 			or waitingLabel
 			or (("Ready · %d/%d owned · %d kills"):format(ownedNear, totalNear, InstaKill.kills))
 	end
+	-- [/premium]
 
 	-- A flat step in front of somebody, whatever way the body leans
 	local function frontOf(root, studs)
@@ -4916,9 +4925,11 @@ do (function()
 		end
 
 		-- Standalone + Auto Farm Insta Kill runs every Heartbeat in PvE gameplay
+		-- [premium]
 		if S.farm.instaKill or next(ikPending) ~= nil then
 			stepInstaKill(myChar, myHrp, now)
 		end
+		-- [/premium]
 
 		setShortCutscenes(farmOn and S.farm.autoBoss == true)
 		local stalled = stepStallGuard(now, farmOn and S.farm.autoBoss == true)

@@ -372,6 +372,7 @@ end
 -- ============================================================================
 local ClientCtx = {
 	Version            = "4.3",
+	Edition            = "Premium", -- build.ps1 writes "Free" into main_free.lua and leaves out every [premium] part
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -785,7 +786,8 @@ function ClientCtx.sendWebhook(title, description, colorInt)
 end
 
 local autoReexecQueued = false
-ClientCtx.reloadCode = 'loadstring(game:HttpGet("https://raw.githubusercontent.com/bevankeren/calamity/main/loader.lua?t=" .. tostring(os.time()), true))()'
+ClientCtx.reloadCode = ('loadstring(game:HttpGet("https://raw.githubusercontent.com/bevankeren/calamity/main/%s?t=" .. tostring(os.time()), true))()'):format(
+	ClientCtx.Edition == "Free" and "loader_free.lua" or "loader.lua")
 function ClientCtx.setupAutoReexec()
 	if autoReexecQueued then return end
 	local qot = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
@@ -14309,8 +14311,12 @@ do (function()
 	end
 	-- "Auto": a grab where it can open the fight, else a punch and then the grab. "Grab": never a punch first. "Punch": no grab
 	function InstaKill.method()
-		if S.farm.instaKillMethod == "Punch" or not InstaKill.ownsGrab() then return "Punch" end
-		return S.farm.instaKillMethod == "Grab" and "Grab" or "Auto"
+		-- [premium]
+		if S.farm.instaKillMethod ~= "Punch" and InstaKill.ownsGrab() then
+			return S.farm.instaKillMethod == "Grab" and "Grab" or "Auto"
+		end
+		-- [/premium]
+		return "Punch"
 	end
 	function InstaKill.grabReady(now)
 		if now < InstaKill.grabNext or S.farm.instaKillMethod == "Punch" then return nil end
@@ -14496,6 +14502,7 @@ do (function()
 	end
 
 	function InstaKill.armBoss(m)
+		-- [premium]
 		if InstaKill.armed and InstaKill.armed.model == m then return end
 		if InstaKill.armed then InstaKill.armed.stop() end
 		local hum, hrp = m:FindFirstChildOfClass("Humanoid"), GameAdapter.getModelRoot(m)
@@ -14551,6 +14558,8 @@ do (function()
 			cons[#cons + 1] = regConn(signal:Connect(safe))
 		end
 		InstaKill.armed = this
+		-- [/premium]
+
 	end
 
 	-- From v1343 on the server takes a boss's body back 0.10 to 0.20 s after it lets it go (v1339: 1.6 s). So the first
@@ -14575,6 +14584,7 @@ do (function()
 		end
 	end
 
+	-- [premium]
 	local function stepInstaKill(myChar, myHrp, now)
 		InstaKill.watchLink(now)
 		-- 1. Poll pending kill confirmations & restore local HP if server rejected after 0.95s
@@ -14754,6 +14764,7 @@ do (function()
 			or waitingLabel
 			or (("Ready · %d/%d owned · %d kills"):format(ownedNear, totalNear, InstaKill.kills))
 	end
+	-- [/premium]
 
 	-- A flat step in front of somebody, whatever way the body leans
 	local function frontOf(root, studs)
@@ -17539,9 +17550,11 @@ do (function()
 		end
 
 		-- Standalone + Auto Farm Insta Kill runs every Heartbeat in PvE gameplay
+		-- [premium]
 		if S.farm.instaKill or next(ikPending) ~= nil then
 			stepInstaKill(myChar, myHrp, now)
 		end
+		-- [/premium]
 
 		setShortCutscenes(farmOn and S.farm.autoBoss == true)
 		local stalled = stepStallGuard(now, farmOn and S.farm.autoBoss == true)
@@ -19720,7 +19733,7 @@ do (function()
 			})
 		end
 
-		local tabCombat   = catMain:AddTab({ Name = "Combat",     Icon = "swords",     Description = "Parry, insta kill, clashes" })
+		local tabCombat   = catMain:AddTab({ Name = "Combat",     Icon = "swords",     Description = "Parry, dodges, clashes" })
 		local modAuto     = catMain:AddTab({ Name = "Automation", Icon = "bot",        Description = "Farms, bosses, raids, jobs" })
 		local tabMovement = catMain:AddTab({ Name = "Movement",   Icon = "navigation", Description = "Fly, speed, fast travel" })
 		local tabVisuals  = catMain:AddTab({ Name = "Visuals",    Icon = "eye",        Description = "Quest arrow, ESP, lighting" })
@@ -19736,12 +19749,14 @@ do (function()
 				IconName    = "shield",
 				
 			})
+			-- [premium]
 			local gbInsta = tabCombat:AddGroupbox({
 				Side        = "Right",
 				Name        = "Insta Kill",
 				IconName    = "skull",
 				
 			})
+			-- [/premium]
 			local gbQte = tabCombat:AddGroupbox({
 				Side        = "Right",
 				Name        = "Auto Minigames",
@@ -19833,6 +19848,7 @@ do (function()
 				Callback = function(v) S.parry.threatHud = v end,
 			})
 
+			-- [premium]
 			local tgInsta = gbInsta:AddToggle("InstaKillEnabled", {
 				Text    = "Insta Kill",
 				Default = S.farm.instaKill,
@@ -19878,6 +19894,7 @@ do (function()
 			})
 
 			ui.lblInstaKillStatus = gbInsta:AddLabel("Status: Off", true)
+			-- [/premium]
 
 			gbQte:AddToggle("QteAutoClash", {
 				Text    = "Auto Clash",
@@ -20121,7 +20138,7 @@ do (function()
 				Text    = "Boss Position",
 				Default = S.farm.bossStyle,
 				Values  = { "Stay In Front", "Stay Behind", "Stay Below", "Hover Above", "Circle Around" },
-				Tooltip = "Where to stand in boss fights. In front works best with Insta Kill and Auto Parry.",
+				Tooltip = "Where to stand in boss fights. In front works best with Auto Parry.",
 				Callback = function(v) S.farm.bossStyle = v end,
 			})
 
@@ -20866,9 +20883,11 @@ do (function()
 						#(logTbl.logs or {})
 					))
 
+					-- [premium]
 					if InstaKill then
 						setLbl(ui.lblInstaKillStatus, "Status: " .. tostring(InstaKill.status or "Off"))
 					end
+					-- [/premium]
 
 					if Automation then
 						setLbl(ui.lblFarmStatus, "Status: " .. tostring(Automation.status or "Idle"))
@@ -20932,7 +20951,9 @@ do (function()
 					activeTags[#activeTags + 1] = "Paused"
 				else
 					if S.parry.enabled then activeTags[#activeTags + 1] = "Parry" end
+					-- [premium]
 					if S.farm.instaKill then activeTags[#activeTags + 1] = "InstaKill" end
+					-- [/premium]
 					if S.farm.enabled then
 						activeTags[#activeTags + 1] = "Queue"
 					else

@@ -19,7 +19,7 @@ Verifies:
      - MomentumQTE trigger strictly inside [MomentumAt + 48ms, MomentumAt + MomentumFor * 0.65]
   5. Unified Bundle & Humanized UI Build Contract (main.lua & main_free.lua mirror):
      - Zero forbidden hooks (hookmetamethod, hookfunction, newcclosure, raw FireServer to guarded unused remotes)
-     - Unified v1.6 single edition (main.lua == main_free.lua, zero Free/Premium lockouts, humanized 11_ui_builder.lua).
+     - Two editions: main_free.lua is main.lua without the parts marked [premium] (Insta Kill), humanized 11_ui_builder.lua.
 """
 from __future__ import annotations
 
@@ -543,11 +543,24 @@ def verify_bundles() -> None:
         if bad in code_only:
             fail(f"Forbidden hook/remote call found in main.lua executable code: {bad}")
 
-    if main_txt != free_txt:
-        fail("Unified v1.6 build contract violated: main.lua and main_free.lua must be identical mirrors")
-    for legacy_lock in ('Edition = "Free"', 'Edition = "Premium"', "AllowAutoQTE", "Calamity Free", "Fluffy Premium"):
+    # The free edition is the premium one minus its marked parts, and nothing else
+    stripped = re.sub(r"(?ms)^[ \t]*-- \[premium\][ \t]*\n.*?^[ \t]*-- \[/premium\][ \t]*\n", "", main_txt)
+    stripped = re.sub(r'Edition(\s*)= "Premium",[^\n]*', r'Edition\1= "Free",', stripped)
+    if stripped != free_txt or main_txt == free_txt:
+        fail("main_free.lua must be main.lua without its [premium] parts, run build.ps1")
+    if not re.search(r'Edition\s*= "Premium"', main_txt) or not re.search(r'Edition\s*= "Free"', free_txt):
+        fail("Each bundle must carry its own edition")
+    free_code = strip_comments(free_txt)
+    for gone in ("InstaKillEnabled", "InstaKillMethod", "stepInstaKill", "gbInsta", '"Insta Kill"', "this.triedAt"):
+        if gone not in main_txt:
+            fail(f"main.lua lost a part of Insta Kill: {gone}")
+        if gone in free_code:
+            fail(f"main_free.lua still holds a part of Insta Kill: {gone}")
+    if re.search(r"instaKill\s*=\s*(true|v)\b", free_code):
+        fail("main_free.lua can still switch Insta Kill on")
+    for legacy_lock in ("AllowAutoQTE", "Fluffy Premium"):
         if legacy_lock in main_txt:
-            fail(f"Legacy Free/Premium split identifier still present in unified v1.6 bundle: {legacy_lock}")
+            fail(f"Legacy identifier still present in the bundle: {legacy_lock}")
 
     # Buyer-grade UI anti-reveal & anti-jargon check on 11_ui_builder.lua
     ui_txt = (SRC / "11_ui_builder.lua").read_text(encoding="utf-8")
@@ -698,7 +711,7 @@ def verify_bundles() -> None:
         fail("09_automation_engine.lua missing v3.1 Mission FSM / MissionNav / partitioned state")
 
     ok(
-        f"Bundles verified: unified main.lua ({len(main_txt):,} B) == main_free.lua — "
+        f"Bundles verified: main.lua ({len(main_txt):,} B), main_free.lua ({len(free_txt):,} B, no Insta Kill) — "
         "v3.1 release, 0 hooks, Mission FSM + MissionNav, VeilWall/rubberband guards, clean VisualPacket identity, all toggles OFF"
     )
 

@@ -372,6 +372,7 @@ end
 -- ============================================================================
 local ClientCtx = {
 	Version            = "4.3",
+	Edition            = "Free",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
 	PlaceRole          = PLACE_ENTRY and PLACE_ENTRY.role or "unknown",
@@ -785,7 +786,8 @@ function ClientCtx.sendWebhook(title, description, colorInt)
 end
 
 local autoReexecQueued = false
-ClientCtx.reloadCode = 'loadstring(game:HttpGet("https://raw.githubusercontent.com/bevankeren/calamity/main/loader.lua?t=" .. tostring(os.time()), true))()'
+ClientCtx.reloadCode = ('loadstring(game:HttpGet("https://raw.githubusercontent.com/bevankeren/calamity/main/%s?t=" .. tostring(os.time()), true))()'):format(
+	ClientCtx.Edition == "Free" and "loader_free.lua" or "loader.lua")
 function ClientCtx.setupAutoReexec()
 	if autoReexecQueued then return end
 	local qot = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
@@ -14309,8 +14311,7 @@ do (function()
 	end
 	-- "Auto": a grab where it can open the fight, else a punch and then the grab. "Grab": never a punch first. "Punch": no grab
 	function InstaKill.method()
-		if S.farm.instaKillMethod == "Punch" or not InstaKill.ownsGrab() then return "Punch" end
-		return S.farm.instaKillMethod == "Grab" and "Grab" or "Auto"
+		return "Punch"
 	end
 	function InstaKill.grabReady(now)
 		if now < InstaKill.grabNext or S.farm.instaKillMethod == "Punch" then return nil end
@@ -14496,61 +14497,7 @@ do (function()
 	end
 
 	function InstaKill.armBoss(m)
-		if InstaKill.armed and InstaKill.armed.model == m then return end
-		if InstaKill.armed then InstaKill.armed.stop() end
-		local hum, hrp = m:FindFirstChildOfClass("Humanoid"), GameAdapter.getModelRoot(m)
-		if not hum or not hrp then return end
-		local cons, tries, freeAt, full = {}, 0, nil, hum.Health
-		local this = { model = m, full = full }
-		function this.stop()
-			for _, con in ipairs(cons) do con:Disconnect() end
-			table.clear(cons)
-			if this.before and m.Parent and m:GetAttribute("Slain") ~= true and hum.Health <= 0 then hum.Health = this.before end
-			if InstaKill.armed == this then InstaKill.armed = nil end
-		end
-		local function look()
-			if not isAliveEpoch() or not S.farm.instaKill or not m.Parent then return this.stop() end
-			local now = os.clock()
-			-- A fight can start with a lower maximum than the waiting boss had. Megumi then looked hurt at full health, and a
-			-- boss that dies without a hit of ours pays nothing
-			full = math.min(full, hum.MaxHealth)
-			this.full = full
-			InstaKill.checkGrab(now)
-			InstaKill.steerScene(now)
-			if InstaKill.stepArena(this, m, hum, hrp, full, now) and not freeAt then return end
-			if hrp.Anchored or m:GetAttribute("BossHeld") == true then return end
-			freeAt = freeAt or now
-			if os.clock() - freeAt > 2.5 then return this.stop() end
-			if not isEntityNetworkOwned(hrp) then
-				-- Refused: it lives on, so show that. At 0 health the farm would take it for dead and walk away
-				if this.before and now - this.triedAt > 0.15 + ClientCtx.getPingMs() / 1000 and m:GetAttribute("Slain") ~= true and hum.Health <= 0 then
-					hum.Health = this.before
-				end
-				return
-			end
-			-- With a grab on its way, wait until it holds the boss. Sooner is refused at a high ping, and the farm saw 0 health and left
-			if tries == 0 and now < InstaKill.grabTill then
-				local _, root = GameAdapter.getLocalCharacter()
-				if root and (root.Position - hrp.Position).Magnitude > 1.8 then return end
-			end
-			if tries == 0 and hum.Health > full - 1 then return end -- bleeding from the last fight takes less than a punch
-			tries = tries + 1
-			if tries == 1 then
-				InstaKill.attempts = InstaKill.attempts + 1
-				InstaKill.fast = { boss = tostring(m:GetAttribute("Boss")), after = os.clock() - freeAt, hp = hum.Health }
-				this.before = hum.Health
-			end
-			this.triedAt = now
-			hum:ChangeState(Enum.HumanoidStateType.Dead)
-			hum.Health = 0
-		end
-		local function safe() pcall(look) end
-		for _, signal in ipairs({ hum:GetPropertyChangedSignal("Health"), hrp:GetPropertyChangedSignal("Anchored"),
-			RunService.PreRender, RunService.PreSimulation, RunService.Heartbeat })
-		do
-			cons[#cons + 1] = regConn(signal:Connect(safe))
-		end
-		InstaKill.armed = this
+
 	end
 
 	-- From v1343 on the server takes a boss's body back 0.10 to 0.20 s after it lets it go (v1339: 1.6 s). So the first
@@ -14575,185 +14522,6 @@ do (function()
 		end
 	end
 
-	local function stepInstaKill(myChar, myHrp, now)
-		InstaKill.watchLink(now)
-		-- 1. Poll pending kill confirmations & restore local HP if server rejected after 0.95s
-		for model, rec in pairs(ikPending) do
-			local attrHp = model and model.Parent and tonumber(model:GetAttribute("Health")) or nil
-			if not model or not model.Parent or model:GetAttribute("Died") == true or (attrHp ~= nil and attrHp <= 0) then
-				if (rec.tries or 0) > 0 then
-					InstaKill.kills = InstaKill.kills + 1
-					postKillLootUntil = math.max(postKillLootUntil, now + AC_LIMITS.automation.postKillLootHoldSec)
-				end
-				ikPending[model] = nil
-			elseif (rec.tries or 0) > 0 and now >= (rec.restoreAt or 0) then
-				if rec.hum and rec.hum.Parent and rec.hum.Health <= 0 and (tonumber(rec.beforeHp) or 0) > 0 then
-					pcall(function() rec.hum.Health = rec.beforeHp end)
-				end
-				rec.tries = 0
-				rec.refused = (rec.refused or 0) + 1
-				-- three refusals: leave this enemy to Execute. A boss can be ours again with the next grab
-				rec.backoffUntil = rec.boss and now + 0.1 or rec.refused >= 3 and math.huge or now + 0.35
-			end
-		end
-
-		if not S.farm.instaKill then
-			if next(ikPending) ~= nil then
-				resetInstaKillState()
-			else
-				clearIkChams(false)
-				InstaKill.status = "Off"
-				InstaKill.ownedNearby = 0
-				InstaKill.totalNearby = 0
-			end
-			return
-		end
-
-		if not myChar or not myHrp then
-			clearIkChams(false)
-			InstaKill.status = "Waiting for character..."
-			return
-		end
-
-		claimSimulationRadius(now)
-		InstaKill.checkGrab(now)
-		InstaKill.still = InstaKill.stepShield(now)
-		InstaKill.holdAt = LocalPlayer:GetAttribute("BossHold") == true and (InstaKill.holdAt or now) or nil
-
-		local myPos = myHrp.Position
-		local maxRange = math.clamp(tonumber(S.farm.instaKillRange) or 120, 15, 250)
-		local rawThreshold = math.clamp(tonumber(S.farm.instaKillThreshold) or 100, 5, 100)
-
-		local seen = {}
-		local pool = {}
-		local world = Workspace:FindFirstChild("World")
-		for _, folder in ipairs(present(world and world:FindFirstChild("Entities"), world and world:FindFirstChild("Missions"))) do
-			if folder then
-				for _, m in ipairs(folder:GetChildren()) do
-					if m:IsA("Model") and not seen[m] then
-						seen[m] = true
-						pool[#pool + 1] = m
-					end
-				end
-			end
-		end
-		for _, b in ipairs(CollectionService:GetTagged("Boss")) do
-			local bm = b:IsA("Model") and b or (b.Parent and b.Parent:IsA("Model") and b.Parent or nil)
-			if bm and not seen[bm] then
-				seen[bm] = true
-				pool[#pool + 1] = bm
-			end
-		end
-
-		local totalNear, ownedNear = 0, 0
-		local activeActionLabel = nil
-		local waitingLabel = nil
-		local closestWaitDist = math.huge
-		local glowCandidates = {}
-
-		for _, m in ipairs(pool) do
-			local okT, hrp, curHp, maxHp, isBoss = isHostilePvETarget(m, myChar, false, now)
-			local hum = okT and m:FindFirstChildOfClass("Humanoid") or nil
-			if okT and hrp and hum then
-				local dist = (hrp.Position - myPos).Magnitude
-				-- an arena can put us 140 studs away from the boss, whatever the range says
-				if isBoss and (hrp.Anchored or m:GetAttribute("BossHeld") == true) and dist < 260 then InstaKill.armBoss(m) end
-				if dist <= maxRange then
-					totalNear = totalNear + 1
-					local owned = isEntityNetworkOwned(hrp)
-					if owned then
-						ownedNear = ownedNear + 1
-					end
-					glowCandidates[#glowCandidates + 1] = { model = m, owned = owned, dist = dist }
-					if isBoss then InstaKill.watchFirstPunch(m, hrp, curHp, maxHp, owned, now) end
-
-					-- A boss is anchored until the fight starts. Then whoever stands next to it runs its body, and one hit is
-					-- enough: Toji, Hanami and Maki died at 99.6 to 99.8% health, 15 to 40 ms after we owned and hurt them (v1339)
-					local effThreshold = rawThreshold
-					local hpPct = (curHp / math.max(maxHp, 1)) * 100
-					local damaged = (curHp < maxHp - 0.1)
-					if damaged and InstaKill.armed and InstaKill.armed.model == m then damaged = curHp <= InstaKill.armed.full - 1 end
-					local thresholdMet = (not isBoss and rawThreshold >= 100) or (damaged and hpPct <= effThreshold)
-					local labelName = getPrettyEnemyName(m)
-
-					-- Auto-finish downed Curse Users / Sorcerers when within Execute reach
-					if isDownedExecuteTarget(m, curHp) and dist <= EXECUTE_REACH and (now - lastExecuteAt) >= 0.65 then
-						if not Automation.shouldYieldToDefense(now) then
-							lastExecuteAt = now
-							GameAdapter.tapAction("Execute")
-							activeActionLabel = ("Finishing %s..."):format(labelName)
-						end
-					end
-
-					if thresholdMet and owned and not (isBoss and now < InstaKill.grabTill and dist > 1.8) then -- see armBoss
-						local rec = ikPending[m]
-						if not rec then
-							rec = { hum = hum, boss = isBoss, beforeHp = curHp, tries = 0, nextTryAt = 0, restoreAt = 0, backoffUntil = 0 }
-							ikPending[m] = rec
-						else
-							rec.hum = hum
-						end
-
-						if now >= (rec.backoffUntil or 0) then
-							if rec.tries < 8 and now >= (rec.nextTryAt or 0) then
-								if rec.tries == 0 and hum.Health > 0 then
-									rec.beforeHp = hum.Health
-									rec.restoreAt = now + (isBoss and 0.4 or 0.95)
-								end
-								rec.tries = rec.tries + 1
-								rec.nextTryAt = now + 0.08
-								InstaKill.attempts = InstaKill.attempts + 1
-								pcall(function()
-									hum:ChangeState(Enum.HumanoidStateType.Dead)
-									hum.Health = 0
-								end)
-							end
-							activeActionLabel = ("Killing %s (%d%% HP)"):format(labelName, math.clamp(math.floor(hpPct + 0.5), 0, 100))
-						elseif not isBoss and rec.refused and rec.refused >= 3 then
-							waitingLabel = ("Skipped %s, the server refused 3 times"):format(labelName)
-						end
-					elseif dist < closestWaitDist then
-						closestWaitDist = dist
-						if not thresholdMet then
-							waitingLabel = ("Waiting %s <= %d%% (now %d%%)"):format(
-								labelName, math.floor(effThreshold + 0.5), math.clamp(math.floor(hpPct + 0.5), 0, 100)
-							)
-						else
-							waitingLabel = ("The server runs %s, finishing it once it's down"):format(labelName)
-						end
-					end
-				end
-			end
-		end
-
-		-- Render ownership Highlight chams on nearest 12 hostile enemies (Green = ours, Red = not ours)
-		if #glowCandidates > 1 then
-			table.sort(glowCandidates, function(a, b) return a.dist < b.dist end)
-		end
-		local glowUsed = math.min(#glowCandidates, 12)
-		for i = 1, glowUsed do
-			local g = glowCandidates[i]
-			local hl = getIkChamSlot(i)
-			local col = g.owned and IK_COL_OWNED or IK_COL_UNOWNED
-			hl.Adornee = g.model
-			hl.FillColor = col
-			hl.OutlineColor = col
-			hl.Enabled = true
-		end
-		for j = glowUsed + 1, #ikChamsPool do
-			local hl = ikChamsPool[j]
-			if hl then
-				hl.Enabled = false
-				hl.Adornee = nil
-			end
-		end
-
-		InstaKill.totalNearby = totalNear
-		InstaKill.ownedNearby = ownedNear
-		InstaKill.status = activeActionLabel
-			or waitingLabel
-			or (("Ready · %d/%d owned · %d kills"):format(ownedNear, totalNear, InstaKill.kills))
-	end
 
 	-- A flat step in front of somebody, whatever way the body leans
 	local function frontOf(root, studs)
@@ -17539,9 +17307,6 @@ do (function()
 		end
 
 		-- Standalone + Auto Farm Insta Kill runs every Heartbeat in PvE gameplay
-		if S.farm.instaKill or next(ikPending) ~= nil then
-			stepInstaKill(myChar, myHrp, now)
-		end
 
 		setShortCutscenes(farmOn and S.farm.autoBoss == true)
 		local stalled = stepStallGuard(now, farmOn and S.farm.autoBoss == true)
@@ -19720,7 +19485,7 @@ do (function()
 			})
 		end
 
-		local tabCombat   = catMain:AddTab({ Name = "Combat",     Icon = "swords",     Description = "Parry, insta kill, clashes" })
+		local tabCombat   = catMain:AddTab({ Name = "Combat",     Icon = "swords",     Description = "Parry, dodges, clashes" })
 		local modAuto     = catMain:AddTab({ Name = "Automation", Icon = "bot",        Description = "Farms, bosses, raids, jobs" })
 		local tabMovement = catMain:AddTab({ Name = "Movement",   Icon = "navigation", Description = "Fly, speed, fast travel" })
 		local tabVisuals  = catMain:AddTab({ Name = "Visuals",    Icon = "eye",        Description = "Quest arrow, ESP, lighting" })
@@ -19734,12 +19499,6 @@ do (function()
 				Side        = "Left",
 				Name        = "Auto Parry",
 				IconName    = "shield",
-				
-			})
-			local gbInsta = tabCombat:AddGroupbox({
-				Side        = "Right",
-				Name        = "Insta Kill",
-				IconName    = "skull",
 				
 			})
 			local gbQte = tabCombat:AddGroupbox({
@@ -19833,51 +19592,6 @@ do (function()
 				Callback = function(v) S.parry.threatHud = v end,
 			})
 
-			local tgInsta = gbInsta:AddToggle("InstaKillEnabled", {
-				Text    = "Insta Kill",
-				Default = S.farm.instaKill,
-				Tooltip = "Kills damaged enemies your game controls (green). Red ones are run by the server, so they get finished once they're down. Bosses: own Hook Shot and fight with your fists for the best result.",
-				Callback = function(v)
-					S.farm.instaKill = v
-					if not v and InstaKill and type(InstaKill.reset) == "function" then
-						InstaKill.reset()
-					end
-				end,
-			})
-			ClientCtx.Toggles.InstaKillEnabled = tgInsta
-			tgInsta:AddKeyPicker("InstaKillKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Insta Kill" })
-
-			gbInsta:AddDropdown("InstaKillMethod", {
-				Text     = "Boss Method",
-				Values   = { "Auto", "Grab", "Punch" },
-				Default  = S.farm.instaKillMethod,
-				Tooltip  = "Grab holds the boss so a high ping matters less, it needs Hook Shot and your fists. Punch works with any weapon. Auto picks the better one.",
-				Callback = function(v) S.farm.instaKillMethod = v end,
-			})
-
-			gbInsta:AddSlider("InstaKillThreshold", {
-				Text     = "HP Threshold",
-				Default  = S.farm.instaKillThreshold,
-				Min      = 5,
-				Max      = 100,
-				Rounding = 0,
-				Suffix   = "%",
-				Tooltip  = "Finishes enemies below this HP. At 100% a boss dies after your first hit, stand right next to it.",
-				Callback = function(v) S.farm.instaKillThreshold = v end,
-			})
-
-			gbInsta:AddSlider("InstaKillRange", {
-				Text     = "Kill Range",
-				Default  = S.farm.instaKillRange,
-				Min      = 15,
-				Max      = 250,
-				Rounding = 0,
-				Suffix   = "m",
-				Tooltip  = "Maximum distance around your character to finish damaged enemies.",
-				Callback = function(v) S.farm.instaKillRange = v end,
-			})
-
-			ui.lblInstaKillStatus = gbInsta:AddLabel("Status: Off", true)
 
 			gbQte:AddToggle("QteAutoClash", {
 				Text    = "Auto Clash",
@@ -20121,7 +19835,7 @@ do (function()
 				Text    = "Boss Position",
 				Default = S.farm.bossStyle,
 				Values  = { "Stay In Front", "Stay Behind", "Stay Below", "Hover Above", "Circle Around" },
-				Tooltip = "Where to stand in boss fights. In front works best with Insta Kill and Auto Parry.",
+				Tooltip = "Where to stand in boss fights. In front works best with Auto Parry.",
 				Callback = function(v) S.farm.bossStyle = v end,
 			})
 
@@ -20866,9 +20580,6 @@ do (function()
 						#(logTbl.logs or {})
 					))
 
-					if InstaKill then
-						setLbl(ui.lblInstaKillStatus, "Status: " .. tostring(InstaKill.status or "Off"))
-					end
 
 					if Automation then
 						setLbl(ui.lblFarmStatus, "Status: " .. tostring(Automation.status or "Idle"))
@@ -20932,7 +20643,6 @@ do (function()
 					activeTags[#activeTags + 1] = "Paused"
 				else
 					if S.parry.enabled then activeTags[#activeTags + 1] = "Parry" end
-					if S.farm.instaKill then activeTags[#activeTags + 1] = "InstaKill" end
 					if S.farm.enabled then
 						activeTags[#activeTags + 1] = "Queue"
 					else
