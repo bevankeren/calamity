@@ -200,4 +200,12 @@ steady = g.steady
 assert steady[90] and not steady[101] and steady[155], "a stutter counts for 0.8 s"
 assert steady[201] and not steady[211] and steady[290], "one slow frame is nothing, two in a row are"
 assert not steady[301] and steady[598], "so does a jump of the ping"
+# a guard lost inside our own swing goes up again when the swing is over
+rt.execute(adapter[adapter.index("	function GameAdapter.raiseAgain("):adapter.index("	-- Edge-triggered Block Raise (Parry)")])
+again = g.GameAdapter.raiseAgain
+assert again(0, True, False, 0.105, 0.08, 0.1) == "raise", "the first retry goes out as before"
+assert again(1, True, True, 0.2, 0.08, 0.1) == "wait" and again(1, False, True, 0.12, 0.08, 0.1) == "raise"
+assert again(1, False, True, 0.15, 0.2, 0.1) == "wait", "on a high ping the last guard may still be on its way"
+assert again(1, False, False, 0.2, 0.08, 0.1) == "stop", "sent after the swing: it counts, don't drop it"
+assert again(1, False, True, 0.2, 0.08, -0.01) == "stop" and again(2, False, True, 0.3, 0.08, 0.1) == "stop"
 print("OK: parry rules")

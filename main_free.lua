@@ -323,7 +323,7 @@ if ENV.__FluffyCalamityEpoch ~= EPOCH then
 	return
 end
 local ClientCtx = {
-	Version            = "5.0",
+	Version            = "5.1",
 	Edition            = "Free",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -1280,6 +1280,12 @@ do
 			end,
 		}
 	end
+	function GameAdapter.raiseAgain(tries, inSwing, blocked, sinceSent, ping, left)
+		if tries == 0 then return "raise" end
+		if tries >= 2 or not blocked or left < 0 then return "stop" end
+		if inSwing or sinceSent < math.max(0.105, ping + 0.03) then return "wait" end
+		return "raise"
+	end
 	function GameAdapter.pressBlock(holdSec, needFeintFirst, opts)
 		GameAdapter.init()
 		local now = os.clock()
@@ -1351,27 +1357,37 @@ do
 				end
 			end)
 		elseif (needFeintFirst or wasSwinging) and S.parry.feintOwnSwing then
-			task.delay(0.105, function()
-				if not isAliveEpoch() then return end
-				if (not GameAdapter.ourBlockHeld) or GameAdapter.ourBlockDownAt ~= myBlockAt then return end
-				local behNow = GameAdapter.getLocalBehavior()
-				if behNow and behNow:GetBehavior("Parry") == nil and behNow:GetBehavior("Blocking") == nil and behNow:GetBehavior("Block") == nil then
-					if behNow:HasTag("Stun") or behNow:HasTag("TrueStun") or behNow:HasTag("Ragdoll") or behNow:GetBehavior("Guardbreak") ~= nil then
+			local hitAt = now + nextHitEta
+			task.spawn(function()
+				local sent, tries, blocked = myBlockAt, 0, false
+				task.wait(0.105)
+				while isAliveEpoch() and GameAdapter.ourBlockHeld and GameAdapter.ourBlockDownAt == sent do
+					local behNow = GameAdapter.getLocalBehavior()
+					if not behNow or behNow:GetBehavior("Parry") ~= nil or behNow:GetBehavior("Blocking") ~= nil or behNow:GetBehavior("Block") ~= nil
+						or behNow:HasTag("Stun") or behNow:HasTag("TrueStun") or behNow:HasTag("Ragdoll") or behNow:GetBehavior("Guardbreak") ~= nil
+					then
 						return
 					end
-					if not allowPacketNow() then return end
-					local now2 = os.clock()
-					GameAdapter.ourBlockDownAt = now2
-					GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, now2 + 0.18)
-					if vk and type(vk.Press) == "function" then
-						pcall(vk.Press, "Block", false)
-						pcall(vk.Press, "Block", true)
-					elseif GameAdapter.EntityPacket and GameAdapter.EntityPacket.Input then
-						pcall(function()
-							GameAdapter.EntityPacket.Input:Fire("Block", false, {})
-							GameAdapter.EntityPacket.Input:Fire("Block", true, {})
-						end)
+					local clk = os.clock()
+					local inSwing = behNow:GetBehavior("Swing") ~= nil or behNow:HasTag("Swing")
+					local again = GameAdapter.raiseAgain(tries, inSwing, blocked, clk - sent, ClientCtx.getPingMs() / 1000, hitAt - clk)
+					if again == "stop" then return end
+					if again == "raise" then
+						if not allowPacketNow() then return end
+						tries, blocked, sent = tries + 1, inSwing, clk
+						GameAdapter.ourBlockDownAt = clk
+						GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, clk + 0.18)
+						if vk and type(vk.Press) == "function" then
+							pcall(vk.Press, "Block", false)
+							pcall(vk.Press, "Block", true)
+						elseif GameAdapter.EntityPacket and GameAdapter.EntityPacket.Input then
+							pcall(function()
+								GameAdapter.EntityPacket.Input:Fire("Block", false, {})
+								GameAdapter.EntityPacket.Input:Fire("Block", true, {})
+							end)
+						end
 					end
+					task.wait()
 				end
 			end)
 		end
@@ -1815,7 +1831,7 @@ AnimCatalog.ATTACKS = {
 	["136115627456617"] = { src = "Curse_Mantis:Reap", cat = "curse", hitAt = 0.78, len = 1.7, reach = 18.0, width = 14.0, shape = "cone", resp = "parry", guardbreak = true },
 	["117130273344805"] = { src = "Curse_Mantis:Slash", cat = "curse", hitAt = 0.5, len = 1.1, reach = 11.5, width = 7.5, shape = "lane", resp = "parry", lowYield = true },
 	["80059071345192"] = { src = "Curse_Rat:Bite", cat = "curse", hitAt = 0.48, len = 1.15, reach = 4.5, width = 6.0, shape = "lane", resp = "parry", maxUp = 4 },
-	["136151473774924"] = { src = "Curse_Rat:Pounce", cat = "curse", hitAt = 0.89, len = 1.5, reach = 4.5, width = 4.5, shape = "circle", resp = "parry" },
+	["136151473774924"] = { src = "Curse_Rat:Pounce", cat = "curse", hitAt = 0.89, len = 1.5, reach = 5.3, width = 5.3, shape = "circle", resp = "parry" },
 	["118324493442726"] = { src = "Curse_Rat:Breath", cat = "curse", hitAt = 0.75, len = 2.0, reach = 14.0, width = 11.172, shape = "cone", resp = "dodge", unparryable = true, multiHits = { 0.96, 1.18, 1.40 } },
 	["122106435046245"] = { src = "Curse_Rat:Frenzy", cat = "curse", hitAt = 0.36, len = 1.8, reach = 4.0, width = 4.0, shape = "circle", resp = "parry", multiHits = { 0.72, 1.10 }, maxUp = 4 },
 	["76088161360647"] = { src = "Curse_Serpent:Bite", cat = "curse", hitAt = 0.49, len = 1.15, reach = 15.0, width = 7.5, shape = "lane", resp = "parry" },
@@ -1902,7 +1918,7 @@ AnimCatalog.ATTACKS = {
 	["92432336078269"] = { src = "PlayfulCloud:M1_2", cat = "weapon_m1", hitAt = 0.4, len = 0.6667, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
 	["100221521555535"] = { src = "PlayfulCloud:M1_3", cat = "weapon_m1", hitAt = 0.4167, len = 0.7333, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
 	["113083274222386"] = { src = "PlayfulCloud:M1_4", cat = "weapon_m1", hitAt = 0.3167, len = 0.6667, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
-	["92492392140504"] = { src = "Projection:FrameRush_Punch", cat = "skill_melee", hitAt = 0.28, len = 1.0167, reach = 10.5, width = 7.0, shape = "lane", resp = "parry", blockBypass = true },
+	["92492392140504"] = { src = "Projection:FrameRush_Punch", cat = "skill_melee", hitAt = 0.37, len = 1.0167, reach = 10.5, width = 7.0, shape = "lane", resp = "parry", blockBypass = true },
 	["102943775686484"] = { src = "Rapier:Barrage", cat = "weapon_skill", hitAt = 0.25, len = 1.5, reach = 11.0, width = 8.0, shape = "lane", resp = "parry", multiHits = { 0.35, 0.45, 0.55, 0.65, 0.783, 0.883, 0.983, 1.017 } },
 	["75398465664293"] = { src = "Rapier:Critical", cat = "weapon_heavy", hitAt = 0.383, len = 0.8333, reach = 11.0, width = 9.0, shape = "lane", resp = "parry", guardbreak = true },
 	["116036214859348"] = { src = "Rapier:M1_1", cat = "weapon_m1", hitAt = 0.3667, len = 0.5833, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },

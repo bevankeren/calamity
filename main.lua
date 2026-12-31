@@ -380,7 +380,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "5.0",
+	Version            = "5.1",
 	Edition            = "Premium", -- build.ps1 writes "Free" into main_free.lua and leaves out every [premium] part
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -1447,6 +1447,16 @@ do
 		}
 	end
 
+	-- A guard sent during our own swing: "raise" sends it again, "wait" looks again next frame, "stop" gives up.
+	-- blocked: the swing was still running at the last try, so that one was lost. sinceSent, ping, left: seconds
+	function GameAdapter.raiseAgain(tries, inSwing, blocked, sinceSent, ping, left)
+		if tries == 0 then return "raise" end
+		if tries >= 2 or not blocked or left < 0 then return "stop" end
+		-- Until a round trip is over the last guard may still show up, and a second press would drop it
+		if inSwing or sinceSent < math.max(0.105, ping + 0.03) then return "wait" end
+		return "raise"
+	end
+
 	-- Edge-triggered Block Raise (Parry)
 	function GameAdapter.pressBlock(holdSec, needFeintFirst, opts)
 		GameAdapter.init()
@@ -1533,27 +1543,39 @@ do
 			end)
 		-- Server drops 0ms Feint+Block pulses while Swing is canceling (~100ms RTT); confirm & re-pulse once if dropped
 		elseif (needFeintFirst or wasSwinging) and S.parry.feintOwnSwing then
-			task.delay(0.105, function()
-				if not isAliveEpoch() then return end
-				if (not GameAdapter.ourBlockHeld) or GameAdapter.ourBlockDownAt ~= myBlockAt then return end
-				local behNow = GameAdapter.getLocalBehavior()
-				if behNow and behNow:GetBehavior("Parry") == nil and behNow:GetBehavior("Blocking") == nil and behNow:GetBehavior("Block") == nil then
-					if behNow:HasTag("Stun") or behNow:HasTag("TrueStun") or behNow:HasTag("Ragdoll") or behNow:GetBehavior("Guardbreak") ~= nil then
+			-- While Feint recharges the swing can't be cancelled and every guard inside it is lost (70% of those hits landed,
+			-- 29% with Feint ready; logs of v5.0). So the guard goes up once more the moment the swing is over
+			local hitAt = now + nextHitEta
+			task.spawn(function()
+				local sent, tries, blocked = myBlockAt, 0, false
+				task.wait(0.105)
+				while isAliveEpoch() and GameAdapter.ourBlockHeld and GameAdapter.ourBlockDownAt == sent do
+					local behNow = GameAdapter.getLocalBehavior()
+					if not behNow or behNow:GetBehavior("Parry") ~= nil or behNow:GetBehavior("Blocking") ~= nil or behNow:GetBehavior("Block") ~= nil
+						or behNow:HasTag("Stun") or behNow:HasTag("TrueStun") or behNow:HasTag("Ragdoll") or behNow:GetBehavior("Guardbreak") ~= nil
+					then
 						return
 					end
-					if not allowPacketNow() then return end
-					local now2 = os.clock()
-					GameAdapter.ourBlockDownAt = now2
-					GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, now2 + 0.18)
-					if vk and type(vk.Press) == "function" then
-						pcall(vk.Press, "Block", false)
-						pcall(vk.Press, "Block", true)
-					elseif GameAdapter.EntityPacket and GameAdapter.EntityPacket.Input then
-						pcall(function()
-							GameAdapter.EntityPacket.Input:Fire("Block", false, {})
-							GameAdapter.EntityPacket.Input:Fire("Block", true, {})
-						end)
+					local clk = os.clock()
+					local inSwing = behNow:GetBehavior("Swing") ~= nil or behNow:HasTag("Swing")
+					local again = GameAdapter.raiseAgain(tries, inSwing, blocked, clk - sent, ClientCtx.getPingMs() / 1000, hitAt - clk)
+					if again == "stop" then return end
+					if again == "raise" then
+						if not allowPacketNow() then return end
+						tries, blocked, sent = tries + 1, inSwing, clk
+						GameAdapter.ourBlockDownAt = clk
+						GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, clk + 0.18)
+						if vk and type(vk.Press) == "function" then
+							pcall(vk.Press, "Block", false)
+							pcall(vk.Press, "Block", true)
+						elseif GameAdapter.EntityPacket and GameAdapter.EntityPacket.Input then
+							pcall(function()
+								GameAdapter.EntityPacket.Input:Fire("Block", false, {})
+								GameAdapter.EntityPacket.Input:Fire("Block", true, {})
+							end)
+						end
 					end
+					task.wait()
 				end
 			end)
 		end
@@ -2074,7 +2096,7 @@ AnimCatalog.ATTACKS = {
 	-- Breath uses the replicator's own mist window (Rat.luau: Time default 0.85, first damage tick Every = 0.2).
 	-- Reach/shape come from Config.Rat (Bite.Reach 1.8 / Max 4.5, Pounce.Radius 4.5, Frenzy.Max 4, Breath.Reach 11 / Angle 38).
 	["80059071345192"] = { src = "Curse_Rat:Bite", cat = "curse", hitAt = 0.48, len = 1.15, reach = 4.5, width = 6.0, shape = "lane", resp = "parry", maxUp = 4 }, -- logs 2026-12-28, PV1339-1345, 0 of 27 from above, 3 of 5 level
-	["136151473774924"] = { src = "Curse_Rat:Pounce", cat = "curse", hitAt = 0.89, len = 1.5, reach = 4.5, width = 4.5, shape = "circle", resp = "parry" }, -- logs 2026-12-29, PV1339-1347, n=151, 22 users (was 0.54)
+	["136151473774924"] = { src = "Curse_Rat:Pounce", cat = "curse", hitAt = 0.89, len = 1.5, reach = 5.3, width = 5.3, shape = "circle", resp = "parry" }, -- logs 2026-12-29, PV1339-1347, n=151, 22 users (was 0.54). Reach, logs 2026-12-31: up to 7.5 studs 229 of 285 landed, beyond 48 of 752 (was 4.5)
 	["118324493442726"] = { src = "Curse_Rat:Breath", cat = "curse", hitAt = 0.75, len = 2.0, reach = 14.0, width = 11.172, shape = "cone", resp = "dodge", unparryable = true, multiHits = { 0.96, 1.18, 1.40 } }, -- 36 guards on time, 36 hits, 14 users; logs 2026-12-28, PV1339-1345, n=18: four ticks, was 0.20 (Exhale marker 0.72)
 	["122106435046245"] = { src = "Curse_Rat:Frenzy", cat = "curse", hitAt = 0.36, len = 1.8, reach = 4.0, width = 4.0, shape = "circle", resp = "parry", multiHits = { 0.72, 1.10 }, maxUp = 4 }, -- logs 2026-12-28, PV1339-1345, n=12 and its three Bite markers, was 0.54
 	["76088161360647"] = { src = "Curse_Serpent:Bite", cat = "curse", hitAt = 0.49, len = 1.15, reach = 15.0, width = 7.5, shape = "lane", resp = "parry" },
@@ -2163,7 +2185,7 @@ AnimCatalog.ATTACKS = {
 	["92432336078269"] = { src = "PlayfulCloud:M1_2", cat = "weapon_m1", hitAt = 0.4, len = 0.6667, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
 	["100221521555535"] = { src = "PlayfulCloud:M1_3", cat = "weapon_m1", hitAt = 0.4167, len = 0.7333, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
 	["113083274222386"] = { src = "PlayfulCloud:M1_4", cat = "weapon_m1", hitAt = 0.3167, len = 0.6667, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
-	["92492392140504"] = { src = "Projection:FrameRush_Punch", cat = "skill_melee", hitAt = 0.28, len = 1.0167, reach = 10.5, width = 7.0, shape = "lane", resp = "parry", blockBypass = true },
+	["92492392140504"] = { src = "Projection:FrameRush_Punch", cat = "skill_melee", hitAt = 0.37, len = 1.0167, reach = 10.5, width = 7.0, shape = "lane", resp = "parry", blockBypass = true }, -- logs 2026-12-31, PV1346-1351, n=350, 31 users: hits 0.394, parries 0.455, less the usual 0.034 (was 0.28)
 	["102943775686484"] = { src = "Rapier:Barrage", cat = "weapon_skill", hitAt = 0.25, len = 1.5, reach = 11.0, width = 8.0, shape = "lane", resp = "parry", multiHits = { 0.35, 0.45, 0.55, 0.65, 0.783, 0.883, 0.983, 1.017 } },
 	["75398465664293"] = { src = "Rapier:Critical", cat = "weapon_heavy", hitAt = 0.383, len = 0.8333, reach = 11.0, width = 9.0, shape = "lane", resp = "parry", guardbreak = true },
 	["116036214859348"] = { src = "Rapier:M1_1", cat = "weapon_m1", hitAt = 0.3667, len = 0.5833, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },

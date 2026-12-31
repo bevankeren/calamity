@@ -544,6 +544,16 @@ do
 		}
 	end
 
+	-- A guard sent during our own swing: "raise" sends it again, "wait" looks again next frame, "stop" gives up.
+	-- blocked: the swing was still running at the last try, so that one was lost. sinceSent, ping, left: seconds
+	function GameAdapter.raiseAgain(tries, inSwing, blocked, sinceSent, ping, left)
+		if tries == 0 then return "raise" end
+		if tries >= 2 or not blocked or left < 0 then return "stop" end
+		-- Until a round trip is over the last guard may still show up, and a second press would drop it
+		if inSwing or sinceSent < math.max(0.105, ping + 0.03) then return "wait" end
+		return "raise"
+	end
+
 	-- Edge-triggered Block Raise (Parry)
 	function GameAdapter.pressBlock(holdSec, needFeintFirst, opts)
 		GameAdapter.init()
@@ -630,27 +640,39 @@ do
 			end)
 		-- Server drops 0ms Feint+Block pulses while Swing is canceling (~100ms RTT); confirm & re-pulse once if dropped
 		elseif (needFeintFirst or wasSwinging) and S.parry.feintOwnSwing then
-			task.delay(0.105, function()
-				if not isAliveEpoch() then return end
-				if (not GameAdapter.ourBlockHeld) or GameAdapter.ourBlockDownAt ~= myBlockAt then return end
-				local behNow = GameAdapter.getLocalBehavior()
-				if behNow and behNow:GetBehavior("Parry") == nil and behNow:GetBehavior("Blocking") == nil and behNow:GetBehavior("Block") == nil then
-					if behNow:HasTag("Stun") or behNow:HasTag("TrueStun") or behNow:HasTag("Ragdoll") or behNow:GetBehavior("Guardbreak") ~= nil then
+			-- While Feint recharges the swing can't be cancelled and every guard inside it is lost (70% of those hits landed,
+			-- 29% with Feint ready; logs of v5.0). So the guard goes up once more the moment the swing is over
+			local hitAt = now + nextHitEta
+			task.spawn(function()
+				local sent, tries, blocked = myBlockAt, 0, false
+				task.wait(0.105)
+				while isAliveEpoch() and GameAdapter.ourBlockHeld and GameAdapter.ourBlockDownAt == sent do
+					local behNow = GameAdapter.getLocalBehavior()
+					if not behNow or behNow:GetBehavior("Parry") ~= nil or behNow:GetBehavior("Blocking") ~= nil or behNow:GetBehavior("Block") ~= nil
+						or behNow:HasTag("Stun") or behNow:HasTag("TrueStun") or behNow:HasTag("Ragdoll") or behNow:GetBehavior("Guardbreak") ~= nil
+					then
 						return
 					end
-					if not allowPacketNow() then return end
-					local now2 = os.clock()
-					GameAdapter.ourBlockDownAt = now2
-					GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, now2 + 0.18)
-					if vk and type(vk.Press) == "function" then
-						pcall(vk.Press, "Block", false)
-						pcall(vk.Press, "Block", true)
-					elseif GameAdapter.EntityPacket and GameAdapter.EntityPacket.Input then
-						pcall(function()
-							GameAdapter.EntityPacket.Input:Fire("Block", false, {})
-							GameAdapter.EntityPacket.Input:Fire("Block", true, {})
-						end)
+					local clk = os.clock()
+					local inSwing = behNow:GetBehavior("Swing") ~= nil or behNow:HasTag("Swing")
+					local again = GameAdapter.raiseAgain(tries, inSwing, blocked, clk - sent, ClientCtx.getPingMs() / 1000, hitAt - clk)
+					if again == "stop" then return end
+					if again == "raise" then
+						if not allowPacketNow() then return end
+						tries, blocked, sent = tries + 1, inSwing, clk
+						GameAdapter.ourBlockDownAt = clk
+						GameAdapter.ourBlockReleaseAt = math.max(GameAdapter.ourBlockReleaseAt, clk + 0.18)
+						if vk and type(vk.Press) == "function" then
+							pcall(vk.Press, "Block", false)
+							pcall(vk.Press, "Block", true)
+						elseif GameAdapter.EntityPacket and GameAdapter.EntityPacket.Input then
+							pcall(function()
+								GameAdapter.EntityPacket.Input:Fire("Block", false, {})
+								GameAdapter.EntityPacket.Input:Fire("Block", true, {})
+							end)
+						end
 					end
+					task.wait()
 				end
 			end)
 		end
