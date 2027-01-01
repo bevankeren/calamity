@@ -376,7 +376,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "6.3",
+	Version            = "6.4",
 	Edition            = "Premium", -- build.ps1 writes "Free" into main_free.lua and leaves out every [premium] part
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -21339,11 +21339,12 @@ end)() end
 -- ============================================================================
 do
 	local branding = {
-		asset = "assets/fluffy-logo-ui.png",
-		url   = "https://raw.githubusercontent.com/bevankeren/eldforge/refs/heads/main/assets/fluffy-logo-ui.png",
-		cache = "ClientBrandLogo-a15c144f340e.png",
-		bytes = 49117,
-		state = "UNRESOLVED",
+		asset   = "assets/fluffy-logo-ui.png",
+		pinUrl  = "https://raw.githubusercontent.com/bevankeren/eldforge/0ce81e9ee657f33877535393d9afea2d5c2f7ffb/assets/fluffy-logo-ui.png",
+		url     = "https://raw.githubusercontent.com/bevankeren/eldforge/refs/heads/main/assets/fluffy-logo-ui.png",
+		cache   = "ClientBrandLogo-a15c144f340e.png",
+		bytes   = 49117,
+		state   = "UNRESOLVED",
 	}
 	ClientCtx.Branding = branding
 
@@ -21391,10 +21392,13 @@ do
 			if img then return img end
 		end
 		if allowNetwork == false or type(writefile) ~= "function" then return nil end
-		local okNet, data = pcall(function() return game:HttpGet(branding.url) end)
-		if okNet and validLogo(data) then
-			pcall(writefile, branding.cache, data)
-			return loadFile(branding.cache)
+		for _, url in ipairs({ branding.pinUrl, branding.url }) do
+			local okNet, data = pcall(function() return game:HttpGet(url) end)
+			if okNet and validLogo(data) then
+				pcall(writefile, branding.cache, data)
+				local img = loadFile(branding.cache)
+				if img then return img end
+			end
 		end
 		return nil
 	end
@@ -21462,7 +21466,7 @@ do (function()
 		end))
 
 		local versionBadge = "v" .. tostring(S.version)
-		local brandLogo    = type(ClientCtx.resolveBrandLogo) == "function" and ClientCtx.resolveBrandLogo(false) or nil
+		local brandLogo    = type(ClientCtx.resolveBrandLogo) == "function" and ClientCtx.resolveBrandLogo(true) or nil
 
 		local Window = Library:CreateWindow({
 			Title                  = "Fluffy",

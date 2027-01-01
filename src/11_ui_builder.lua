@@ -49,7 +49,7 @@ do (function()
 		end))
 
 		local versionBadge = "v" .. tostring(S.version)
-		local brandLogo    = type(ClientCtx.resolveBrandLogo) == "function" and ClientCtx.resolveBrandLogo(false) or nil
+		local brandLogo    = type(ClientCtx.resolveBrandLogo) == "function" and ClientCtx.resolveBrandLogo(true) or nil
 
 		local Window = Library:CreateWindow({
 			Title                  = "Fluffy",
