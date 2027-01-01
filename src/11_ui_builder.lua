@@ -325,12 +325,12 @@ do (function()
 				IconName    = "shield",
 				
 			})
+			-- [premium]
 			local gbGunAim = tabCombat:AddGroupbox({
 				Side        = "Left",
 				Name        = "Gun Auto Aim",
 				IconName    = "crosshair",
 			})
-			-- [premium]
 			local gbInsta = tabCombat:AddGroupbox({
 				Side        = "Right",
 				Name        = "Insta Kill",
@@ -498,6 +498,7 @@ do (function()
 				Callback = function(v) S.qte.autoMomentum = v end,
 			})
 
+			-- [premium]
 			local tgGunAim = gbGunAim:AddToggle("GunAimEnabled", {
 				Text    = "Gun Auto Aim",
 				Default = S.gunAim.enabled,
@@ -586,6 +587,7 @@ do (function()
 				Tooltip = "Automatically adds half your live ping (RTT/2) to lead prediction.",
 				Callback = function(v) S.gunAim.pingPredict = v end,
 			})
+			-- [/premium]
 
 			-- Combat Log moved to its own page: Combat stays at three cards.
 			local tabLog = (type(tabCombat.AddSubTab) == "function")
@@ -658,14 +660,16 @@ do (function()
 				"None",
 			}
 
-			-- 2A. PRIORITY QUEUE
-			local subQueue = modAuto:AddSubTab("Priority Queue", "list-ordered", "Run selected farms in order")
+			-- 2A. PRIORITY QUEUE / FARM COMBAT
+			local subQueue = modAuto:AddSubTab("Farm Setup", "list-ordered", "Combat style, skills, and priority order")
+			-- [premium]
 			local gbQueue = subQueue:AddGroupbox({
 				Side        = "Left",
 				Name        = "Auto Farm & Order",
 				IconName    = "flame",
 				
 			})
+			-- [/premium]
 			local gbCombat = subQueue:AddGroupbox({
 				Side        = "Right",
 				Name        = "Combat & Status",
@@ -690,6 +694,7 @@ do (function()
 				end
 			end
 
+			-- [premium]
 			local tgFarm = gbQueue:AddToggle("FarmEnabled", {
 				Text    = "Priority Queue Auto Farm",
 				Default = S.farm.enabled,
@@ -717,6 +722,7 @@ do (function()
 					end,
 				})
 			end
+			-- [/premium]
 
 			gbCombat:AddDropdown("FarmCombatStyle", {
 				Text    = "Combat Style",
@@ -766,6 +772,7 @@ do (function()
 			ui.lblFarmStats  = gbCombat:AddLabel("Session: 0 Kills · 0 Jobs · 0 Loot · 0 Pts", true)
 
 			-- 2B. BOSS FARM
+			-- [premium]
 			section("Boss Farm", function()
 			local subBoss = modAuto:AddSubTab("Boss Farm", "skull", "Boss farming and server timers")
 			local gbBossCfg = subBoss:AddGroupbox({
@@ -774,7 +781,6 @@ do (function()
 				IconName    = "target",
 				
 			})
-			-- [premium]
 			local gbKaitun = subBoss:AddGroupbox({ Side = "Right", Name = "Kaitun", IconName = "rocket" })
 			ClientCtx.Toggles.Kaitun = gbKaitun:AddToggle("Kaitun", {
 				Text = "Auto Kaitun", Default = false,
@@ -787,7 +793,6 @@ do (function()
 				Callback = function(v) ClientCtx.Tutor.set(v) end,
 			})
 			ui.lblKaitun = gbKaitun:AddLabel("Status: Off", true)
-			-- [/premium]
 			local gbBossLive = subBoss:AddGroupbox({
 				Side        = "Right",
 				Name        = "Live Boss Timers",
@@ -847,7 +852,6 @@ do (function()
 				Tooltip = "Presses Continue as soon as you die, and respawns right away when a boss knocks you down. Only with infinite lives.",
 				Callback = function(v) S.farm.fastRespawn = v end,
 			})
-			-- [premium]
 			gbBossCfg:AddToggle("FarmBossHop", {
 				Text    = "Hop When All Are Down",
 				Default = S.farm.bossHop,
@@ -862,7 +866,6 @@ do (function()
 				Tooltip = "Only joins servers on this game version or older. 0 joins any, and so does a version with no servers left.",
 				Callback = function(v) S.farm.bossHopVersion = tonumber(v) or 0 end,
 			})
-			-- [/premium]
 
 			gbBossCfg:AddToggle("FarmBossSkipRewardCd", {
 				Text    = "Skip Reward Cooldown",
@@ -875,6 +878,7 @@ do (function()
 			gbBossLive:AddDivider("Bosses")
 			ui.lblBossBoard  = gbBossLive:AddLabel("Scanning...", true)
 			end)
+			-- [/premium]
 
 			-- 2C. RAIDS
 			-- [premium]
@@ -980,6 +984,7 @@ do (function()
 			ClientCtx.Toggles.FarmAutoClanQuests = tgAutoQuests
 			tgAutoQuests:AddKeyPicker("AutoQuestsKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Side Quests" })
 
+			-- [premium]
 			ClientCtx.Toggles.FarmAutoHeavenly = gbJobsCfg:AddToggle("FarmAutoHeavenly", {
 				Text    = "Auto Heavenly Restriction",
 				Default = false,
@@ -989,6 +994,7 @@ do (function()
 					if not v then syncFarmStopCleanup() end
 				end,
 			})
+			-- [/premium]
 
 			ClientCtx.Toggles.FarmAutoFood = gbJobsCfg:AddToggle("FarmAutoFood", {
 				Text    = "Auto Buy Food",
@@ -1422,6 +1428,7 @@ do (function()
 				Callback = function(v) S.guard.autoStill = v end,
 			})
 
+			-- [premium]
 			gbSafe:AddToggle("UiAutoReexec", {
 				Text    = "Auto Reload on Teleport",
 				Default = S.ui.autoReexec,
@@ -1433,12 +1440,14 @@ do (function()
 					end
 				end,
 			})
+			-- [/premium]
 
 			gbSafe:AddButton({
 				Text = "Switch Server",
 				Func = function() Guards.serverHop() end,
 			})
 
+			-- [premium]
 			gbSafe:AddDivider("Discord Alerts")
 
 			gbSafe:AddToggle("WebhookEnabled", {
@@ -1475,6 +1484,7 @@ do (function()
 					end
 				end,
 			})
+			-- [/premium]
 
 			-- The key stays out of saved configs, people share those
 			-- [premium]
@@ -1507,6 +1517,7 @@ do (function()
 				Callback = function(v) applyHideName(v) end,
 			})
 
+			-- [premium]
 			gbPerf:AddToggle("PerfLowPower", {
 				Text    = "Background Saver (25 FPS)",
 				Default = false,
@@ -1550,6 +1561,7 @@ do (function()
 					ClientCtx.applyPerf()
 				end,
 			})
+			-- [/premium]
 
 			gbPerf:AddToggle("SendDiagnostics", {
 				Text = "Send Diagnostics", Default = ClientCtx.Diag.enabled,
@@ -1668,12 +1680,14 @@ do (function()
 							ast.kills or 0, ast.missions or 0, ast.loots or 0, ast.statsSpent or 0
 						))
 					end
+					-- [premium]
 					if Movement and type(Movement.getBossStatuses) == "function" then
 						task.spawn(pcall, Movement.getBossStatuses, false) -- it calls into the game, see section()
 						ClientCtx.elevateThread()
 						setLbl(ui.lblBossTimers, tostring(Movement.bossSummary or "Checking timers..."))
 						setLbl(ui.lblBossBoard, tostring(Movement.bossDetailLines or "Scanning..."))
 					end
+					-- [/premium]
 					setLbl(ui.lblStatPoints, ("Unspent Points: %d (Cap %d)"):format(
 						tonumber(LocalPlayer:GetAttribute("InvestmentPoints")) or 0,
 						tonumber(LocalPlayer:GetAttribute("StatCap")) or 100

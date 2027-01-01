@@ -1,3 +1,4 @@
+-- [premium]
 -- ============================================================================
 -- FLUFFY (CALAMITY) - 08b ULTRA FPS BOOST
 -- Strips everything that is only there to be looked at, for farming while away. Parts keep their shape and collision,
@@ -119,3 +120,4 @@ do (function()
 
 	table.insert(ClientCtx.Cleanups, stop)
 end)() end
+-- [/premium]

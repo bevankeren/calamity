@@ -319,7 +319,7 @@ if ENV.__FluffyCalamityEpoch ~= EPOCH then
 	return
 end
 local ClientCtx = {
-	Version            = "6.2",
+	Version            = "6.3",
 	Edition            = "Free",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -11616,377 +11616,6 @@ do (function()
 		end
 		applyWorldVisualsFrame()
 	end))
-	local GunAim = {}
-	ClientCtx.GunAim = GunAim
-	local FRIENDLY_AIM_TAGS = { "WeaponShop_Keeper", "FoodShop_Keeper", "Tailor_Keeper", "BM_Vendor", "StoryPerson" }
-	local gunAimLastFireAt = 0
-	local gunAimLockedTarget = nil
-	local gunFovGui = Instance.new("ScreenGui")
-	gunFovGui.Name = "FluffyGunAimFOV"
-	gunFovGui:SetAttribute("FluffyOwner", "Calamity")
-	gunFovGui.ResetOnSpawn = false
-	gunFovGui.IgnoreGuiInset = true
-	gunFovGui.DisplayOrder = 120
-	gunFovGui.Enabled = false
-	pcall(function() gunFovGui.Parent = ClientCtx.getOverlayParent() end)
-	local gunFovRing = Instance.new("Frame")
-	gunFovRing.Name = "FOVRing"
-	gunFovRing.AnchorPoint = Vector2.new(0.5, 0.5)
-	gunFovRing.BackgroundTransparency = 1
-	gunFovRing.BorderSizePixel = 0
-	gunFovRing.Size = UDim2.fromOffset(440, 440)
-	gunFovRing.Parent = gunFovGui
-	local gunFovCorner = Instance.new("UICorner")
-	gunFovCorner.CornerRadius = UDim.new(1, 0)
-	gunFovCorner.Parent = gunFovRing
-	local gunFovStroke = Instance.new("UIStroke")
-	gunFovStroke.Thickness = 1.6
-	gunFovStroke.Color = Color3.fromRGB(235, 195, 205)
-	gunFovStroke.Transparency = 0.4
-	gunFovStroke.Parent = gunFovRing
-	local gunFovLbl = Instance.new("TextLabel")
-	gunFovLbl.Name = "LockLabel"
-	gunFovLbl.AnchorPoint = Vector2.new(0.5, 0)
-	gunFovLbl.Position = UDim2.new(0.5, 0, 1, 6)
-	gunFovLbl.Size = UDim2.fromOffset(220, 18)
-	gunFovLbl.BackgroundTransparency = 1
-	gunFovLbl.Font = Enum.Font.GothamBold
-	gunFovLbl.TextSize = 12
-	gunFovLbl.TextColor3 = Color3.fromRGB(110, 245, 165)
-	gunFovLbl.TextStrokeTransparency = 0.35
-	gunFovLbl.Text = ""
-	gunFovLbl.Visible = false
-	gunFovLbl.Parent = gunFovRing
-	regCleanup(function()
-		pcall(function() gunFovGui:Destroy() end)
-	end)
-	local function isFriendlyAimModel(m)
-		for _, tag in ipairs(FRIENDLY_AIM_TAGS) do
-			if CollectionService:HasTag(m, tag) then return true end
-		end
-		return false
-	end
-	local function getGunAimCursor(cam)
-		local lastType = UserInputService:GetLastInputType()
-		if (UserInputService.TouchEnabled and not UserInputService.MouseEnabled)
-			or lastType == Enum.UserInputType.Touch
-			or tostring(lastType.Name):find("Gamepad", 1, true)
-		then
-			return cam.ViewportSize * 0.5
-		end
-		return UserInputService:GetMouseLocation()
-	end
-	local function predictGunAimPos(model, part)
-		local pos = part.Position
-		local lead = math.clamp(tonumber(S.gunAim.prediction) or 0, 0, 0.40)
-		if S.gunAim.pingPredict then
-			local pingMs = (type(ClientCtx.getPingMs) == "function" and tonumber(ClientCtx.getPingMs())) or 0
-			lead = lead + math.clamp(pingMs / 2000, 0, 0.20)
-		end
-		if lead <= 0.001 then return pos end
-		local velPart = model:FindFirstChild("HumanoidRootPart") or part
-		if not (velPart and velPart:IsA("BasePart")) then return pos end
-		local vel = velPart.AssemblyLinearVelocity
-		if typeof(vel) ~= "Vector3" then return pos end
-		if vel.X ~= vel.X or vel.Y ~= vel.Y or vel.Z ~= vel.Z then return pos end
-		local mag = vel.Magnitude
-		if mag < 1.5 or mag > 120 then return pos end
-		return pos + Vector3.new(vel.X * lead, vel.Y * lead * 0.35, vel.Z * lead)
-	end
-	GunAim.predictPos = predictGunAimPos
-	local function resolveGunAimPart(model)
-		if S.gunAim.aimPart == "Head" then
-			local h = model:FindFirstChild("Head")
-			if h and h:IsA("BasePart") then return h end
-		end
-		local t = model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso") or model:FindFirstChild("HumanoidRootPart")
-		return (t and t:IsA("BasePart")) and t or nil
-	end
-	local function pickGunAimTarget(myChar, myHrp, cam)
-		local mode = tostring(S.gunAim.targetMode or "All")
-		local fovPx = math.clamp(tonumber(S.gunAim.fov) or 220, 40, 600)
-		local maxDist = math.clamp(tonumber(S.gunAim.maxRange) or 90, 20, 200)
-		local cursor = getGunAimCursor(cam)
-		local candidates = {}
-		local seen = {}
-		local function addCand(m)
-			if typeof(m) == "Instance" and m:IsA("Model") and m ~= myChar and not seen[m] then
-				seen[m] = true
-				candidates[#candidates + 1] = m
-			end
-		end
-		local world = Workspace:FindFirstChild("World")
-		local entities = world and world:FindFirstChild("Entities")
-		if entities then
-			for _, m in ipairs(entities:GetChildren()) do addCand(m) end
-		end
-		for _, p in ipairs(Players:GetPlayers()) do
-			if p ~= LocalPlayer and p.Character then addCand(p.Character) end
-		end
-		for _, b in ipairs(CollectionService:GetTagged("Boss")) do
-			addCand(b:IsA("Model") and b or (b.Parent and b.Parent:IsA("Model") and b.Parent or nil))
-		end
-		local bestModel, bestPos, bestDist3D, bestScore = nil, nil, 0, math.huge
-		local myPos = myHrp.Position
-		local myUid = LocalPlayer.UserId
-		for _, m in ipairs(candidates) do
-			local hum = m:FindFirstChildOfClass("Humanoid")
-			if hum and hum.Health > 0
-				and not isFriendlyAimModel(m)
-				and not m:GetAttribute("Died")
-				and m:GetAttribute("Limp") ~= true
-				and m:GetAttribute("SpawnProtected") ~= true
-				and m:GetAttribute("SummonOf") ~= myUid
-				and m:GetAttribute("OwnerId") ~= myUid
-				and m:GetAttribute("OwnerUserId") ~= myUid
-			then
-				local isPlr = Players:GetPlayerFromCharacter(m) ~= nil
-				local isFolk = m:GetAttribute("KaisenFolk") == true
-				local okMode = (mode == "All")
-					or (mode == "Players" and isPlr)
-					or (mode == "NPCs / Bosses" and not isPlr and not isFolk)
-				if okMode then
-					local part = resolveGunAimPart(m)
-					if part then
-						local dist3D = (part.Position - myPos).Magnitude
-						if dist3D <= maxDist then
-							local vp, onScreen = cam:WorldToViewportPoint(part.Position)
-							if onScreen and vp.Z > 0 then
-								local pxDist = (Vector2.new(vp.X, vp.Y) - cursor).Magnitude
-								if pxDist <= fovPx and pxDist < bestScore then
-									bestScore = pxDist
-									bestModel = m
-									bestPos = predictGunAimPos(m, part)
-									bestDist3D = dist3D
-								end
-							end
-						end
-					end
-				end
-			end
-		end
-		return bestModel, bestPos, bestDist3D
-	end
-	local function computeSmoothAlpha(dt)
-		local smooth = math.clamp(tonumber(S.gunAim.smoothness) or 6, 1, 20)
-		if smooth <= 1 then return 1 end
-		local stepDt = math.clamp(tonumber(dt) or 0.016, 0.001, 0.05)
-		return math.clamp(1 - math.exp(-stepDt * (28 / smooth)), 0.03, 1)
-	end
-	local gunAimReentry = false
-	local function pushGunAim(myChar, myHrp, cam, aimPos, dt, skipPacket, skipCamera)
-		if not skipPacket then
-			gunAimReentry = true
-			GameAdapter.fireAim(aimPos)
-			gunAimReentry = false
-		end
-		local flat = Vector3.new(aimPos.X - myHrp.Position.X, 0, aimPos.Z - myHrp.Position.Z)
-		if flat.Magnitude > 0.5 and myChar:GetAttribute("HeldAt") == nil then
-			myHrp.CFrame = CFrame.lookAt(myHrp.Position, myHrp.Position + flat)
-		end
-		if (not skipCamera) and S.gunAim.cameraAssist and cam and cam.CameraType == Enum.CameraType.Custom then
-			local targetCF = CFrame.lookAt(cam.CFrame.Position, aimPos)
-			cam.CFrame = cam.CFrame:Lerp(targetCF, computeSmoothAlpha(dt))
-		end
-	end
-	local function installGunAimHook()
-		GameAdapter.init()
-		local ep = GameAdapter.EntityPacket
-		local inputObj = ep and ep.Input
-		if type(inputObj) ~= "table" then return end
-		if table.isfrozen and table.isfrozen(inputObj) then return end
-		local mt = getmetatable(inputObj)
-		local origFire = rawget(inputObj, "Fire") or (mt and type(mt.__index) == "table" and rawget(mt.__index, "Fire"))
-		if type(origFire) ~= "function" then return end
-		local hadRawFire = rawget(inputObj, "Fire") ~= nil
-		local prevRawFire = rawget(inputObj, "Fire")
-		rawset(inputObj, "Fire", function(self, actionName, isDown, arg, ...)
-			local hoverGunOwns = (S.farm.bossStyle == "Hover Gun")
-				and ClientCtx.Automation
-				and ClientCtx.Automation.activeTask == "Boss Farm"
-			if (not gunAimReentry) and (not hoverGunOwns) and isAliveEpoch() and S.gunAim and S.gunAim.enabled and isDown == true
-				and (actionName == "Aim" or actionName == "M1" or actionName == "Critical")
-			then
-				local ch, hrp = GameAdapter.getLocalCharacter()
-				if ch and hrp and ch:GetAttribute("HasWeapon") == true and GameAdapter.isRangedWeapon(ch) then
-					local cam = Workspace.CurrentCamera
-					if cam then
-						local target, aimPos = pickGunAimTarget(ch, hrp, cam)
-						gunAimLockedTarget = target
-						if aimPos then
-							if actionName == "Aim" then
-								pushGunAim(ch, hrp, cam, aimPos, 0.016, true, true)
-								return origFire(self, actionName, isDown, aimPos, ...)
-							else
-								pushGunAim(ch, hrp, cam, aimPos, 0.016, true, true)
-								origFire(self, "Aim", true, aimPos)
-								return origFire(self, actionName, isDown, arg, ...)
-							end
-						end
-					end
-				end
-			end
-			return origFire(self, actionName, isDown, arg, ...)
-		end)
-		regCleanup(function()
-			if type(inputObj) == "table" and not (table.isfrozen and table.isfrozen(inputObj)) then
-				rawset(inputObj, "Fire", hadRawFire and prevRawFire or nil)
-			end
-		end)
-	end
-	pcall(installGunAimHook)
-	regConn(RunService.RenderStepped:Connect(function(dt)
-		if not isAliveEpoch() or not S.gunAim or not S.gunAim.enabled then
-			gunAimLockedTarget = nil
-			gunFovGui.Enabled = false
-			return
-		end
-		local cam = Workspace.CurrentCamera
-		local ch, hrp = GameAdapter.getLocalCharacter()
-		local gunReady = (ch ~= nil and hrp ~= nil and ch:GetAttribute("HasWeapon") == true and GameAdapter.isRangedWeapon(ch))
-		local target, aimPos, dist3D = nil, nil, 0
-		if gunReady and cam then
-			target, aimPos, dist3D = pickGunAimTarget(ch, hrp, cam)
-		end
-		gunAimLockedTarget = target
-		if S.gunAim.showFov ~= false and cam then
-			local fovPx = math.clamp(tonumber(S.gunAim.fov) or 220, 40, 600)
-			local cursor = getGunAimCursor(cam)
-			gunFovGui.Enabled = true
-			gunFovRing.Position = UDim2.fromOffset(cursor.X, cursor.Y)
-			gunFovRing.Size = UDim2.fromOffset(fovPx * 2, fovPx * 2)
-			if target and aimPos then
-				gunFovStroke.Color = Color3.fromRGB(110, 245, 165)
-				gunFovStroke.Transparency = 0.12
-				local label = tostring(target:GetAttribute("KaisenName") or target:GetAttribute("Boss") or target:GetAttribute("BossName") or target.Name)
-				if #label > 24 then label = label:sub(1, 21) .. "..." end
-				gunFovLbl.Text = ("LOCK: %s (%dm)"):format(label, math.floor(dist3D + 0.5))
-				gunFovLbl.Visible = true
-			else
-				gunFovStroke.Color = gunReady and Color3.fromRGB(235, 195, 205) or Color3.fromRGB(165, 150, 155)
-				gunFovStroke.Transparency = gunReady and 0.42 or 0.72
-				gunFovLbl.Visible = false
-			end
-		else
-			gunFovGui.Enabled = false
-		end
-		if not gunReady or not aimPos or not cam then return end
-		if S.gunAim.cameraAssist and cam.CameraType == Enum.CameraType.Custom then
-			local targetCF = CFrame.lookAt(cam.CFrame.Position, aimPos)
-			cam.CFrame = cam.CFrame:Lerp(targetCF, computeSmoothAlpha(dt))
-		end
-		local now = os.clock()
-		if (now - gunAimLastFireAt) >= 0.05 then
-			local holdingFire = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
-				or (now - (GameAdapter.lastM1FireAt or 0)) < 0.35
-			local beh = GameAdapter.getLocalBehavior()
-			local aiming = holdingFire or (beh ~= nil and beh:GetBehavior("Aiming") ~= nil)
-			if aiming then
-				gunAimLastFireAt = now
-				pushGunAim(ch, hrp, cam, aimPos, dt, false, true)
-			end
-		end
-	end))
-end)() end
-do (function()
-	local Boost = { on = false, done = 0 }
-	ClientCtx.FpsBoost = Boost
-	local BUDGET_SEC = 0.002
-	local Material = Enum.Material.SmoothPlastic
-	local queue, first, last = {}, 1, 0
-	local connections = {}
-	local function add(inst)
-		last = last + 1
-		queue[last] = inst
-	end
-	local function isPin(gui)
-		return gui:IsA("ScreenGui") and (gui.Name:find("Hold$") or gui.Name:find("Pin$") or gui.Name:find("Preload$")) ~= nil
-	end
-	local map
-	local strip = {
-		Decal = function(d) d.Texture = "" end,
-		ParticleEmitter = function(d) d.Enabled, d.Texture = false, "" end,
-		Trail = function(d) d.Enabled, d.Texture = false, "" end,
-		SurfaceAppearance = function(d) d:Destroy() end,
-		SpecialMesh = function(d) d.TextureId = "" end,
-		Shirt = function(d) d.ShirtTemplate = "" end,
-		Pants = function(d) d.PantsTemplate = "" end,
-		ShirtGraphic = function(d) d.Graphic = "" end,
-		MaterialVariant = function(d) d.ColorMap, d.NormalMap, d.RoughnessMap, d.MetalnessMap = "", "", "", "" end,
-		Sky = function(d)
-			d.CelestialBodiesShown, d.StarCount = false, 0
-			for _, side in ipairs({ "Bk", "Dn", "Ft", "Lf", "Rt", "Up" }) do d["Skybox" .. side] = "" end
-		end,
-	}
-	strip.Texture, strip.Beam = strip.Decal, strip.Trail
-	strip.ImageLabel = function(d)
-		local gui = d:FindFirstAncestorOfClass("ScreenGui")
-		if gui and isPin(gui) then d.Image = "" end
-	end
-	local function off(d) d.Enabled = false end
-	for _, class in ipairs({ "PointLight", "SpotLight", "SurfaceLight", "Fire", "Smoke", "Sparkles" }) do strip[class] = off end
-	local function stripPart(part)
-		part.CastShadow = false
-		if part:IsA("MeshPart") and part.TextureID ~= "" then part.TextureID = "" end
-		if not (map and part:IsDescendantOf(map)) then return end
-		if part.Material ~= Material then part.Material = Material end
-		part.Reflectance = 0
-		if not part.CanCollide and part.Transparency < 1 then part.Transparency = 1 end
-	end
-	local function stripOne(inst)
-		local fn = strip[inst.ClassName] or inst:IsA("BasePart") and not inst:IsA("Terrain") and stripPart
-		if fn then
-			fn(inst)
-			Boost.done = Boost.done + 1
-		end
-	end
-	local function work()
-		local stop = os.clock() + BUDGET_SEC
-		while first <= last do
-			local inst = queue[first]
-			queue[first] = nil
-			first = first + 1
-			pcall(stripOne, inst)
-			if os.clock() >= stop then return end
-		end
-		first, last = 1, 0
-	end
-	local function stop()
-		Boost.on = false
-		for _, con in ipairs(connections) do con:Disconnect() end
-		table.clear(connections)
-		table.clear(queue)
-		first, last = 1, 0
-	end
-	function Boost.set(on)
-		if (on == true) == Boost.on then return end
-		if not on then return stop() end
-		Boost.on = true
-		map = Workspace:FindFirstChild("Map")
-		pcall(function()
-			local terrain = Workspace.Terrain
-			terrain.WaterWaveSize, terrain.WaterWaveSpeed, terrain.WaterReflectance = 0, 0, 0
-			if type(sethiddenproperty) == "function" then sethiddenproperty(terrain, "Decoration", false) end
-		end)
-		local roots = { game:GetService("MaterialService"), game:GetService("Lighting"), Workspace, ReplicatedStorage }
-		for _, root in ipairs(roots) do
-			connections[#connections + 1] = regConn(root.DescendantAdded:Connect(add))
-			for _, inst in ipairs(root:GetDescendants()) do add(inst) end
-		end
-		local menus = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-		local function pin(gui)
-			if not isPin(gui) then return end
-			connections[#connections + 1] = regConn(gui.DescendantAdded:Connect(add))
-			for _, inst in ipairs(gui:GetDescendants()) do add(inst) end
-		end
-		if menus then
-			connections[#connections + 1] = regConn(menus.ChildAdded:Connect(pin))
-			for _, gui in ipairs(menus:GetChildren()) do pin(gui) end
-		end
-		connections[#connections + 1] = regConn(RunService.Heartbeat:Connect(work))
-	end
-	function Boost.left() return last - first + 1 end
-	table.insert(ClientCtx.Cleanups, stop)
 end)() end
 local Automation = {
 	status          = "Idle",
@@ -17349,11 +16978,6 @@ do (function()
 				Name        = "Auto Parry",
 				IconName    = "shield",
 			})
-			local gbGunAim = tabCombat:AddGroupbox({
-				Side        = "Left",
-				Name        = "Gun Auto Aim",
-				IconName    = "crosshair",
-			})
 			local gbQte = tabCombat:AddGroupbox({
 				Side        = "Right",
 				Name        = "Auto Minigames",
@@ -17452,85 +17076,6 @@ do (function()
 				Tooltip = "Automatically hits timed skill combo rings.",
 				Callback = function(v) S.qte.autoMomentum = v end,
 			})
-			local tgGunAim = gbGunAim:AddToggle("GunAimEnabled", {
-				Text    = "Gun Auto Aim",
-				Default = S.gunAim.enabled,
-				Tooltip = "Locks Glock, Dual Pistols, and Bow shots onto the closest enemy inside FOV using EntityPacket Aim.",
-				Callback = function(v) S.gunAim.enabled = v end,
-			})
-			ClientCtx.Toggles.GunAimEnabled = tgGunAim
-			tgGunAim:AddKeyPicker("GunAimKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Gun Auto Aim" })
-			gbGunAim:AddDropdown("GunAimTargetMode", {
-				Text     = "Targets",
-				Default  = S.gunAim.targetMode,
-				Values   = { "All", "NPCs / Bosses", "Players" },
-				Tooltip  = "Which targets Gun Auto Aim can lock onto.",
-				Callback = function(v) S.gunAim.targetMode = v end,
-			})
-			gbGunAim:AddDropdown("GunAimPart", {
-				Text     = "Aim Part",
-				Default  = S.gunAim.aimPart,
-				Values   = { "Torso", "Head" },
-				Tooltip  = "Body part targeted by Gun Auto Aim.",
-				Callback = function(v) S.gunAim.aimPart = v end,
-			})
-			gbGunAim:AddSlider("GunAimFov", {
-				Text     = "Aim FOV",
-				Default  = S.gunAim.fov,
-				Min      = 40,
-				Max      = 600,
-				Rounding = 0,
-				Suffix   = " px",
-				Tooltip  = "Screen radius around your cursor to search for targets.",
-				Callback = function(v) S.gunAim.fov = v end,
-			})
-			gbGunAim:AddSlider("GunAimRange", {
-				Text     = "Max Range",
-				Default  = S.gunAim.maxRange,
-				Min      = 20,
-				Max      = 200,
-				Rounding = 0,
-				Suffix   = " studs",
-				Tooltip  = "Maximum lock distance (Glock = 72, Dual Pistols = 78, Bow = 140).",
-				Callback = function(v) S.gunAim.maxRange = v end,
-			})
-			gbGunAim:AddToggle("GunAimShowFov", {
-				Text    = "Show FOV Circle",
-				Default = S.gunAim.showFov,
-				Tooltip = "Draws the aim FOV circle around your cursor and highlights locked targets.",
-				Callback = function(v) S.gunAim.showFov = v end,
-			})
-			gbGunAim:AddToggle("GunAimCamera", {
-				Text    = "Camera Assist",
-				Default = S.gunAim.cameraAssist,
-				Tooltip = "Off = silent Aim packet only. On = also smoothly rotates camera toward the locked target.",
-				Callback = function(v) S.gunAim.cameraAssist = v end,
-			})
-			gbGunAim:AddSlider("GunAimSmoothness", {
-				Text     = "Smoothness",
-				Default  = S.gunAim.smoothness,
-				Min      = 1,
-				Max      = 20,
-				Rounding = 0,
-				Tooltip  = "Camera Assist smoothness (1 = instant snap, higher = smoother tracking).",
-				Callback = function(v) S.gunAim.smoothness = v end,
-			})
-			gbGunAim:AddSlider("GunAimPrediction", {
-				Text     = "Lead Prediction",
-				Default  = S.gunAim.prediction,
-				Min      = 0,
-				Max      = 0.40,
-				Rounding = 2,
-				Suffix   = "s",
-				Tooltip  = "Leads running targets ahead by their velocity × lead time.",
-				Callback = function(v) S.gunAim.prediction = v end,
-			})
-			gbGunAim:AddToggle("GunAimPingPredict", {
-				Text    = "Auto Ping Lead",
-				Default = S.gunAim.pingPredict,
-				Tooltip = "Automatically adds half your live ping (RTT/2) to lead prediction.",
-				Callback = function(v) S.gunAim.pingPredict = v end,
-			})
 			local tabLog = (type(tabCombat.AddSubTab) == "function")
 				and tabCombat:AddSubTab("Combat Log", "activity", "Session parry, dodge, block and hit counters")
 				or tabCombat
@@ -17589,12 +17134,7 @@ do (function()
 				"Nearby Enemies",
 				"None",
 			}
-			local subQueue = modAuto:AddSubTab("Priority Queue", "list-ordered", "Run selected farms in order")
-			local gbQueue = subQueue:AddGroupbox({
-				Side        = "Left",
-				Name        = "Auto Farm & Order",
-				IconName    = "flame",
-			})
+			local subQueue = modAuto:AddSubTab("Farm Setup", "list-ordered", "Combat style, skills, and priority order")
 			local gbCombat = subQueue:AddGroupbox({
 				Side        = "Right",
 				Name        = "Combat & Status",
@@ -17615,32 +17155,6 @@ do (function()
 						Automation.queueNote = "Auto Farm off"
 					end
 				end
-			end
-			local tgFarm = gbQueue:AddToggle("FarmEnabled", {
-				Text    = "Priority Queue Auto Farm",
-				Default = S.farm.enabled,
-				Tooltip = "Runs Priority 1 to 5 in order (automatically falls through when bosses are on cooldown). Leave off if you prefer using a single tab's dedicated Auto toggle.",
-				Callback = function(v)
-					S.farm.enabled = v
-					if not v then syncFarmStopCleanup() end
-				end,
-			})
-			ClientCtx.Toggles.FarmEnabled = tgFarm
-			tgFarm:AddKeyPicker("FarmKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Priority Queue" })
-			for slotIdx = 1, 5 do
-				local idxCopy = slotIdx
-				gbQueue:AddDropdown("FarmPriority" .. idxCopy, {
-					Text    = "Priority " .. idxCopy,
-					Default = (type(S.farm.priority) == "table" and S.farm.priority[idxCopy]) or "None",
-					Values  = PRIORITY_OPTIONS,
-					Tooltip = (idxCopy == 1)
-						and "Highest priority activity. If all selected bosses are on cooldown, Priority Queue runs Priority 2 automatically."
-						or ("Fallback activity #" .. idxCopy .. " when higher priorities are on cooldown or unavailable."),
-					Callback = function(v)
-						if type(S.farm.priority) ~= "table" then S.farm.priority = {} end
-						S.farm.priority[idxCopy] = v
-					end,
-				})
 			end
 			gbCombat:AddDropdown("FarmCombatStyle", {
 				Text    = "Combat Style",
@@ -17684,74 +17198,6 @@ do (function()
 			ui.lblFarmStatus = gbCombat:AddLabel("Status: Idle", true)
 			ui.lblQueueNote  = gbCombat:AddLabel("Queue: Auto Farm off", true)
 			ui.lblFarmStats  = gbCombat:AddLabel("Session: 0 Kills · 0 Jobs · 0 Loot · 0 Pts", true)
-			section("Boss Farm", function()
-			local subBoss = modAuto:AddSubTab("Boss Farm", "skull", "Boss farming and server timers")
-			local gbBossCfg = subBoss:AddGroupbox({
-				Side        = "Left",
-				Name        = "Boss Selection",
-				IconName    = "target",
-			})
-			local gbBossLive = subBoss:AddGroupbox({
-				Side        = "Right",
-				Name        = "Live Boss Timers",
-				IconName    = "clock",
-			})
-			local tgAutoBoss = gbBossCfg:AddToggle("FarmAutoBoss", {
-				Text    = "Auto Boss Farm",
-				Default = false,
-				Tooltip = "Farm selected bosses directly.",
-				Callback = function(v)
-					S.farm.autoBoss = v
-					if not v then syncFarmStopCleanup() end
-				end,
-			})
-			ClientCtx.Toggles.FarmAutoBoss = tgAutoBoss
-			tgAutoBoss:AddKeyPicker("AutoBossKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Boss Farm" })
-			local bossNames = {
-				"Choso", "Naoya Zenin", "Hanami", "Jogo", "Toji Fushiguro", "Mei Mei", "Maki Zen'in", "Hiromi Higuruma",
-				"Megumi Fushiguro", "Yuta Okkotsu", "Ryomen Sukuna", "Satoru Gojo",
-			}
-			task.spawn(pcall, function()
-				for _, b in ipairs(Movement.getBossStatuses(true)) do
-					if not table.find(bossNames, b.name) then bossNames[#bossNames + 1] = b.name end
-				end
-			end)
-			ClientCtx.elevateThread()
-			bindBooleanMap(gbBossCfg, "FarmBossTargets", "Target Bosses", S.farm.bossTargets, bossNames,
-				"Select which bosses to farm. Satoru Gojo is skipped below level 50.")
-			gbBossCfg:AddDropdown("FarmBossStyle", {
-				Text    = "Boss Position",
-				Default = S.farm.bossStyle,
-				Values  = { "Stay In Front", "Stay Behind", "Stay Below", "Hover Above", "Hover Gun", "Circle Around" },
-				Tooltip = "Where to stand in boss fights. Hover Gun hovers safely above and auto-aim shoots with Dual Pistols / Glock.",
-				Callback = function(v) S.farm.bossStyle = v end,
-			})
-			gbBossCfg:AddSlider("FarmGunHoverHeight", {
-				Text     = "Hover Gun Height",
-				Default  = S.farm.gunHoverHeight,
-				Min      = 12,
-				Max      = 55,
-				Rounding = 0,
-				Suffix   = " studs",
-				Tooltip  = "Height above the boss in Hover Gun mode (keeps you above melee/AoE and >10st Long Range penalty).",
-				Callback = function(v) S.farm.gunHoverHeight = v end,
-			})
-			gbBossCfg:AddToggle("FarmFastRespawn", {
-				Text    = "Fast Respawn",
-				Default = S.farm.fastRespawn,
-				Tooltip = "Presses Continue as soon as you die, and respawns right away when a boss knocks you down. Only with infinite lives.",
-				Callback = function(v) S.farm.fastRespawn = v end,
-			})
-			gbBossCfg:AddToggle("FarmBossSkipRewardCd", {
-				Text    = "Skip Reward Cooldown",
-				Default = false,
-				Tooltip = "Skip bosses while their reward cooldown is active.",
-				Callback = function(v) S.farm.bossSkipRewardCd = v end,
-			})
-			ui.lblBossTimers = gbBossLive:AddLabel("Checking timers...", true)
-			gbBossLive:AddDivider("Bosses")
-			ui.lblBossBoard  = gbBossLive:AddLabel("Scanning...", true)
-			end)
 			section("Jobs & Quests", function()
 			local subJobs = modAuto:AddSubTab("Jobs & Quests", "phone", "Phone jobs, clan work, quests")
 			local gbJobsCfg = subJobs:AddGroupbox({
@@ -17786,15 +17232,6 @@ do (function()
 			})
 			ClientCtx.Toggles.FarmAutoClanQuests = tgAutoQuests
 			tgAutoQuests:AddKeyPicker("AutoQuestsKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Side Quests" })
-			ClientCtx.Toggles.FarmAutoHeavenly = gbJobsCfg:AddToggle("FarmAutoHeavenly", {
-				Text    = "Auto Heavenly Restriction",
-				Default = false,
-				Tooltip = "Plays all 4 Half a Restriction chapters. Maki path, level 25 to 40. Ends with the Ton Room and Naoya, so fill your stats first. When it's done your cursed energy is gone for good.",
-				Callback = function(v)
-					S.farm.autoHeavenly = v
-					if not v then syncFarmStopCleanup() end
-				end,
-			})
 			ClientCtx.Toggles.FarmAutoFood = gbJobsCfg:AddToggle("FarmAutoFood", {
 				Text    = "Auto Buy Food",
 				Default = false,
@@ -18142,53 +17579,9 @@ do (function()
 				Tooltip = "Answers the game's human check (F6/F7/F8 prompt) after a short pause.",
 				Callback = function(v) S.guard.autoStill = v end,
 			})
-			gbSafe:AddToggle("UiAutoReexec", {
-				Text    = "Auto Reload on Teleport",
-				Default = S.ui.autoReexec,
-				Tooltip = "Reloads Fluffy with your settings when switching servers or entering Ranked. Always on for raids.",
-				Callback = function(v)
-					S.ui.autoReexec = v
-					if v and type(ClientCtx.setupAutoReexec) == "function" then
-						ClientCtx.setupAutoReexec()
-					end
-				end,
-			})
 			gbSafe:AddButton({
 				Text = "Switch Server",
 				Func = function() Guards.serverHop() end,
-			})
-			gbSafe:AddDivider("Discord Alerts")
-			gbSafe:AddToggle("WebhookEnabled", {
-				Text    = "Discord Alerts",
-				Default = S.webhook.enabled,
-				Tooltip = "Sends Discord updates on level ups, grade promotions, boss kills, job completions, and emergency saves.",
-				Callback = function(v) S.webhook.enabled = v end,
-			})
-			gbSafe:AddInput("WebhookUrl", {
-				Text        = "Discord Webhook URL",
-				Default     = S.webhook.url,
-				Placeholder = "https://discord.com/api/webhooks/...",
-				Finished    = false,
-				AllowEmpty  = true,
-				Tooltip     = "Paste your Discord channel webhook link.",
-				Callback    = function(v)
-					S.webhook.url = tostring(v or "")
-				end,
-			})
-			gbSafe:AddButton({
-				Text    = "Send Test Alert",
-				Tooltip = "Sends a quick test message to your Discord webhook.",
-				Func    = function()
-					local prevEn = S.webhook.enabled
-					S.webhook.enabled = true
-					local okSend = ClientCtx.sendWebhook("Webhook Connected", "Fluffy Calamity alerts are active for this session.", 0xA4D2B0)
-					S.webhook.enabled = prevEn
-					if okSend then
-						notify("Alert Sent", "Check your Discord channel for the test alert.", 3)
-					else
-						notify("Check Webhook URL", "Paste a valid https://discord.com/api/webhooks/... link first.", 3.5)
-					end
-				end,
 			})
 			gbSafe:AddDivider("Server Status")
 			ui.lblStaffStatus = gbSafe:AddLabel("Mod Protection: Clear", true)
@@ -18198,46 +17591,6 @@ do (function()
 				Default = false,
 				Tooltip = "Hides your username on the menu.",
 				Callback = function(v) applyHideName(v) end,
-			})
-			gbPerf:AddToggle("PerfLowPower", {
-				Text    = "Background Saver (25 FPS)",
-				Default = false,
-				Callback = function(v)
-					S.perf.lowPower = v
-					ClientCtx.applyPerf()
-				end,
-			})
-			gbPerf:AddToggle("PerfUltra", {
-				Text    = "Ultra FPS Boost",
-				Default = false,
-				Tooltip = "For AFK farming. Removes textures, effects, plants and lights, farms and Auto Parry keep working. Rejoin to get them back.",
-				Callback = function(v)
-					local was = S.perf.ultra
-					S.perf.ultra = v
-					ClientCtx.FpsBoost.set(v)
-					if was and not v then notify("Ultra FPS Boost Off", "Rejoin to get the textures back.", 4) end
-				end,
-			})
-			gbPerf:AddToggle("PerfDisable3d", {
-				Text    = "Turn Off 3D Rendering",
-				Default = false,
-				Tooltip = "Stops drawing the world. Much smoother on a slow PC while you're away.",
-				Callback = function(v)
-					S.perf.disable3d = v
-					ClientCtx.applyPerf()
-				end,
-			})
-			gbPerf:AddSlider("PerfFpsCap", {
-				Text     = "FPS Limit (0 = Off)",
-				Default  = S.perf.fpsCap,
-				Min      = 0,
-				Max      = 240,
-				Rounding = 0,
-				Suffix   = " fps",
-				Callback = function(v)
-					S.perf.fpsCap = v
-					ClientCtx.applyPerf()
-				end,
 			})
 			gbPerf:AddToggle("SendDiagnostics", {
 				Text = "Send Diagnostics", Default = ClientCtx.Diag.enabled,
@@ -18323,12 +17676,6 @@ do (function()
 						setLbl(ui.lblFarmStats, ("Session: %d Kills · %d Jobs · %d Loot · %d Pts"):format(
 							ast.kills or 0, ast.missions or 0, ast.loots or 0, ast.statsSpent or 0
 						))
-					end
-					if Movement and type(Movement.getBossStatuses) == "function" then
-						task.spawn(pcall, Movement.getBossStatuses, false)
-						ClientCtx.elevateThread()
-						setLbl(ui.lblBossTimers, tostring(Movement.bossSummary or "Checking timers..."))
-						setLbl(ui.lblBossBoard, tostring(Movement.bossDetailLines or "Scanning..."))
 					end
 					setLbl(ui.lblStatPoints, ("Unspent Points: %d (Cap %d)"):format(
 						tonumber(LocalPlayer:GetAttribute("InvestmentPoints")) or 0,

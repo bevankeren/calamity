@@ -3713,6 +3713,7 @@ do (function()
 		applyWorldVisualsFrame()
 	end))
 
+	-- [premium]
 	-- ========================================================================
 	-- 8. STANDALONE GUN AUTO AIM (GLOCK / DUAL PISTOLS / BOW — SILENT AIM)
 	-- ========================================================================
@@ -4017,4 +4018,5 @@ do (function()
 			end
 		end
 	end))
+	-- [/premium]
 end)() end
