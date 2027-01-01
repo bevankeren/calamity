@@ -533,11 +533,18 @@ do (function()
 				Text     = "Max Range",
 				Default  = S.gunAim.maxRange,
 				Min      = 20,
-				Max      = 160,
+				Max      = 200,
 				Rounding = 0,
 				Suffix   = " studs",
 				Tooltip  = "Maximum lock distance (Glock = 72, Dual Pistols = 78, Bow = 140).",
 				Callback = function(v) S.gunAim.maxRange = v end,
+			})
+
+			gbGunAim:AddToggle("GunAimShowFov", {
+				Text    = "Show FOV Circle",
+				Default = S.gunAim.showFov,
+				Tooltip = "Draws the aim FOV circle around your cursor and highlights locked targets.",
+				Callback = function(v) S.gunAim.showFov = v end,
 			})
 
 			gbGunAim:AddToggle("GunAimCamera", {

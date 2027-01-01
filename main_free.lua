@@ -328,7 +328,7 @@ if ENV.__FluffyCalamityEpoch ~= EPOCH then
 	return
 end
 local ClientCtx = {
-	Version            = "5.4",
+	Version            = "5.5",
 	Edition            = "Free",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -394,10 +394,11 @@ local S = {
 	},
 	gunAim = {
 		enabled      = false,
+		showFov      = true,
 		targetMode   = "All",
 		aimPart      = "Torso",
 		fov          = 220,
-		maxRange     = 78,
+		maxRange     = 90,
 		cameraAssist = false,
 	},
 	quest = {
@@ -11441,12 +11442,57 @@ do (function()
 	local FRIENDLY_AIM_TAGS = { "WeaponShop_Keeper", "FoodShop_Keeper", "Tailor_Keeper", "BM_Vendor", "StoryPerson" }
 	local gunAimLastFireAt = 0
 	local gunAimLockedTarget = nil
+	local gunFovGui = Instance.new("ScreenGui")
+	gunFovGui.Name = "FluffyGunAimFOV"
+	gunFovGui.ResetOnSpawn = false
+	gunFovGui.IgnoreGuiInset = true
+	gunFovGui.DisplayOrder = 120
+	gunFovGui.Enabled = false
+	local gunFovParent = (type(gethui) == "function" and pcall(gethui) and gethui()) or CoreGui
+	pcall(function() gunFovGui.Parent = gunFovParent end)
+	local gunFovRing = Instance.new("Frame")
+	gunFovRing.Name = "FOVRing"
+	gunFovRing.AnchorPoint = Vector2.new(0.5, 0.5)
+	gunFovRing.BackgroundTransparency = 1
+	gunFovRing.BorderSizePixel = 0
+	gunFovRing.Size = UDim2.fromOffset(440, 440)
+	gunFovRing.Parent = gunFovGui
+	local gunFovCorner = Instance.new("UICorner")
+	gunFovCorner.CornerRadius = UDim.new(1, 0)
+	gunFovCorner.Parent = gunFovRing
+	local gunFovStroke = Instance.new("UIStroke")
+	gunFovStroke.Thickness = 1.6
+	gunFovStroke.Color = Color3.fromRGB(235, 195, 205)
+	gunFovStroke.Transparency = 0.4
+	gunFovStroke.Parent = gunFovRing
+	local gunFovLbl = Instance.new("TextLabel")
+	gunFovLbl.Name = "LockLabel"
+	gunFovLbl.AnchorPoint = Vector2.new(0.5, 0)
+	gunFovLbl.Position = UDim2.new(0.5, 0, 1, 6)
+	gunFovLbl.Size = UDim2.fromOffset(220, 18)
+	gunFovLbl.BackgroundTransparency = 1
+	gunFovLbl.Font = Enum.Font.GothamBold
+	gunFovLbl.TextSize = 12
+	gunFovLbl.TextColor3 = Color3.fromRGB(110, 245, 165)
+	gunFovLbl.TextStrokeTransparency = 0.35
+	gunFovLbl.Text = ""
+	gunFovLbl.Visible = false
+	gunFovLbl.Parent = gunFovRing
+	regCleanup(function()
+		pcall(function() gunFovGui:Destroy() end)
+	end)
 	local function isFriendlyAimModel(m)
-		if m:GetAttribute("KaisenFolk") == true then return true end
 		for _, tag in ipairs(FRIENDLY_AIM_TAGS) do
 			if CollectionService:HasTag(m, tag) then return true end
 		end
 		return false
+	end
+	local function getGunAimCursor(cam)
+		local lastType = UserInputService:GetLastInputType()
+		if lastType == Enum.UserInputType.Touch or tostring(lastType.Name):find("Gamepad", 1, true) then
+			return cam.ViewportSize * 0.5
+		end
+		return UserInputService:GetMouseLocation()
 	end
 	local function resolveGunAimPart(model)
 		if S.gunAim.aimPart == "Head" then
@@ -11459,11 +11505,8 @@ do (function()
 	local function pickGunAimTarget(myChar, myHrp, cam)
 		local mode = tostring(S.gunAim.targetMode or "All")
 		local fovPx = math.clamp(tonumber(S.gunAim.fov) or 220, 40, 600)
-		local maxDist = math.clamp(tonumber(S.gunAim.maxRange) or 78, 20, 160)
-		local lastType = UserInputService:GetLastInputType()
-		local cursor = (lastType == Enum.UserInputType.Touch or tostring(lastType.Name):find("Gamepad", 1, true))
-			and (cam.ViewportSize * 0.5)
-			or UserInputService:GetMouseLocation()
+		local maxDist = math.clamp(tonumber(S.gunAim.maxRange) or 90, 20, 200)
+		local cursor = getGunAimCursor(cam)
 		local candidates = {}
 		local seen = {}
 		local function addCand(m)
@@ -11483,13 +11526,17 @@ do (function()
 		for _, b in ipairs(CollectionService:GetTagged("Boss")) do
 			addCand(b:IsA("Model") and b or (b.Parent and b.Parent:IsA("Model") and b.Parent or nil))
 		end
-		local bestModel, bestPos, bestScore = nil, nil, math.huge
+		local bestModel, bestPos, bestDist3D, bestScore = nil, nil, 0, math.huge
 		local myPos = myHrp.Position
 		for _, m in ipairs(candidates) do
 			local hum = m:FindFirstChildOfClass("Humanoid")
 			if hum and hum.Health > 0 and not isFriendlyAimModel(m) then
 				local isPlr = Players:GetPlayerFromCharacter(m) ~= nil
-				if (mode == "All") or (mode == "Players" and isPlr) or (mode == "NPCs / Bosses" and not isPlr) then
+				local isFolk = m:GetAttribute("KaisenFolk") == true
+				local okMode = (mode == "All")
+					or (mode == "Players" and isPlr)
+					or (mode == "NPCs / Bosses" and not isPlr and not isFolk)
+				if okMode then
 					local part = resolveGunAimPart(m)
 					if part then
 						local dist3D = (part.Position - myPos).Magnitude
@@ -11501,6 +11548,7 @@ do (function()
 									bestScore = pxDist
 									bestModel = m
 									bestPos = part.Position
+									bestDist3D = dist3D
 								end
 							end
 						end
@@ -11508,7 +11556,7 @@ do (function()
 				end
 			end
 		end
-		return bestModel, bestPos
+		return bestModel, bestPos, bestDist3D
 	end
 	local function pushGunAim(myChar, myHrp, cam, aimPos, dt, skipPacket)
 		if not skipPacket then
@@ -11569,18 +11617,39 @@ do (function()
 	regConn(RunService.RenderStepped:Connect(function(dt)
 		if not isAliveEpoch() or not S.gunAim or not S.gunAim.enabled then
 			gunAimLockedTarget = nil
-			return
-		end
-		local ch, hrp = GameAdapter.getLocalCharacter()
-		if not ch or not hrp or ch:GetAttribute("HasWeapon") ~= true or not GameAdapter.isRangedWeapon(ch) then
-			gunAimLockedTarget = nil
+			gunFovGui.Enabled = false
 			return
 		end
 		local cam = Workspace.CurrentCamera
-		if not cam then return end
-		local target, aimPos = pickGunAimTarget(ch, hrp, cam)
+		local ch, hrp = GameAdapter.getLocalCharacter()
+		local gunReady = (ch ~= nil and hrp ~= nil and ch:GetAttribute("HasWeapon") == true and GameAdapter.isRangedWeapon(ch))
+		local target, aimPos, dist3D = nil, nil, 0
+		if gunReady and cam then
+			target, aimPos, dist3D = pickGunAimTarget(ch, hrp, cam)
+		end
 		gunAimLockedTarget = target
-		if not aimPos then return end
+		if S.gunAim.showFov ~= false and cam then
+			local fovPx = math.clamp(tonumber(S.gunAim.fov) or 220, 40, 600)
+			local cursor = getGunAimCursor(cam)
+			gunFovGui.Enabled = true
+			gunFovRing.Position = UDim2.fromOffset(cursor.X, cursor.Y)
+			gunFovRing.Size = UDim2.fromOffset(fovPx * 2, fovPx * 2)
+			if target and aimPos then
+				gunFovStroke.Color = Color3.fromRGB(110, 245, 165)
+				gunFovStroke.Transparency = 0.12
+				local label = tostring(target:GetAttribute("KaisenName") or target:GetAttribute("BossName") or target.Name)
+				if #label > 24 then label = label:sub(1, 21) .. "..." end
+				gunFovLbl.Text = ("LOCK: %s (%dm)"):format(label, math.floor(dist3D + 0.5))
+				gunFovLbl.Visible = true
+			else
+				gunFovStroke.Color = gunReady and Color3.fromRGB(235, 195, 205) or Color3.fromRGB(165, 150, 155)
+				gunFovStroke.Transparency = gunReady and 0.42 or 0.72
+				gunFovLbl.Visible = false
+			end
+		else
+			gunFovGui.Enabled = false
+		end
+		if not gunReady or not aimPos or not cam then return end
 		if S.gunAim.cameraAssist and cam.CameraType == Enum.CameraType.Custom then
 			local targetCF = CFrame.lookAt(cam.CFrame.Position, aimPos)
 			cam.CFrame = cam.CFrame:Lerp(targetCF, math.clamp(dt * 12, 0.12, 0.65))
@@ -17168,11 +17237,17 @@ do (function()
 				Text     = "Max Range",
 				Default  = S.gunAim.maxRange,
 				Min      = 20,
-				Max      = 160,
+				Max      = 200,
 				Rounding = 0,
 				Suffix   = " studs",
 				Tooltip  = "Maximum lock distance (Glock = 72, Dual Pistols = 78, Bow = 140).",
 				Callback = function(v) S.gunAim.maxRange = v end,
+			})
+			gbGunAim:AddToggle("GunAimShowFov", {
+				Text    = "Show FOV Circle",
+				Default = S.gunAim.showFov,
+				Tooltip = "Draws the aim FOV circle around your cursor and highlights locked targets.",
+				Callback = function(v) S.gunAim.showFov = v end,
 			})
 			gbGunAim:AddToggle("GunAimCamera", {
 				Text    = "Camera Assist",

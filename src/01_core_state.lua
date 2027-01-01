@@ -385,7 +385,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "5.4",
+	Version            = "5.5",
 	Edition            = "Premium", -- build.ps1 writes "Free" into main_free.lua and leaves out every [premium] part
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -454,10 +454,11 @@ local S = {
 	},
 	gunAim = {
 		enabled      = false,
+		showFov      = true,    -- Draws visual FOV ring + locked target label around cursor
 		targetMode   = "All",   -- "All" | "NPCs / Bosses" | "Players"
 		aimPart      = "Torso", -- "Torso" | "Head"
 		fov          = 220,     -- Screen radius in pixels around cursor (40..600)
-		maxRange     = 78,      -- Max lock distance in studs (20..160; Glock=72, DualPistols=78, Bow=140)
+		maxRange     = 90,      -- Max lock distance in studs (20..200; Glock=72, DualPistols=78, Bow=140)
 		cameraAssist = false,   -- false = pure silent Aim packet; true = also smoothly rotates camera
 	},
 	quest = {
