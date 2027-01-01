@@ -549,7 +549,9 @@ do (function()
 			local PRIORITY_OPTIONS = {
 				"Boss Farm",
 				"Phone Jobs",
+				-- [premium]
 				"Raids",
+				-- [/premium]
 				"Wanted Bounties",
 				"Side Quests",
 				"Cursed Grounds",
@@ -735,6 +737,7 @@ do (function()
 				Tooltip = "Presses Continue as soon as you die, and respawns right away when a boss knocks you down. Only with infinite lives.",
 				Callback = function(v) S.farm.fastRespawn = v end,
 			})
+			-- [premium]
 			gbBossCfg:AddToggle("FarmBossHop", {
 				Text    = "Hop When All Are Down",
 				Default = S.farm.bossHop,
@@ -749,6 +752,7 @@ do (function()
 				Tooltip = "Only joins servers on this game version or older. 0 joins any, and so does a version with no servers left.",
 				Callback = function(v) S.farm.bossHopVersion = tonumber(v) or 0 end,
 			})
+			-- [/premium]
 
 			gbBossCfg:AddToggle("FarmBossSkipRewardCd", {
 				Text    = "Skip Reward Cooldown",
@@ -763,6 +767,7 @@ do (function()
 			end)
 
 			-- 2C. RAIDS
+			-- [premium]
 			section("Raids", function()
 			local subRaid = modAuto:AddSubTab("Raids", "swords", "Wave raids and auto skip")
 			local gbRaidCfg = subRaid:AddGroupbox({
@@ -823,6 +828,7 @@ do (function()
 
 			ui.lblRaidStatus = gbRaidLive:AddLabel("Status: Outside raid", true)
 			end)
+			-- [/premium]
 
 			-- 2D. JOBS & QUESTS
 			section("Jobs & Quests", function()
@@ -891,6 +897,7 @@ do (function()
 			ui.lblJobStatus = gbJobsLive:AddLabel("No active job", true)
 			ui.lblXpRate    = gbJobsLive:AddLabel("XP: 0", true)
 
+			-- [premium]
 			local gbReroll = subJobs:AddGroupbox({
 				Side        = "Right",
 				Name        = "Reroll Farm",
@@ -911,6 +918,7 @@ do (function()
 				Callback = function(v) S.farm.rerollReincarnate = v end,
 			})
 			ui.lblReroll = gbReroll:AddLabel("Status: Off", true)
+			-- [/premium]
 			end)
 
 			-- 2E. STATS & SHRINES
@@ -1060,9 +1068,20 @@ do (function()
 			gbTravel:AddDropdown("MoveTravelMode", {
 				Text     = "Travel Mode",
 				Default  = S.move.travelMode,
-				Values   = { "Teleport", "Fly" },
-				Tooltip  = "Teleport jumps straight there. Fly is slower. Farms use this too.",
+				Values   = { "Teleport", "Chain TP", "Fly" },
+				Tooltip  = "Teleport jumps within TP Radius Limit (else flies). Chain TP hops in safe steps up to the limit. Fly tweens smoothly.",
 				Callback = function(v) S.move.travelMode = v end,
+			})
+
+			gbTravel:AddSlider("MoveTeleportMaxDist", {
+				Text     = "TP Radius Limit",
+				Default  = Movement.getTeleportMaxDist(),
+				Min      = 50,
+				Max      = 1500,
+				Rounding = 0,
+				Suffix   = " studs",
+				Tooltip  = "Max distance per teleport hop. Beyond this: Teleport flies smoothly, Chain TP chains elevated hops.",
+				Callback = function(v) Movement.setTeleportMaxDist(v) end,
 			})
 
 			gbTravel:AddSlider("MoveTravelSpeed", {
@@ -1341,6 +1360,7 @@ do (function()
 			})
 
 			-- The key stays out of saved configs, people share those
+			-- [premium]
 			local track = ClientCtx.Trackstat
 			if track.ready then
 				gbSafe:AddDivider("Trackstat")
@@ -1356,6 +1376,7 @@ do (function()
 				})
 				ui.lblTrackstat = gbSafe:AddLabel("Status: " .. track.state, true)
 			end
+			-- [/premium]
 
 			gbSafe:AddDivider("Server Status")
 			ui.lblStaffStatus = gbSafe:AddLabel("Mod Protection: Clear", true)
@@ -1504,7 +1525,9 @@ do (function()
 					-- [premium]
 					setLbl(ui.lblKaitun, "Status: " .. ClientCtx.Kaitun.line())
 					-- [/premium]
+					-- [premium]
 					setLbl(ui.lblTrackstat, "Status: " .. ClientCtx.Trackstat.state)
+					-- [/premium]
 					-- [premium]
 					if InstaKill then
 						setLbl(ui.lblInstaKillStatus, "Status: " .. tostring(InstaKill.status or "Off"))
@@ -1517,8 +1540,12 @@ do (function()
 						setLbl(ui.lblJobStatus, tostring(Automation.jobSummary or "No active job"))
 						local side = ClientCtx.SideQuests
 						setLbl(ui.lblXpRate, ("XP: %d earned · %dk per hour · %d quests"):format(side.xp, math.floor(side.xpPerHour() / 1000 + 0.5), side.done))
+						-- [premium]
 						setLbl(ui.lblReroll, "Status: " .. ClientCtx.RerollFarm.status)
+						-- [/premium]
+						-- [premium]
 						setLbl(ui.lblRaidStatus, "Status: " .. tostring(Automation.raidSummary or "Outside raid"))
+						-- [/premium]
 						local ast = Automation.stats
 						setLbl(ui.lblFarmStats, ("Session: %d Kills · %d Jobs · %d Loot · %d Pts"):format(
 							ast.kills or 0, ast.missions or 0, ast.loots or 0, ast.statsSpent or 0

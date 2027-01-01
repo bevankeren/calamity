@@ -1954,6 +1954,11 @@ do (function()
 	Movement.getTravelSpeedLimit = function() return AC_LIMITS.movement.safeTweenMaxSpeed end
 	Movement.getTravelSpeed      = function() return S.move.tweenSpeed end
 	Movement.setTravelSpeed      = function(v) S.move.tweenSpeed = v end
+	Movement.getTeleportMaxDist  = function() return S.move.teleportMaxDist end
+	Movement.setTeleportMaxDist  = function(v)
+		local lim = AC_LIMITS.movement
+		S.move.teleportMaxDist = math.clamp(tonumber(v) or lim.teleportMaxDist, lim.teleportMaxDistMin, lim.teleportMaxDistMax)
+	end
 	Movement.getTravelTarget     = function() return S.move.tweenTarget end
 	Movement.setTravelTarget     = function(v) S.move.tweenTarget = v end
 
@@ -2002,8 +2007,8 @@ do (function()
 	Movement.resolveStoryRegionPos = StoryHelper.regionAnchor
 	Movement.getDecodedQuestBook   = getDecodedQuestBook
 
-	-- Teleport travel: jump once, then hold still until the ground has streamed in under us
-	local teleport = { pin = nil, from = nil, startedAt = 0, checkUntil = 0, refused = 0, blockedUntil = 0 }
+	-- Teleport travel: jump once (or chain hops within TP Radius Limit), then hold still until settled
+	local teleport = { pin = nil, from = nil, startedAt = 0, checkUntil = 0, refused = 0, blockedUntil = 0, isChainHop = false }
 	Movement.teleport = teleport
 	local teleportRay = RaycastParams.new()
 	teleportRay.FilterType = Enum.RaycastFilterType.Exclude
@@ -2012,34 +2017,69 @@ do (function()
 		if teleport.pin then return true end
 		local limits = AC_LIMITS.movement
 		local now = os.clock()
-		if walkOnly or S.move.travelMode ~= "Teleport" or now < teleport.blockedUntil
-			or (now - teleport.startedAt) < limits.teleportGapSec
-			or (goalPos - hrp.Position).Magnitude < limits.teleportMinDist
+		local mode = S.move.travelMode
+		if walkOnly or (mode ~= "Teleport" and mode ~= "Chain TP") or now < teleport.blockedUntil
 			or goalPos.Y < AC_LIMITS.automation.voidFloorY
 			or LocalPlayer:GetAttribute("InRaid") ~= nil
 		then
 			return false
 		end
+		local curPos = hrp.Position
+		local totalDist = (goalPos - curPos).Magnitude
+		if totalDist < limits.teleportMinDist then return false end
+
+		local maxDist = math.clamp(
+			tonumber(S.move.teleportMaxDist) or limits.teleportMaxDist,
+			limits.teleportMaxDistMin,
+			limits.teleportMaxDistMax
+		)
+		local isChainHop = false
+		local hopPos = goalPos
+		if totalDist > maxDist then
+			if mode == "Teleport" then
+				-- Beyond TP Radius Limit in single-hop mode: fall back to smooth Fly/Tween
+				return false
+			end
+			-- Chain TP: break into elevated hops <= maxDist so each hop clears WallGuard and stays within server tolerance
+			isChainHop = true
+			local rawHop = curPos + (goalPos - curPos).Unit * maxDist
+			local voidFloor = (AC_LIMITS.automation and AC_LIMITS.automation.voidFloorY) or -180
+			local liftY = math.max(rawHop.Y, curPos.Y, goalPos.Y + (limits.teleportChainLift or 28.0))
+			hopPos = Vector3.new(rawHop.X, math.max(liftY, voidFloor), rawHop.Z)
+		end
+
+		local gapSec = isChainHop and (limits.teleportChainGapSec or 0.45) or limits.teleportGapSec
+		if (now - teleport.startedAt) < gapSec then
+			-- Hold steady between chain hops instead of fighting with Fly
+			if isChainHop then
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.AssemblyAngularVelocity = Vector3.zero
+				return true
+			end
+			return false
+		end
+
 		if isLocalInCombat(ch) and GameAdapter.SafeZone and type(GameAdapter.SafeZone.At) == "function" then
-			local okSz, inSz = pcall(GameAdapter.SafeZone.At, goalPos)
+			local okSz, inSz = pcall(GameAdapter.SafeZone.At, hopPos)
 			if okSz and inSz == true then return false end
 		end
 		-- Let the place load first. Jumping into an unloaded one freezes the whole game with "Gameplay Paused"
 		local prep = teleport.prep
-		if not prep or (prep.goal - goalPos).Magnitude > 40 or now - prep.at > 12 then
-			prep = { goal = goalPos, at = now }
+		if not prep or (prep.goal - hopPos).Magnitude > 40 or now - prep.at > 12 then
+			prep = { goal = hopPos, at = now }
 			teleport.prep = prep
 			regTask(task.spawn(function()
-				pcall(LocalPlayer.RequestStreamAroundAsync, LocalPlayer, goalPos, 2)
+				pcall(LocalPlayer.RequestStreamAroundAsync, LocalPlayer, hopPos, 2)
 				prep.done = true
 			end))
 		end
 		if not prep.done and now - prep.at < 2 then return true end
 		teleport.prep = nil
-		teleport.from = hrp.Position
-		teleport.pin = goalPos
+		teleport.from = curPos
+		teleport.pin = hopPos
+		teleport.isChainHop = isChainHop
 		teleport.startedAt = now
-		hrp.CFrame = hrp.CFrame.Rotation + goalPos
+		hrp.CFrame = hrp.CFrame.Rotation + hopPos
 		return true
 	end
 
@@ -2048,11 +2088,18 @@ do (function()
 		local limits = AC_LIMITS.movement
 		if teleport.pin then
 			local held = now - teleport.startedAt
-			teleportRay.FilterDescendantsInstances = { ch }
-			local grounded = Workspace:Raycast(teleport.pin + Vector3.new(0, 3, 0), Vector3.new(0, -150, 0), teleportRay) ~= nil
-			if held >= limits.teleportPinMaxSec or (held >= limits.teleportPinMinSec and grounded) then
+			local done = false
+			if teleport.isChainHop then
+				done = held >= limits.teleportPinMinSec
+			else
+				teleportRay.FilterDescendantsInstances = { ch }
+				local grounded = Workspace:Raycast(teleport.pin + Vector3.new(0, 3, 0), Vector3.new(0, -150, 0), teleportRay) ~= nil
+				done = held >= limits.teleportPinMaxSec or (held >= limits.teleportPinMinSec and grounded)
+			end
+			if done then
 				teleport.landed = teleport.pin
 				teleport.pin = nil
+				teleport.isChainHop = false
 				teleport.checkUntil = now + 1.5
 			else
 				hrp.CFrame = hrp.CFrame.Rotation + teleport.pin

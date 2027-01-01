@@ -268,7 +268,12 @@ local AC_LIMITS = {
 		safeZoneBounceRange  = 300.0,
 		-- Measured live on v1328: single jumps of 61, 183 and 1926 studs were kept, and the server let us kneel at the far shrine
 		teleportMinDist      = 40.0,  -- shorter trips are flown, so fights keep smooth positioning
+		teleportMaxDist      = 350.0, -- default max single-hop TP radius; longer trips fly (Teleport) or chain (Chain TP)
+		teleportMaxDistMin   = 50.0,
+		teleportMaxDistMax   = 1500.0,
 		teleportGapSec       = 0.60,
+		teleportChainGapSec  = 0.45,  -- settle gap between intermediate Chain TP hops
+		teleportChainLift    = 28.0,  -- altitude clearance on intermediate Chain TP hops to clear WallGuard
 		teleportPinMinSec    = 0.35,  -- hold in place at least this long
 		teleportPinMaxSec    = 4.00,  -- give up waiting for the ground to stream in
 		teleportRetrySec     = 60.0,  -- fly for this long after the server refused two jumps in a row
@@ -380,7 +385,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "5.1",
+	Version            = "5.2",
 	Edition            = "Premium", -- build.ps1 writes "Free" into main_free.lua and leaves out every [premium] part
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -459,9 +464,10 @@ local S = {
 		noclipEnabled = false,
 		speedEnabled  = false,
 		walkSpeed     = 42,                        -- Capped <= 65 (Ground FastRunSpeed=42, Sprint+Agility)
-		tweenSpeed    = 74,                        -- Capped <= 92 (Nue sustained flight speed 74..96.2)
-		travelMode    = "Teleport",                -- "Teleport" | "Fly"
-		tweenTarget   = "[Quest] Current Objective",
+		tweenSpeed      = 74,                        -- Capped <= 92 (Nue sustained flight speed 74..96.2)
+		travelMode      = "Teleport",                -- "Teleport" | "Chain TP" | "Fly"
+		teleportMaxDist = 350,                       -- Max per-hop TP radius (50..1500 studs)
+		tweenTarget     = "[Quest] Current Objective",
 	},
 	farm = {
 		enabled            = false, -- Priority Queue Auto Farm (runs Priority 1..5 in order)
@@ -481,7 +487,9 @@ local S = {
 			"Side Quests",
 			"Phone Jobs",
 			"Boss Farm",
+			-- [premium]
 			"Raids",
+			-- [/premium]
 			"Nearby Enemies",
 		},
 		bossTargets = {

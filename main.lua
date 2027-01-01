@@ -268,7 +268,12 @@ local AC_LIMITS = {
 		safeZoneBounceRange  = 300.0,
 		-- Measured live on v1328: single jumps of 61, 183 and 1926 studs were kept, and the server let us kneel at the far shrine
 		teleportMinDist      = 40.0,  -- shorter trips are flown, so fights keep smooth positioning
+		teleportMaxDist      = 350.0, -- default max single-hop TP radius; longer trips fly (Teleport) or chain (Chain TP)
+		teleportMaxDistMin   = 50.0,
+		teleportMaxDistMax   = 1500.0,
 		teleportGapSec       = 0.60,
+		teleportChainGapSec  = 0.45,  -- settle gap between intermediate Chain TP hops
+		teleportChainLift    = 28.0,  -- altitude clearance on intermediate Chain TP hops to clear WallGuard
 		teleportPinMinSec    = 0.35,  -- hold in place at least this long
 		teleportPinMaxSec    = 4.00,  -- give up waiting for the ground to stream in
 		teleportRetrySec     = 60.0,  -- fly for this long after the server refused two jumps in a row
@@ -380,7 +385,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "5.1",
+	Version            = "5.2",
 	Edition            = "Premium", -- build.ps1 writes "Free" into main_free.lua and leaves out every [premium] part
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -459,9 +464,10 @@ local S = {
 		noclipEnabled = false,
 		speedEnabled  = false,
 		walkSpeed     = 42,                        -- Capped <= 65 (Ground FastRunSpeed=42, Sprint+Agility)
-		tweenSpeed    = 74,                        -- Capped <= 92 (Nue sustained flight speed 74..96.2)
-		travelMode    = "Teleport",                -- "Teleport" | "Fly"
-		tweenTarget   = "[Quest] Current Objective",
+		tweenSpeed      = 74,                        -- Capped <= 92 (Nue sustained flight speed 74..96.2)
+		travelMode      = "Teleport",                -- "Teleport" | "Chain TP" | "Fly"
+		teleportMaxDist = 350,                       -- Max per-hop TP radius (50..1500 studs)
+		tweenTarget     = "[Quest] Current Objective",
 	},
 	farm = {
 		enabled            = false, -- Priority Queue Auto Farm (runs Priority 1..5 in order)
@@ -481,7 +487,9 @@ local S = {
 			"Side Quests",
 			"Phone Jobs",
 			"Boss Farm",
+			-- [premium]
 			"Raids",
+			-- [/premium]
 			"Nearby Enemies",
 		},
 		bossTargets = {
@@ -4795,6 +4803,7 @@ do
 	end
 end
 
+-- [premium]
 -- FLUFFY (CALAMITY) 04c TRACKSTAT: shows this account on the owner's own dashboard, once a minute.
 -- Shared between Beverly scripts: only the CONFIG block below belongs to one game.
 -- Off until somebody pastes their key and turns it on. Sends name, level, yen and what the farm is doing. No chat,
@@ -4924,6 +4933,7 @@ do (function()
 	end)
 	if Track.on then Track.set(true) end
 end)() end
+-- [/premium]
 
 -- ============================================================================
 -- FLUFFY (CALAMITY) — 05 HITBOX GEOMETRY, TRAJECTORY SOLVER & 3D VISUALIZER
@@ -11204,6 +11214,11 @@ do (function()
 	Movement.getTravelSpeedLimit = function() return AC_LIMITS.movement.safeTweenMaxSpeed end
 	Movement.getTravelSpeed      = function() return S.move.tweenSpeed end
 	Movement.setTravelSpeed      = function(v) S.move.tweenSpeed = v end
+	Movement.getTeleportMaxDist  = function() return S.move.teleportMaxDist end
+	Movement.setTeleportMaxDist  = function(v)
+		local lim = AC_LIMITS.movement
+		S.move.teleportMaxDist = math.clamp(tonumber(v) or lim.teleportMaxDist, lim.teleportMaxDistMin, lim.teleportMaxDistMax)
+	end
 	Movement.getTravelTarget     = function() return S.move.tweenTarget end
 	Movement.setTravelTarget     = function(v) S.move.tweenTarget = v end
 
@@ -11252,8 +11267,8 @@ do (function()
 	Movement.resolveStoryRegionPos = StoryHelper.regionAnchor
 	Movement.getDecodedQuestBook   = getDecodedQuestBook
 
-	-- Teleport travel: jump once, then hold still until the ground has streamed in under us
-	local teleport = { pin = nil, from = nil, startedAt = 0, checkUntil = 0, refused = 0, blockedUntil = 0 }
+	-- Teleport travel: jump once (or chain hops within TP Radius Limit), then hold still until settled
+	local teleport = { pin = nil, from = nil, startedAt = 0, checkUntil = 0, refused = 0, blockedUntil = 0, isChainHop = false }
 	Movement.teleport = teleport
 	local teleportRay = RaycastParams.new()
 	teleportRay.FilterType = Enum.RaycastFilterType.Exclude
@@ -11262,34 +11277,69 @@ do (function()
 		if teleport.pin then return true end
 		local limits = AC_LIMITS.movement
 		local now = os.clock()
-		if walkOnly or S.move.travelMode ~= "Teleport" or now < teleport.blockedUntil
-			or (now - teleport.startedAt) < limits.teleportGapSec
-			or (goalPos - hrp.Position).Magnitude < limits.teleportMinDist
+		local mode = S.move.travelMode
+		if walkOnly or (mode ~= "Teleport" and mode ~= "Chain TP") or now < teleport.blockedUntil
 			or goalPos.Y < AC_LIMITS.automation.voidFloorY
 			or LocalPlayer:GetAttribute("InRaid") ~= nil
 		then
 			return false
 		end
+		local curPos = hrp.Position
+		local totalDist = (goalPos - curPos).Magnitude
+		if totalDist < limits.teleportMinDist then return false end
+
+		local maxDist = math.clamp(
+			tonumber(S.move.teleportMaxDist) or limits.teleportMaxDist,
+			limits.teleportMaxDistMin,
+			limits.teleportMaxDistMax
+		)
+		local isChainHop = false
+		local hopPos = goalPos
+		if totalDist > maxDist then
+			if mode == "Teleport" then
+				-- Beyond TP Radius Limit in single-hop mode: fall back to smooth Fly/Tween
+				return false
+			end
+			-- Chain TP: break into elevated hops <= maxDist so each hop clears WallGuard and stays within server tolerance
+			isChainHop = true
+			local rawHop = curPos + (goalPos - curPos).Unit * maxDist
+			local voidFloor = (AC_LIMITS.automation and AC_LIMITS.automation.voidFloorY) or -180
+			local liftY = math.max(rawHop.Y, curPos.Y, goalPos.Y + (limits.teleportChainLift or 28.0))
+			hopPos = Vector3.new(rawHop.X, math.max(liftY, voidFloor), rawHop.Z)
+		end
+
+		local gapSec = isChainHop and (limits.teleportChainGapSec or 0.45) or limits.teleportGapSec
+		if (now - teleport.startedAt) < gapSec then
+			-- Hold steady between chain hops instead of fighting with Fly
+			if isChainHop then
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.AssemblyAngularVelocity = Vector3.zero
+				return true
+			end
+			return false
+		end
+
 		if isLocalInCombat(ch) and GameAdapter.SafeZone and type(GameAdapter.SafeZone.At) == "function" then
-			local okSz, inSz = pcall(GameAdapter.SafeZone.At, goalPos)
+			local okSz, inSz = pcall(GameAdapter.SafeZone.At, hopPos)
 			if okSz and inSz == true then return false end
 		end
 		-- Let the place load first. Jumping into an unloaded one freezes the whole game with "Gameplay Paused"
 		local prep = teleport.prep
-		if not prep or (prep.goal - goalPos).Magnitude > 40 or now - prep.at > 12 then
-			prep = { goal = goalPos, at = now }
+		if not prep or (prep.goal - hopPos).Magnitude > 40 or now - prep.at > 12 then
+			prep = { goal = hopPos, at = now }
 			teleport.prep = prep
 			regTask(task.spawn(function()
-				pcall(LocalPlayer.RequestStreamAroundAsync, LocalPlayer, goalPos, 2)
+				pcall(LocalPlayer.RequestStreamAroundAsync, LocalPlayer, hopPos, 2)
 				prep.done = true
 			end))
 		end
 		if not prep.done and now - prep.at < 2 then return true end
 		teleport.prep = nil
-		teleport.from = hrp.Position
-		teleport.pin = goalPos
+		teleport.from = curPos
+		teleport.pin = hopPos
+		teleport.isChainHop = isChainHop
 		teleport.startedAt = now
-		hrp.CFrame = hrp.CFrame.Rotation + goalPos
+		hrp.CFrame = hrp.CFrame.Rotation + hopPos
 		return true
 	end
 
@@ -11298,11 +11348,18 @@ do (function()
 		local limits = AC_LIMITS.movement
 		if teleport.pin then
 			local held = now - teleport.startedAt
-			teleportRay.FilterDescendantsInstances = { ch }
-			local grounded = Workspace:Raycast(teleport.pin + Vector3.new(0, 3, 0), Vector3.new(0, -150, 0), teleportRay) ~= nil
-			if held >= limits.teleportPinMaxSec or (held >= limits.teleportPinMinSec and grounded) then
+			local done = false
+			if teleport.isChainHop then
+				done = held >= limits.teleportPinMinSec
+			else
+				teleportRay.FilterDescendantsInstances = { ch }
+				local grounded = Workspace:Raycast(teleport.pin + Vector3.new(0, 3, 0), Vector3.new(0, -150, 0), teleportRay) ~= nil
+				done = held >= limits.teleportPinMaxSec or (held >= limits.teleportPinMinSec and grounded)
+			end
+			if done then
 				teleport.landed = teleport.pin
 				teleport.pin = nil
+				teleport.isChainHop = false
 				teleport.checkUntil = now + 1.5
 			else
 				hrp.CFrame = hrp.CFrame.Rotation + teleport.pin
@@ -14289,7 +14346,9 @@ do (function()
 					end
 					Automation.stats.statsSpent = Automation.stats.statsSpent + (afterVal - beforeVal)
 				end
+				-- [premium]
 				if ClientCtx.RerollFarm then ClientCtx.RerollFarm.learn() end
+				-- [/premium]
 				if meetAina and isAliveEpoch() then
 					Automation.status = "Meeting Aina"
 					local since = os.clock()
@@ -16004,6 +16063,7 @@ do (function()
 		return true
 	end
 
+	-- [premium]
 	local function stepBossHop(now)
 		bossState.emptySince = bossState.emptySince or now
 		local soonest, name = bossState.soonest(now)
@@ -16014,6 +16074,7 @@ do (function()
 		if now - bossState.emptySince < 5 then return "Nothing left here, switching server soon" end
 		return Guards.versionHop(S.farm.bossHopVersion)
 	end
+	-- [/premium]
 
 	-- Gojo has no prompt to press, he wants to be asked: "Fight me for real." Nothing else he offers is ever answered,
 	-- one of his lines makes us leave the school
@@ -18338,12 +18399,24 @@ do (function()
 		if ClientCtx.SideQuests.stepFood(myChar, myHrp, dt, now, not RaidHelper.isActive() and not isInActiveMission() and getActivePickupCar() == nil) then
 			return
 		end
+		-- [premium]
 		if not RaidHelper.isActive() and not isInActiveMission() and ClientCtx.RerollFarm.errand(myChar, myHrp, dt, now) then
 			return
 		end
+		-- [/premium]
 
 		-- 5. Sticky Instance Commitment (never abandon an active Raid, Pickup Car, or Phone Mission!)
 		if RaidHelper.isActive() then
+			-- One chapter of the Heavenly Restriction is a raid
+			local ours = S.farm.autoHeavenly
+			-- [premium]
+			ours = true
+			-- [/premium]
+			if not ours then
+				Movement.setFarmDriving(false)
+				Automation.status = "Waiting until the raid is over"
+				return
+			end
 			Automation.activeTask = "Raids"
 			Automation.queueNote = "Sticky: Finishing active Raid"
 			stepWaveRaids(myChar, myHrp, myHum, dt, now)
@@ -18376,6 +18449,7 @@ do (function()
 				if ranB then
 					Automation.queueNote = "Direct: Boss Farm"
 					return
+				-- [premium]
 				elseif allDown and S.farm.bossHop then
 					Automation.activeTask = "Boss Farm"
 					Automation.status = stepBossHop(now)
@@ -18383,11 +18457,13 @@ do (function()
 					if not (leaving and bossState.keepClear(myChar, myHrp, dt, now)) then Movement.setFarmDriving(false) end
 					Automation.queueNote = "Direct: Boss Farm"
 					return
+				-- [/premium]
 				elseif rsn then
 					bossState.allDown = allDown == true
 					skippedDirect[#skippedDirect + 1] = rsn
 				end
 			end
+			-- [premium]
 			if S.farm.autoRaid then
 				Automation.activeTask = "Raids"
 				if stepWaveRaids(myChar, myHrp, myHum, dt, now) then
@@ -18395,6 +18471,7 @@ do (function()
 					return
 				end
 			end
+			-- [/premium]
 			if S.farm.autoPhoneJobs then
 				-- Stay clocked in and do side quests until the phone rings
 				if stepPhoneJobs(myChar, myHrp, dt, now, not S.farm.autoClanQuests) then
@@ -18433,7 +18510,7 @@ do (function()
 		end
 
 		-- 6B. Ordered Cooldown-Aware Priority Queue (Priority 1 -> Priority 5)
-		local prioList = type(S.farm.priority) == "table" and S.farm.priority or { "Boss Farm", "Phone Jobs", "Raids" }
+		local prioList = type(S.farm.priority) == "table" and S.farm.priority or { "Boss Farm", "Phone Jobs" }
 		local skippedNotes = {}
 		local phoneFallbackIndex = nil
 
@@ -18449,10 +18526,12 @@ do (function()
 					if not ran then
 						phoneFallbackIndex = phoneFallbackIndex or idx
 					end
+				-- [premium]
 				elseif taskName == "Raids" then
 					Automation.activeTask = "Raids"
 					ran = stepWaveRaids(myChar, myHrp, myHum, dt, now)
 					if not ran then skipReason = "Raid not ready" end
+				-- [/premium]
 				elseif taskName == "Wanted Bounties" then
 					ran, skipReason = ClientCtx.SideQuests.stepBounty(myChar, myHrp, myHum, dt, now)
 				elseif taskName == "Side Quests" or taskName == "Clan & Quests" then -- the old name lives on in saved configs
@@ -19427,6 +19506,7 @@ do (function()
 	end
 end)() end
 
+-- [premium]
 -- ============================================================================
 -- FLUFFY (CALAMITY) - 09c REROLL FARM
 -- A perma death character earns a special reroll every 20 Curse levels (Specials.Config.RollsPerCurse),
@@ -19758,6 +19838,7 @@ do (function()
 		task.wait(1)
 	end)
 end)() end
+-- [/premium]
 
 -- [premium]
 -- ============================================================================
@@ -21241,7 +21322,9 @@ do (function()
 			local PRIORITY_OPTIONS = {
 				"Boss Farm",
 				"Phone Jobs",
+				-- [premium]
 				"Raids",
+				-- [/premium]
 				"Wanted Bounties",
 				"Side Quests",
 				"Cursed Grounds",
@@ -21427,6 +21510,7 @@ do (function()
 				Tooltip = "Presses Continue as soon as you die, and respawns right away when a boss knocks you down. Only with infinite lives.",
 				Callback = function(v) S.farm.fastRespawn = v end,
 			})
+			-- [premium]
 			gbBossCfg:AddToggle("FarmBossHop", {
 				Text    = "Hop When All Are Down",
 				Default = S.farm.bossHop,
@@ -21441,6 +21525,7 @@ do (function()
 				Tooltip = "Only joins servers on this game version or older. 0 joins any, and so does a version with no servers left.",
 				Callback = function(v) S.farm.bossHopVersion = tonumber(v) or 0 end,
 			})
+			-- [/premium]
 
 			gbBossCfg:AddToggle("FarmBossSkipRewardCd", {
 				Text    = "Skip Reward Cooldown",
@@ -21455,6 +21540,7 @@ do (function()
 			end)
 
 			-- 2C. RAIDS
+			-- [premium]
 			section("Raids", function()
 			local subRaid = modAuto:AddSubTab("Raids", "swords", "Wave raids and auto skip")
 			local gbRaidCfg = subRaid:AddGroupbox({
@@ -21515,6 +21601,7 @@ do (function()
 
 			ui.lblRaidStatus = gbRaidLive:AddLabel("Status: Outside raid", true)
 			end)
+			-- [/premium]
 
 			-- 2D. JOBS & QUESTS
 			section("Jobs & Quests", function()
@@ -21583,6 +21670,7 @@ do (function()
 			ui.lblJobStatus = gbJobsLive:AddLabel("No active job", true)
 			ui.lblXpRate    = gbJobsLive:AddLabel("XP: 0", true)
 
+			-- [premium]
 			local gbReroll = subJobs:AddGroupbox({
 				Side        = "Right",
 				Name        = "Reroll Farm",
@@ -21603,6 +21691,7 @@ do (function()
 				Callback = function(v) S.farm.rerollReincarnate = v end,
 			})
 			ui.lblReroll = gbReroll:AddLabel("Status: Off", true)
+			-- [/premium]
 			end)
 
 			-- 2E. STATS & SHRINES
@@ -21752,9 +21841,20 @@ do (function()
 			gbTravel:AddDropdown("MoveTravelMode", {
 				Text     = "Travel Mode",
 				Default  = S.move.travelMode,
-				Values   = { "Teleport", "Fly" },
-				Tooltip  = "Teleport jumps straight there. Fly is slower. Farms use this too.",
+				Values   = { "Teleport", "Chain TP", "Fly" },
+				Tooltip  = "Teleport jumps within TP Radius Limit (else flies). Chain TP hops in safe steps up to the limit. Fly tweens smoothly.",
 				Callback = function(v) S.move.travelMode = v end,
+			})
+
+			gbTravel:AddSlider("MoveTeleportMaxDist", {
+				Text     = "TP Radius Limit",
+				Default  = Movement.getTeleportMaxDist(),
+				Min      = 50,
+				Max      = 1500,
+				Rounding = 0,
+				Suffix   = " studs",
+				Tooltip  = "Max distance per teleport hop. Beyond this: Teleport flies smoothly, Chain TP chains elevated hops.",
+				Callback = function(v) Movement.setTeleportMaxDist(v) end,
 			})
 
 			gbTravel:AddSlider("MoveTravelSpeed", {
@@ -22033,6 +22133,7 @@ do (function()
 			})
 
 			-- The key stays out of saved configs, people share those
+			-- [premium]
 			local track = ClientCtx.Trackstat
 			if track.ready then
 				gbSafe:AddDivider("Trackstat")
@@ -22048,6 +22149,7 @@ do (function()
 				})
 				ui.lblTrackstat = gbSafe:AddLabel("Status: " .. track.state, true)
 			end
+			-- [/premium]
 
 			gbSafe:AddDivider("Server Status")
 			ui.lblStaffStatus = gbSafe:AddLabel("Mod Protection: Clear", true)
@@ -22196,7 +22298,9 @@ do (function()
 					-- [premium]
 					setLbl(ui.lblKaitun, "Status: " .. ClientCtx.Kaitun.line())
 					-- [/premium]
+					-- [premium]
 					setLbl(ui.lblTrackstat, "Status: " .. ClientCtx.Trackstat.state)
+					-- [/premium]
 					-- [premium]
 					if InstaKill then
 						setLbl(ui.lblInstaKillStatus, "Status: " .. tostring(InstaKill.status or "Off"))
@@ -22209,8 +22313,12 @@ do (function()
 						setLbl(ui.lblJobStatus, tostring(Automation.jobSummary or "No active job"))
 						local side = ClientCtx.SideQuests
 						setLbl(ui.lblXpRate, ("XP: %d earned · %dk per hour · %d quests"):format(side.xp, math.floor(side.xpPerHour() / 1000 + 0.5), side.done))
+						-- [premium]
 						setLbl(ui.lblReroll, "Status: " .. ClientCtx.RerollFarm.status)
+						-- [/premium]
+						-- [premium]
 						setLbl(ui.lblRaidStatus, "Status: " .. tostring(Automation.raidSummary or "Outside raid"))
+						-- [/premium]
 						local ast = Automation.stats
 						setLbl(ui.lblFarmStats, ("Session: %d Kills · %d Jobs · %d Loot · %d Pts"):format(
 							ast.kills or 0, ast.missions or 0, ast.loots or 0, ast.statsSpent or 0

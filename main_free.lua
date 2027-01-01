@@ -226,7 +226,12 @@ local AC_LIMITS = {
 		fallDamageVelYFloor  = -40.0,
 		safeZoneBounceRange  = 300.0,
 		teleportMinDist      = 40.0,
+		teleportMaxDist      = 350.0,
+		teleportMaxDistMin   = 50.0,
+		teleportMaxDistMax   = 1500.0,
 		teleportGapSec       = 0.60,
+		teleportChainGapSec  = 0.45,
+		teleportChainLift    = 28.0,
 		teleportPinMinSec    = 0.35,
 		teleportPinMaxSec    = 4.00,
 		teleportRetrySec     = 60.0,
@@ -323,7 +328,7 @@ if ENV.__FluffyCalamityEpoch ~= EPOCH then
 	return
 end
 local ClientCtx = {
-	Version            = "5.1",
+	Version            = "5.2",
 	Edition            = "Free",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -399,9 +404,10 @@ local S = {
 		noclipEnabled = false,
 		speedEnabled  = false,
 		walkSpeed     = 42,
-		tweenSpeed    = 74,
-		travelMode    = "Teleport",
-		tweenTarget   = "[Quest] Current Objective",
+		tweenSpeed      = 74,
+		travelMode      = "Teleport",
+		teleportMaxDist = 350,
+		tweenTarget     = "[Quest] Current Objective",
 	},
 	farm = {
 		enabled            = false,
@@ -416,7 +422,6 @@ local S = {
 			"Side Quests",
 			"Phone Jobs",
 			"Boss Farm",
-			"Raids",
 			"Nearby Enemies",
 		},
 		bossTargets = {
@@ -4321,117 +4326,6 @@ do
 		return false
 	end
 end
-do (function()
-	local CONFIG = {
-		game = "Calamity",
-		endpoint = "",
-		prefs = "Fluffy/trackstat.json",
-	}
-	local Track = { on = false, key = "", state = "Off" }
-	ClientCtx.Trackstat = Track
-	local send = request or http_request
-	local busy, nextAt, wait, told = false, 0, 60, false
-	pcall(function()
-		local saved = HttpService:JSONDecode(readfile(CONFIG.prefs))
-		if type(saved.key) == "string" then Track.key = saved.key end
-		if type(saved.endpoint) == "string" then CONFIG.endpoint = saved.endpoint end
-		Track.on = saved.on == true
-	end)
-	Track.ready = CONFIG.endpoint ~= "" and type(send) == "function"
-	if not Track.ready then Track.on = false end
-	local function save()
-		pcall(function()
-			if not isfolder("Fluffy") then makefolder("Fluffy") end
-			local kept = { key = Track.key, on = Track.on }
-			local ok, saved = pcall(function() return HttpService:JSONDecode(readfile(CONFIG.prefs)) end)
-			if ok and type(saved) == "table" then kept.endpoint = saved.endpoint end
-			writefile(CONFIG.prefs, HttpService:JSONEncode(kept))
-		end)
-	end
-	local function looksRight(key) return key:match("^flk_%x+$") ~= nil and #key == 52 end
-	local function hideOthers(text)
-		for _, player in ipairs(Players:GetPlayers()) do
-			if player ~= LocalPlayer then
-				for _, name in ipairs({ player.Name, player.DisplayName }) do
-					local from, to = text:find(name, 1, true)
-					if from and #name > 2 then text = text:sub(1, from - 1) .. "a player" .. text:sub(to + 1) end
-				end
-			end
-		end
-		return text
-	end
-	local function report(bye)
-		local farm, side = ClientCtx.Automation, ClientCtx.SideQuests
-		local farming = farm and type(farm.isFarmRunning) == "function" and farm.isFarmRunning() == true or false
-		return {
-			game = CONFIG.game, version = ClientCtx.Version .. " " .. tostring(ClientCtx.Edition),
-			user_id = LocalPlayer.UserId, name = LocalPlayer.Name,
-			level = tonumber(LocalPlayer:GetAttribute("Level")) or 0, yen = math.floor(tonumber(LocalPlayer:GetAttribute("Yen")) or 0),
-			xph = side and type(side.xpPerHour) == "function" and math.floor(side.xpPerHour()) or 0,
-			farming = farming, status = farming and hideOthers(tostring(farm.status or "")) or "Not farming", bye = bye == true,
-		}
-	end
-	local function post(bye)
-		if busy and not bye then return end
-		busy = true
-		local ok, reply = pcall(function()
-			return send({
-				Url = CONFIG.endpoint .. "/api/report", Method = "POST",
-				Headers = { ["Content-Type"] = "application/json", Authorization = "Bearer " .. Track.key },
-				Body = HttpService:JSONEncode(report(bye)),
-			})
-		end)
-		busy = false
-		if bye then return end
-		local status = ok and type(reply) == "table" and tonumber(reply.StatusCode) or 0
-		if status == 200 then
-			Track.state, wait, told = "Connected", 60, true
-		elseif status == 401 then
-			Track.state, wait = "That key is not valid, make a new one on the website", 600
-		elseif status == 403 then
-			Track.state, wait = "Too many accounts on this key", 600
-		elseif status == 429 then
-			wait = 60
-		else
-			Track.state, wait = "Can't reach the server, trying again", math.min(wait * 2, 600)
-		end
-	end
-	function Track.set(on)
-		Track.on = on == true and Track.ready
-		if Track.on and not looksRight(Track.key) then
-			Track.state = "Paste your key from the website first"
-		else
-			Track.state = Track.on and "Connecting..." or "Off"
-		end
-		nextAt, wait = 0, 60
-		save()
-	end
-	function Track.setKey(key)
-		key = tostring(key or ""):gsub("%s", "")
-		if key == Track.key then return end
-		Track.key = key
-		Track.set(Track.on)
-	end
-	function Track.step(now)
-		if not Track.on or busy or now < nextAt or not looksRight(Track.key) or LocalPlayer:GetAttribute("InWorld") ~= true then return false end
-		nextAt = now + 5
-		regTask(task.spawn(function()
-			post(false)
-			nextAt = os.clock() + wait
-		end))
-		return true
-	end
-	regTask(task.spawn(function()
-		while isAliveEpoch() do
-			task.wait(1)
-			pcall(Track.step, os.clock())
-		end
-	end))
-	table.insert(ClientCtx.Cleanups, function()
-		if Track.on and told then task.spawn(post, true) end
-	end)
-	if Track.on then Track.set(true) end
-end)() end
 local HitboxMath = {}
 ClientCtx.HitboxMath = HitboxMath
 do
@@ -10014,6 +9908,11 @@ do (function()
 	Movement.getTravelSpeedLimit = function() return AC_LIMITS.movement.safeTweenMaxSpeed end
 	Movement.getTravelSpeed      = function() return S.move.tweenSpeed end
 	Movement.setTravelSpeed      = function(v) S.move.tweenSpeed = v end
+	Movement.getTeleportMaxDist  = function() return S.move.teleportMaxDist end
+	Movement.setTeleportMaxDist  = function(v)
+		local lim = AC_LIMITS.movement
+		S.move.teleportMaxDist = math.clamp(tonumber(v) or lim.teleportMaxDist, lim.teleportMaxDistMin, lim.teleportMaxDistMax)
+	end
 	Movement.getTravelTarget     = function() return S.move.tweenTarget end
 	Movement.setTravelTarget     = function(v) S.move.tweenTarget = v end
 	local function isBlueFloatWindow(ch)
@@ -10054,7 +9953,7 @@ do (function()
 	Movement.resolveStoryPersonPos = StoryHelper.personPos
 	Movement.resolveStoryRegionPos = StoryHelper.regionAnchor
 	Movement.getDecodedQuestBook   = getDecodedQuestBook
-	local teleport = { pin = nil, from = nil, startedAt = 0, checkUntil = 0, refused = 0, blockedUntil = 0 }
+	local teleport = { pin = nil, from = nil, startedAt = 0, checkUntil = 0, refused = 0, blockedUntil = 0, isChainHop = false }
 	Movement.teleport = teleport
 	local teleportRay = RaycastParams.new()
 	teleportRay.FilterType = Enum.RaycastFilterType.Exclude
@@ -10062,44 +9961,80 @@ do (function()
 		if teleport.pin then return true end
 		local limits = AC_LIMITS.movement
 		local now = os.clock()
-		if walkOnly or S.move.travelMode ~= "Teleport" or now < teleport.blockedUntil
-			or (now - teleport.startedAt) < limits.teleportGapSec
-			or (goalPos - hrp.Position).Magnitude < limits.teleportMinDist
+		local mode = S.move.travelMode
+		if walkOnly or (mode ~= "Teleport" and mode ~= "Chain TP") or now < teleport.blockedUntil
 			or goalPos.Y < AC_LIMITS.automation.voidFloorY
 			or LocalPlayer:GetAttribute("InRaid") ~= nil
 		then
 			return false
 		end
+		local curPos = hrp.Position
+		local totalDist = (goalPos - curPos).Magnitude
+		if totalDist < limits.teleportMinDist then return false end
+		local maxDist = math.clamp(
+			tonumber(S.move.teleportMaxDist) or limits.teleportMaxDist,
+			limits.teleportMaxDistMin,
+			limits.teleportMaxDistMax
+		)
+		local isChainHop = false
+		local hopPos = goalPos
+		if totalDist > maxDist then
+			if mode == "Teleport" then
+				return false
+			end
+			isChainHop = true
+			local rawHop = curPos + (goalPos - curPos).Unit * maxDist
+			local voidFloor = (AC_LIMITS.automation and AC_LIMITS.automation.voidFloorY) or -180
+			local liftY = math.max(rawHop.Y, curPos.Y, goalPos.Y + (limits.teleportChainLift or 28.0))
+			hopPos = Vector3.new(rawHop.X, math.max(liftY, voidFloor), rawHop.Z)
+		end
+		local gapSec = isChainHop and (limits.teleportChainGapSec or 0.45) or limits.teleportGapSec
+		if (now - teleport.startedAt) < gapSec then
+			if isChainHop then
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.AssemblyAngularVelocity = Vector3.zero
+				return true
+			end
+			return false
+		end
 		if isLocalInCombat(ch) and GameAdapter.SafeZone and type(GameAdapter.SafeZone.At) == "function" then
-			local okSz, inSz = pcall(GameAdapter.SafeZone.At, goalPos)
+			local okSz, inSz = pcall(GameAdapter.SafeZone.At, hopPos)
 			if okSz and inSz == true then return false end
 		end
 		local prep = teleport.prep
-		if not prep or (prep.goal - goalPos).Magnitude > 40 or now - prep.at > 12 then
-			prep = { goal = goalPos, at = now }
+		if not prep or (prep.goal - hopPos).Magnitude > 40 or now - prep.at > 12 then
+			prep = { goal = hopPos, at = now }
 			teleport.prep = prep
 			regTask(task.spawn(function()
-				pcall(LocalPlayer.RequestStreamAroundAsync, LocalPlayer, goalPos, 2)
+				pcall(LocalPlayer.RequestStreamAroundAsync, LocalPlayer, hopPos, 2)
 				prep.done = true
 			end))
 		end
 		if not prep.done and now - prep.at < 2 then return true end
 		teleport.prep = nil
-		teleport.from = hrp.Position
-		teleport.pin = goalPos
+		teleport.from = curPos
+		teleport.pin = hopPos
+		teleport.isChainHop = isChainHop
 		teleport.startedAt = now
-		hrp.CFrame = hrp.CFrame.Rotation + goalPos
+		hrp.CFrame = hrp.CFrame.Rotation + hopPos
 		return true
 	end
 	local function stepTeleportPin(ch, hrp, now)
 		local limits = AC_LIMITS.movement
 		if teleport.pin then
 			local held = now - teleport.startedAt
-			teleportRay.FilterDescendantsInstances = { ch }
-			local grounded = Workspace:Raycast(teleport.pin + Vector3.new(0, 3, 0), Vector3.new(0, -150, 0), teleportRay) ~= nil
-			if held >= limits.teleportPinMaxSec or (held >= limits.teleportPinMinSec and grounded) then
+			local done = false
+			if teleport.isChainHop then
+				done = held >= limits.teleportPinMinSec
+			else
+				teleportRay.FilterDescendantsInstances = { ch }
+				local grounded = Workspace:Raycast(teleport.pin + Vector3.new(0, 3, 0), Vector3.new(0, -150, 0), teleportRay) ~= nil
+				done = held >= limits.teleportPinMaxSec or (held >= limits.teleportPinMinSec and grounded)
+			end
+			if done then
 				teleport.landed = teleport.pin
 				teleport.pin = nil
+				teleport.isChainHop = false
 				teleport.checkUntil = now + 1.5
 			else
 				hrp.CFrame = hrp.CFrame.Rotation + teleport.pin
@@ -12665,7 +12600,6 @@ do (function()
 					end
 					Automation.stats.statsSpent = Automation.stats.statsSpent + (afterVal - beforeVal)
 				end
-				if ClientCtx.RerollFarm then ClientCtx.RerollFarm.learn() end
 				if meetAina and isAliveEpoch() then
 					Automation.status = "Meeting Aina"
 					local since = os.clock()
@@ -13607,16 +13541,6 @@ do (function()
 		Movement.setFarmDriving(true)
 		Movement.stepTowardPoint(myChar, myHrp, bossState.clearAt, S.move.tweenSpeed, dt, 0)
 		return true
-	end
-	local function stepBossHop(now)
-		bossState.emptySince = bossState.emptySince or now
-		local soonest, name = bossState.soonest(now)
-		if soonest <= 20 then
-			bossState.emptySince = nil
-			return ("%s is back in %ds"):format(name, math.ceil(soonest))
-		end
-		if now - bossState.emptySince < 5 then return "Nothing left here, switching server soon" end
-		return Guards.versionHop(S.farm.bossHopVersion)
 	end
 	local gojoAsk = { busy = false, nextAt = 0, misses = 0, seenAt = -100 }
 	local function askGojo(now)
@@ -15583,10 +15507,13 @@ do (function()
 		if ClientCtx.SideQuests.stepFood(myChar, myHrp, dt, now, not RaidHelper.isActive() and not isInActiveMission() and getActivePickupCar() == nil) then
 			return
 		end
-		if not RaidHelper.isActive() and not isInActiveMission() and ClientCtx.RerollFarm.errand(myChar, myHrp, dt, now) then
-			return
-		end
 		if RaidHelper.isActive() then
+			local ours = S.farm.autoHeavenly
+			if not ours then
+				Movement.setFarmDriving(false)
+				Automation.status = "Waiting until the raid is over"
+				return
+			end
 			Automation.activeTask = "Raids"
 			Automation.queueNote = "Sticky: Finishing active Raid"
 			stepWaveRaids(myChar, myHrp, myHum, dt, now)
@@ -15615,23 +15542,9 @@ do (function()
 				if ranB then
 					Automation.queueNote = "Direct: Boss Farm"
 					return
-				elseif allDown and S.farm.bossHop then
-					Automation.activeTask = "Boss Farm"
-					Automation.status = stepBossHop(now)
-					local leaving = not Automation.status:find("is back in", 1, true)
-					if not (leaving and bossState.keepClear(myChar, myHrp, dt, now)) then Movement.setFarmDriving(false) end
-					Automation.queueNote = "Direct: Boss Farm"
-					return
 				elseif rsn then
 					bossState.allDown = allDown == true
 					skippedDirect[#skippedDirect + 1] = rsn
-				end
-			end
-			if S.farm.autoRaid then
-				Automation.activeTask = "Raids"
-				if stepWaveRaids(myChar, myHrp, myHum, dt, now) then
-					Automation.queueNote = "Direct: Auto Raid"
-					return
 				end
 			end
 			if S.farm.autoPhoneJobs then
@@ -15668,7 +15581,7 @@ do (function()
 			Automation.status = (#skippedDirect > 0) and ("Waiting (" .. skippedDirect[1] .. ")...") or "Waiting for next target..."
 			return
 		end
-		local prioList = type(S.farm.priority) == "table" and S.farm.priority or { "Boss Farm", "Phone Jobs", "Raids" }
+		local prioList = type(S.farm.priority) == "table" and S.farm.priority or { "Boss Farm", "Phone Jobs" }
 		local skippedNotes = {}
 		local phoneFallbackIndex = nil
 		for idx = 1, 5 do
@@ -15682,10 +15595,6 @@ do (function()
 					if not ran then
 						phoneFallbackIndex = phoneFallbackIndex or idx
 					end
-				elseif taskName == "Raids" then
-					Automation.activeTask = "Raids"
-					ran = stepWaveRaids(myChar, myHrp, myHum, dt, now)
-					if not ran then skipReason = "Raid not ready" end
 				elseif taskName == "Wanted Bounties" then
 					ran, skipReason = ClientCtx.SideQuests.stepBounty(myChar, myHrp, myHum, dt, now)
 				elseif taskName == "Side Quests" or taskName == "Clan & Quests" then
@@ -16521,277 +16430,6 @@ do (function()
 		return false, "No side quest on offer"
 	end
 end)() end
-local Reroll = { status = "Off" }
-ClientCtx.RerollFarm = Reroll
-do (function()
-	local Automation, Movement, kit = ClientCtx.Automation, ClientCtx.Movement, ClientCtx.Automation.kit
-	local MAX_LEVEL       = 60
-	local LEVELS_PER_ROLL = 20
-	local RAID_FROM, RAID_TO = 40, 50
-	local BOOST_PRICE     = 250000
-	local LIFE_GAP_SEC    = 9
-	local MEI_FROM        = 55
-	local KATANA_FROM     = 20
-	local KATANA_PRICE    = 14000
-	local FEATHERS        = 3
-	local EXP_ITEMS       = { { "sealed_box", 5.5 }, { "special_fragment", 5.5 }, { "spirit_core", 3.2 }, { "curse_fragment", 3.2 } }
-	local AXE             = { cursed_steel = 10, meimei_feather = 3, kukuru_steel = 6, mammoth_plate = 1 }
-	local AXE_PRICE       = 24000
-	local STEEL           = { iron_ore = 4, cursed_ichor = 3, wood = 4 }
-	local SKILLS          = { "hr_body", "hr_stride", "hr_hide", "hr_body.bulwark", "hr_mend", "hr_mend.limb", "hr_tools", "hr_unread", "hr_breaker", "hr_killer" }
-	local plan      = nil
-	local ending    = false
-	local diedAt    = 0
-	local boostAt   = 0
-	local eatingExp = false
-	local told      = {}
-	local function number(name) return tonumber(LocalPlayer:GetAttribute(name)) or 0 end
-	local function isPerma() return LocalPlayer:GetAttribute("LifeMode") == "perma" end
-	local function bag(id)
-		local inventory = LocalPlayer:FindFirstChild("Inventory")
-		return inventory and tonumber(inventory:GetAttribute(id)) or 0
-	end
-	local function hasAll(needs)
-		for id, count in pairs(needs) do
-			if bag(id) < count then return false end
-		end
-		return true
-	end
-	local function tellOnce(key, title, text)
-		if told[key] then return end
-		told[key] = true
-		ClientCtx.notify(title, text, 8)
-	end
-	local function setToggle(name, on)
-		local toggle = ClientCtx.Toggles[name]
-		if toggle and toggle.Value ~= on then toggle:SetValue(on) end
-	end
-	local PLANS = {
-		quests = { FarmAutoClanQuests = true, FarmAutoStats = true, FarmAutoFood = true },
-		boss   = { FarmAutoBoss = true, FarmAutoClanQuests = true, FarmAutoStats = true, FarmAutoFood = true },
-		raid   = { FarmAutoRaid = true, FarmAutoStats = true, FarmAutoFood = true },
-		pit    = { FarmAutoRaid = true, FarmAutoStats = true, FarmAutoFood = true },
-		none   = {},
-	}
-	local MANAGED = { "FarmAutoClanQuests", "FarmAutoPhoneJobs", "FarmAutoRaid", "FarmAutoStats", "FarmAutoFood", "FarmAutoBoss", "FarmEnabled" }
-	local ARENAS = { raid = "Ton Room", pit = "Disciplinary Pit (Endless)" }
-	local userBosses = nil
-	local function usePlan(name)
-		if plan == name then return end
-		plan = name
-		S.farm.raidArena = ARENAS[name] or S.farm.raidArena
-		if name == "boss" then
-			userBosses = userBosses or S.farm.bossTargets
-			S.farm.bossTargets = { ["Mei Mei"] = true }
-		elseif userBosses then
-			S.farm.bossTargets, userBosses = userBosses, nil
-		end
-		if name ~= "none" then setToggle("ParryEnabled", true) end
-		for _, toggle in ipairs(MANAGED) do setToggle(toggle, PLANS[name][toggle] == true) end
-	end
-	local function isFree(char, raidIsFine)
-		return (raidIsFine or LocalPlayer:GetAttribute("InRaid") == nil) and LocalPlayer:GetAttribute("MissionWith") == nil
-			and LocalPlayer:GetAttribute("MissionCover") ~= true and LocalPlayer:GetAttribute("MissionCall") == nil
-			and not Movement.isLocalInCombat(char)
-	end
-	local function boostActive()
-		return number("BoostExpTill") > Workspace:GetServerTimeNow()
-	end
-	local function buyBoost(now)
-		if boostActive() or number("Yen") < BOOST_PRICE or now - boostAt < 60 then return end
-		boostAt = now
-		local store = kit.remote("Store", "RemoteEvent")
-		if store then pcall(store.FireServer, store, "yen", "DoubleExp") end
-	end
-	local function absorbItems()
-		local use = kit.remote("UseItem", "RemoteFunction")
-		if eatingExp or not use then return end
-		eatingExp = true
-		regTask(task.spawn(function()
-			for _, item in ipairs(EXP_ITEMS) do
-				local id, gap = item[1], item[2]
-				for _ = 1, 99 do
-					if not (isAliveEpoch() and S.farm.rerollFarm and boostActive()) or bag(id) < 1 then break end
-					local _, _, hum = GameAdapter.getLocalCharacter()
-					if id == "special_fragment" and not (hum and hum.Health > hum.MaxHealth * 0.7) then break end
-					local ok, used = pcall(use.InvokeServer, use, id)
-					if not ok or used ~= true then break end
-					task.wait(gap)
-				end
-			end
-			task.wait(120)
-			eatingExp = false
-		end))
-	end
-	function Reroll.learn()
-		local tree, buy = GameAdapter.SkillTree, kit.remote("TreeBuy", "RemoteFunction")
-		if not (S.farm.rerollFarm and tree and buy) then return end
-		for _, id in ipairs(SKILLS) do
-			local okCheck, reason = pcall(function() return tree.CheckAny(id, tree.ViewOf(LocalPlayer)) end)
-			if okCheck and reason == nil then
-				Reroll.lastSkill = id
-				local ok, bought = pcall(buy.InvokeServer, buy, id)
-				if not ok or bought ~= true then return end
-				task.wait(0.4)
-			elseif reason == "cp" then
-				return
-			end
-		end
-	end
-	local drawAt, errandAt, errandBusy = 0, 0, false
-	local function drawBest(now)
-		local best = bag("meimei_axe") > 0 and "meimei_axe" or bag("katana") > 0 and "katana" or nil
-		if not best or now < drawAt or LocalPlayer:GetAttribute("WeaponItem") == best then return end
-		drawAt = now + 15
-		local use = kit.remote("UseItem", "RemoteFunction")
-		if use then regTask(task.spawn(function() pcall(use.InvokeServer, use, best) end)) end
-	end
-	local function shopTask()
-		if bag("meimei_axe") < 1 and number("Yen") >= AXE_PRICE + 2500 then
-			local needs, steel = table.clone(AXE), {}
-			local missing = math.max(AXE.cursed_steel - bag("cursed_steel"), 0)
-			needs.cursed_steel = nil
-			for id, count in pairs(STEEL) do steel[id] = count * missing end
-			if hasAll(needs) and hasAll(steel) then
-				return "Making Mei Mei's Axe", function()
-					local craft = kit.remote("Crafting", "RemoteFunction")
-					if missing > 0 then craft:InvokeServer("make", "cursed_steel", missing) task.wait(1) end
-					craft:InvokeServer("make", "meimei_axe", 1)
-				end
-			end
-		end
-		if number("Level") >= KATANA_FROM and number("Yen") >= KATANA_PRICE and bag("katana") < 1 and bag("meimei_axe") < 1 then
-			return "Buying a katana", function() kit.remote("WeaponShop", "RemoteFunction"):InvokeServer("buy", "katana") end
-		end
-		return nil
-	end
-	function Reroll.errand(char, hrp, dt, now)
-		if not S.farm.rerollFarm or ClientCtx.PlaceRole ~= "gameplay" or not isFree(char) then return false end
-		if errandBusy then return true end
-		drawBest(now)
-		if now < errandAt then return false end
-		local label, act = shopTask()
-		if not label then return false end
-		local pins, target, best = ReplicatedStorage:FindFirstChild("ShopPins1129"), nil, math.huge
-		for name, at in pairs(pins and pins:GetAttributes() or {}) do
-			if typeof(at) == "Vector3" and name:match("^weapon_") and (at - hrp.Position).Magnitude < best then
-				target, best = at, (at - hrp.Position).Magnitude
-			end
-		end
-		if not target then return false end
-		for _, keeper in ipairs(CollectionService:GetTagged("WeaponShop_Keeper")) do
-			local pivot = keeper:IsA("Model") and keeper:IsDescendantOf(Workspace) and keeper:GetPivot()
-			if pivot and (pivot.Position - target).Magnitude < 40 then target = pivot.Position + pivot.LookVector * 5 break end
-		end
-		ClientCtx.Automation.activeTask = "Reroll Farm"
-		if ClientCtx.SideQuests.goTo(char, hrp, target, 5, dt, label) then
-			kit.setStatus(label)
-			errandBusy = true
-			regTask(task.spawn(function()
-				task.wait(1.5)
-				pcall(act)
-				task.wait(1)
-				errandAt, drawAt = os.clock() + 120, 0
-				errandBusy = false
-			end))
-		end
-		return true
-	end
-	local tengen = kit.remote("Tengen", "RemoteEvent")
-	if tengen then
-		regConn(tengen.OnClientEvent:Connect(function(kind, life)
-			if kind ~= "Life" or type(life) ~= "table" or not ending then return end
-			if life.Reincarnate ~= "open" then
-				ending = false
-				S.farm.rerollFarm = false
-				ClientCtx.notify("Your Choice", "This life can't be reborn. Choose at Tengen yourself.", 10)
-				return
-			end
-			regTask(task.spawn(function()
-				task.wait(6)
-				if isAliveEpoch() and ending and S.farm.rerollFarm and S.farm.rerollReincarnate then
-					pcall(tengen.FireServer, tengen, "Choose", "reincarnate")
-					Reroll.status = "Being reborn"
-				end
-			end))
-		end))
-	end
-	local function endLife(char, hum, now)
-		ending = true
-		Reroll.status = ("Ending this life (%d left)"):format(number("Lives"))
-		if now - diedAt < LIFE_GAP_SEC or not isFree(char, true) then return end
-		diedAt = now
-		pcall(function()
-			hum.Health = 0
-			hum:ChangeState(Enum.HumanoidStateType.Dead)
-		end)
-		task.delay(3, function()
-			local card = kit.remote("DeathCard", "RemoteEvent")
-			if card then pcall(card.FireServer, card, "continue") end
-		end)
-	end
-	function Reroll.decide(state)
-		if state.level >= MAX_LEVEL then
-			if not state.perma then return "done", "Curse 60. Infinite lives can't be reborn" end
-			if state.reborn then return "done", "Second life finished. Start a new perma death slot in the menu" end
-			if state.yen < BOOST_PRICE then return "pit", ("Saving yen for Double EXP (%d%%)"):format(math.floor(state.yen / BOOST_PRICE * 100)) end
-			if not state.mayEnd then return "done", "Curse 60. Turn on Auto Reincarnate to go on" end
-			return "end", "Ready to be reborn"
-		end
-		local nextRoll = (math.floor(state.level / LEVELS_PER_ROLL) + 1) * LEVELS_PER_ROLL
-		local text = ("Curse %d, next reroll at %d"):format(state.level, nextRoll)
-		if state.level >= RAID_FROM and state.level < RAID_TO and not (state.perma and state.lives < 2) then return "raid", text end
-		if state.level >= MEI_FROM and state.feathers < FEATHERS and not (state.perma and state.lives < 2) then return "boss", text end
-		return "quests", text
-	end
-	local function step()
-		if not S.farm.rerollFarm then
-			if plan then
-				usePlan("none")
-				plan, ending = nil, false
-				Reroll.status = "Off"
-			end
-			return
-		end
-		if ClientCtx.StaffPaused or ClientCtx.PlaceRole ~= "gameplay" then
-			Reroll.status = "Paused"
-			return
-		end
-		if LocalPlayer:GetAttribute("InTengen") == true or LocalPlayer:GetAttribute("TengenBound") == true then return end
-		local char, _, hum = GameAdapter.getLocalCharacter()
-		if not char or not hum or hum.Health <= 0 or number("Level") < 1 then return end
-		if not isPerma() then
-			tellOnce("infinite", "Infinite Lives", "This slot can level up, but only a perma death slot can be reborn for more rerolls.")
-		end
-		local reborn = number("Reincarnations") >= 1
-		local action, text = Reroll.decide({
-			level = number("Level"), perma = isPerma(), lives = number("Lives"), reborn = reborn,
-			yen = number("Yen"), mayEnd = S.farm.rerollReincarnate == true,
-			feathers = bag("meimei_axe") > 0 and FEATHERS or bag("meimei_feather"),
-		})
-		Reroll.status = text
-		if reborn and isFree(char) then
-			buyBoost(os.clock())
-			if boostActive() then absorbItems() end
-		end
-		if action == "end" then
-			usePlan("none")
-			endLife(char, hum, os.clock())
-			return
-		end
-		ending = false
-		if action == "done" then
-			usePlan("none")
-			tellOnce(text, "Reroll Farm", text .. ".")
-			return
-		end
-		usePlan(action)
-	end
-	ClientCtx.spawnLoop("RerollFarm", function()
-		step()
-		task.wait(1)
-	end)
-end)() end
 do
 	local branding = {
 		asset = "assets/fluffy-logo-ui.png",
@@ -17293,7 +16931,6 @@ do (function()
 			local PRIORITY_OPTIONS = {
 				"Boss Farm",
 				"Phone Jobs",
-				"Raids",
 				"Wanted Bounties",
 				"Side Quests",
 				"Cursed Grounds",
@@ -17443,20 +17080,6 @@ do (function()
 				Tooltip = "Presses Continue as soon as you die, and respawns right away when a boss knocks you down. Only with infinite lives.",
 				Callback = function(v) S.farm.fastRespawn = v end,
 			})
-			gbBossCfg:AddToggle("FarmBossHop", {
-				Text    = "Hop When All Are Down",
-				Default = S.farm.bossHop,
-				Tooltip = "Joins another server once every selected boss is down or taken, and keeps farming there.",
-				Callback = function(v)
-					S.farm.bossHop = v
-					if v then ClientCtx.setupAutoReexec() end
-				end,
-			})
-			gbBossCfg:AddInput("FarmBossHopVersion", {
-				Text = "Newest Server Version", Default = tostring(S.farm.bossHopVersion), Numeric = true, Finished = true, Placeholder = "0 = any",
-				Tooltip = "Only joins servers on this game version or older. 0 joins any, and so does a version with no servers left.",
-				Callback = function(v) S.farm.bossHopVersion = tonumber(v) or 0 end,
-			})
 			gbBossCfg:AddToggle("FarmBossSkipRewardCd", {
 				Text    = "Skip Reward Cooldown",
 				Default = false,
@@ -17466,59 +17089,6 @@ do (function()
 			ui.lblBossTimers = gbBossLive:AddLabel("Checking timers...", true)
 			gbBossLive:AddDivider("Bosses")
 			ui.lblBossBoard  = gbBossLive:AddLabel("Scanning...", true)
-			end)
-			section("Raids", function()
-			local subRaid = modAuto:AddSubTab("Raids", "swords", "Wave raids and auto skip")
-			local gbRaidCfg = subRaid:AddGroupbox({
-				Side        = "Left",
-				Name        = "Raid Setup",
-				IconName    = "swords",
-			})
-			local gbRaidLive = subRaid:AddGroupbox({
-				Side        = "Right",
-				Name        = "Raid Status",
-				IconName    = "activity",
-			})
-			local tgAutoRaid = gbRaidCfg:AddToggle("FarmAutoRaid", {
-				Text    = "Auto Raid",
-				Default = false,
-				Tooltip = "Enter and clear your selected raid arena.",
-				Callback = function(v)
-					S.farm.autoRaid = v
-					if not v then syncFarmStopCleanup() end
-				end,
-			})
-			ClientCtx.Toggles.FarmAutoRaid = tgAutoRaid
-			tgAutoRaid:AddKeyPicker("AutoRaidKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Auto Raid" })
-			gbRaidCfg:AddToggle("FarmRaidAutoSkip", {
-				Text    = "Auto Skip Wave",
-				Default = false,
-				Tooltip = "Auto vote skip during the rest timer between raid waves.",
-				Callback = function(v) S.farm.raidAutoSkip = v end,
-			})
-			gbRaidCfg:AddDropdown("FarmRaidArena", {
-				Text    = "Raid Location",
-				Default = S.farm.raidArena,
-				Values  = { "Disciplinary Pit (Endless)", "Cursed Warehouse", "Ton Room" },
-				Tooltip = "Choose which raid arena to run (Ton Room requires Lv.40+).",
-				Callback = function(v) S.farm.raidArena = v end,
-			})
-			gbRaidCfg:AddDropdown("FarmRaidGrade", {
-				Text    = "Raid Grade",
-				Default = S.farm.raidGrade,
-				Values  = {
-					"Auto Match My Power",
-					"Grade 4",
-					"Grade 3",
-					"Grade 2",
-					"Semi-Grade 1",
-					"Grade 1",
-					"Special Grade",
-				},
-				Tooltip = "Auto Match picks a safe difficulty for your stats.",
-				Callback = function(v) S.farm.raidGrade = v end,
-			})
-			ui.lblRaidStatus = gbRaidLive:AddLabel("Status: Outside raid", true)
 			end)
 			section("Jobs & Quests", function()
 			local subJobs = modAuto:AddSubTab("Jobs & Quests", "phone", "Phone jobs, clan work, quests")
@@ -17577,26 +17147,6 @@ do (function()
 			})
 			ui.lblJobStatus = gbJobsLive:AddLabel("No active job", true)
 			ui.lblXpRate    = gbJobsLive:AddLabel("XP: 0", true)
-			local gbReroll = subJobs:AddGroupbox({
-				Side        = "Right",
-				Name        = "Reroll Farm",
-				IconName    = "refresh-cw",
-			})
-			local tgReroll = gbReroll:AddToggle("FarmReroll", {
-				Text    = "Reroll Farm",
-				Default = false,
-				Tooltip = "One click. Map side quests to 40, Ton Room raid to 50, side quests to 60. Fills Intelligence first, learns Heavenly Restriction skills and buys a katana. A special reroll comes every 20 Curse levels.",
-				Callback = function(v) S.farm.rerollFarm = v end,
-			})
-			ClientCtx.Toggles.FarmReroll = tgReroll
-			tgReroll:AddKeyPicker("RerollKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Reroll Farm" })
-			gbReroll:AddToggle("FarmRerollReincarnate", {
-				Text    = "Auto Reincarnate at 60",
-				Default = false,
-				Tooltip = "Can't be undone. Uses up every life at Curse 60 with 250,000 yen saved, then starts over at level 1. You lose your level and skill tree, and keep yen and items.",
-				Callback = function(v) S.farm.rerollReincarnate = v end,
-			})
-			ui.lblReroll = gbReroll:AddLabel("Status: Off", true)
 			end)
 			section("Stats & Shrines", function()
 			local subStats = modAuto:AddSubTab("Stats & Shrines", "award", "Stat upgrades and shrines")
@@ -17723,9 +17273,19 @@ do (function()
 			gbTravel:AddDropdown("MoveTravelMode", {
 				Text     = "Travel Mode",
 				Default  = S.move.travelMode,
-				Values   = { "Teleport", "Fly" },
-				Tooltip  = "Teleport jumps straight there. Fly is slower. Farms use this too.",
+				Values   = { "Teleport", "Chain TP", "Fly" },
+				Tooltip  = "Teleport jumps within TP Radius Limit (else flies). Chain TP hops in safe steps up to the limit. Fly tweens smoothly.",
 				Callback = function(v) S.move.travelMode = v end,
+			})
+			gbTravel:AddSlider("MoveTeleportMaxDist", {
+				Text     = "TP Radius Limit",
+				Default  = Movement.getTeleportMaxDist(),
+				Min      = 50,
+				Max      = 1500,
+				Rounding = 0,
+				Suffix   = " studs",
+				Tooltip  = "Max distance per teleport hop. Beyond this: Teleport flies smoothly, Chain TP chains elevated hops.",
+				Callback = function(v) Movement.setTeleportMaxDist(v) end,
 			})
 			gbTravel:AddSlider("MoveTravelSpeed", {
 				Text     = "Travel Speed",
@@ -17962,21 +17522,6 @@ do (function()
 					end
 				end,
 			})
-			local track = ClientCtx.Trackstat
-			if track.ready then
-				gbSafe:AddDivider("Trackstat")
-				gbSafe:AddToggle("TrackstatOn", {
-					Text = "Trackstat", Default = track.on,
-					Tooltip = "Shows this account on your own dashboard. Sends your username, level, yen and what the farm is doing, once a minute.",
-					Callback = function(v) track.set(v) end,
-				})
-				gbSafe:AddInput("TrackstatKey", {
-					Text = "Trackstat Key", Default = track.key, Placeholder = "flk_...", Finished = true, AllowEmpty = true,
-					Tooltip = "Make it on the website after signing in with Discord. Don't share it.",
-					Callback = function(v) track.setKey(v) end,
-				})
-				ui.lblTrackstat = gbSafe:AddLabel("Status: " .. track.state, true)
-			end
 			gbSafe:AddDivider("Server Status")
 			ui.lblStaffStatus = gbSafe:AddLabel("Mod Protection: Clear", true)
 			ui.lblProfileInfo = gbPerf:AddLabel("Character: Loading...", true)
@@ -18100,15 +17645,12 @@ do (function()
 						tostring(ParryEngine.lastHudSummary or "Idle"),
 						#(logTbl.logs or {})
 					))
-					setLbl(ui.lblTrackstat, "Status: " .. ClientCtx.Trackstat.state)
 					if Automation then
 						setLbl(ui.lblFarmStatus, "Status: " .. tostring(Automation.status or "Idle"))
 						setLbl(ui.lblQueueNote, "Queue: " .. tostring(Automation.queueNote or "Idle"))
 						setLbl(ui.lblJobStatus, tostring(Automation.jobSummary or "No active job"))
 						local side = ClientCtx.SideQuests
 						setLbl(ui.lblXpRate, ("XP: %d earned · %dk per hour · %d quests"):format(side.xp, math.floor(side.xpPerHour() / 1000 + 0.5), side.done))
-						setLbl(ui.lblReroll, "Status: " .. ClientCtx.RerollFarm.status)
-						setLbl(ui.lblRaidStatus, "Status: " .. tostring(Automation.raidSummary or "Outside raid"))
 						local ast = Automation.stats
 						setLbl(ui.lblFarmStats, ("Session: %d Kills · %d Jobs · %d Loot · %d Pts"):format(
 							ast.kills or 0, ast.missions or 0, ast.loots or 0, ast.statsSpent or 0
