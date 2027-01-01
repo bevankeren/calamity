@@ -385,7 +385,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "5.6",
+	Version            = "5.8",
 	Edition            = "Premium", -- build.ps1 writes "Free" into main_free.lua and leaves out every [premium] part
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -550,6 +550,7 @@ local S = {
 		staffAction  = "Pause", -- "Pause" | "Notify" | "Hop"
 		permaProtect = false,   -- OFF by default: emergency Sky-Evade + hop only for non-infinite Perma-life slots when opted in
 		antiAfk      = false,
+		autoStill    = true,    -- Answer the game's "Still there?" human check (Titan.Remotes.StillThere) for you
 	},
 	webhook = {
 		enabled = false,
@@ -2107,7 +2108,7 @@ AnimCatalog.WEAPON_REACH = {
 	["Katana"] = 8.0,
 	["PlayfulCloud"] = 9.0,
 	["Rapier"] = 8.5,
-	["SplitSoul"] = 9.0,
+	["SplitSoul"] = 14.5, -- PV1353 ranked log: SplitSoul M1 landed at 14.2..14.5 studs
 	["Staff"] = 8.0,
 	["Tanto"] = 7.0,
 	["ThousandMiles"] = 9.8,
@@ -2279,11 +2280,11 @@ AnimCatalog.ATTACKS = {
 	["106543684004018"] = { src = "Skill:Strength:StoneThrow:Ground", cat = "skill_ranged", hitAt = 1.483, len = 1.5167, reach = 14.0, width = 8.0, shape = "ray", resp = "parry", deferFarProjectile = true }, -- logs 2026-12-28, PV1339-1345, n=9 at 1.494, spread 0.09, Release marker 1.483, was 0.50
 	["79483357195706"] = { src = "Skill:Strength:Upkick:Attempt", cat = "skill_melee", hitAt = 0.35, len = 0.6667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["111428852379781"] = { src = "Skill:Technique Extinguishment:Flight", cat = "skill_melee", hitAt = 0.17, len = 1.2167, reach = 14.0, width = 8.0, shape = "lane", resp = "parry" },
-	["122677797309770"] = { src = "SplitSoul:Critical", cat = "weapon_heavy", hitAt = 0.5, len = 1.6833, reach = 11.5, width = 9.0, shape = "lane", resp = "parry", gbHitIndex = 2, multiHits = { 1.25 } },
-	["79550318979253"] = { src = "SplitSoul:M1_1", cat = "weapon_m1", hitAt = 0.3833, len = 0.5833, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
-	["95544096191559"] = { src = "SplitSoul:M1_2", cat = "weapon_m1", hitAt = 0.3833, len = 0.5833, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
-	["115384582499378"] = { src = "SplitSoul:M1_3", cat = "weapon_m1", hitAt = 0.3833, len = 0.5833, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
-	["139313562097224"] = { src = "SplitSoul:M1_4", cat = "weapon_m1", hitAt = 0.3667, len = 0.5833, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
+	["122677797309770"] = { src = "SplitSoul:Critical", cat = "weapon_heavy", hitAt = 0.5, len = 1.6833, reach = 15.0, width = 9.0, shape = "lane", resp = "parry", piercesBlock = true, gbHitIndex = 2, multiHits = { 1.25 } },
+	["79550318979253"] = { src = "SplitSoul:M1_1", cat = "weapon_m1", hitAt = 0.3833, len = 0.5833, reach = 14.5, width = 6.5, shape = "lane", resp = "parry", piercesBlock = true }, -- PV1353 ranked log: hit at 14.4st, pierces normal block
+	["95544096191559"] = { src = "SplitSoul:M1_2", cat = "weapon_m1", hitAt = 0.3833, len = 0.5833, reach = 14.5, width = 6.5, shape = "lane", resp = "parry", piercesBlock = true }, -- PV1353 ranked log: hit at 14.2st, pierces normal block
+	["115384582499378"] = { src = "SplitSoul:M1_3", cat = "weapon_m1", hitAt = 0.3833, len = 0.5833, reach = 14.5, width = 6.5, shape = "lane", resp = "parry", piercesBlock = true }, -- PV1353 ranked log: hit at 14.4st, pierces normal block
+	["139313562097224"] = { src = "SplitSoul:M1_4", cat = "weapon_m1", hitAt = 0.3667, len = 0.5833, reach = 14.5, width = 6.5, shape = "lane", resp = "parry", piercesBlock = true }, -- PV1353 ranked log: pierces normal block
 	["73729788843634"] = { src = "Staff:Aerial", cat = "weapon_aerial", hitAt = 0.65, len = 0.7667, reach = 9.5, width = 7.0, shape = "lane", resp = "parry" },
 	["139548950640534"] = { src = "Staff:Critical", cat = "weapon_heavy", hitAt = 0.467, len = 1.15, reach = 10.5, width = 8.0, shape = "lane", resp = "parry", guardbreak = true, multiHits = { 0.917 } },
 	["115682836985352"] = { src = "Staff:M1_1", cat = "weapon_m1", hitAt = 0.3, len = 0.8333, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
@@ -6165,6 +6166,9 @@ do
 				end
 				if defState.canParry then
 					return "Parry", nil
+				elseif threat.piercesBlock and defState.canDodge then
+					-- Soul-cutting weapons (SplitSoul) chip straight through normal Block; Dodge when Parry is on CD
+					return "Dodge", "Parry CD pierce dodge"
 				elseif canGuardBlock then
 					-- a dash costs about 3 s, so keep it for hits that break guard
 					return "Block", "Parry CD guard fallback"
@@ -6545,6 +6549,7 @@ do
 						resp               = runtimeUnparry and "dodge" or (spec.resp or "parry"),
 						unparryable        = (spec.unparryable == true) or runtimeUnparry,
 						blockBypass        = (spec.blockBypass == true) or runtimeUnparry,
+						piercesBlock       = spec.piercesBlock == true,
 						guardbreak         = isGb,
 						isGrab             = spec.isGrab == true,
 						preferLateral      = spec.preferLateral == true,
@@ -9339,14 +9344,86 @@ ClientCtx.QuestState = {
 
 do (function()
 	-- "Still there?": the game wants to know whether a person is playing, and pays nothing until somebody answers.
-	-- We never answer it, we make sure the player hears about it
+	-- Live v1353: ReplicatedStorage.Titan.Remotes.StillThere is a RemoteEvent. The server sends (lookup, wanted).
+	-- The game's own client answers StillThere:FireServer(wanted) on F6/F7/F8 or the matching button; the gamepad
+	-- path fires the wanted label itself. With S.guard.autoStill on, we answer it the same way after a short pause.
+	-- Off: we never answer it, we make sure the player hears about it and the farm waits.
 	local askedAt = nil
-	function ClientCtx.PersonCheck()
+	local wantedLabel = nil
+	local lastAnswerAt = 0
+	local answerToken = 0
+
+	local function stillRemote()
+		local titan = ReplicatedStorage:FindFirstChild("Titan")
+		local remotes = titan and titan:FindFirstChild("Remotes")
+		local r = remotes and remotes:FindFirstChild("StillThere")
+		if r and r:IsA("RemoteEvent") then return r end
+		return nil
+	end
+
+	local function stillGui()
 		local all = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-		local open = all ~= nil and all:FindFirstChild("StillThere") ~= nil
-		if not open then
+		return all ~= nil and all:FindFirstChild("StillThere") or nil
+	end
+
+	local function wantedFromGui(gui)
+		if not gui then return nil end
+		for _, d in ipairs(gui:GetDescendants()) do
+			if d:IsA("TextLabel") and d.Name == "Words" then
+				local m = string.match(tostring(d.Text), "^Press (.-) to keep earning")
+				if m and m ~= "" and m ~= "both sticks in together" then return m end
+			end
+		end
+		return nil
+	end
+
+	local function answerStill(wanted)
+		if type(wanted) ~= "string" or wanted == "" then return false end
+		local remote = stillRemote()
+		if not remote then return false end
+		answerToken = answerToken + 1
+		local token = answerToken
+		lastAnswerAt = os.clock()
+		task.delay(0.4 + math.random() * 0.5, function()
+			if token ~= answerToken or not isAliveEpoch() or not S.guard.autoStill then return end
+			if not stillGui() then return end
+			pcall(function() remote:FireServer(wanted) end)
+		end)
+		return true
+	end
+
+	pcall(function()
+		local remote = stillRemote()
+		if remote then
+			regConn(remote.OnClientEvent:Connect(function(lookup, wanted)
+				if type(lookup) == "table" and type(wanted) == "string" then
+					wantedLabel = wanted
+					lastAnswerAt = 0
+					if S.guard.autoStill and isAliveEpoch() then answerStill(wanted) end
+				else
+					wantedLabel = nil
+					lastAnswerAt = 0
+				end
+			end))
+		end
+	end)
+
+	function ClientCtx.PersonCheck()
+		local gui = stillGui()
+		if not gui then
 			askedAt = nil
-		elseif not askedAt or os.clock() - askedAt > 30 then
+			wantedLabel = nil
+			lastAnswerAt = 0
+			return false
+		end
+		if S.guard.autoStill then
+			if not wantedLabel then wantedLabel = wantedFromGui(gui) end
+			if wantedLabel and os.clock() - lastAnswerAt > 2.5 then
+				answerStill(wantedLabel)
+			end
+			return false
+		end
+		if not askedAt or os.clock() - askedAt > 30 then
 			local first = askedAt == nil
 			askedAt = os.clock()
 			ClientCtx.notify("Still There?", "The game is checking for a player. Answer it on screen, the farm waits for you.", 25)
@@ -9358,7 +9435,7 @@ do (function()
 			end)
 			if first then ClientCtx.sendWebhook("Still There?", "The game is checking for a player. Open Roblox and answer it, the farm is paused.", 0xE26856) end
 		end
-		return open
+		return true
 	end
 
 	local Lighting    = game:GetService("Lighting")
@@ -22572,6 +22649,13 @@ do (function()
 				Default = false,
 				Tooltip = "Prevents idle kick.",
 				Callback = function(v) S.guard.antiAfk = v end,
+			})
+
+			gbSafe:AddToggle("GuardAutoStill", {
+				Text    = "Auto Answer \"Still there?\"",
+				Default = S.guard.autoStill,
+				Tooltip = "Answers the game's human check (F6/F7/F8 prompt) after a short pause.",
+				Callback = function(v) S.guard.autoStill = v end,
 			})
 
 			gbSafe:AddToggle("UiAutoReexec", {

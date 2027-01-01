@@ -385,7 +385,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "5.6",
+	Version            = "5.8",
 	Edition            = "Premium", -- build.ps1 writes "Free" into main_free.lua and leaves out every [premium] part
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -550,6 +550,7 @@ local S = {
 		staffAction  = "Pause", -- "Pause" | "Notify" | "Hop"
 		permaProtect = false,   -- OFF by default: emergency Sky-Evade + hop only for non-infinite Perma-life slots when opted in
 		antiAfk      = false,
+		autoStill    = true,    -- Answer the game's "Still there?" human check (Titan.Remotes.StillThere) for you
 	},
 	webhook = {
 		enabled = false,

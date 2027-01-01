@@ -565,6 +565,9 @@ do
 				end
 				if defState.canParry then
 					return "Parry", nil
+				elseif threat.piercesBlock and defState.canDodge then
+					-- Soul-cutting weapons (SplitSoul) chip straight through normal Block; Dodge when Parry is on CD
+					return "Dodge", "Parry CD pierce dodge"
 				elseif canGuardBlock then
 					-- a dash costs about 3 s, so keep it for hits that break guard
 					return "Block", "Parry CD guard fallback"
@@ -945,6 +948,7 @@ do
 						resp               = runtimeUnparry and "dodge" or (spec.resp or "parry"),
 						unparryable        = (spec.unparryable == true) or runtimeUnparry,
 						blockBypass        = (spec.blockBypass == true) or runtimeUnparry,
+						piercesBlock       = spec.piercesBlock == true,
 						guardbreak         = isGb,
 						isGrab             = spec.isGrab == true,
 						preferLateral      = spec.preferLateral == true,

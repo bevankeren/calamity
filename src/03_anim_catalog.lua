@@ -17,7 +17,7 @@ AnimCatalog.WEAPON_REACH = {
 	["Katana"] = 8.0,
 	["PlayfulCloud"] = 9.0,
 	["Rapier"] = 8.5,
-	["SplitSoul"] = 9.0,
+	["SplitSoul"] = 14.5, -- PV1353 ranked log: SplitSoul M1 landed at 14.2..14.5 studs
 	["Staff"] = 8.0,
 	["Tanto"] = 7.0,
 	["ThousandMiles"] = 9.8,
@@ -189,11 +189,11 @@ AnimCatalog.ATTACKS = {
 	["106543684004018"] = { src = "Skill:Strength:StoneThrow:Ground", cat = "skill_ranged", hitAt = 1.483, len = 1.5167, reach = 14.0, width = 8.0, shape = "ray", resp = "parry", deferFarProjectile = true }, -- logs 2026-12-28, PV1339-1345, n=9 at 1.494, spread 0.09, Release marker 1.483, was 0.50
 	["79483357195706"] = { src = "Skill:Strength:Upkick:Attempt", cat = "skill_melee", hitAt = 0.35, len = 0.6667, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["111428852379781"] = { src = "Skill:Technique Extinguishment:Flight", cat = "skill_melee", hitAt = 0.17, len = 1.2167, reach = 14.0, width = 8.0, shape = "lane", resp = "parry" },
-	["122677797309770"] = { src = "SplitSoul:Critical", cat = "weapon_heavy", hitAt = 0.5, len = 1.6833, reach = 11.5, width = 9.0, shape = "lane", resp = "parry", gbHitIndex = 2, multiHits = { 1.25 } },
-	["79550318979253"] = { src = "SplitSoul:M1_1", cat = "weapon_m1", hitAt = 0.3833, len = 0.5833, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
-	["95544096191559"] = { src = "SplitSoul:M1_2", cat = "weapon_m1", hitAt = 0.3833, len = 0.5833, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
-	["115384582499378"] = { src = "SplitSoul:M1_3", cat = "weapon_m1", hitAt = 0.3833, len = 0.5833, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
-	["139313562097224"] = { src = "SplitSoul:M1_4", cat = "weapon_m1", hitAt = 0.3667, len = 0.5833, reach = 9.0, width = 6.5, shape = "lane", resp = "parry" },
+	["122677797309770"] = { src = "SplitSoul:Critical", cat = "weapon_heavy", hitAt = 0.5, len = 1.6833, reach = 15.0, width = 9.0, shape = "lane", resp = "parry", piercesBlock = true, gbHitIndex = 2, multiHits = { 1.25 } },
+	["79550318979253"] = { src = "SplitSoul:M1_1", cat = "weapon_m1", hitAt = 0.3833, len = 0.5833, reach = 14.5, width = 6.5, shape = "lane", resp = "parry", piercesBlock = true }, -- PV1353 ranked log: hit at 14.4st, pierces normal block
+	["95544096191559"] = { src = "SplitSoul:M1_2", cat = "weapon_m1", hitAt = 0.3833, len = 0.5833, reach = 14.5, width = 6.5, shape = "lane", resp = "parry", piercesBlock = true }, -- PV1353 ranked log: hit at 14.2st, pierces normal block
+	["115384582499378"] = { src = "SplitSoul:M1_3", cat = "weapon_m1", hitAt = 0.3833, len = 0.5833, reach = 14.5, width = 6.5, shape = "lane", resp = "parry", piercesBlock = true }, -- PV1353 ranked log: hit at 14.4st, pierces normal block
+	["139313562097224"] = { src = "SplitSoul:M1_4", cat = "weapon_m1", hitAt = 0.3667, len = 0.5833, reach = 14.5, width = 6.5, shape = "lane", resp = "parry", piercesBlock = true }, -- PV1353 ranked log: pierces normal block
 	["73729788843634"] = { src = "Staff:Aerial", cat = "weapon_aerial", hitAt = 0.65, len = 0.7667, reach = 9.5, width = 7.0, shape = "lane", resp = "parry" },
 	["139548950640534"] = { src = "Staff:Critical", cat = "weapon_heavy", hitAt = 0.467, len = 1.15, reach = 10.5, width = 8.0, shape = "lane", resp = "parry", guardbreak = true, multiHits = { 0.917 } },
 	["115682836985352"] = { src = "Staff:M1_1", cat = "weapon_m1", hitAt = 0.3, len = 0.8333, reach = 8.5, width = 6.5, shape = "lane", resp = "parry" },
