@@ -3706,58 +3706,76 @@ do (function()
 		return bestModel, bestPos
 	end
 
-	local function pushGunAim(myChar, myHrp, cam, aimPos, dt)
-		GameAdapter.fireAim(aimPos)
+	local function pushGunAim(myChar, myHrp, cam, aimPos, dt, skipPacket)
+		if not skipPacket then
+			GameAdapter.fireAim(aimPos)
+		end
 		local flat = Vector3.new(aimPos.X - myHrp.Position.X, 0, aimPos.Z - myHrp.Position.Z)
 		if flat.Magnitude > 0.5 and myChar:GetAttribute("HeldAt") == nil then
 			myHrp.CFrame = CFrame.lookAt(myHrp.Position, myHrp.Position + flat)
 		end
 		if S.gunAim.cameraAssist and cam and cam.CameraType == Enum.CameraType.Custom then
 			local targetCF = CFrame.lookAt(cam.CFrame.Position, aimPos)
-			cam.CFrame = cam.CFrame:Lerp(targetCF, math.clamp((dt or 0.016) * 14, 0.15, 0.65))
+			cam.CFrame = cam.CFrame:Lerp(targetCF, math.clamp((dt or 0.016) * 16, 0.2, 0.75))
 		end
 	end
 
-	regConn(UserInputService.InputBegan:Connect(function(input, gameProcessed)
-		if not isAliveEpoch() or gameProcessed or not S.gunAim or not S.gunAim.enabled then return end
-		if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.KeyCode ~= Enum.KeyCode.R then return end
-		local ch, hrp = GameAdapter.getLocalCharacter()
-		if not ch or not hrp or ch:GetAttribute("HasWeapon") ~= true then return end
-		if not GameAdapter.isRangedWeapon(ch) then return end
-		local cam = Workspace.CurrentCamera
-		if not cam then return end
-		local target, aimPos = pickGunAimTarget(ch, hrp, cam)
-		gunAimLockedTarget = target
-		if aimPos then
-			-- Defer so our Aim packet fires right after ClientInput.aimGun in the same frame
-			task.defer(function()
-				if isAliveEpoch() and S.gunAim.enabled then
-					pushGunAim(ch, hrp, cam, aimPos, 0.016)
+	-- Synchronous EntityPacket.Input.Fire wrapper: intercepts ClientInput.aimGun("Aim", true, mousePos)
+	-- IN-PLACE before ClientInput writes "M1"/"Critical" to the same Networker frame buffer.
+	local function installGunAimHook()
+		GameAdapter.init()
+		local ep = GameAdapter.EntityPacket
+		local inputObj = ep and ep.Input
+		if type(inputObj) ~= "table" then return end
+		if table.isfrozen and table.isfrozen(inputObj) then return end
+		local mt = getmetatable(inputObj)
+		local origFire = rawget(inputObj, "Fire") or (mt and type(mt.__index) == "table" and rawget(mt.__index, "Fire"))
+		if type(origFire) ~= "function" then return end
+		local hadRawFire = rawget(inputObj, "Fire") ~= nil
+		local prevRawFire = rawget(inputObj, "Fire")
+
+		rawset(inputObj, "Fire", function(self, actionName, isDown, arg, ...)
+			if isAliveEpoch() and S.gunAim and S.gunAim.enabled and isDown == true
+				and (actionName == "Aim" or actionName == "M1" or actionName == "Critical")
+			then
+				local ch, hrp = GameAdapter.getLocalCharacter()
+				if ch and hrp and ch:GetAttribute("HasWeapon") == true and GameAdapter.isRangedWeapon(ch) then
+					local cam = Workspace.CurrentCamera
+					if cam then
+						local target, aimPos = pickGunAimTarget(ch, hrp, cam)
+						gunAimLockedTarget = target
+						if aimPos then
+							if actionName == "Aim" then
+								pushGunAim(ch, hrp, cam, aimPos, 0.016, true)
+								return origFire(self, actionName, isDown, aimPos, ...)
+							else
+								-- Ensure Aim precedes M1/Critical in the exact same Networker buffer
+								pushGunAim(ch, hrp, cam, aimPos, 0.016, true)
+								origFire(self, "Aim", true, aimPos)
+								return origFire(self, actionName, isDown, arg, ...)
+							end
+						end
+					end
 				end
-			end)
-		end
-	end))
+			end
+			return origFire(self, actionName, isDown, arg, ...)
+		end)
+
+		regCleanup(function()
+			if type(inputObj) == "table" and not (table.isfrozen and table.isfrozen(inputObj)) then
+				rawset(inputObj, "Fire", hadRawFire and prevRawFire or nil)
+			end
+		end)
+	end
+	pcall(installGunAimHook)
 
 	regConn(RunService.RenderStepped:Connect(function(dt)
 		if not isAliveEpoch() or not S.gunAim or not S.gunAim.enabled then
 			gunAimLockedTarget = nil
 			return
 		end
-		local now = os.clock()
-		if (now - gunAimLastFireAt) < 0.05 then return end
 		local ch, hrp = GameAdapter.getLocalCharacter()
-		if not ch or not hrp or ch:GetAttribute("HasWeapon") ~= true then
-			gunAimLockedTarget = nil
-			return
-		end
-		if not GameAdapter.isRangedWeapon(ch) then
-			gunAimLockedTarget = nil
-			return
-		end
-		local holdingFire = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
-		local beh = GameAdapter.getLocalBehavior()
-		local aiming = holdingFire or (beh ~= nil and beh:GetBehavior("Aiming") ~= nil)
-		if not aiming then
+		if not ch or not hrp or ch:GetAttribute("HasWeapon") ~= true or not GameAdapter.isRangedWeapon(ch) then
 			gunAimLockedTarget = nil
 			return
 		end
@@ -3765,9 +3783,22 @@ do (function()
 		if not cam then return end
 		local target, aimPos = pickGunAimTarget(ch, hrp, cam)
 		gunAimLockedTarget = target
-		if aimPos then
-			gunAimLastFireAt = now
-			pushGunAim(ch, hrp, cam, aimPos, dt)
+		if not aimPos then return end
+
+		if S.gunAim.cameraAssist and cam.CameraType == Enum.CameraType.Custom then
+			local targetCF = CFrame.lookAt(cam.CFrame.Position, aimPos)
+			cam.CFrame = cam.CFrame:Lerp(targetCF, math.clamp(dt * 12, 0.12, 0.65))
+		end
+
+		local now = os.clock()
+		if (now - gunAimLastFireAt) >= 0.05 then
+			local holdingFire = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+			local beh = GameAdapter.getLocalBehavior()
+			local aiming = holdingFire or (beh ~= nil and beh:GetBehavior("Aiming") ~= nil)
+			if aiming then
+				gunAimLastFireAt = now
+				pushGunAim(ch, hrp, cam, aimPos, dt, false)
+			end
 		end
 	end))
 
