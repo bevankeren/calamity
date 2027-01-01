@@ -805,24 +805,32 @@ do (function()
 					elseif missionAct then
 						pcall(function() missionAct:FireServer("answer") end)
 					end
-					task.wait(0.35)
+					-- Wait up to 1.5s for server to replicate "talking" (handles >350ms ping spikes cleanly)
+					local waitTalk = os.clock()
+					while isAliveEpoch() and isPhoneJobsRequested() and not ClientCtx.StaffPaused
+						and LocalPlayer:GetAttribute("MissionCall") == "ringing"
+						and (os.clock() - waitTalk) < 1.5
+					do
+						task.wait(0.1)
+					end
 				end
 
-				-- While talking, step through lines cleanly via E (Missions.luau MissionPhone binding)
-				-- so Missions.luau itself sends MissionAction("go") and hides the phone UI!
-				local talkStart = os.clock()
-				local taps = 0
-				while isAliveEpoch() and isPhoneJobsRequested() and not ClientCtx.StaffPaused
-					and LocalPlayer:GetAttribute("MissionCall") == "talking"
-					and (os.clock() - talkStart) < 4.5
-					and taps < 12
-				do
-					taps = taps + 1
-					tapKeyCodeSafe(Enum.KeyCode.E)
-					task.wait(0.28)
+				-- While talking, step through lines cleanly via E (PC) or MissionAction("go") immediately when VIM is unavailable (Mobile/HP)
+				if VIM then
+					local talkStart = os.clock()
+					local taps = 0
+					while isAliveEpoch() and isPhoneJobsRequested() and not ClientCtx.StaffPaused
+						and LocalPlayer:GetAttribute("MissionCall") == "talking"
+						and (os.clock() - talkStart) < 4.5
+						and taps < 12
+					do
+						taps = taps + 1
+						tapKeyCodeSafe(Enum.KeyCode.E)
+						task.wait(0.28)
+					end
 				end
 
-				-- Fallback only if VIM wasn't available and call is still open in talking state
+				-- Fallback (or Mobile/HP fast-path) if call is still open in talking state
 				if isAliveEpoch() and isPhoneJobsRequested() and LocalPlayer:GetAttribute("MissionCall") == "talking" and missionAct then
 					pcall(function() missionAct:FireServer("go") end)
 				end
@@ -1103,7 +1111,6 @@ do (function()
 			if ok then
 				if holdDur > 0.15 then
 					activePromptHoldTo = now + 0.22
-					missionState.activeHoldPrompt = prompt
 				end
 				return true
 			end
@@ -1117,7 +1124,7 @@ do (function()
 			missionState.activeHoldPrompt = prompt
 		end
 		local kc = prompt.KeyboardKeyCode
-		if kc == Enum.KeyCode.Unknown then kc = Enum.KeyCode.E end
+		if kc == Enum.KeyCode.None then kc = Enum.KeyCode.E end
 		pcall(function()
 			prompt:InputHoldBegin()
 			if holdDur > 0.15 and VIM and kc then
@@ -1125,14 +1132,16 @@ do (function()
 				VIM:SendKeyEvent(true, kc, false, game)
 			end
 			task.delay(holdDur + 0.18, function()
+				if not isAliveEpoch() then return end
+				local stillOurs = (missionState.activeHoldPrompt == prompt)
 				if prompt and prompt.Parent then
 					pcall(function() prompt:InputHoldEnd() end)
 				end
-				if VIM and kc and missionState.activeHoldKey == kc then
-					missionState.activeHoldKey = nil
-					pcall(function() VIM:SendKeyEvent(false, kc, false, game) end)
-				end
-				if missionState.activeHoldPrompt == prompt then
+				if stillOurs then
+					if VIM and kc and missionState.activeHoldKey == kc then
+						missionState.activeHoldKey = nil
+						pcall(function() VIM:SendKeyEvent(false, kc, false, game) end)
+					end
 					missionState.activeHoldPrompt = nil
 				end
 				if holdDur > 0.15 and firePromptFn and prompt and prompt.Parent and prompt.Enabled then
@@ -2206,6 +2215,9 @@ do (function()
 		-- 12-second zero-damage anti-stuck watchdog (QoL #4, EC-039). Time spent defending doesn't count
 		local yieldDef, yieldReason = Automation.shouldYieldToDefense(now)
 		if yieldDef then engagedLastDropAt = engagedLastDropAt + dt end
+		local stuckMaxDist = (Automation.activeTask == "Boss Farm" and S.farm.bossStyle == "Hover Gun")
+			and math.max(18, (tonumber(S.farm.gunHoverHeight) or 24) + 12)
+			or 18
 		if engagedTarget ~= targetModel then
 			engagedTarget = targetModel
 			engagedBestHp = curHp
@@ -2213,10 +2225,10 @@ do (function()
 		elseif curHp < engagedBestHp - 0.5 then
 			engagedBestHp = curHp
 			engagedLastDropAt = now
-		elseif (now - engagedLastDropAt) >= (lim.stuckTimeoutSec * 0.5) and (now - lastUnsheatheAt) >= 4.0 and (targetHrp.Position - myHrp.Position).Magnitude <= 18 then
+		elseif (now - engagedLastDropAt) >= (lim.stuckTimeoutSec * 0.5) and (now - lastUnsheatheAt) >= 4.0 and (targetHrp.Position - myHrp.Position).Magnitude <= stuckMaxDist then
 			lastUnsheatheAt = now
 			GameAdapter.tapAction("Weapon")
-		elseif (now - engagedLastDropAt) >= lim.stuckTimeoutSec and (targetHrp.Position - myHrp.Position).Magnitude <= 18 then
+		elseif (now - engagedLastDropAt) >= lim.stuckTimeoutSec and (targetHrp.Position - myHrp.Position).Magnitude <= stuckMaxDist then
 			targetBlacklist[targetModel] = now + math.min(lim.blacklistDurationSec, 8.0)
 			engagedTarget = nil
 			return false
@@ -2451,7 +2463,7 @@ do (function()
 		end
 
 		-- Hover Gun ranged combat loop: lock Aim packet onto predicted target torso and cycle Critical (double-shot) + M1 shots
-		if isHoverGun then
+		if isHoverGun and isRangedNow then
 			local aimPart = targetModel:FindFirstChild("UpperTorso") or targetModel:FindFirstChild("Torso") or targetHrp
 			local aimPos = (aimPart and aimPart:IsA("BasePart"))
 				and ((ClientCtx.GunAim and type(ClientCtx.GunAim.predictPos) == "function" and ClientCtx.GunAim.predictPos(targetModel, aimPart)) or aimPart.Position)
@@ -2672,17 +2684,16 @@ do (function()
 			wantId = "pit"
 		end
 
-		local bestZone, bestZonePos, bestDist = nil, nil, math.huge
+		local bestZonePos, bestDist = nil, math.huge
 		for _, z in ipairs(CollectionService:GetTagged("RaidZone")) do
 			if z:IsDescendantOf(Workspace) then
 				local zId = tostring(z:GetAttribute("Raid") or z:GetAttribute("RaidId") or z.Name):lower()
-				if zId:find(wantId, 1, true) or bestZone == nil then
+				if zId:find(wantId, 1, true) then
 					local p = Movement.getModelPos(z)
 					if p then
-						local matchScore = zId:find(wantId, 1, true) and (p - myHrp.Position).Magnitude or ((p - myHrp.Position).Magnitude + 10000)
-						if matchScore < bestDist then
-							bestDist = matchScore
-							bestZone = z
+						local dist = (p - myHrp.Position).Magnitude
+						if dist < bestDist then
+							bestDist = dist
 							bestZonePos = p
 						end
 					end
@@ -5069,13 +5080,15 @@ do (function()
 			Automation.status = stalled
 			return
 		end
-		local gone, goneStatus = stepFastRespawn(now)
-		if gone and farmOn then
-			Movement.setFarmDriving(false)
-			stopChargingCe()
-			underneathActive = false
-			Automation.status = goneStatus
-			return
+		if farmOn then
+			local gone, goneStatus = stepFastRespawn(now)
+			if gone then
+				Movement.setFarmDriving(false)
+				stopChargingCe()
+				underneathActive = false
+				Automation.status = goneStatus
+				return
+			end
 		end
 
 		if not farmOn and not S.farm.autoStats then

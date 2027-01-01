@@ -462,7 +462,7 @@ do
 		end
 	end
 
-	function GameAdapter.onParryOutcome(now)
+	function GameAdapter.onParryOutcome(_now)
 		GameAdapter.serverParryReadyAt = 0
 		if GameAdapter.ourBlockHeld and GameAdapter.ourBlockSoftReleaseAt then
 			GameAdapter.ourBlockReleaseAt = math.min(GameAdapter.ourBlockReleaseAt, GameAdapter.ourBlockSoftReleaseAt)
@@ -474,7 +474,7 @@ do
 		end
 	end
 
-	function GameAdapter.onPerfectDodgeOutcome(now)
+	function GameAdapter.onPerfectDodgeOutcome(_now)
 		local owned = getOwnedSkillNodes()
 		if owned["def_slip.rebound"] == true or owned["def_ghost"] == true then
 			GameAdapter.serverDodgeReadyAt = 0
@@ -485,11 +485,6 @@ do
 		GameAdapter.ourBlockHeld = false
 		GameAdapter.ourBlockReleaseAt = 0
 		GameAdapter.lastHitOutcomeAt = now or os.clock()
-	end
-
-	function GameAdapter.hasRiposteKeystone()
-		local owned = getOwnedSkillNodes()
-		return owned["ks_counter"] == true
 	end
 
 	-- Feint own M1/Critical windup (M2) right before defensive action
@@ -633,6 +628,11 @@ do
 						if vk and type(vk.Press) == "function" then
 							pcall(vk.Press, "Block", false)
 							pcall(vk.Press, "Block", true)
+						elseif GameAdapter.EntityPacket and GameAdapter.EntityPacket.Input then
+							pcall(function()
+								GameAdapter.EntityPacket.Input:Fire("Block", false, {})
+								GameAdapter.EntityPacket.Input:Fire("Block", true, {})
+							end)
 						end
 						return
 					end
@@ -714,7 +714,12 @@ do
 			and not UserInputService:IsKeyDown(Enum.KeyCode.F) and allowPacketNow()
 		then
 			GameAdapter.releaseSentAt = now
-			pcall(function() GameAdapter.EntityPacket.Input:Fire("Block", false, {}) end)
+			local vk = GameAdapter.VirtualKeys
+			if vk and type(vk.Press) == "function" and type(vk.IsDown) == "function" and vk.IsDown("Block") then
+				pcall(vk.Press, "Block", false)
+			elseif GameAdapter.EntityPacket and GameAdapter.EntityPacket.Input then
+				pcall(function() GameAdapter.EntityPacket.Input:Fire("Block", false, {}) end)
+			end
 		end
 	end
 
@@ -722,10 +727,10 @@ do
 	function GameAdapter.unstick()
 		local beh, ep = GameAdapter.getLocalBehavior(), GameAdapter.EntityPacket
 		if not beh or not ep or not ep.Input or GameAdapter.ourBlockHeld then return end
-		if beh:GetBehavior("Blocking") ~= nil and not UserInputService:IsKeyDown(Enum.KeyCode.F) then
+		if beh:GetBehavior("Blocking") ~= nil and not UserInputService:IsKeyDown(Enum.KeyCode.F) and allowPacketNow() then
 			pcall(function() ep.Input:Fire("Block", false, {}) end)
 		end
-		if beh:GetBehavior("Dashing") ~= nil then -- the next dash ends the old one
+		if beh:GetBehavior("Dashing") ~= nil and allowPacketNow() then -- the next dash ends the old one
 			pcall(function() ep.Input:Fire("Dash", true, "W") end)
 			task.delay(0.06, function()
 				if isAliveEpoch() then pcall(function() ep.Input:Fire("Dash", false, "W") end) end
@@ -739,11 +744,23 @@ do
 		local ch, hrp = GameAdapter.getLocalCharacter()
 		if not ch or not hrp then return "S" end
 		if not S.parry.directionalRoll then
-			-- Mirror ClientInput/Dash.luau held WASD direction instead of dropping player intent
+			-- Mirror ClientInput/Dash.luau held WASD direction (and Mobile thumbstick MoveDirection)
 			if UserInputService:IsKeyDown(Enum.KeyCode.S) then return "S" end
 			if UserInputService:IsKeyDown(Enum.KeyCode.A) then return "A" end
 			if UserInputService:IsKeyDown(Enum.KeyCode.D) then return "D" end
 			if UserInputService:IsKeyDown(Enum.KeyCode.W) then return "W" end
+			local humM = ch:FindFirstChildOfClass("Humanoid")
+			if humM and humM.MoveDirection.Magnitude > 0.25 then
+				local md = Vector3.new(humM.MoveDirection.X, 0, humM.MoveDirection.Z).Unit
+				local cfM = hrp.CFrame
+				local fwdDot = md:Dot(Vector3.new(cfM.LookVector.X, 0, cfM.LookVector.Z).Unit)
+				local rightDot = md:Dot(Vector3.new(cfM.RightVector.X, 0, cfM.RightVector.Z).Unit)
+				if math.abs(fwdDot) >= math.abs(rightDot) then
+					return fwdDot >= 0 and "W" or "S"
+				else
+					return rightDot >= 0 and "D" or "A"
+				end
+			end
 			return nil
 		end
 

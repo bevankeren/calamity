@@ -134,15 +134,14 @@ do
 			pcall(function()
 				for _, ch in ipairs(root:GetChildren()) do
 					pcall(function()
-						if names[ch.Name] then
-							ch:Destroy()
-						elseif (ch:IsA("ScreenGui") or ch:IsA("Folder")) and (
+						if names[ch.Name] or ((ch:IsA("ScreenGui") or ch:IsA("Folder")) and (
 							ch:GetAttribute("FluffyOwner") == "Calamity"
 							or ch.Name == "BeverlyLib"
 							or ch.Name == "Obsidian"
 							or ch.Name == "ObsidianOverlay"
 							or ch.Name == "ObsidianLoading"
-						) then
+							or ch.Name == "FluffyGunAimFOV"
+						)) then
 							ch:Destroy()
 						end
 					end)
@@ -153,11 +152,11 @@ do
 end
 
 -- ============================================================================
--- VERSION & UNIVERSE GUARD (VERIFIED BUILD PlaceVersion 1328)
--- Provenance: CALAMITY Universe 10771959469 (2026-12-22, Live MCP + ArenaLab v7 Verified v1328)
+-- VERSION & UNIVERSE GUARD (VERIFIED BUILD PlaceVersion 1353+)
+-- Provenance: CALAMITY Universe 10771959469 (2027-01-01 Dump Verified)
 -- ============================================================================
 local SUPPORTED_PLACES = {
-	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, minVersion = 1295, version = 1328, role = "gameplay" },
+	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, minVersion = 1295, version = 1360, role = "gameplay" },
 	[106602008843053] = { name = "CALAMITY (Ranked)", gameId = 10771959469, version = nil,  role = "ranked" },
 	[113191753203169] = { name = "CALAMITY (Menu)",   gameId = 10771959469, version = 2404, role = "menu" },
 }
@@ -197,7 +196,7 @@ end
 local AC_LIMITS = {
 	gameId = 10771959469,
 	gameplayPlaceId = 92364864530407,
-	verifiedPlaceVersion = 1328,
+	verifiedPlaceVersion = 1353,
 	networker = {
 		maxFrameVirtualBytes = 8000,
 		minCallVirtualBytes  = 800, -- >10 raw FireServer calls/frame triggers "Flood"
@@ -318,9 +317,7 @@ local STAFF_META = {
 -- ============================================================================
 local Library, ThemeManager, SaveManager
 do
-	local LIB_REPO = "https://raw.githubusercontent.com/bevankeren/BeverlyLIB/refs/heads/main/"
 	local LIB_PIN  = "https://raw.githubusercontent.com/bevankeren/BeverlyLIB/326e5a3/"
-	local LIB_REV  = "326e5a3"
 	local LIB_URL  = LIB_PIN .. "Library.lua"
 	local TM_URL   = LIB_PIN .. "addons/ThemeManager.lua"
 	local SM_URL   = LIB_PIN .. "addons/SaveManager.lua"
@@ -352,12 +349,6 @@ do
 	end
 
 	local libSrc = safeFetchCode(LIB_URL, "ClientUI/Library.lua")
-	if type(libSrc) == "string" and not libSrc:find("ObsidianOverlay", 1, true) then
-		local pinSrc = safeFetchCode(LIB_PIN .. "Library.lua", nil)
-		if type(pinSrc) == "string" and #pinSrc > 200 then
-			libSrc = pinSrc
-		end
-	end
 	assert(libSrc, "[Fluffy Calamity] Failed to load BeverlyLIB Library.lua")
 	-- Run twice in a row, the second run can't see the first while that one is still downloading. The first gives way here
 	if ENV.__FluffyCalamityEpoch ~= EPOCH then return end
@@ -385,7 +376,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "6.0",
+	Version            = "6.1",
 	Edition            = "Premium", -- build.ps1 writes "Free" into main_free.lua and leaves out every [premium] part
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -589,7 +580,7 @@ local S = {
 	},
 }
 -- [premium]
-S.farm.bossHopVersion = 1347 -- the last version whose servers accept a boss kill, 1349 refuses it
+S.farm.bossHopVersion = 0 -- 0 = any server version (1347 servers are no longer live)
 S.farm.kaitun, S.farm.autoTutorial = false, false
 -- [/premium]
 ClientCtx.S = S
@@ -852,6 +843,7 @@ function ClientCtx.Unload(opts)
 	if ClientCtx.Unloaded or ClientCtx.Unloading then return end
 	ClientCtx.Unloading = true
 	S.parry.enabled = false
+	S.gunAim.enabled = false
 	S.qte.autoClash = false
 	S.qte.autoVeilChant = false
 	S.qte.autoMomentum = false

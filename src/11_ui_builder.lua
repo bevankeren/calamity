@@ -125,6 +125,9 @@ do (function()
 
 		-- Hide My Name (Stream Privacy)
 		local origNameLabels = {}
+		local function escapeLuaPattern(str)
+			return (str:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1"))
+		end
 		local function applyHideName(on)
 			S.ui.hideName = on and true or false
 			if Window then
@@ -141,6 +144,8 @@ do (function()
 			local gui = Library and Library.ScreenGui
 			local pName = type(LocalPlayer.Name) == "string" and LocalPlayer.Name or ""
 			local pDisp = type(LocalPlayer.DisplayName) == "string" and LocalPlayer.DisplayName or ""
+			local patDisp = pDisp ~= "" and escapeLuaPattern(pDisp) or ""
+			local patName = pName ~= "" and escapeLuaPattern(pName) or ""
 			if (pName ~= "" or pDisp ~= "") and gui and type(gui.GetDescendants) == "function" then
 				local ok, desc = pcall(gui.GetDescendants, gui)
 				if ok and type(desc) == "table" then
@@ -151,8 +156,8 @@ do (function()
 								if (pName ~= "" and cur:find(pName, 1, true)) or (pDisp ~= "" and cur:find(pDisp, 1, true)) then
 									if origNameLabels[obj] == nil then origNameLabels[obj] = cur end
 									local masked = cur
-									if pDisp ~= "" then masked = masked:gsub(pDisp, "Hidden") end
-									if pName ~= "" then masked = masked:gsub(pName, "Hidden") end
+									if patDisp ~= "" then masked = masked:gsub(patDisp, "Hidden") end
+									if patName ~= "" then masked = masked:gsub(patName, "Hidden") end
 									obj.Text = masked
 								end
 							elseif origNameLabels[obj] ~= nil then

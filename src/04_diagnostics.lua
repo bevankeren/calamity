@@ -279,14 +279,14 @@ do (function()
 	end
 
 	local function every(seconds, fn)
-		task.spawn(function()
+		ClientCtx.regTask(task.spawn(function()
 			while alive() do
 				task.wait(seconds)
 				if not alive() then return end
 				local ok, err = pcall(fn)
 				if not ok then Diag.lastError = tostring(err) end
 			end
-		end)
+		end))
 	end
 	-- keeps a menu label up to date with describe()
 	function Diag.show(label)
@@ -573,7 +573,7 @@ do (function()
 	if LocalPlayer.Character then task.spawn(watch, LocalPlayer.Character) end
 	ClientCtx.regConn(LocalPlayer.CharacterAdded:Connect(watch))
 	every(15, function()
-		if frames > 0 then
+		if frames > 0 and total > 0 then
 			-- the logger watches its own cost and takes fewer samples when it goes over 1% of the time
 			local share = spent / total
 			minGap = share > 0.01 and math.min(minGap * 2, 1) or math.max(minGap / 2, 0.05)

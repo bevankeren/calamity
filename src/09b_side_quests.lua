@@ -362,6 +362,19 @@ do (function()
 			clanProgress.key, clanProgress.since, clanProgress.stuck = key, now, nil
 		elseif now - clanProgress.since > CLAN_STUCK_SEC then
 			clanProgress.stuck = true
+			-- Route back to the clan NPC to drop the stalled job via chooseClanTalk instead of deadlocking forever
+			if job.PinKaisen then
+				local person = kaisenModel(function(m) return m:GetAttribute("Kaisen") == job.PinKaisen end)
+				local pin = type(job.Pin) == "table" and #job.Pin == 3 and Vector3.new(job.Pin[1], job.Pin[2], job.Pin[3]) or nil
+				local pos = (person and person:GetPivot().Position) or pin
+				if pos then
+					if goTo(myChar, myHrp, pos, person and TALK_REACH or 12, dt, "Dropping stuck clan work") and person then
+						kit.setStatus("Dropping stuck clan work: " .. title)
+						Side.askKaisen(job.PinKaisen, chooseClanTalk)
+					end
+					return true
+				end
+			end
 			return false, "Clan work is stuck: " .. title
 		end
 

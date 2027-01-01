@@ -56,7 +56,7 @@ do
 	local MOCK_TOUCH_INPUT = {
 		UserInputType  = Enum.UserInputType.Touch,
 		UserInputState = Enum.UserInputState.Begin,
-		KeyCode        = Enum.KeyCode.Unknown,
+		KeyCode        = Enum.KeyCode.None,
 		Position       = Vector3.zero,
 		Delta          = Vector3.zero,
 	}
@@ -137,7 +137,7 @@ do
 
 		-- A quest that raises a veil needs its chant, whatever the toggle says
 		local forQuest = not isClash and os.clock() - (Minigames.questVeilAt or -100) < 20
-		local enabled = forQuest or isClash and (S.qte.autoClash == true) or (S.qte.autoVeilChant == true)
+		local enabled = isClash and (S.qte.autoClash == true) or ((not isClash) and (forQuest or S.qte.autoVeilChant == true))
 		if not enabled then return end
 
 		Minigames.activeChantToken = token
@@ -150,16 +150,21 @@ do
 				task.wait(delaySec)
 
 				if not isAliveEpoch() or ClientCtx.StaffPaused then
+					if Minigames.activeChantToken == token then Minigames.activeChantToken = nil end
 					return
 				end
 				if Minigames.activeChantToken ~= token then
 					return
 				end
-				local stillOn = forQuest or isClash and (S.qte.autoClash == true) or (S.qte.autoVeilChant == true)
-				if not stillOn then return end
+				local stillOn = isClash and (S.qte.autoClash == true) or ((not isClash) and (forQuest or S.qte.autoVeilChant == true))
+				if not stillOn then
+					if Minigames.activeChantToken == token then Minigames.activeChantToken = nil end
+					return
+				end
 
 				local okTap = triggerChantSlot(i, keys[i])
 				if not okTap then
+					if Minigames.activeChantToken == token then Minigames.activeChantToken = nil end
 					return
 				end
 			end
@@ -233,7 +238,7 @@ do
 
 			Minigames.lastMomentumSolved = atTime
 			local jitterMs = rng:NextNumber(-8, 12)
-			local targetSrv, clampedOff = Minigames.computeMomentumTriggerAt(atTime, dur, S.qte.momentumOffsetMs, jitterMs)
+			local targetSrv = Minigames.computeMomentumTriggerAt(atTime, dur, S.qte.momentumOffsetMs, jitterMs)
 			Minigames.momentumPendingUntil = os.clock() + math.max(0.15, (targetSrv - nowSrv) + 0.08)
 
 			regTask(task.spawn(function()

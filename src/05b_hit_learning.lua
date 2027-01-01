@@ -93,7 +93,8 @@ do
 	function HitLearn.watch(model, track, animId)
 		local cur = swings[model]
 		if cur and cur.track == track then return end
-		swings[model] = { track = track, animId = animId, lastHitAt = 0, startedAt = os.clock() - track.TimePosition }
+		local spd = math.max(math.abs(tonumber(track.Speed) or 1), 0.1)
+		swings[model] = { track = track, animId = animId, lastHitAt = 0, startedAt = os.clock() - (track.TimePosition / spd), speed = spd }
 	end
 
 	function HitLearn.hitLanded(attacker, victim, now)
@@ -101,7 +102,7 @@ do
 		if not swing or now - swing.lastHitAt < SAME_HIT then return end
 		local track = swing.track
 		-- a parry stops the swing before its packet reaches us
-		local pos = track.IsPlaying and track.TimePosition or now - swing.startedAt
+		local pos = track.IsPlaying and track.TimePosition or ((now - swing.startedAt) * (swing.speed or 1))
 		-- a clip that has run out rests on its last frame, so a hit seen there came from something else. M1s learned a second
 		-- hit at 0.75 s from that and spent 176 parries on it
 		if pos > track.Length - 0.04 then return end
@@ -161,6 +162,7 @@ do
 		for j, s in ipairs(seen) do
 			if not used[j] and not single then out[#out + 1] = s end
 		end
+		table.sort(out)
 		return out
 	end
 

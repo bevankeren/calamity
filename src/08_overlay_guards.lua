@@ -312,6 +312,9 @@ do (function()
 				end
 			end)
 
+			task.delay(6, function()
+				Guards.hopping = false
+			end)
 			if targetJob then
 				local ok = pcall(function()
 					TeleportService:TeleportToPlaceInstance(game.PlaceId, targetJob, LocalPlayer)
@@ -320,9 +323,6 @@ do (function()
 			end
 			pcall(function()
 				TeleportService:Teleport(game.PlaceId, LocalPlayer)
-			end)
-			task.delay(6, function()
-				Guards.hopping = false
 			end)
 		end)
 		return true
@@ -1936,7 +1936,13 @@ do (function()
 		if not ch or not hrp then return end
 		local rp = RaycastParams.new()
 		rp.FilterType = Enum.RaycastFilterType.Exclude
-		rp.FilterDescendantsInstances = { ch }
+		local excl = { ch }
+		local world = Workspace:FindFirstChild("World")
+		if world then
+			if world:FindFirstChild("Entities") then excl[#excl + 1] = world.Entities end
+			if world:FindFirstChild("Debris") then excl[#excl + 1] = world.Debris end
+		end
+		rp.FilterDescendantsInstances = excl
 		rp.RespectCanCollide = true
 		local cur = hrp.Position
 		local lift = math.max(tonumber(liftStuds) or 10, 8)
@@ -1955,6 +1961,10 @@ do (function()
 		local wasActive = Movement.tweenActive
 		Movement.tweenActive = false
 		tweenState = nil
+		if Movement.teleport then
+			Movement.teleport.pin = nil
+			Movement.teleport.prep = nil
+		end
 		Movement.tweenStatus = tostring(reason or "Idle")
 		softLandUntil = math.max(softLandUntil, os.clock() + 0.45)
 		if not S.move.noclipEnabled then
@@ -2459,7 +2469,7 @@ do (function()
 
 		-- 0. Perma-Death Slot Protection (Lives.luau + anti-combat-log Sky Evade -> safe Server Hop; OFF by default & skipped on Infinite slots / Raids)
 		local lifeMode = tostring(LocalPlayer:GetAttribute("LifeMode") or ""):lower()
-		if S.guard.permaProtect and lifeMode ~= "infinite" and ClientCtx.PlaceRole == "gameplay" and not Guards.hopping then
+		if S.guard.permaProtect and lifeMode ~= "" and lifeMode ~= "infinite" and ClientCtx.PlaceRole == "gameplay" and not Guards.hopping then
 			local hpRatio = hum.Health / math.max(hum.MaxHealth, 1)
 			local isDownedRisk = (ch:GetAttribute("Limp") == true and hpRatio <= 0.30) or (hpRatio > 0 and hpRatio <= 0.16)
 			local inCombatNow = isLocalInCombat(ch)
@@ -2476,7 +2486,7 @@ do (function()
 					return
 				else
 					-- Hold safely above danger while keeping velocity 0 so nobody can Grip/Execute us
-					local capSkyY = math.max(360, hrp.Position.Y + 60)
+					local capSkyY = 360
 					local safeSkyPos = Vector3.new(hrp.Position.X, math.min(math.max(hrp.Position.Y, 40) + math.min(78 * stepDt, 3.5), capSkyY), hrp.Position.Z)
 					hrp.CFrame = hrp.CFrame.Rotation + safeSkyPos
 					hrp.AssemblyLinearVelocity = Vector3.zero
@@ -2490,10 +2500,18 @@ do (function()
 				if not nearThreat then
 					local world = Workspace:FindFirstChild("World")
 					local ents = world and world:FindFirstChild("Entities")
+					local myUid = LocalPlayer.UserId
 					for _, m in ipairs(ents and ents:GetChildren() or {}) do
-						if m ~= ch and m:IsA("Model") then
+						if m ~= ch and m:IsA("Model")
+							and not m:GetAttribute("Died")
+							and m:GetAttribute("KaisenFolk") ~= true
+							and m:GetAttribute("SummonOf") ~= myUid
+							and m:GetAttribute("OwnerId") ~= myUid
+							and m:GetAttribute("OwnerUserId") ~= myUid
+						then
+							local mHum = m:FindFirstChildOfClass("Humanoid")
 							local r = GameAdapter.getModelRoot(m)
-							if r and (r.Position - hrp.Position).Magnitude <= 65 then
+							if r and (not mHum or mHum.Health > 0) and (r.Position - hrp.Position).Magnitude <= 65 then
 								nearThreat = true
 								break
 							end
@@ -3707,12 +3725,12 @@ do (function()
 	-- Visual FOV Circle + Lock Indicator (CoreGui/gethui, zero Drawing dependency, cleaned on unload)
 	local gunFovGui = Instance.new("ScreenGui")
 	gunFovGui.Name = "FluffyGunAimFOV"
+	gunFovGui:SetAttribute("FluffyOwner", "Calamity")
 	gunFovGui.ResetOnSpawn = false
 	gunFovGui.IgnoreGuiInset = true
 	gunFovGui.DisplayOrder = 120
 	gunFovGui.Enabled = false
-	local gunFovParent = (type(gethui) == "function" and pcall(gethui) and gethui()) or CoreGui
-	pcall(function() gunFovGui.Parent = gunFovParent end)
+	pcall(function() gunFovGui.Parent = ClientCtx.getOverlayParent() end)
 
 	local gunFovRing = Instance.new("Frame")
 	gunFovRing.Name = "FOVRing"
@@ -3759,7 +3777,10 @@ do (function()
 
 	local function getGunAimCursor(cam)
 		local lastType = UserInputService:GetLastInputType()
-		if lastType == Enum.UserInputType.Touch or tostring(lastType.Name):find("Gamepad", 1, true) then
+		if (UserInputService.TouchEnabled and not UserInputService.MouseEnabled)
+			or lastType == Enum.UserInputType.Touch
+			or tostring(lastType.Name):find("Gamepad", 1, true)
+		then
 			return cam.ViewportSize * 0.5
 		end
 		return UserInputService:GetMouseLocation()
@@ -3822,9 +3843,18 @@ do (function()
 
 		local bestModel, bestPos, bestDist3D, bestScore = nil, nil, 0, math.huge
 		local myPos = myHrp.Position
+		local myUid = LocalPlayer.UserId
 		for _, m in ipairs(candidates) do
 			local hum = m:FindFirstChildOfClass("Humanoid")
-			if hum and hum.Health > 0 and not isFriendlyAimModel(m) then
+			if hum and hum.Health > 0
+				and not isFriendlyAimModel(m)
+				and not m:GetAttribute("Died")
+				and m:GetAttribute("Limp") ~= true
+				and m:GetAttribute("SpawnProtected") ~= true
+				and m:GetAttribute("SummonOf") ~= myUid
+				and m:GetAttribute("OwnerId") ~= myUid
+				and m:GetAttribute("OwnerUserId") ~= myUid
+			then
 				local isPlr = Players:GetPlayerFromCharacter(m) ~= nil
 				local isFolk = m:GetAttribute("KaisenFolk") == true
 				local okMode = (mode == "All")
@@ -3860,15 +3890,18 @@ do (function()
 		return math.clamp(1 - math.exp(-stepDt * (28 / smooth)), 0.03, 1)
 	end
 
-	local function pushGunAim(myChar, myHrp, cam, aimPos, dt, skipPacket)
+	local gunAimReentry = false
+	local function pushGunAim(myChar, myHrp, cam, aimPos, dt, skipPacket, skipCamera)
 		if not skipPacket then
+			gunAimReentry = true
 			GameAdapter.fireAim(aimPos)
+			gunAimReentry = false
 		end
 		local flat = Vector3.new(aimPos.X - myHrp.Position.X, 0, aimPos.Z - myHrp.Position.Z)
 		if flat.Magnitude > 0.5 and myChar:GetAttribute("HeldAt") == nil then
 			myHrp.CFrame = CFrame.lookAt(myHrp.Position, myHrp.Position + flat)
 		end
-		if S.gunAim.cameraAssist and cam and cam.CameraType == Enum.CameraType.Custom then
+		if (not skipCamera) and S.gunAim.cameraAssist and cam and cam.CameraType == Enum.CameraType.Custom then
 			local targetCF = CFrame.lookAt(cam.CFrame.Position, aimPos)
 			cam.CFrame = cam.CFrame:Lerp(targetCF, computeSmoothAlpha(dt))
 		end
@@ -3889,7 +3922,10 @@ do (function()
 		local prevRawFire = rawget(inputObj, "Fire")
 
 		rawset(inputObj, "Fire", function(self, actionName, isDown, arg, ...)
-			if isAliveEpoch() and S.gunAim and S.gunAim.enabled and isDown == true
+			local hoverGunOwns = (S.farm.bossStyle == "Hover Gun")
+				and ClientCtx.Automation
+				and ClientCtx.Automation.activeTask == "Boss Farm"
+			if (not gunAimReentry) and (not hoverGunOwns) and isAliveEpoch() and S.gunAim and S.gunAim.enabled and isDown == true
 				and (actionName == "Aim" or actionName == "M1" or actionName == "Critical")
 			then
 				local ch, hrp = GameAdapter.getLocalCharacter()
@@ -3900,11 +3936,11 @@ do (function()
 						gunAimLockedTarget = target
 						if aimPos then
 							if actionName == "Aim" then
-								pushGunAim(ch, hrp, cam, aimPos, 0.016, true)
+								pushGunAim(ch, hrp, cam, aimPos, 0.016, true, true)
 								return origFire(self, actionName, isDown, aimPos, ...)
 							else
 								-- Ensure Aim precedes M1/Critical in the exact same Networker buffer
-								pushGunAim(ch, hrp, cam, aimPos, 0.016, true)
+								pushGunAim(ch, hrp, cam, aimPos, 0.016, true, true)
 								origFire(self, "Aim", true, aimPos)
 								return origFire(self, actionName, isDown, arg, ...)
 							end
@@ -3949,7 +3985,7 @@ do (function()
 			if target and aimPos then
 				gunFovStroke.Color = Color3.fromRGB(110, 245, 165)
 				gunFovStroke.Transparency = 0.12
-				local label = tostring(target:GetAttribute("KaisenName") or target:GetAttribute("BossName") or target.Name)
+				local label = tostring(target:GetAttribute("KaisenName") or target:GetAttribute("Boss") or target:GetAttribute("BossName") or target.Name)
 				if #label > 24 then label = label:sub(1, 21) .. "..." end
 				gunFovLbl.Text = ("LOCK: %s (%dm)"):format(label, math.floor(dist3D + 0.5))
 				gunFovLbl.Visible = true
@@ -3972,16 +4008,13 @@ do (function()
 		local now = os.clock()
 		if (now - gunAimLastFireAt) >= 0.05 then
 			local holdingFire = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+				or (now - (GameAdapter.lastM1FireAt or 0)) < 0.35
 			local beh = GameAdapter.getLocalBehavior()
 			local aiming = holdingFire or (beh ~= nil and beh:GetBehavior("Aiming") ~= nil)
 			if aiming then
 				gunAimLastFireAt = now
-				pushGunAim(ch, hrp, cam, aimPos, dt, false)
+				pushGunAim(ch, hrp, cam, aimPos, dt, false, true)
 			end
 		end
 	end))
-
-	function GunAim.getLockedName()
-		return gunAimLockedTarget and gunAimLockedTarget.Name or nil
-	end
 end)() end

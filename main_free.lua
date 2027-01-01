@@ -116,15 +116,14 @@ do
 			pcall(function()
 				for _, ch in ipairs(root:GetChildren()) do
 					pcall(function()
-						if names[ch.Name] then
-							ch:Destroy()
-						elseif (ch:IsA("ScreenGui") or ch:IsA("Folder")) and (
+						if names[ch.Name] or ((ch:IsA("ScreenGui") or ch:IsA("Folder")) and (
 							ch:GetAttribute("FluffyOwner") == "Calamity"
 							or ch.Name == "BeverlyLib"
 							or ch.Name == "Obsidian"
 							or ch.Name == "ObsidianOverlay"
 							or ch.Name == "ObsidianLoading"
-						) then
+							or ch.Name == "FluffyGunAimFOV"
+						)) then
 							ch:Destroy()
 						end
 					end)
@@ -134,7 +133,7 @@ do
 	end
 end
 local SUPPORTED_PLACES = {
-	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, minVersion = 1295, version = 1328, role = "gameplay" },
+	[92364864530407]  = { name = "CALAMITY (Game)",   gameId = 10771959469, minVersion = 1295, version = 1360, role = "gameplay" },
 	[106602008843053] = { name = "CALAMITY (Ranked)", gameId = 10771959469, version = nil,  role = "ranked" },
 	[113191753203169] = { name = "CALAMITY (Menu)",   gameId = 10771959469, version = 2404, role = "menu" },
 }
@@ -164,7 +163,7 @@ end
 local AC_LIMITS = {
 	gameId = 10771959469,
 	gameplayPlaceId = 92364864530407,
-	verifiedPlaceVersion = 1328,
+	verifiedPlaceVersion = 1353,
 	networker = {
 		maxFrameVirtualBytes = 8000,
 		minCallVirtualBytes  = 800,
@@ -271,9 +270,7 @@ local STAFF_META = {
 }
 local Library, ThemeManager, SaveManager
 do
-	local LIB_REPO = "https://raw.githubusercontent.com/bevankeren/BeverlyLIB/refs/heads/main/"
 	local LIB_PIN  = "https://raw.githubusercontent.com/bevankeren/BeverlyLIB/326e5a3/"
-	local LIB_REV  = "326e5a3"
 	local LIB_URL  = LIB_PIN .. "Library.lua"
 	local TM_URL   = LIB_PIN .. "addons/ThemeManager.lua"
 	local SM_URL   = LIB_PIN .. "addons/SaveManager.lua"
@@ -302,12 +299,6 @@ do
 		return nil
 	end
 	local libSrc = safeFetchCode(LIB_URL, "ClientUI/Library.lua")
-	if type(libSrc) == "string" and not libSrc:find("ObsidianOverlay", 1, true) then
-		local pinSrc = safeFetchCode(LIB_PIN .. "Library.lua", nil)
-		if type(pinSrc) == "string" and #pinSrc > 200 then
-			libSrc = pinSrc
-		end
-	end
 	assert(libSrc, "[Fluffy Calamity] Failed to load BeverlyLIB Library.lua")
 	if ENV.__FluffyCalamityEpoch ~= EPOCH then return end
 	Library = loadstring(libSrc)()
@@ -328,7 +319,7 @@ if ENV.__FluffyCalamityEpoch ~= EPOCH then
 	return
 end
 local ClientCtx = {
-	Version            = "6.0",
+	Version            = "6.1",
 	Edition            = "Free",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -752,6 +743,7 @@ function ClientCtx.Unload(opts)
 	if ClientCtx.Unloaded or ClientCtx.Unloading then return end
 	ClientCtx.Unloading = true
 	S.parry.enabled = false
+	S.gunAim.enabled = false
 	S.qte.autoClash = false
 	S.qte.autoVeilChant = false
 	S.qte.autoMomentum = false
@@ -1226,7 +1218,7 @@ do
 			GameAdapter.serverDodgeReadyAt = 0
 		end
 	end
-	function GameAdapter.onParryOutcome(now)
+	function GameAdapter.onParryOutcome(_now)
 		GameAdapter.serverParryReadyAt = 0
 		if GameAdapter.ourBlockHeld and GameAdapter.ourBlockSoftReleaseAt then
 			GameAdapter.ourBlockReleaseAt = math.min(GameAdapter.ourBlockReleaseAt, GameAdapter.ourBlockSoftReleaseAt)
@@ -1237,7 +1229,7 @@ do
 			GameAdapter.serverDodgeReadyAt = 0
 		end
 	end
-	function GameAdapter.onPerfectDodgeOutcome(now)
+	function GameAdapter.onPerfectDodgeOutcome(_now)
 		local owned = getOwnedSkillNodes()
 		if owned["def_slip.rebound"] == true or owned["def_ghost"] == true then
 			GameAdapter.serverDodgeReadyAt = 0
@@ -1247,10 +1239,6 @@ do
 		GameAdapter.ourBlockHeld = false
 		GameAdapter.ourBlockReleaseAt = 0
 		GameAdapter.lastHitOutcomeAt = now or os.clock()
-	end
-	function GameAdapter.hasRiposteKeystone()
-		local owned = getOwnedSkillNodes()
-		return owned["ks_counter"] == true
 	end
 	function GameAdapter.tapFeint()
 		local now = os.clock()
@@ -1370,6 +1358,11 @@ do
 						if vk and type(vk.Press) == "function" then
 							pcall(vk.Press, "Block", false)
 							pcall(vk.Press, "Block", true)
+						elseif GameAdapter.EntityPacket and GameAdapter.EntityPacket.Input then
+							pcall(function()
+								GameAdapter.EntityPacket.Input:Fire("Block", false, {})
+								GameAdapter.EntityPacket.Input:Fire("Block", true, {})
+							end)
 						end
 						return
 					end
@@ -1439,16 +1432,21 @@ do
 			and not UserInputService:IsKeyDown(Enum.KeyCode.F) and allowPacketNow()
 		then
 			GameAdapter.releaseSentAt = now
-			pcall(function() GameAdapter.EntityPacket.Input:Fire("Block", false, {}) end)
+			local vk = GameAdapter.VirtualKeys
+			if vk and type(vk.Press) == "function" and type(vk.IsDown) == "function" and vk.IsDown("Block") then
+				pcall(vk.Press, "Block", false)
+			elseif GameAdapter.EntityPacket and GameAdapter.EntityPacket.Input then
+				pcall(function() GameAdapter.EntityPacket.Input:Fire("Block", false, {}) end)
+			end
 		end
 	end
 	function GameAdapter.unstick()
 		local beh, ep = GameAdapter.getLocalBehavior(), GameAdapter.EntityPacket
 		if not beh or not ep or not ep.Input or GameAdapter.ourBlockHeld then return end
-		if beh:GetBehavior("Blocking") ~= nil and not UserInputService:IsKeyDown(Enum.KeyCode.F) then
+		if beh:GetBehavior("Blocking") ~= nil and not UserInputService:IsKeyDown(Enum.KeyCode.F) and allowPacketNow() then
 			pcall(function() ep.Input:Fire("Block", false, {}) end)
 		end
-		if beh:GetBehavior("Dashing") ~= nil then
+		if beh:GetBehavior("Dashing") ~= nil and allowPacketNow() then
 			pcall(function() ep.Input:Fire("Dash", true, "W") end)
 			task.delay(0.06, function()
 				if isAliveEpoch() then pcall(function() ep.Input:Fire("Dash", false, "W") end) end
@@ -1463,6 +1461,18 @@ do
 			if UserInputService:IsKeyDown(Enum.KeyCode.A) then return "A" end
 			if UserInputService:IsKeyDown(Enum.KeyCode.D) then return "D" end
 			if UserInputService:IsKeyDown(Enum.KeyCode.W) then return "W" end
+			local humM = ch:FindFirstChildOfClass("Humanoid")
+			if humM and humM.MoveDirection.Magnitude > 0.25 then
+				local md = Vector3.new(humM.MoveDirection.X, 0, humM.MoveDirection.Z).Unit
+				local cfM = hrp.CFrame
+				local fwdDot = md:Dot(Vector3.new(cfM.LookVector.X, 0, cfM.LookVector.Z).Unit)
+				local rightDot = md:Dot(Vector3.new(cfM.RightVector.X, 0, cfM.RightVector.Z).Unit)
+				if math.abs(fwdDot) >= math.abs(rightDot) then
+					return fwdDot >= 0 and "W" or "S"
+				else
+					return rightDot >= 0 and "D" or "A"
+				end
+			end
 			return nil
 		end
 		local cf = hrp.CFrame
@@ -1834,15 +1844,21 @@ local AnimCatalog = {}
 ClientCtx.AnimCatalog = AnimCatalog
 AnimCatalog.WEAPON_REACH = {
 	["Axe"] = 9.0,
+	["ExecutionerSword"] = 9.5,
 	["Feral"] = 7.0,
 	["Fist"] = 7.0,
+	["FleshGauntlets"] = 7.0,
+	["Godslayer"] = 26.0,
+	["HigurumaGavel"] = 9.0,
 	["InvertedSpear"] = 7.0,
+	["JetBlack"] = 7.5,
 	["Kamutoke"] = 8.5,
 	["Katana"] = 8.0,
 	["PlayfulCloud"] = 9.0,
 	["Rapier"] = 8.5,
 	["SplitSoul"] = 14.5,
 	["Staff"] = 8.0,
+	["Tailless"] = 9.0,
 	["Tanto"] = 7.0,
 	["ThousandMiles"] = 9.8,
 }
@@ -2175,6 +2191,17 @@ AnimCatalog.NON_THREATS = {
 	["98255353956174"] = true, ["98331428617514"] = true, ["98489548837779"] = true, ["98544795997236"] = true, ["98561405445607"] = true, ["98708007021294"] = true,
 	["98834975462297"] = true, ["98852706971446"] = true, ["98854823656789"] = true, ["99099237199931"] = true, ["99208209344131"] = true, ["99250154253323"] = true,
 	["99328007375744"] = true, ["99338593010325"] = true, ["99457644625425"] = true, ["99512108767369"] = true, ["99740522706102"] = true,
+	["100083610002239"] = true, ["100540167691447"] = true, ["105010725251647"] = true, ["105750062509293"] = true, ["106388094769166"] = true, ["107759469951937"] = true,
+	["108501015768143"] = true, ["109731832625953"] = true, ["110850308156884"] = true, ["111490161903636"] = true, ["112029124730990"] = true, ["113051644627179"] = true,
+	["113562151948939"] = true, ["113926947188806"] = true, ["114956147070181"] = true, ["115083036187409"] = true, ["115328204198008"] = true, ["116873345223369"] = true,
+	["118960220255498"] = true, ["119006081929895"] = true, ["119202177131675"] = true, ["119438175767147"] = true, ["121497384088837"] = true, ["121517086959173"] = true,
+	["122434178356447"] = true, ["125526854698884"] = true, ["126365694746161"] = true, ["126522348751643"] = true, ["128242221411264"] = true, ["128743869311316"] = true,
+	["132837560256816"] = true, ["135549493356426"] = true, ["136710432141612"] = true, ["136727729014108"] = true, ["137510011484127"] = true, ["138212997089966"] = true,
+	["138410454079438"] = true, ["139866748085059"] = true, ["70421053379747"] = true, ["70805508401414"] = true, ["74589330870720"] = true, ["76265454944795"] = true,
+	["76667579037819"] = true, ["78058629067549"] = true, ["79664273660601"] = true, ["79846558123535"] = true, ["81156685152203"] = true, ["82364541615484"] = true,
+	["83394922102192"] = true, ["83441354683902"] = true, ["84290153879298"] = true, ["86249951541234"] = true, ["86322674677087"] = true, ["86892051422140"] = true,
+	["87262303543614"] = true, ["88953590447216"] = true, ["90493585988504"] = true, ["91789939051904"] = true, ["92535308864260"] = true, ["93438116931809"] = true,
+	["94295958054473"] = true, ["94590125601488"] = true, ["95188068232202"] = true, ["96251168002393"] = true, ["96984163637634"] = true,
 }
 do (function()
 	local ClientCtx = ClientCtx or rawget(_G, "__ClientCtxNS")
@@ -2416,14 +2443,14 @@ do (function()
 		Diag.log("error", { where = tostring(where), text = text }, true)
 	end
 	local function every(seconds, fn)
-		task.spawn(function()
+		ClientCtx.regTask(task.spawn(function()
 			while alive() do
 				task.wait(seconds)
 				if not alive() then return end
 				local ok, err = pcall(fn)
 				if not ok then Diag.lastError = tostring(err) end
 			end
-		end)
+		end))
 	end
 	function Diag.show(label)
 		every(5, function()
@@ -2683,7 +2710,7 @@ do (function()
 	if LocalPlayer.Character then task.spawn(watch, LocalPlayer.Character) end
 	ClientCtx.regConn(LocalPlayer.CharacterAdded:Connect(watch))
 	every(15, function()
-		if frames > 0 then
+		if frames > 0 and total > 0 then
 			local share = spent / total
 			minGap = share > 0.01 and math.min(minGap * 2, 1) or math.max(minGap / 2, 0.05)
 			local record = { fps = frames / total, worstMs = worst * 1000, ping = ping(), combatRtt = tonumber(LocalPlayer:GetAttribute("CombatRTT")), loggerMs = spent * 1000, loggerPct = share * 100 }
@@ -4764,13 +4791,14 @@ do
 	function HitLearn.watch(model, track, animId)
 		local cur = swings[model]
 		if cur and cur.track == track then return end
-		swings[model] = { track = track, animId = animId, lastHitAt = 0, startedAt = os.clock() - track.TimePosition }
+		local spd = math.max(math.abs(tonumber(track.Speed) or 1), 0.1)
+		swings[model] = { track = track, animId = animId, lastHitAt = 0, startedAt = os.clock() - (track.TimePosition / spd), speed = spd }
 	end
 	function HitLearn.hitLanded(attacker, victim, now)
 		local swing = attacker and swings[attacker]
 		if not swing or now - swing.lastHitAt < SAME_HIT then return end
 		local track = swing.track
-		local pos = track.IsPlaying and track.TimePosition or now - swing.startedAt
+		local pos = track.IsPlaying and track.TimePosition or ((now - swing.startedAt) * (swing.speed or 1))
 		if pos > track.Length - 0.04 then return end
 		local a, v = attacker:FindFirstChild("HumanoidRootPart"), victim and victim:FindFirstChild("HumanoidRootPart")
 		if pos < EARLIEST or not a or not v then return end
@@ -4821,6 +4849,7 @@ do
 		for j, s in ipairs(seen) do
 			if not used[j] and not single then out[#out + 1] = s end
 		end
+		table.sort(out)
 		return out
 	end
 	function HitLearn.reach(animId, listed)
@@ -7228,15 +7257,15 @@ do
 					origin = impactPt
 				end
 			end
-			if spec.diveSpeed and origin then
+			if spec.rushLead then
+				local rushSpd = tonumber(spec.diveSpeed) or 75
+				delaySec = spec.rushLead + math.max(0.03, ((myHrp.Position - (origin or myHrp.Position)).Magnitude - 6) / rushSpd)
+			elseif spec.diveSpeed and origin then
 				local diveDist = (myHrp.Position - origin).Magnitude
 				local maxFly = math.clamp(tonumber(props.Fly or props.Flight) or delaySec or 0.32, 0.04, 0.80)
 				delaySec = math.clamp(diveDist / spec.diveSpeed, 0.04, maxFly)
 			end
 			if spec.kickDelay and props.Kick == true then delaySec = spec.kickDelay end
-			if spec.rushLead then
-				delaySec = spec.rushLead + math.max(0.03, ((myHrp.Position - (origin or myHrp.Position)).Magnitude - 6) / 75)
-			end
 			local shape = spec.shape or (spec.kind == "aoe" and "circle") or (spec.kind == "beam" and "ray") or "lane"
 			local reach = tonumber(props.Reach or props.Range or props.Length or props.Len or props.Half)
 				or (spec.kind == "aoe" and tonumber(props.Radius))
@@ -7530,6 +7559,11 @@ do
 		while trail[2] and now - trail[2].at >= 0.10 do table.remove(trail, 1) end
 		local serverPos = trail[1].pos
 		if ClientCtx.StaffPaused or (not S.parry.enabled and not S.parry.showHitboxes) then
+			if engineState.heldRotation then
+				engineState.heldRotation = nil
+				local hum = myChar:FindFirstChildOfClass("Humanoid")
+				if hum then hum.AutoRotate = true end
+			end
 			if S.parry.showHitboxes then pcall(HitboxMath.clearVisualizer) end
 			return
 		end
@@ -7710,7 +7744,10 @@ do
 						local alpha = math.clamp(frameDt * 6.5, 0.03, 0.35)
 						proj.origin = curP
 						proj.maxRange = math.max(2, proj.maxRange - tr)
-						proj.dir = (proj.dir * (1 - alpha) + toMe.Unit * alpha).Unit
+						local blended = proj.dir * (1 - alpha) + toMe.Unit * alpha
+						if blended.Magnitude > 1e-4 then
+							proj.dir = blended.Unit
+						end
 						proj.bornAt = now
 					end
 				end
@@ -7805,7 +7842,9 @@ do
 					end
 					local lateFloorHit = (action == "Parry" or action == "Block") and (not GameAdapter.ourBlockHeld) and pingMs >= 50
 						and bestCandidate.eta < math.max(-0.008, pingMs / 1000 - 0.12)
-					if lateFloorHit and defState.canDodge and bestCandidate.eta >= -0.025 then
+					if lateFloorHit and defState.canDodge and bestCandidate.eta >= -0.025
+						and (S.parry.mode or "Smart (Parry+Dodge)") ~= "Parry Only"
+					then
 						action = "Dodge"
 						fallbackNote = "late_floor_dodge"
 						lateFloorHit = false
@@ -7917,7 +7956,9 @@ do
 					task.delay(0.14, function()
 						if not isAliveEpoch() then return end
 						ClientCtx.elevateThread()
-						if (os.clock() - engineState.lastOutcomeClock) > 0.22 then
+						local beh = GameAdapter.getLocalBehavior()
+						local inCombat = (beh and beh:GetBehavior("InCombat") ~= nil) or next(ParryEngine.activeThreats) ~= nil or next(ParryEngine.activeProjectiles) ~= nil
+						if inCombat and (os.clock() - engineState.lastOutcomeClock) > 0.22 then
 							recordServerOutcome("HIT", "?", ("HealthDrop(-%.1f)"):format(drop))
 						end
 					end)
@@ -7939,6 +7980,12 @@ do
 		end
 	end))
 	regCleanup(function()
+		if engineState.heldRotation then
+			engineState.heldRotation = nil
+			local ch = LocalPlayer.Character
+			local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+			if hum then pcall(function() hum.AutoRotate = true end) end
+		end
 		local toDetach = {}
 		for model in pairs(ParryEngine.watchedEntities) do
 			toDetach[#toDetach + 1] = model
@@ -8022,7 +8069,7 @@ do
 	local MOCK_TOUCH_INPUT = {
 		UserInputType  = Enum.UserInputType.Touch,
 		UserInputState = Enum.UserInputState.Begin,
-		KeyCode        = Enum.KeyCode.Unknown,
+		KeyCode        = Enum.KeyCode.None,
 		Position       = Vector3.zero,
 		Delta          = Vector3.zero,
 	}
@@ -8091,7 +8138,7 @@ do
 		if type(keys) ~= "table" or #keys == 0 then return end
 		if ClientCtx.StaffPaused then return end
 		local forQuest = not isClash and os.clock() - (Minigames.questVeilAt or -100) < 20
-		local enabled = forQuest or isClash and (S.qte.autoClash == true) or (S.qte.autoVeilChant == true)
+		local enabled = isClash and (S.qte.autoClash == true) or ((not isClash) and (forQuest or S.qte.autoVeilChant == true))
 		if not enabled then return end
 		Minigames.activeChantToken = token
 		regTask(task.spawn(function()
@@ -8100,15 +8147,20 @@ do
 				local delaySec = Minigames.computeChantDelaySec(isClash, windowSec, S.qte)
 				task.wait(delaySec)
 				if not isAliveEpoch() or ClientCtx.StaffPaused then
+					if Minigames.activeChantToken == token then Minigames.activeChantToken = nil end
 					return
 				end
 				if Minigames.activeChantToken ~= token then
 					return
 				end
-				local stillOn = forQuest or isClash and (S.qte.autoClash == true) or (S.qte.autoVeilChant == true)
-				if not stillOn then return end
+				local stillOn = isClash and (S.qte.autoClash == true) or ((not isClash) and (forQuest or S.qte.autoVeilChant == true))
+				if not stillOn then
+					if Minigames.activeChantToken == token then Minigames.activeChantToken = nil end
+					return
+				end
 				local okTap = triggerChantSlot(i, keys[i])
 				if not okTap then
+					if Minigames.activeChantToken == token then Minigames.activeChantToken = nil end
 					return
 				end
 			end
@@ -8171,7 +8223,7 @@ do
 			end
 			Minigames.lastMomentumSolved = atTime
 			local jitterMs = rng:NextNumber(-8, 12)
-			local targetSrv, clampedOff = Minigames.computeMomentumTriggerAt(atTime, dur, S.qte.momentumOffsetMs, jitterMs)
+			local targetSrv = Minigames.computeMomentumTriggerAt(atTime, dur, S.qte.momentumOffsetMs, jitterMs)
 			Minigames.momentumPendingUntil = os.clock() + math.max(0.15, (targetSrv - nowSrv) + 0.08)
 			regTask(task.spawn(function()
 				while isAliveEpoch() do
@@ -8477,6 +8529,9 @@ do (function()
 					end
 				end
 			end)
+			task.delay(6, function()
+				Guards.hopping = false
+			end)
 			if targetJob then
 				local ok = pcall(function()
 					TeleportService:TeleportToPlaceInstance(game.PlaceId, targetJob, LocalPlayer)
@@ -8485,9 +8540,6 @@ do (function()
 			end
 			pcall(function()
 				TeleportService:Teleport(game.PlaceId, LocalPlayer)
-			end)
-			task.delay(6, function()
-				Guards.hopping = false
 			end)
 		end)
 		return true
@@ -9945,7 +9997,13 @@ do (function()
 		if not ch or not hrp then return end
 		local rp = RaycastParams.new()
 		rp.FilterType = Enum.RaycastFilterType.Exclude
-		rp.FilterDescendantsInstances = { ch }
+		local excl = { ch }
+		local world = Workspace:FindFirstChild("World")
+		if world then
+			if world:FindFirstChild("Entities") then excl[#excl + 1] = world.Entities end
+			if world:FindFirstChild("Debris") then excl[#excl + 1] = world.Debris end
+		end
+		rp.FilterDescendantsInstances = excl
 		rp.RespectCanCollide = true
 		local cur = hrp.Position
 		local lift = math.max(tonumber(liftStuds) or 10, 8)
@@ -9962,6 +10020,10 @@ do (function()
 		local wasActive = Movement.tweenActive
 		Movement.tweenActive = false
 		tweenState = nil
+		if Movement.teleport then
+			Movement.teleport.pin = nil
+			Movement.teleport.prep = nil
+		end
 		Movement.tweenStatus = tostring(reason or "Idle")
 		softLandUntil = math.max(softLandUntil, os.clock() + 0.45)
 		if not S.move.noclipEnabled then
@@ -10403,7 +10465,7 @@ do (function()
 		local stepDt = math.clamp(dt, 0.001, 0.05)
 		local limits = AC_LIMITS.movement
 		local lifeMode = tostring(LocalPlayer:GetAttribute("LifeMode") or ""):lower()
-		if S.guard.permaProtect and lifeMode ~= "infinite" and ClientCtx.PlaceRole == "gameplay" and not Guards.hopping then
+		if S.guard.permaProtect and lifeMode ~= "" and lifeMode ~= "infinite" and ClientCtx.PlaceRole == "gameplay" and not Guards.hopping then
 			local hpRatio = hum.Health / math.max(hum.MaxHealth, 1)
 			local isDownedRisk = (ch:GetAttribute("Limp") == true and hpRatio <= 0.30) or (hpRatio > 0 and hpRatio <= 0.16)
 			local inCombatNow = isLocalInCombat(ch)
@@ -10418,7 +10480,7 @@ do (function()
 					Guards.serverHop()
 					return
 				else
-					local capSkyY = math.max(360, hrp.Position.Y + 60)
+					local capSkyY = 360
 					local safeSkyPos = Vector3.new(hrp.Position.X, math.min(math.max(hrp.Position.Y, 40) + math.min(78 * stepDt, 3.5), capSkyY), hrp.Position.Z)
 					hrp.CFrame = hrp.CFrame.Rotation + safeSkyPos
 					hrp.AssemblyLinearVelocity = Vector3.zero
@@ -10431,10 +10493,18 @@ do (function()
 				if not nearThreat then
 					local world = Workspace:FindFirstChild("World")
 					local ents = world and world:FindFirstChild("Entities")
+					local myUid = LocalPlayer.UserId
 					for _, m in ipairs(ents and ents:GetChildren() or {}) do
-						if m ~= ch and m:IsA("Model") then
+						if m ~= ch and m:IsA("Model")
+							and not m:GetAttribute("Died")
+							and m:GetAttribute("KaisenFolk") ~= true
+							and m:GetAttribute("SummonOf") ~= myUid
+							and m:GetAttribute("OwnerId") ~= myUid
+							and m:GetAttribute("OwnerUserId") ~= myUid
+						then
+							local mHum = m:FindFirstChildOfClass("Humanoid")
 							local r = GameAdapter.getModelRoot(m)
-							if r and (r.Position - hrp.Position).Magnitude <= 65 then
+							if r and (not mHum or mHum.Health > 0) and (r.Position - hrp.Position).Magnitude <= 65 then
 								nearThreat = true
 								break
 							end
@@ -11519,12 +11589,12 @@ do (function()
 	local gunAimLockedTarget = nil
 	local gunFovGui = Instance.new("ScreenGui")
 	gunFovGui.Name = "FluffyGunAimFOV"
+	gunFovGui:SetAttribute("FluffyOwner", "Calamity")
 	gunFovGui.ResetOnSpawn = false
 	gunFovGui.IgnoreGuiInset = true
 	gunFovGui.DisplayOrder = 120
 	gunFovGui.Enabled = false
-	local gunFovParent = (type(gethui) == "function" and pcall(gethui) and gethui()) or CoreGui
-	pcall(function() gunFovGui.Parent = gunFovParent end)
+	pcall(function() gunFovGui.Parent = ClientCtx.getOverlayParent() end)
 	local gunFovRing = Instance.new("Frame")
 	gunFovRing.Name = "FOVRing"
 	gunFovRing.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -11564,7 +11634,10 @@ do (function()
 	end
 	local function getGunAimCursor(cam)
 		local lastType = UserInputService:GetLastInputType()
-		if lastType == Enum.UserInputType.Touch or tostring(lastType.Name):find("Gamepad", 1, true) then
+		if (UserInputService.TouchEnabled and not UserInputService.MouseEnabled)
+			or lastType == Enum.UserInputType.Touch
+			or tostring(lastType.Name):find("Gamepad", 1, true)
+		then
 			return cam.ViewportSize * 0.5
 		end
 		return UserInputService:GetMouseLocation()
@@ -11621,9 +11694,18 @@ do (function()
 		end
 		local bestModel, bestPos, bestDist3D, bestScore = nil, nil, 0, math.huge
 		local myPos = myHrp.Position
+		local myUid = LocalPlayer.UserId
 		for _, m in ipairs(candidates) do
 			local hum = m:FindFirstChildOfClass("Humanoid")
-			if hum and hum.Health > 0 and not isFriendlyAimModel(m) then
+			if hum and hum.Health > 0
+				and not isFriendlyAimModel(m)
+				and not m:GetAttribute("Died")
+				and m:GetAttribute("Limp") ~= true
+				and m:GetAttribute("SpawnProtected") ~= true
+				and m:GetAttribute("SummonOf") ~= myUid
+				and m:GetAttribute("OwnerId") ~= myUid
+				and m:GetAttribute("OwnerUserId") ~= myUid
+			then
 				local isPlr = Players:GetPlayerFromCharacter(m) ~= nil
 				local isFolk = m:GetAttribute("KaisenFolk") == true
 				local okMode = (mode == "All")
@@ -11657,15 +11739,18 @@ do (function()
 		local stepDt = math.clamp(tonumber(dt) or 0.016, 0.001, 0.05)
 		return math.clamp(1 - math.exp(-stepDt * (28 / smooth)), 0.03, 1)
 	end
-	local function pushGunAim(myChar, myHrp, cam, aimPos, dt, skipPacket)
+	local gunAimReentry = false
+	local function pushGunAim(myChar, myHrp, cam, aimPos, dt, skipPacket, skipCamera)
 		if not skipPacket then
+			gunAimReentry = true
 			GameAdapter.fireAim(aimPos)
+			gunAimReentry = false
 		end
 		local flat = Vector3.new(aimPos.X - myHrp.Position.X, 0, aimPos.Z - myHrp.Position.Z)
 		if flat.Magnitude > 0.5 and myChar:GetAttribute("HeldAt") == nil then
 			myHrp.CFrame = CFrame.lookAt(myHrp.Position, myHrp.Position + flat)
 		end
-		if S.gunAim.cameraAssist and cam and cam.CameraType == Enum.CameraType.Custom then
+		if (not skipCamera) and S.gunAim.cameraAssist and cam and cam.CameraType == Enum.CameraType.Custom then
 			local targetCF = CFrame.lookAt(cam.CFrame.Position, aimPos)
 			cam.CFrame = cam.CFrame:Lerp(targetCF, computeSmoothAlpha(dt))
 		end
@@ -11682,7 +11767,10 @@ do (function()
 		local hadRawFire = rawget(inputObj, "Fire") ~= nil
 		local prevRawFire = rawget(inputObj, "Fire")
 		rawset(inputObj, "Fire", function(self, actionName, isDown, arg, ...)
-			if isAliveEpoch() and S.gunAim and S.gunAim.enabled and isDown == true
+			local hoverGunOwns = (S.farm.bossStyle == "Hover Gun")
+				and ClientCtx.Automation
+				and ClientCtx.Automation.activeTask == "Boss Farm"
+			if (not gunAimReentry) and (not hoverGunOwns) and isAliveEpoch() and S.gunAim and S.gunAim.enabled and isDown == true
 				and (actionName == "Aim" or actionName == "M1" or actionName == "Critical")
 			then
 				local ch, hrp = GameAdapter.getLocalCharacter()
@@ -11693,10 +11781,10 @@ do (function()
 						gunAimLockedTarget = target
 						if aimPos then
 							if actionName == "Aim" then
-								pushGunAim(ch, hrp, cam, aimPos, 0.016, true)
+								pushGunAim(ch, hrp, cam, aimPos, 0.016, true, true)
 								return origFire(self, actionName, isDown, aimPos, ...)
 							else
-								pushGunAim(ch, hrp, cam, aimPos, 0.016, true)
+								pushGunAim(ch, hrp, cam, aimPos, 0.016, true, true)
 								origFire(self, "Aim", true, aimPos)
 								return origFire(self, actionName, isDown, arg, ...)
 							end
@@ -11736,7 +11824,7 @@ do (function()
 			if target and aimPos then
 				gunFovStroke.Color = Color3.fromRGB(110, 245, 165)
 				gunFovStroke.Transparency = 0.12
-				local label = tostring(target:GetAttribute("KaisenName") or target:GetAttribute("BossName") or target.Name)
+				local label = tostring(target:GetAttribute("KaisenName") or target:GetAttribute("Boss") or target:GetAttribute("BossName") or target.Name)
 				if #label > 24 then label = label:sub(1, 21) .. "..." end
 				gunFovLbl.Text = ("LOCK: %s (%dm)"):format(label, math.floor(dist3D + 0.5))
 				gunFovLbl.Visible = true
@@ -11756,17 +11844,15 @@ do (function()
 		local now = os.clock()
 		if (now - gunAimLastFireAt) >= 0.05 then
 			local holdingFire = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+				or (now - (GameAdapter.lastM1FireAt or 0)) < 0.35
 			local beh = GameAdapter.getLocalBehavior()
 			local aiming = holdingFire or (beh ~= nil and beh:GetBehavior("Aiming") ~= nil)
 			if aiming then
 				gunAimLastFireAt = now
-				pushGunAim(ch, hrp, cam, aimPos, dt, false)
+				pushGunAim(ch, hrp, cam, aimPos, dt, false, true)
 			end
 		end
 	end))
-	function GunAim.getLockedName()
-		return gunAimLockedTarget and gunAimLockedTarget.Name or nil
-	end
 end)() end
 do (function()
 	local Boost = { on = false, done = 0 }
@@ -12504,18 +12590,26 @@ do (function()
 					elseif missionAct then
 						pcall(function() missionAct:FireServer("answer") end)
 					end
-					task.wait(0.35)
+					local waitTalk = os.clock()
+					while isAliveEpoch() and isPhoneJobsRequested() and not ClientCtx.StaffPaused
+						and LocalPlayer:GetAttribute("MissionCall") == "ringing"
+						and (os.clock() - waitTalk) < 1.5
+					do
+						task.wait(0.1)
+					end
 				end
-				local talkStart = os.clock()
-				local taps = 0
-				while isAliveEpoch() and isPhoneJobsRequested() and not ClientCtx.StaffPaused
-					and LocalPlayer:GetAttribute("MissionCall") == "talking"
-					and (os.clock() - talkStart) < 4.5
-					and taps < 12
-				do
-					taps = taps + 1
-					tapKeyCodeSafe(Enum.KeyCode.E)
-					task.wait(0.28)
+				if VIM then
+					local talkStart = os.clock()
+					local taps = 0
+					while isAliveEpoch() and isPhoneJobsRequested() and not ClientCtx.StaffPaused
+						and LocalPlayer:GetAttribute("MissionCall") == "talking"
+						and (os.clock() - talkStart) < 4.5
+						and taps < 12
+					do
+						taps = taps + 1
+						tapKeyCodeSafe(Enum.KeyCode.E)
+						task.wait(0.28)
+					end
 				end
 				if isAliveEpoch() and isPhoneJobsRequested() and LocalPlayer:GetAttribute("MissionCall") == "talking" and missionAct then
 					pcall(function() missionAct:FireServer("go") end)
@@ -12774,7 +12868,6 @@ do (function()
 			if ok then
 				if holdDur > 0.15 then
 					activePromptHoldTo = now + 0.22
-					missionState.activeHoldPrompt = prompt
 				end
 				return true
 			end
@@ -12785,7 +12878,7 @@ do (function()
 			missionState.activeHoldPrompt = prompt
 		end
 		local kc = prompt.KeyboardKeyCode
-		if kc == Enum.KeyCode.Unknown then kc = Enum.KeyCode.E end
+		if kc == Enum.KeyCode.None then kc = Enum.KeyCode.E end
 		pcall(function()
 			prompt:InputHoldBegin()
 			if holdDur > 0.15 and VIM and kc then
@@ -12793,14 +12886,16 @@ do (function()
 				VIM:SendKeyEvent(true, kc, false, game)
 			end
 			task.delay(holdDur + 0.18, function()
+				if not isAliveEpoch() then return end
+				local stillOurs = (missionState.activeHoldPrompt == prompt)
 				if prompt and prompt.Parent then
 					pcall(function() prompt:InputHoldEnd() end)
 				end
-				if VIM and kc and missionState.activeHoldKey == kc then
-					missionState.activeHoldKey = nil
-					pcall(function() VIM:SendKeyEvent(false, kc, false, game) end)
-				end
-				if missionState.activeHoldPrompt == prompt then
+				if stillOurs then
+					if VIM and kc and missionState.activeHoldKey == kc then
+						missionState.activeHoldKey = nil
+						pcall(function() VIM:SendKeyEvent(false, kc, false, game) end)
+					end
 					missionState.activeHoldPrompt = nil
 				end
 				if holdDur > 0.15 and firePromptFn and prompt and prompt.Parent and prompt.Enabled then
@@ -13248,6 +13343,9 @@ do (function()
 		local lim = AC_LIMITS.automation
 		local yieldDef, yieldReason = Automation.shouldYieldToDefense(now)
 		if yieldDef then engagedLastDropAt = engagedLastDropAt + dt end
+		local stuckMaxDist = (Automation.activeTask == "Boss Farm" and S.farm.bossStyle == "Hover Gun")
+			and math.max(18, (tonumber(S.farm.gunHoverHeight) or 24) + 12)
+			or 18
 		if engagedTarget ~= targetModel then
 			engagedTarget = targetModel
 			engagedBestHp = curHp
@@ -13255,10 +13353,10 @@ do (function()
 		elseif curHp < engagedBestHp - 0.5 then
 			engagedBestHp = curHp
 			engagedLastDropAt = now
-		elseif (now - engagedLastDropAt) >= (lim.stuckTimeoutSec * 0.5) and (now - lastUnsheatheAt) >= 4.0 and (targetHrp.Position - myHrp.Position).Magnitude <= 18 then
+		elseif (now - engagedLastDropAt) >= (lim.stuckTimeoutSec * 0.5) and (now - lastUnsheatheAt) >= 4.0 and (targetHrp.Position - myHrp.Position).Magnitude <= stuckMaxDist then
 			lastUnsheatheAt = now
 			GameAdapter.tapAction("Weapon")
-		elseif (now - engagedLastDropAt) >= lim.stuckTimeoutSec and (targetHrp.Position - myHrp.Position).Magnitude <= 18 then
+		elseif (now - engagedLastDropAt) >= lim.stuckTimeoutSec and (targetHrp.Position - myHrp.Position).Magnitude <= stuckMaxDist then
 			targetBlacklist[targetModel] = now + math.min(lim.blacklistDurationSec, 8.0)
 			engagedTarget = nil
 			return false
@@ -13410,7 +13508,7 @@ do (function()
 			end
 			return true
 		end
-		if isHoverGun then
+		if isHoverGun and isRangedNow then
 			local aimPart = targetModel:FindFirstChild("UpperTorso") or targetModel:FindFirstChild("Torso") or targetHrp
 			local aimPos = (aimPart and aimPart:IsA("BasePart"))
 				and ((ClientCtx.GunAim and type(ClientCtx.GunAim.predictPos) == "function" and ClientCtx.GunAim.predictPos(targetModel, aimPart)) or aimPart.Position)
@@ -13590,17 +13688,16 @@ do (function()
 		if wantId == "ton" and myLv < 40 then
 			wantId = "pit"
 		end
-		local bestZone, bestZonePos, bestDist = nil, nil, math.huge
+		local bestZonePos, bestDist = nil, math.huge
 		for _, z in ipairs(CollectionService:GetTagged("RaidZone")) do
 			if z:IsDescendantOf(Workspace) then
 				local zId = tostring(z:GetAttribute("Raid") or z:GetAttribute("RaidId") or z.Name):lower()
-				if zId:find(wantId, 1, true) or bestZone == nil then
+				if zId:find(wantId, 1, true) then
 					local p = Movement.getModelPos(z)
 					if p then
-						local matchScore = zId:find(wantId, 1, true) and (p - myHrp.Position).Magnitude or ((p - myHrp.Position).Magnitude + 10000)
-						if matchScore < bestDist then
-							bestDist = matchScore
-							bestZone = z
+						local dist = (p - myHrp.Position).Magnitude
+						if dist < bestDist then
+							bestDist = dist
 							bestZonePos = p
 						end
 					end
@@ -15589,13 +15686,15 @@ do (function()
 			Automation.status = stalled
 			return
 		end
-		local gone, goneStatus = stepFastRespawn(now)
-		if gone and farmOn then
-			Movement.setFarmDriving(false)
-			stopChargingCe()
-			underneathActive = false
-			Automation.status = goneStatus
-			return
+		if farmOn then
+			local gone, goneStatus = stepFastRespawn(now)
+			if gone then
+				Movement.setFarmDriving(false)
+				stopChargingCe()
+				underneathActive = false
+				Automation.status = goneStatus
+				return
+			end
 		end
 		if not farmOn and not S.farm.autoStats then
 			if Movement.farmDriving or chargingCeNow or shrineKneelOwned or underneathActive then
@@ -16365,6 +16464,18 @@ do (function()
 			clanProgress.key, clanProgress.since, clanProgress.stuck = key, now, nil
 		elseif now - clanProgress.since > CLAN_STUCK_SEC then
 			clanProgress.stuck = true
+			if job.PinKaisen then
+				local person = kaisenModel(function(m) return m:GetAttribute("Kaisen") == job.PinKaisen end)
+				local pin = type(job.Pin) == "table" and #job.Pin == 3 and Vector3.new(job.Pin[1], job.Pin[2], job.Pin[3]) or nil
+				local pos = (person and person:GetPivot().Position) or pin
+				if pos then
+					if goTo(myChar, myHrp, pos, person and TALK_REACH or 12, dt, "Dropping stuck clan work") and person then
+						kit.setStatus("Dropping stuck clan work: " .. title)
+						Side.askKaisen(job.PinKaisen, chooseClanTalk)
+					end
+					return true
+				end
+			end
 			return false, "Clan work is stuck: " .. title
 		end
 		kit.setSpare(tostring(LocalPlayer:GetAttribute("ClanJob")):find('"scouts', 1, true) ~= nil)
@@ -17028,6 +17139,9 @@ do (function()
 			end)
 		end
 		local origNameLabels = {}
+		local function escapeLuaPattern(str)
+			return (str:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1"))
+		end
 		local function applyHideName(on)
 			S.ui.hideName = on and true or false
 			if Window then
@@ -17044,6 +17158,8 @@ do (function()
 			local gui = Library and Library.ScreenGui
 			local pName = type(LocalPlayer.Name) == "string" and LocalPlayer.Name or ""
 			local pDisp = type(LocalPlayer.DisplayName) == "string" and LocalPlayer.DisplayName or ""
+			local patDisp = pDisp ~= "" and escapeLuaPattern(pDisp) or ""
+			local patName = pName ~= "" and escapeLuaPattern(pName) or ""
 			if (pName ~= "" or pDisp ~= "") and gui and type(gui.GetDescendants) == "function" then
 				local ok, desc = pcall(gui.GetDescendants, gui)
 				if ok and type(desc) == "table" then
@@ -17054,8 +17170,8 @@ do (function()
 								if (pName ~= "" and cur:find(pName, 1, true)) or (pDisp ~= "" and cur:find(pDisp, 1, true)) then
 									if origNameLabels[obj] == nil then origNameLabels[obj] = cur end
 									local masked = cur
-									if pDisp ~= "" then masked = masked:gsub(pDisp, "Hidden") end
-									if pName ~= "" then masked = masked:gsub(pName, "Hidden") end
+									if patDisp ~= "" then masked = masked:gsub(patDisp, "Hidden") end
+									if patName ~= "" then masked = masked:gsub(patName, "Hidden") end
 									obj.Text = masked
 								end
 							elseif origNameLabels[obj] ~= nil then

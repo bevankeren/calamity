@@ -20,7 +20,7 @@ local Reroll = { status = "Off" }
 ClientCtx.RerollFarm = Reroll
 
 do (function()
-	local Automation, Movement, kit = ClientCtx.Automation, ClientCtx.Movement, ClientCtx.Automation.kit
+	local Movement, kit = ClientCtx.Movement, ClientCtx.Automation.kit
 
 	local MAX_LEVEL       = 60
 	local LEVELS_PER_ROLL = 20
@@ -79,7 +79,7 @@ do (function()
 		none   = {},
 	}
 	-- All of these belong to the farm while it runs; a raid changes server, so what we set before can't be remembered
-	local MANAGED = { "FarmAutoClanQuests", "FarmAutoPhoneJobs", "FarmAutoRaid", "FarmAutoStats", "FarmAutoFood", "FarmAutoBoss", "FarmEnabled" }
+	local MANAGED = { "FarmAutoClanQuests", "FarmAutoPhoneJobs", "FarmAutoRaid", "FarmAutoStats", "FarmAutoFood", "FarmAutoBoss", "FarmBossHop", "FarmAutoHeavenly", "FarmEnabled" }
 
 	local ARENAS = { raid = "Ton Room", pit = "Disciplinary Pit (Endless)" }
 	local userBosses = nil
@@ -126,7 +126,8 @@ do (function()
 				local id, gap = item[1], item[2]
 				for _ = 1, 99 do
 					if not (isAliveEpoch() and S.farm.rerollFarm and boostActive()) or bag(id) < 1 then break end
-					local _, _, hum = GameAdapter.getLocalCharacter()
+					local ch, _, hum = GameAdapter.getLocalCharacter()
+					if ch and not isFree(ch, true) then break end
 					-- A special grade fragment takes a third of our health
 					if id == "special_fragment" and not (hum and hum.Health > hum.MaxHealth * 0.7) then break end
 					local ok, used = pcall(use.InvokeServer, use, id)
@@ -232,6 +233,8 @@ do (function()
 			if kind ~= "Life" or type(life) ~= "table" or not ending then return end
 			if life.Reincarnate ~= "open" then
 				ending = false
+				usePlan("none")
+				setToggle("FarmReroll", false)
 				S.farm.rerollFarm = false
 				ClientCtx.notify("Your Choice", "This life can't be reborn. Choose at Tengen yourself.", 10)
 				return

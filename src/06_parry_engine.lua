@@ -2602,7 +2602,10 @@ do
 				end
 			end
 			-- Dynamic dive ETA for AirKick / FistAerialDown (Movers/AirKick DiveSpeed = 82 st/s)
-			if spec.diveSpeed and origin then
+			if spec.rushLead then
+				local rushSpd = tonumber(spec.diveSpeed) or 75
+				delaySec = spec.rushLead + math.max(0.03, ((myHrp.Position - (origin or myHrp.Position)).Magnitude - 6) / rushSpd)
+			elseif spec.diveSpeed and origin then
 				local diveDist = (myHrp.Position - origin).Magnitude
 				local maxFly = math.clamp(tonumber(props.Fly or props.Flight) or delaySec or 0.32, 0.04, 0.80)
 				delaySec = math.clamp(diveDist / spec.diveSpeed, 0.04, maxFly)
@@ -2610,10 +2613,6 @@ do
 
 			-- An air kick hangs first: 35 recorded ones landed 0.55-0.62 s after Spin at any distance
 			if spec.kickDelay and props.Kick == true then delaySec = spec.kickDelay end
-
-			if spec.rushLead then
-				delaySec = spec.rushLead + math.max(0.03, ((myHrp.Position - (origin or myHrp.Position)).Magnitude - 6) / 75)
-			end
 
 			local shape = spec.shape or (spec.kind == "aoe" and "circle") or (spec.kind == "beam" and "ray") or "lane"
 			local reach = tonumber(props.Reach or props.Range or props.Length or props.Len or props.Half)
@@ -2932,6 +2931,11 @@ do
 		local serverPos = trail[1].pos
 
 		if ClientCtx.StaffPaused or (not S.parry.enabled and not S.parry.showHitboxes) then
+			if engineState.heldRotation then
+				engineState.heldRotation = nil
+				local hum = myChar:FindFirstChildOfClass("Humanoid")
+				if hum then hum.AutoRotate = true end
+			end
 			if S.parry.showHitboxes then pcall(HitboxMath.clearVisualizer) end
 			return
 		end
@@ -3134,7 +3138,10 @@ do
 						local alpha = math.clamp(frameDt * 6.5, 0.03, 0.35)
 						proj.origin = curP
 						proj.maxRange = math.max(2, proj.maxRange - tr)
-						proj.dir = (proj.dir * (1 - alpha) + toMe.Unit * alpha).Unit
+						local blended = proj.dir * (1 - alpha) + toMe.Unit * alpha
+						if blended.Magnitude > 1e-4 then
+							proj.dir = blended.Unit
+						end
 						proj.bornAt = now
 					end
 				end
@@ -3247,7 +3254,9 @@ do
 					-- PV1353 ranked log: at 120-140ms ping, try Dodge instead of dropping defense completely when Dodge is ready.
 					local lateFloorHit = (action == "Parry" or action == "Block") and (not GameAdapter.ourBlockHeld) and pingMs >= 50
 						and bestCandidate.eta < math.max(-0.008, pingMs / 1000 - 0.12)
-					if lateFloorHit and defState.canDodge and bestCandidate.eta >= -0.025 then
+					if lateFloorHit and defState.canDodge and bestCandidate.eta >= -0.025
+						and (S.parry.mode or "Smart (Parry+Dodge)") ~= "Parry Only"
+					then
 						action = "Dodge"
 						fallbackNote = "late_floor_dodge"
 						lateFloorHit = false
@@ -3372,7 +3381,9 @@ do
 					task.delay(0.14, function()
 						if not isAliveEpoch() then return end
 						ClientCtx.elevateThread()
-						if (os.clock() - engineState.lastOutcomeClock) > 0.22 then
+						local beh = GameAdapter.getLocalBehavior()
+						local inCombat = (beh and beh:GetBehavior("InCombat") ~= nil) or next(ParryEngine.activeThreats) ~= nil or next(ParryEngine.activeProjectiles) ~= nil
+						if inCombat and (os.clock() - engineState.lastOutcomeClock) > 0.22 then
 							recordServerOutcome("HIT", "?", ("HealthDrop(-%.1f)"):format(drop))
 						end
 					end)
@@ -3398,6 +3409,12 @@ do
 	end))
 
 	regCleanup(function()
+		if engineState.heldRotation then
+			engineState.heldRotation = nil
+			local ch = LocalPlayer.Character
+			local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+			if hum then pcall(function() hum.AutoRotate = true end) end
+		end
 		local toDetach = {}
 		for model in pairs(ParryEngine.watchedEntities) do
 			toDetach[#toDetach + 1] = model

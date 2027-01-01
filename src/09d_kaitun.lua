@@ -99,7 +99,7 @@ do (function()
 		local _, _, hum = body()
 		if hum and hum.FloorMaterial ~= Enum.Material.Air then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
 	end
-	local function active() return isAliveEpoch() and Tutor.running and LocalPlayer:GetAttribute("InTutorial") == true end
+	local function active() return isAliveEpoch() and Tutor.running and (S.farm.kaitun or S.farm.autoTutorial) and not ClientCtx.StaffPaused and LocalPlayer:GetAttribute("InTutorial") == true end
 
 	-- walks to a point. each(root) runs every frame and ends the walk by returning true
 	local function go(to, near, seconds, each)
@@ -761,6 +761,9 @@ do (function()
 		if LocalPlayer:GetAttribute("Energy") ~= "none" then raise("Output", Kaitun.OUTPUT) end
 		if buy and not Kaitun.look().owned then pcall(buy.InvokeServer, buy, Kaitun.SKILL) end
 		task.wait(0.8)
+		if not Kaitun.look().owned then
+			Kaitun.learnBackoffUntil = os.clock() + 30
+		end
 		local filled = Kaitun.needsDefense(number("Defense"), number("StatCap"), number("InvestmentPoints"))
 		raise("Defense", math.max(number("StatCap"), 1))
 		if filled then Kaitun.hardenedAt = number("StatCap") end -- whatever came of it, not twice
@@ -801,7 +804,8 @@ do (function()
 		elseif stage == "level" then
 			-- No level for this long: the other kind of work, and back again
 			if now - Kaitun.since > 240 then
-				local jobs = ClientCtx.Library.Toggles.FarmAutoPhoneJobs
+				local toggles = ClientCtx.Library and ClientCtx.Library.Toggles
+				local jobs = toggles and toggles.FarmAutoPhoneJobs
 				local quests = jobs ~= nil and jobs.Value == true
 				Kaitun.since = now
 				switch("FarmAutoPhoneJobs", not quests)
@@ -814,15 +818,22 @@ do (function()
 			switch("FarmAutoPhoneJobs", true)
 			Kaitun.status, Kaitun.jobbed = "Finishing the job first", true
 		elseif stage == "skill" or stage == "harden" then
+			if now < (Kaitun.learnBackoffUntil or 0) then
+				Kaitun.status = "Waiting before retrying Hook Shot..."
+				return
+			end
 			switch("FarmAutoClanQuests", false)
 			switch("FarmAutoPhoneJobs", false)
+			switch("FarmAutoStats", false)
+			switch("FarmEnabled", false)
 			if not Movement.isLocalInCombat(LocalPlayer.Character) or now - Kaitun.since > 25 then Kaitun.learn() end
 		end
 	end
 
 	function Kaitun.set(on)
 		S.farm.kaitun = on == true
-		Kaitun.stage, Kaitun.menuAt, Kaitun.tries = nil, nil, nil
+		if not on and not S.farm.autoTutorial then Tutor.running = false end
+		Kaitun.stage, Kaitun.menuAt, Kaitun.tries, Kaitun.learnBackoffUntil = nil, nil, nil, nil
 		Kaitun.status = on and "Starting..." or "Off"
 		if on then ClientCtx.setupAutoReexec() end
 	end
