@@ -1638,5 +1638,42 @@ do
 				Shriek  = { kind = "ignore" },
 			},
 		},
+		-- ====================================================================
+		-- 2027-01-01 DUMP NEW ABILITIES (DeadlySentencing, SkillCurse, MoltenRipple, RedFlip, KaiOver)
+		-- ====================================================================
+		["Abilities/Deadly-Sentencing/DeadlySentencing"] = {
+			kind = "aoe", src = "Domain:DeadlySentencing",
+			branches = {
+				[1] = { kind = "aoe", delay = 1.27, usePropsTime = true, timeField = "Expand", radius = 60.0, isDomain = true, shape = "circle", resp = "dodge", unparryable = true },
+				[0] = { kind = "cancel" },
+				[2] = { kind = "ignore" },
+			},
+		},
+		["Abilities/Cursed-Spirit-Manipulation/SkillCurse"] = {
+			kind = "aoe", src = "CSM:SkillCurse",
+			branches = {
+				Drop = { kind = "aoe", delay = 0.95, usePropsTime = true, timeField = "Time", radius = 8.0, shape = "circle", resp = "dodge", guardbreak = true },
+			},
+		},
+		["Abilities/Disaster-Flames/MoltenRipple"] = {
+			kind = "projectile", src = "DisasterFlames:MoltenRipple",
+			branches = {
+				[1] = { kind = "ignore" }, -- ground crack windup before wave release
+				[2] = { kind = "projectile", isLaunch = true, speed = 46, range = 60, radius = 6.0, resp = "dodge", guardbreak = true, preferLateral = true },
+				[4] = { kind = "ignore" }, -- impact burst VFX
+				[0] = { kind = "cancel" },
+			},
+		},
+		["Abilities/Limitless/RedFlip"] = {
+			kind = "melee_tele", src = "Limitless:RedFlip",
+			branches = {
+				[1] = { kind = "melee_tele", delay = 0.40, usePropsTime = true, timeField = "Left", reach = 14.0, width = 8.0, shape = "lane", resp = "parry" },
+				[2] = { kind = "ignore" },
+			},
+		},
+		["Abilities/Shrine/KaiOver"] = {
+			kind = "melee_tele", src = "Shrine:KaiOver",
+			delay = 0.26, usePropsTime = true, timeField = "Cut", reach = 14.0, width = 8.0, shape = "lane", resp = "parry",
+		},
 	}
 end
