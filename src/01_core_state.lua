@@ -385,7 +385,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "5.2",
+	Version            = "5.3",
 	Edition            = "Premium", -- build.ps1 writes "Free" into main_free.lua and leaves out every [premium] part
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -452,6 +452,14 @@ local S = {
 		autoMomentum     = false,
 		momentumOffsetMs = 68,
 	},
+	gunAim = {
+		enabled      = false,
+		targetMode   = "All",   -- "All" | "NPCs / Bosses" | "Players"
+		aimPart      = "Torso", -- "Torso" | "Head"
+		fov          = 220,     -- Screen radius in pixels around cursor (40..600)
+		maxRange     = 78,      -- Max lock distance in studs (20..160; Glock=72, DualPistols=78, Bow=140)
+		cameraAssist = false,   -- false = pure silent Aim packet; true = also smoothly rotates camera
+	},
 	quest = {
 		enabled      = false,                      -- Master Quest Arrow & Waypoint toggle
 		mode         = "Active Quest & Mission",   -- "Active Quest & Mission" | "Tracked Quest Only" | "All Active Quests" | "Nearby Quest Givers"
@@ -506,7 +514,8 @@ local S = {
 			["Ryomen Sukuna"]    = true,
 			["Satoru Gojo"]      = false, -- only starts by talking to him, from Curse 50
 		},
-		bossStyle        = "Hover Above", -- the same choices as style, for Boss Farm only
+		bossStyle        = "Hover Above", -- the same choices as style, for Boss Farm only ("Hover Gun" hovers high and shoots with pistol)
+		gunHoverHeight   = 24,            -- Hover Gun height above boss (12..55 studs, safely above melee/AoE & >10st Long Range floor)
 		fastRespawn      = true,  -- press Continue right away, and don't lie around knocked down during Boss Farm
 		bossHop          = false, -- Optional: another server once every selected boss is down or taken
 		bossHopVersion   = 0,     -- newest game version to hop to, 0 = any

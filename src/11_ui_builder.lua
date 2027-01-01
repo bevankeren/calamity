@@ -320,6 +320,11 @@ do (function()
 				IconName    = "shield",
 				
 			})
+			local gbGunAim = tabCombat:AddGroupbox({
+				Side        = "Left",
+				Name        = "Gun Auto Aim",
+				IconName    = "crosshair",
+			})
 			-- [premium]
 			local gbInsta = tabCombat:AddGroupbox({
 				Side        = "Right",
@@ -486,6 +491,60 @@ do (function()
 				Default = S.qte.autoMomentum,
 				Tooltip = "Automatically hits timed skill combo rings.",
 				Callback = function(v) S.qte.autoMomentum = v end,
+			})
+
+			local tgGunAim = gbGunAim:AddToggle("GunAimEnabled", {
+				Text    = "Gun Auto Aim",
+				Default = S.gunAim.enabled,
+				Tooltip = "Locks Glock, Dual Pistols, and Bow shots onto the closest enemy inside FOV using EntityPacket Aim.",
+				Callback = function(v) S.gunAim.enabled = v end,
+			})
+			ClientCtx.Toggles.GunAimEnabled = tgGunAim
+			tgGunAim:AddKeyPicker("GunAimKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Gun Auto Aim" })
+
+			gbGunAim:AddDropdown("GunAimTargetMode", {
+				Text     = "Targets",
+				Default  = S.gunAim.targetMode,
+				Values   = { "All", "NPCs / Bosses", "Players" },
+				Tooltip  = "Which targets Gun Auto Aim can lock onto.",
+				Callback = function(v) S.gunAim.targetMode = v end,
+			})
+
+			gbGunAim:AddDropdown("GunAimPart", {
+				Text     = "Aim Part",
+				Default  = S.gunAim.aimPart,
+				Values   = { "Torso", "Head" },
+				Tooltip  = "Body part targeted by Gun Auto Aim.",
+				Callback = function(v) S.gunAim.aimPart = v end,
+			})
+
+			gbGunAim:AddSlider("GunAimFov", {
+				Text     = "Aim FOV",
+				Default  = S.gunAim.fov,
+				Min      = 40,
+				Max      = 600,
+				Rounding = 0,
+				Suffix   = " px",
+				Tooltip  = "Screen radius around your cursor to search for targets.",
+				Callback = function(v) S.gunAim.fov = v end,
+			})
+
+			gbGunAim:AddSlider("GunAimRange", {
+				Text     = "Max Range",
+				Default  = S.gunAim.maxRange,
+				Min      = 20,
+				Max      = 160,
+				Rounding = 0,
+				Suffix   = " studs",
+				Tooltip  = "Maximum lock distance (Glock = 72, Dual Pistols = 78, Bow = 140).",
+				Callback = function(v) S.gunAim.maxRange = v end,
+			})
+
+			gbGunAim:AddToggle("GunAimCamera", {
+				Text    = "Camera Assist",
+				Default = S.gunAim.cameraAssist,
+				Tooltip = "Off = silent Aim packet only. On = also smoothly rotates camera toward the locked target while firing.",
+				Callback = function(v) S.gunAim.cameraAssist = v end,
 			})
 
 			-- Combat Log moved to its own page: Combat stays at three cards.
@@ -726,9 +785,20 @@ do (function()
 			gbBossCfg:AddDropdown("FarmBossStyle", {
 				Text    = "Boss Position",
 				Default = S.farm.bossStyle,
-				Values  = { "Stay In Front", "Stay Behind", "Stay Below", "Hover Above", "Circle Around" },
-				Tooltip = "Where to stand in boss fights. In front works best with Auto Parry.",
+				Values  = { "Stay In Front", "Stay Behind", "Stay Below", "Hover Above", "Hover Gun", "Circle Around" },
+				Tooltip = "Where to stand in boss fights. Hover Gun hovers safely above and auto-aim shoots with Dual Pistols / Glock.",
 				Callback = function(v) S.farm.bossStyle = v end,
+			})
+
+			gbBossCfg:AddSlider("FarmGunHoverHeight", {
+				Text     = "Hover Gun Height",
+				Default  = S.farm.gunHoverHeight,
+				Min      = 12,
+				Max      = 55,
+				Rounding = 0,
+				Suffix   = " studs",
+				Tooltip  = "Height above the boss in Hover Gun mode (keeps you above melee/AoE and >10st Long Range penalty).",
+				Callback = function(v) S.farm.gunHoverHeight = v end,
 			})
 
 			gbBossCfg:AddToggle("FarmFastRespawn", {

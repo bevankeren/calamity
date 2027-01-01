@@ -220,6 +220,8 @@ do (function()
 	local slotCooldownUntil = {}
 	local lastUnsheatheAt   = 0
 	local lastExecuteAt     = 0
+	local lastGunEquipAt    = 0
+	local lastGunAimAt      = 0
 	local lastPromptAt      = 0
 	local lastSenseAt       = 0
 	local lastBandageAt     = 0
@@ -1338,7 +1340,9 @@ do (function()
 					end
 					Automation.stats.statsSpent = Automation.stats.statsSpent + (afterVal - beforeVal)
 				end
+				-- [premium]
 				if ClientCtx.RerollFarm then ClientCtx.RerollFarm.learn() end
+				-- [/premium]
 				if meetAina and isAliveEpoch() then
 					Automation.status = "Meeting Aina"
 					local since = os.clock()
@@ -2325,6 +2329,11 @@ do (function()
 		elseif style == "Hover Above" then
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			desiredPos = tPos + Vector3.new(0, math.clamp(distSetting, 5.0, 7.5), 0) -- EC-040
+		elseif style == "Hover Gun" then
+			dismountUnderneathIfNeeded(myChar, myHrp)
+			local hoverH = math.clamp(tonumber(S.farm.gunHoverHeight) or 24, 12, 55)
+			-- Small horizontal offset avoids vertical CFrame.lookAt singularity while staying safely above melee/AoE
+			desiredPos = tPos + Vector3.new(1.2, hoverH, 0)
 		elseif style == "Circle Around" then
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			local ang = now * 1.85
@@ -2377,18 +2386,38 @@ do (function()
 		local hpPct = math.clamp(math.floor((curHp / math.max(maxHp, 1)) * 100 + 0.5), 0, 100)
 		Automation.status = downed
 			and ("Finishing %s..."):format(enemyLabel)
-			or ("Fighting %s (%d%% HP)"):format(enemyLabel, hpPct)
+			or (style == "Hover Gun" and ("Gun Hover: %s (%d%% HP)"):format(enemyLabel, hpPct) or ("Fighting %s (%d%% HP)"):format(enemyLabel, hpPct))
+
+		local isHoverGun = (style == "Hover Gun") and not downed
+		local isRangedNow, _, rangedMax = GameAdapter.isRangedWeapon(myChar)
+		if isHoverGun and not isRangedNow and (now - lastGunEquipAt) >= 3.0 then
+			local inv = LocalPlayer:FindFirstChild("Inventory")
+			local pickId = (inv and (tonumber(inv:GetAttribute("dual_pistols")) or 0) > 0 and "dual_pistols")
+				or (inv and (tonumber(inv:GetAttribute("glock")) or 0) > 0 and "glock")
+				or nil
+			if pickId then
+				lastGunEquipAt = now
+				regTask(task.spawn(function()
+					local titan = ReplicatedStorage:FindFirstChild("Titan")
+					local rem = titan and titan:FindFirstChild("Remotes")
+					local useRf = rem and rem:FindFirstChild("UseItem")
+					if useRf and useRf:IsA("RemoteFunction") then pcall(useRf.InvokeServer, useRf, pickId) end
+				end))
+			end
+		end
 
 		-- Auto-equip combat stance / unsheathe weapon (Z) early on approach — applies to ALL weapons including Fist & Feral (EC-036, ChargedPunch:166)
-		if rawDist <= 45 and myChar:GetAttribute("HasWeapon") ~= true and not yieldDef then
+		local unsheatheRange = isHoverGun and math.max(45, rangedMax) or 45
+		if rawDist <= unsheatheRange and myChar:GetAttribute("HasWeapon") ~= true and not yieldDef then
 			if (now - lastUnsheatheAt) >= 0.85 then
 				lastUnsheatheAt = now
 				GameAdapter.tapAction("Weapon")
 			end
 		end
 
-		-- Offensive actions (skills up to 26st, melee M1/Critical inside close range; clear of defense-yield and counter-stance)
-		if rawDist > 26 then return true end
+		-- Offensive actions (Hover Gun up to weapon range; melee/skills up to 26st)
+		local engageMaxDist = isHoverGun and math.max(66, rangedMax - 4) or 26
+		if rawDist > engageMaxDist then return true end
 		-- [premium]
 		if bossFight and S.farm.instaKill and curHp >= maxHp - 0.1 and rawDist <= 11.5 and InstaKill.handsReady(myChar) then
 			swingOpener(myHrp, tPos, now)
@@ -2404,7 +2433,7 @@ do (function()
 		local defState = GameAdapter.getDefenseState()
 		if not defState.ok then return true end
 
-		-- Ensure combat stance / weapon (Z) is drawn before swinging
+		-- Ensure combat stance / weapon (Z) is drawn before swinging/shooting
 		if myChar:GetAttribute("HasWeapon") ~= true then
 			if (now - lastUnsheatheAt) >= 0.85 then
 				lastUnsheatheAt = now
@@ -2417,6 +2446,26 @@ do (function()
 			if (now - lastExecuteAt) >= 0.65 and rawDist <= EXECUTE_REACH then
 				lastExecuteAt = now
 				GameAdapter.tapAction("Execute")
+			end
+			return true
+		end
+
+		-- Hover Gun ranged combat loop: lock Aim packet onto target torso and cycle Critical (double-shot) + M1 shots
+		if isHoverGun then
+			local aimPart = targetModel:FindFirstChild("UpperTorso") or targetModel:FindFirstChild("Torso") or targetHrp
+			local aimPos = (aimPart and aimPart:IsA("BasePart")) and aimPart.Position or tPos
+			if (now - lastGunAimAt) >= 0.066 then
+				lastGunAimAt = now
+				GameAdapter.fireAim(aimPos)
+			end
+			if (now - lastHeavyAt) >= 2.2 then
+				lastHeavyAt = now
+				GameAdapter.criticalAt(aimPos)
+				return true
+			end
+			if (now - lastM1At) >= 0.24 then
+				lastM1At = now
+				GameAdapter.strikeAt(aimPos)
 			end
 			return true
 		end
@@ -3053,6 +3102,7 @@ do (function()
 		return true
 	end
 
+	-- [premium]
 	local function stepBossHop(now)
 		bossState.emptySince = bossState.emptySince or now
 		local soonest, name = bossState.soonest(now)
@@ -3063,6 +3113,7 @@ do (function()
 		if now - bossState.emptySince < 5 then return "Nothing left here, switching server soon" end
 		return Guards.versionHop(S.farm.bossHopVersion)
 	end
+	-- [/premium]
 
 	-- Gojo has no prompt to press, he wants to be asked: "Fight me for real." Nothing else he offers is ever answered,
 	-- one of his lines makes us leave the school
@@ -5387,12 +5438,24 @@ do (function()
 		if ClientCtx.SideQuests.stepFood(myChar, myHrp, dt, now, not RaidHelper.isActive() and not isInActiveMission() and getActivePickupCar() == nil) then
 			return
 		end
+		-- [premium]
 		if not RaidHelper.isActive() and not isInActiveMission() and ClientCtx.RerollFarm.errand(myChar, myHrp, dt, now) then
 			return
 		end
+		-- [/premium]
 
 		-- 5. Sticky Instance Commitment (never abandon an active Raid, Pickup Car, or Phone Mission!)
 		if RaidHelper.isActive() then
+			-- One chapter of the Heavenly Restriction is a raid
+			local ours = S.farm.autoHeavenly
+			-- [premium]
+			ours = true
+			-- [/premium]
+			if not ours then
+				Movement.setFarmDriving(false)
+				Automation.status = "Waiting until the raid is over"
+				return
+			end
 			Automation.activeTask = "Raids"
 			Automation.queueNote = "Sticky: Finishing active Raid"
 			stepWaveRaids(myChar, myHrp, myHum, dt, now)
@@ -5425,6 +5488,7 @@ do (function()
 				if ranB then
 					Automation.queueNote = "Direct: Boss Farm"
 					return
+				-- [premium]
 				elseif allDown and S.farm.bossHop then
 					Automation.activeTask = "Boss Farm"
 					Automation.status = stepBossHop(now)
@@ -5432,11 +5496,13 @@ do (function()
 					if not (leaving and bossState.keepClear(myChar, myHrp, dt, now)) then Movement.setFarmDriving(false) end
 					Automation.queueNote = "Direct: Boss Farm"
 					return
+				-- [/premium]
 				elseif rsn then
 					bossState.allDown = allDown == true
 					skippedDirect[#skippedDirect + 1] = rsn
 				end
 			end
+			-- [premium]
 			if S.farm.autoRaid then
 				Automation.activeTask = "Raids"
 				if stepWaveRaids(myChar, myHrp, myHum, dt, now) then
@@ -5444,6 +5510,7 @@ do (function()
 					return
 				end
 			end
+			-- [/premium]
 			if S.farm.autoPhoneJobs then
 				-- Stay clocked in and do side quests until the phone rings
 				if stepPhoneJobs(myChar, myHrp, dt, now, not S.farm.autoClanQuests) then
@@ -5482,7 +5549,7 @@ do (function()
 		end
 
 		-- 6B. Ordered Cooldown-Aware Priority Queue (Priority 1 -> Priority 5)
-		local prioList = type(S.farm.priority) == "table" and S.farm.priority or { "Boss Farm", "Phone Jobs", "Raids" }
+		local prioList = type(S.farm.priority) == "table" and S.farm.priority or { "Boss Farm", "Phone Jobs" }
 		local skippedNotes = {}
 		local phoneFallbackIndex = nil
 
@@ -5498,10 +5565,12 @@ do (function()
 					if not ran then
 						phoneFallbackIndex = phoneFallbackIndex or idx
 					end
+				-- [premium]
 				elseif taskName == "Raids" then
 					Automation.activeTask = "Raids"
 					ran = stepWaveRaids(myChar, myHrp, myHum, dt, now)
 					if not ran then skipReason = "Raid not ready" end
+				-- [/premium]
 				elseif taskName == "Wanted Bounties" then
 					ran, skipReason = ClientCtx.SideQuests.stepBounty(myChar, myHrp, myHum, dt, now)
 				elseif taskName == "Side Quests" or taskName == "Clan & Quests" then -- the old name lives on in saved configs

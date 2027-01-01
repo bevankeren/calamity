@@ -385,7 +385,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "5.2",
+	Version            = "5.3",
 	Edition            = "Premium", -- build.ps1 writes "Free" into main_free.lua and leaves out every [premium] part
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -452,6 +452,14 @@ local S = {
 		autoMomentum     = false,
 		momentumOffsetMs = 68,
 	},
+	gunAim = {
+		enabled      = false,
+		targetMode   = "All",   -- "All" | "NPCs / Bosses" | "Players"
+		aimPart      = "Torso", -- "Torso" | "Head"
+		fov          = 220,     -- Screen radius in pixels around cursor (40..600)
+		maxRange     = 78,      -- Max lock distance in studs (20..160; Glock=72, DualPistols=78, Bow=140)
+		cameraAssist = false,   -- false = pure silent Aim packet; true = also smoothly rotates camera
+	},
 	quest = {
 		enabled      = false,                      -- Master Quest Arrow & Waypoint toggle
 		mode         = "Active Quest & Mission",   -- "Active Quest & Mission" | "Tracked Quest Only" | "All Active Quests" | "Nearby Quest Givers"
@@ -506,7 +514,8 @@ local S = {
 			["Ryomen Sukuna"]    = true,
 			["Satoru Gojo"]      = false, -- only starts by talking to him, from Curse 50
 		},
-		bossStyle        = "Hover Above", -- the same choices as style, for Boss Farm only
+		bossStyle        = "Hover Above", -- the same choices as style, for Boss Farm only ("Hover Gun" hovers high and shoots with pistol)
+		gunHoverHeight   = 24,            -- Hover Gun height above boss (12..55 studs, safely above melee/AoE & >10st Long Range floor)
 		fastRespawn      = true,  -- press Continue right away, and don't lie around knocked down during Boss Farm
 		bossHop          = false, -- Optional: another server once every selected boss is down or taken
 		bossHopVersion   = 0,     -- newest game version to hop to, 0 = any
@@ -1997,7 +2006,30 @@ do
 		return false
 	end
 
-	-- One punch at a point, without the camera
+	local RANGED_WEAPON_RANGES = {
+		DualPistols = 78,
+		Glock       = 72,
+		Bow         = 140,
+	}
+
+	function GameAdapter.isRangedWeapon(ch)
+		local c = ch or LocalPlayer.Character
+		local w = c and tostring(c:GetAttribute("Weapon") or "") or ""
+		local rng = RANGED_WEAPON_RANGES[w]
+		return rng ~= nil, w, rng or 0
+	end
+
+	-- Sends a direct Aim target coordinate via EntityPacket.Input (PacketId = 3)
+	function GameAdapter.fireAim(pos)
+		if typeof(pos) ~= "Vector3" then return false end
+		GameAdapter.init()
+		local ep = GameAdapter.EntityPacket
+		if not (ep and ep.Input) or not allowPacketNow() then return false end
+		pcall(function() ep.Input:Fire("Aim", true, pos) end)
+		return true
+	end
+
+	-- One aimed M1 shot/punch at a point, without moving the camera
 	function GameAdapter.strikeAt(pos)
 		GameAdapter.init()
 		local ep = GameAdapter.EntityPacket
@@ -2010,6 +2042,22 @@ do
 			ep.Input:Fire("M1", true, "Default")
 			task.delay(0.055, function()
 				if isAliveEpoch() then pcall(function() ep.Input:Fire("M1", false, dir.Magnitude > 0.05 and dir.Unit or Vector3.zero) end) end
+			end)
+		end)
+		return true
+	end
+
+	-- One aimed Critical (R) shot/heavy at a point (e.g. DualPistols double-shot heavy)
+	function GameAdapter.criticalAt(pos)
+		GameAdapter.init()
+		local ep = GameAdapter.EntityPacket
+		if not (ep and ep.Input) or not allowPacketNow() then return false end
+		GameAdapter.lastM1FireAt = os.clock()
+		pcall(function()
+			if typeof(pos) == "Vector3" then ep.Input:Fire("Aim", true, pos) end
+			ep.Input:Fire("Critical", true, {})
+			task.delay(0.055, function()
+				if isAliveEpoch() then pcall(function() ep.Input:Fire("Critical", false, {}) end) end
 			end)
 		end)
 		return true
@@ -12882,6 +12930,158 @@ do (function()
 		-- C. Apply Fullbright / No Fog / Post-FX Booster cleanly after WorldSky's RenderPriority.First step
 		applyWorldVisualsFrame()
 	end))
+
+	-- ========================================================================
+	-- 8. STANDALONE GUN AUTO AIM (GLOCK / DUAL PISTOLS / BOW — SILENT AIM)
+	-- ========================================================================
+	local GunAim = {}
+	ClientCtx.GunAim = GunAim
+	local FRIENDLY_AIM_TAGS = { "WeaponShop_Keeper", "FoodShop_Keeper", "Tailor_Keeper", "BM_Vendor", "StoryPerson" }
+	local gunAimLastFireAt = 0
+	local gunAimLockedTarget = nil
+
+	local function isFriendlyAimModel(m)
+		if m:GetAttribute("KaisenFolk") == true then return true end
+		for _, tag in ipairs(FRIENDLY_AIM_TAGS) do
+			if CollectionService:HasTag(m, tag) then return true end
+		end
+		return false
+	end
+
+	local function resolveGunAimPart(model)
+		if S.gunAim.aimPart == "Head" then
+			local h = model:FindFirstChild("Head")
+			if h and h:IsA("BasePart") then return h end
+		end
+		local t = model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso") or model:FindFirstChild("HumanoidRootPart")
+		return (t and t:IsA("BasePart")) and t or nil
+	end
+
+	local function pickGunAimTarget(myChar, myHrp, cam)
+		local mode = tostring(S.gunAim.targetMode or "All")
+		local fovPx = math.clamp(tonumber(S.gunAim.fov) or 220, 40, 600)
+		local maxDist = math.clamp(tonumber(S.gunAim.maxRange) or 78, 20, 160)
+		local lastType = UserInputService:GetLastInputType()
+		local cursor = (lastType == Enum.UserInputType.Touch or tostring(lastType.Name):find("Gamepad", 1, true))
+			and (cam.ViewportSize * 0.5)
+			or UserInputService:GetMouseLocation()
+
+		local candidates = {}
+		local seen = {}
+		local function addCand(m)
+			if typeof(m) == "Instance" and m:IsA("Model") and m ~= myChar and not seen[m] then
+				seen[m] = true
+				candidates[#candidates + 1] = m
+			end
+		end
+		local world = Workspace:FindFirstChild("World")
+		local entities = world and world:FindFirstChild("Entities")
+		if entities then
+			for _, m in ipairs(entities:GetChildren()) do addCand(m) end
+		end
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p ~= LocalPlayer and p.Character then addCand(p.Character) end
+		end
+		for _, b in ipairs(CollectionService:GetTagged("Boss")) do
+			addCand(b:IsA("Model") and b or (b.Parent and b.Parent:IsA("Model") and b.Parent or nil))
+		end
+
+		local bestModel, bestPos, bestScore = nil, nil, math.huge
+		local myPos = myHrp.Position
+		for _, m in ipairs(candidates) do
+			local hum = m:FindFirstChildOfClass("Humanoid")
+			if hum and hum.Health > 0 and not isFriendlyAimModel(m) then
+				local isPlr = Players:GetPlayerFromCharacter(m) ~= nil
+				if (mode == "All") or (mode == "Players" and isPlr) or (mode == "NPCs / Bosses" and not isPlr) then
+					local part = resolveGunAimPart(m)
+					if part then
+						local dist3D = (part.Position - myPos).Magnitude
+						if dist3D <= maxDist then
+							local vp, onScreen = cam:WorldToViewportPoint(part.Position)
+							if onScreen and vp.Z > 0 then
+								local pxDist = (Vector2.new(vp.X, vp.Y) - cursor).Magnitude
+								if pxDist <= fovPx and pxDist < bestScore then
+									bestScore = pxDist
+									bestModel = m
+									bestPos = part.Position
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+		return bestModel, bestPos
+	end
+
+	local function pushGunAim(myChar, myHrp, cam, aimPos, dt)
+		GameAdapter.fireAim(aimPos)
+		local flat = Vector3.new(aimPos.X - myHrp.Position.X, 0, aimPos.Z - myHrp.Position.Z)
+		if flat.Magnitude > 0.5 and myChar:GetAttribute("HeldAt") == nil then
+			myHrp.CFrame = CFrame.lookAt(myHrp.Position, myHrp.Position + flat)
+		end
+		if S.gunAim.cameraAssist and cam and cam.CameraType == Enum.CameraType.Custom then
+			local targetCF = CFrame.lookAt(cam.CFrame.Position, aimPos)
+			cam.CFrame = cam.CFrame:Lerp(targetCF, math.clamp((dt or 0.016) * 14, 0.15, 0.65))
+		end
+	end
+
+	regConn(UserInputService.InputBegan:Connect(function(input, gameProcessed)
+		if not isAliveEpoch() or gameProcessed or not S.gunAim or not S.gunAim.enabled then return end
+		if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.KeyCode ~= Enum.KeyCode.R then return end
+		local ch, hrp = GameAdapter.getLocalCharacter()
+		if not ch or not hrp or ch:GetAttribute("HasWeapon") ~= true then return end
+		if not GameAdapter.isRangedWeapon(ch) then return end
+		local cam = Workspace.CurrentCamera
+		if not cam then return end
+		local target, aimPos = pickGunAimTarget(ch, hrp, cam)
+		gunAimLockedTarget = target
+		if aimPos then
+			-- Defer so our Aim packet fires right after ClientInput.aimGun in the same frame
+			task.defer(function()
+				if isAliveEpoch() and S.gunAim.enabled then
+					pushGunAim(ch, hrp, cam, aimPos, 0.016)
+				end
+			end)
+		end
+	end))
+
+	regConn(RunService.RenderStepped:Connect(function(dt)
+		if not isAliveEpoch() or not S.gunAim or not S.gunAim.enabled then
+			gunAimLockedTarget = nil
+			return
+		end
+		local now = os.clock()
+		if (now - gunAimLastFireAt) < 0.05 then return end
+		local ch, hrp = GameAdapter.getLocalCharacter()
+		if not ch or not hrp or ch:GetAttribute("HasWeapon") ~= true then
+			gunAimLockedTarget = nil
+			return
+		end
+		if not GameAdapter.isRangedWeapon(ch) then
+			gunAimLockedTarget = nil
+			return
+		end
+		local holdingFire = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+		local beh = GameAdapter.getLocalBehavior()
+		local aiming = holdingFire or (beh ~= nil and beh:GetBehavior("Aiming") ~= nil)
+		if not aiming then
+			gunAimLockedTarget = nil
+			return
+		end
+		local cam = Workspace.CurrentCamera
+		if not cam then return end
+		local target, aimPos = pickGunAimTarget(ch, hrp, cam)
+		gunAimLockedTarget = target
+		if aimPos then
+			gunAimLastFireAt = now
+			pushGunAim(ch, hrp, cam, aimPos, dt)
+		end
+	end))
+
+	function GunAim.getLockedName()
+		return gunAimLockedTarget and gunAimLockedTarget.Name or nil
+	end
 end)() end
 
 -- ============================================================================
@@ -13228,6 +13428,8 @@ do (function()
 	local slotCooldownUntil = {}
 	local lastUnsheatheAt   = 0
 	local lastExecuteAt     = 0
+	local lastGunEquipAt    = 0
+	local lastGunAimAt      = 0
 	local lastPromptAt      = 0
 	local lastSenseAt       = 0
 	local lastBandageAt     = 0
@@ -15335,6 +15537,11 @@ do (function()
 		elseif style == "Hover Above" then
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			desiredPos = tPos + Vector3.new(0, math.clamp(distSetting, 5.0, 7.5), 0) -- EC-040
+		elseif style == "Hover Gun" then
+			dismountUnderneathIfNeeded(myChar, myHrp)
+			local hoverH = math.clamp(tonumber(S.farm.gunHoverHeight) or 24, 12, 55)
+			-- Small horizontal offset avoids vertical CFrame.lookAt singularity while staying safely above melee/AoE
+			desiredPos = tPos + Vector3.new(1.2, hoverH, 0)
 		elseif style == "Circle Around" then
 			dismountUnderneathIfNeeded(myChar, myHrp)
 			local ang = now * 1.85
@@ -15387,18 +15594,38 @@ do (function()
 		local hpPct = math.clamp(math.floor((curHp / math.max(maxHp, 1)) * 100 + 0.5), 0, 100)
 		Automation.status = downed
 			and ("Finishing %s..."):format(enemyLabel)
-			or ("Fighting %s (%d%% HP)"):format(enemyLabel, hpPct)
+			or (style == "Hover Gun" and ("Gun Hover: %s (%d%% HP)"):format(enemyLabel, hpPct) or ("Fighting %s (%d%% HP)"):format(enemyLabel, hpPct))
+
+		local isHoverGun = (style == "Hover Gun") and not downed
+		local isRangedNow, _, rangedMax = GameAdapter.isRangedWeapon(myChar)
+		if isHoverGun and not isRangedNow and (now - lastGunEquipAt) >= 3.0 then
+			local inv = LocalPlayer:FindFirstChild("Inventory")
+			local pickId = (inv and (tonumber(inv:GetAttribute("dual_pistols")) or 0) > 0 and "dual_pistols")
+				or (inv and (tonumber(inv:GetAttribute("glock")) or 0) > 0 and "glock")
+				or nil
+			if pickId then
+				lastGunEquipAt = now
+				regTask(task.spawn(function()
+					local titan = ReplicatedStorage:FindFirstChild("Titan")
+					local rem = titan and titan:FindFirstChild("Remotes")
+					local useRf = rem and rem:FindFirstChild("UseItem")
+					if useRf and useRf:IsA("RemoteFunction") then pcall(useRf.InvokeServer, useRf, pickId) end
+				end))
+			end
+		end
 
 		-- Auto-equip combat stance / unsheathe weapon (Z) early on approach — applies to ALL weapons including Fist & Feral (EC-036, ChargedPunch:166)
-		if rawDist <= 45 and myChar:GetAttribute("HasWeapon") ~= true and not yieldDef then
+		local unsheatheRange = isHoverGun and math.max(45, rangedMax) or 45
+		if rawDist <= unsheatheRange and myChar:GetAttribute("HasWeapon") ~= true and not yieldDef then
 			if (now - lastUnsheatheAt) >= 0.85 then
 				lastUnsheatheAt = now
 				GameAdapter.tapAction("Weapon")
 			end
 		end
 
-		-- Offensive actions (skills up to 26st, melee M1/Critical inside close range; clear of defense-yield and counter-stance)
-		if rawDist > 26 then return true end
+		-- Offensive actions (Hover Gun up to weapon range; melee/skills up to 26st)
+		local engageMaxDist = isHoverGun and math.max(66, rangedMax - 4) or 26
+		if rawDist > engageMaxDist then return true end
 		-- [premium]
 		if bossFight and S.farm.instaKill and curHp >= maxHp - 0.1 and rawDist <= 11.5 and InstaKill.handsReady(myChar) then
 			swingOpener(myHrp, tPos, now)
@@ -15414,7 +15641,7 @@ do (function()
 		local defState = GameAdapter.getDefenseState()
 		if not defState.ok then return true end
 
-		-- Ensure combat stance / weapon (Z) is drawn before swinging
+		-- Ensure combat stance / weapon (Z) is drawn before swinging/shooting
 		if myChar:GetAttribute("HasWeapon") ~= true then
 			if (now - lastUnsheatheAt) >= 0.85 then
 				lastUnsheatheAt = now
@@ -15427,6 +15654,26 @@ do (function()
 			if (now - lastExecuteAt) >= 0.65 and rawDist <= EXECUTE_REACH then
 				lastExecuteAt = now
 				GameAdapter.tapAction("Execute")
+			end
+			return true
+		end
+
+		-- Hover Gun ranged combat loop: lock Aim packet onto target torso and cycle Critical (double-shot) + M1 shots
+		if isHoverGun then
+			local aimPart = targetModel:FindFirstChild("UpperTorso") or targetModel:FindFirstChild("Torso") or targetHrp
+			local aimPos = (aimPart and aimPart:IsA("BasePart")) and aimPart.Position or tPos
+			if (now - lastGunAimAt) >= 0.066 then
+				lastGunAimAt = now
+				GameAdapter.fireAim(aimPos)
+			end
+			if (now - lastHeavyAt) >= 2.2 then
+				lastHeavyAt = now
+				GameAdapter.criticalAt(aimPos)
+				return true
+			end
+			if (now - lastM1At) >= 0.24 then
+				lastM1At = now
+				GameAdapter.strikeAt(aimPos)
 			end
 			return true
 		end
@@ -21093,6 +21340,11 @@ do (function()
 				IconName    = "shield",
 				
 			})
+			local gbGunAim = tabCombat:AddGroupbox({
+				Side        = "Left",
+				Name        = "Gun Auto Aim",
+				IconName    = "crosshair",
+			})
 			-- [premium]
 			local gbInsta = tabCombat:AddGroupbox({
 				Side        = "Right",
@@ -21259,6 +21511,60 @@ do (function()
 				Default = S.qte.autoMomentum,
 				Tooltip = "Automatically hits timed skill combo rings.",
 				Callback = function(v) S.qte.autoMomentum = v end,
+			})
+
+			local tgGunAim = gbGunAim:AddToggle("GunAimEnabled", {
+				Text    = "Gun Auto Aim",
+				Default = S.gunAim.enabled,
+				Tooltip = "Locks Glock, Dual Pistols, and Bow shots onto the closest enemy inside FOV using EntityPacket Aim.",
+				Callback = function(v) S.gunAim.enabled = v end,
+			})
+			ClientCtx.Toggles.GunAimEnabled = tgGunAim
+			tgGunAim:AddKeyPicker("GunAimKey", { Default = "None", Mode = "Toggle", SyncToggleState = true, Text = "Gun Auto Aim" })
+
+			gbGunAim:AddDropdown("GunAimTargetMode", {
+				Text     = "Targets",
+				Default  = S.gunAim.targetMode,
+				Values   = { "All", "NPCs / Bosses", "Players" },
+				Tooltip  = "Which targets Gun Auto Aim can lock onto.",
+				Callback = function(v) S.gunAim.targetMode = v end,
+			})
+
+			gbGunAim:AddDropdown("GunAimPart", {
+				Text     = "Aim Part",
+				Default  = S.gunAim.aimPart,
+				Values   = { "Torso", "Head" },
+				Tooltip  = "Body part targeted by Gun Auto Aim.",
+				Callback = function(v) S.gunAim.aimPart = v end,
+			})
+
+			gbGunAim:AddSlider("GunAimFov", {
+				Text     = "Aim FOV",
+				Default  = S.gunAim.fov,
+				Min      = 40,
+				Max      = 600,
+				Rounding = 0,
+				Suffix   = " px",
+				Tooltip  = "Screen radius around your cursor to search for targets.",
+				Callback = function(v) S.gunAim.fov = v end,
+			})
+
+			gbGunAim:AddSlider("GunAimRange", {
+				Text     = "Max Range",
+				Default  = S.gunAim.maxRange,
+				Min      = 20,
+				Max      = 160,
+				Rounding = 0,
+				Suffix   = " studs",
+				Tooltip  = "Maximum lock distance (Glock = 72, Dual Pistols = 78, Bow = 140).",
+				Callback = function(v) S.gunAim.maxRange = v end,
+			})
+
+			gbGunAim:AddToggle("GunAimCamera", {
+				Text    = "Camera Assist",
+				Default = S.gunAim.cameraAssist,
+				Tooltip = "Off = silent Aim packet only. On = also smoothly rotates camera toward the locked target while firing.",
+				Callback = function(v) S.gunAim.cameraAssist = v end,
 			})
 
 			-- Combat Log moved to its own page: Combat stays at three cards.
@@ -21499,9 +21805,20 @@ do (function()
 			gbBossCfg:AddDropdown("FarmBossStyle", {
 				Text    = "Boss Position",
 				Default = S.farm.bossStyle,
-				Values  = { "Stay In Front", "Stay Behind", "Stay Below", "Hover Above", "Circle Around" },
-				Tooltip = "Where to stand in boss fights. In front works best with Auto Parry.",
+				Values  = { "Stay In Front", "Stay Behind", "Stay Below", "Hover Above", "Hover Gun", "Circle Around" },
+				Tooltip = "Where to stand in boss fights. Hover Gun hovers safely above and auto-aim shoots with Dual Pistols / Glock.",
 				Callback = function(v) S.farm.bossStyle = v end,
+			})
+
+			gbBossCfg:AddSlider("FarmGunHoverHeight", {
+				Text     = "Hover Gun Height",
+				Default  = S.farm.gunHoverHeight,
+				Min      = 12,
+				Max      = 55,
+				Rounding = 0,
+				Suffix   = " studs",
+				Tooltip  = "Height above the boss in Hover Gun mode (keeps you above melee/AoE and >10st Long Range penalty).",
+				Callback = function(v) S.farm.gunHoverHeight = v end,
 			})
 
 			gbBossCfg:AddToggle("FarmFastRespawn", {

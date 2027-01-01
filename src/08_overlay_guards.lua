@@ -3622,4 +3622,156 @@ do (function()
 		-- C. Apply Fullbright / No Fog / Post-FX Booster cleanly after WorldSky's RenderPriority.First step
 		applyWorldVisualsFrame()
 	end))
+
+	-- ========================================================================
+	-- 8. STANDALONE GUN AUTO AIM (GLOCK / DUAL PISTOLS / BOW — SILENT AIM)
+	-- ========================================================================
+	local GunAim = {}
+	ClientCtx.GunAim = GunAim
+	local FRIENDLY_AIM_TAGS = { "WeaponShop_Keeper", "FoodShop_Keeper", "Tailor_Keeper", "BM_Vendor", "StoryPerson" }
+	local gunAimLastFireAt = 0
+	local gunAimLockedTarget = nil
+
+	local function isFriendlyAimModel(m)
+		if m:GetAttribute("KaisenFolk") == true then return true end
+		for _, tag in ipairs(FRIENDLY_AIM_TAGS) do
+			if CollectionService:HasTag(m, tag) then return true end
+		end
+		return false
+	end
+
+	local function resolveGunAimPart(model)
+		if S.gunAim.aimPart == "Head" then
+			local h = model:FindFirstChild("Head")
+			if h and h:IsA("BasePart") then return h end
+		end
+		local t = model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso") or model:FindFirstChild("HumanoidRootPart")
+		return (t and t:IsA("BasePart")) and t or nil
+	end
+
+	local function pickGunAimTarget(myChar, myHrp, cam)
+		local mode = tostring(S.gunAim.targetMode or "All")
+		local fovPx = math.clamp(tonumber(S.gunAim.fov) or 220, 40, 600)
+		local maxDist = math.clamp(tonumber(S.gunAim.maxRange) or 78, 20, 160)
+		local lastType = UserInputService:GetLastInputType()
+		local cursor = (lastType == Enum.UserInputType.Touch or tostring(lastType.Name):find("Gamepad", 1, true))
+			and (cam.ViewportSize * 0.5)
+			or UserInputService:GetMouseLocation()
+
+		local candidates = {}
+		local seen = {}
+		local function addCand(m)
+			if typeof(m) == "Instance" and m:IsA("Model") and m ~= myChar and not seen[m] then
+				seen[m] = true
+				candidates[#candidates + 1] = m
+			end
+		end
+		local world = Workspace:FindFirstChild("World")
+		local entities = world and world:FindFirstChild("Entities")
+		if entities then
+			for _, m in ipairs(entities:GetChildren()) do addCand(m) end
+		end
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p ~= LocalPlayer and p.Character then addCand(p.Character) end
+		end
+		for _, b in ipairs(CollectionService:GetTagged("Boss")) do
+			addCand(b:IsA("Model") and b or (b.Parent and b.Parent:IsA("Model") and b.Parent or nil))
+		end
+
+		local bestModel, bestPos, bestScore = nil, nil, math.huge
+		local myPos = myHrp.Position
+		for _, m in ipairs(candidates) do
+			local hum = m:FindFirstChildOfClass("Humanoid")
+			if hum and hum.Health > 0 and not isFriendlyAimModel(m) then
+				local isPlr = Players:GetPlayerFromCharacter(m) ~= nil
+				if (mode == "All") or (mode == "Players" and isPlr) or (mode == "NPCs / Bosses" and not isPlr) then
+					local part = resolveGunAimPart(m)
+					if part then
+						local dist3D = (part.Position - myPos).Magnitude
+						if dist3D <= maxDist then
+							local vp, onScreen = cam:WorldToViewportPoint(part.Position)
+							if onScreen and vp.Z > 0 then
+								local pxDist = (Vector2.new(vp.X, vp.Y) - cursor).Magnitude
+								if pxDist <= fovPx and pxDist < bestScore then
+									bestScore = pxDist
+									bestModel = m
+									bestPos = part.Position
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+		return bestModel, bestPos
+	end
+
+	local function pushGunAim(myChar, myHrp, cam, aimPos, dt)
+		GameAdapter.fireAim(aimPos)
+		local flat = Vector3.new(aimPos.X - myHrp.Position.X, 0, aimPos.Z - myHrp.Position.Z)
+		if flat.Magnitude > 0.5 and myChar:GetAttribute("HeldAt") == nil then
+			myHrp.CFrame = CFrame.lookAt(myHrp.Position, myHrp.Position + flat)
+		end
+		if S.gunAim.cameraAssist and cam and cam.CameraType == Enum.CameraType.Custom then
+			local targetCF = CFrame.lookAt(cam.CFrame.Position, aimPos)
+			cam.CFrame = cam.CFrame:Lerp(targetCF, math.clamp((dt or 0.016) * 14, 0.15, 0.65))
+		end
+	end
+
+	regConn(UserInputService.InputBegan:Connect(function(input, gameProcessed)
+		if not isAliveEpoch() or gameProcessed or not S.gunAim or not S.gunAim.enabled then return end
+		if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.KeyCode ~= Enum.KeyCode.R then return end
+		local ch, hrp = GameAdapter.getLocalCharacter()
+		if not ch or not hrp or ch:GetAttribute("HasWeapon") ~= true then return end
+		if not GameAdapter.isRangedWeapon(ch) then return end
+		local cam = Workspace.CurrentCamera
+		if not cam then return end
+		local target, aimPos = pickGunAimTarget(ch, hrp, cam)
+		gunAimLockedTarget = target
+		if aimPos then
+			-- Defer so our Aim packet fires right after ClientInput.aimGun in the same frame
+			task.defer(function()
+				if isAliveEpoch() and S.gunAim.enabled then
+					pushGunAim(ch, hrp, cam, aimPos, 0.016)
+				end
+			end)
+		end
+	end))
+
+	regConn(RunService.RenderStepped:Connect(function(dt)
+		if not isAliveEpoch() or not S.gunAim or not S.gunAim.enabled then
+			gunAimLockedTarget = nil
+			return
+		end
+		local now = os.clock()
+		if (now - gunAimLastFireAt) < 0.05 then return end
+		local ch, hrp = GameAdapter.getLocalCharacter()
+		if not ch or not hrp or ch:GetAttribute("HasWeapon") ~= true then
+			gunAimLockedTarget = nil
+			return
+		end
+		if not GameAdapter.isRangedWeapon(ch) then
+			gunAimLockedTarget = nil
+			return
+		end
+		local holdingFire = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+		local beh = GameAdapter.getLocalBehavior()
+		local aiming = holdingFire or (beh ~= nil and beh:GetBehavior("Aiming") ~= nil)
+		if not aiming then
+			gunAimLockedTarget = nil
+			return
+		end
+		local cam = Workspace.CurrentCamera
+		if not cam then return end
+		local target, aimPos = pickGunAimTarget(ch, hrp, cam)
+		gunAimLockedTarget = target
+		if aimPos then
+			gunAimLastFireAt = now
+			pushGunAim(ch, hrp, cam, aimPos, dt)
+		end
+	end))
+
+	function GunAim.getLockedName()
+		return gunAimLockedTarget and gunAimLockedTarget.Name or nil
+	end
 end)() end

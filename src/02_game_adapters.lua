@@ -1086,7 +1086,30 @@ do
 		return false
 	end
 
-	-- One punch at a point, without the camera
+	local RANGED_WEAPON_RANGES = {
+		DualPistols = 78,
+		Glock       = 72,
+		Bow         = 140,
+	}
+
+	function GameAdapter.isRangedWeapon(ch)
+		local c = ch or LocalPlayer.Character
+		local w = c and tostring(c:GetAttribute("Weapon") or "") or ""
+		local rng = RANGED_WEAPON_RANGES[w]
+		return rng ~= nil, w, rng or 0
+	end
+
+	-- Sends a direct Aim target coordinate via EntityPacket.Input (PacketId = 3)
+	function GameAdapter.fireAim(pos)
+		if typeof(pos) ~= "Vector3" then return false end
+		GameAdapter.init()
+		local ep = GameAdapter.EntityPacket
+		if not (ep and ep.Input) or not allowPacketNow() then return false end
+		pcall(function() ep.Input:Fire("Aim", true, pos) end)
+		return true
+	end
+
+	-- One aimed M1 shot/punch at a point, without moving the camera
 	function GameAdapter.strikeAt(pos)
 		GameAdapter.init()
 		local ep = GameAdapter.EntityPacket
@@ -1099,6 +1122,22 @@ do
 			ep.Input:Fire("M1", true, "Default")
 			task.delay(0.055, function()
 				if isAliveEpoch() then pcall(function() ep.Input:Fire("M1", false, dir.Magnitude > 0.05 and dir.Unit or Vector3.zero) end) end
+			end)
+		end)
+		return true
+	end
+
+	-- One aimed Critical (R) shot/heavy at a point (e.g. DualPistols double-shot heavy)
+	function GameAdapter.criticalAt(pos)
+		GameAdapter.init()
+		local ep = GameAdapter.EntityPacket
+		if not (ep and ep.Input) or not allowPacketNow() then return false end
+		GameAdapter.lastM1FireAt = os.clock()
+		pcall(function()
+			if typeof(pos) == "Vector3" then ep.Input:Fire("Aim", true, pos) end
+			ep.Input:Fire("Critical", true, {})
+			task.delay(0.055, function()
+				if isAliveEpoch() then pcall(function() ep.Input:Fire("Critical", false, {}) end) end
 			end)
 		end)
 		return true
