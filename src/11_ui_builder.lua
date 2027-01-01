@@ -550,8 +550,36 @@ do (function()
 			gbGunAim:AddToggle("GunAimCamera", {
 				Text    = "Camera Assist",
 				Default = S.gunAim.cameraAssist,
-				Tooltip = "Off = silent Aim packet only. On = also smoothly rotates camera toward the locked target while firing.",
+				Tooltip = "Off = silent Aim packet only. On = also smoothly rotates camera toward the locked target.",
 				Callback = function(v) S.gunAim.cameraAssist = v end,
+			})
+
+			gbGunAim:AddSlider("GunAimSmoothness", {
+				Text     = "Smoothness",
+				Default  = S.gunAim.smoothness,
+				Min      = 1,
+				Max      = 20,
+				Rounding = 0,
+				Tooltip  = "Camera Assist smoothness (1 = instant snap, higher = smoother tracking).",
+				Callback = function(v) S.gunAim.smoothness = v end,
+			})
+
+			gbGunAim:AddSlider("GunAimPrediction", {
+				Text     = "Lead Prediction",
+				Default  = S.gunAim.prediction,
+				Min      = 0,
+				Max      = 0.40,
+				Rounding = 2,
+				Suffix   = "s",
+				Tooltip  = "Leads running targets ahead by their velocity × lead time.",
+				Callback = function(v) S.gunAim.prediction = v end,
+			})
+
+			gbGunAim:AddToggle("GunAimPingPredict", {
+				Text    = "Auto Ping Lead",
+				Default = S.gunAim.pingPredict,
+				Tooltip = "Automatically adds half your live ping (RTT/2) to lead prediction.",
+				Callback = function(v) S.gunAim.pingPredict = v end,
 			})
 
 			-- Combat Log moved to its own page: Combat stays at three cards.

@@ -328,7 +328,7 @@ if ENV.__FluffyCalamityEpoch ~= EPOCH then
 	return
 end
 local ClientCtx = {
-	Version            = "5.5",
+	Version            = "5.6",
 	Edition            = "Free",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -400,6 +400,9 @@ local S = {
 		fov          = 220,
 		maxRange     = 90,
 		cameraAssist = false,
+		smoothness   = 6,
+		prediction   = 0.12,
+		pingPredict  = true,
 	},
 	quest = {
 		enabled      = false,
@@ -11494,6 +11497,24 @@ do (function()
 		end
 		return UserInputService:GetMouseLocation()
 	end
+	local function predictGunAimPos(model, part)
+		local pos = part.Position
+		local lead = math.clamp(tonumber(S.gunAim.prediction) or 0, 0, 0.40)
+		if S.gunAim.pingPredict then
+			local pingMs = (type(ClientCtx.getPingMs) == "function" and tonumber(ClientCtx.getPingMs())) or 0
+			lead = lead + math.clamp(pingMs / 2000, 0, 0.20)
+		end
+		if lead <= 0.001 then return pos end
+		local velPart = model:FindFirstChild("HumanoidRootPart") or part
+		if not (velPart and velPart:IsA("BasePart")) then return pos end
+		local vel = velPart.AssemblyLinearVelocity
+		if typeof(vel) ~= "Vector3" then return pos end
+		if vel.X ~= vel.X or vel.Y ~= vel.Y or vel.Z ~= vel.Z then return pos end
+		local mag = vel.Magnitude
+		if mag < 1.5 or mag > 120 then return pos end
+		return pos + Vector3.new(vel.X * lead, vel.Y * lead * 0.35, vel.Z * lead)
+	end
+	GunAim.predictPos = predictGunAimPos
 	local function resolveGunAimPart(model)
 		if S.gunAim.aimPart == "Head" then
 			local h = model:FindFirstChild("Head")
@@ -11547,7 +11568,7 @@ do (function()
 								if pxDist <= fovPx and pxDist < bestScore then
 									bestScore = pxDist
 									bestModel = m
-									bestPos = part.Position
+									bestPos = predictGunAimPos(m, part)
 									bestDist3D = dist3D
 								end
 							end
@@ -11557,6 +11578,12 @@ do (function()
 			end
 		end
 		return bestModel, bestPos, bestDist3D
+	end
+	local function computeSmoothAlpha(dt)
+		local smooth = math.clamp(tonumber(S.gunAim.smoothness) or 6, 1, 20)
+		if smooth <= 1 then return 1 end
+		local stepDt = math.clamp(tonumber(dt) or 0.016, 0.001, 0.05)
+		return math.clamp(1 - math.exp(-stepDt * (28 / smooth)), 0.03, 1)
 	end
 	local function pushGunAim(myChar, myHrp, cam, aimPos, dt, skipPacket)
 		if not skipPacket then
@@ -11568,7 +11595,7 @@ do (function()
 		end
 		if S.gunAim.cameraAssist and cam and cam.CameraType == Enum.CameraType.Custom then
 			local targetCF = CFrame.lookAt(cam.CFrame.Position, aimPos)
-			cam.CFrame = cam.CFrame:Lerp(targetCF, math.clamp((dt or 0.016) * 16, 0.2, 0.75))
+			cam.CFrame = cam.CFrame:Lerp(targetCF, computeSmoothAlpha(dt))
 		end
 	end
 	local function installGunAimHook()
@@ -11652,7 +11679,7 @@ do (function()
 		if not gunReady or not aimPos or not cam then return end
 		if S.gunAim.cameraAssist and cam.CameraType == Enum.CameraType.Custom then
 			local targetCF = CFrame.lookAt(cam.CFrame.Position, aimPos)
-			cam.CFrame = cam.CFrame:Lerp(targetCF, math.clamp(dt * 12, 0.12, 0.65))
+			cam.CFrame = cam.CFrame:Lerp(targetCF, computeSmoothAlpha(dt))
 		end
 		local now = os.clock()
 		if (now - gunAimLastFireAt) >= 0.05 then
@@ -13313,7 +13340,9 @@ do (function()
 		end
 		if isHoverGun then
 			local aimPart = targetModel:FindFirstChild("UpperTorso") or targetModel:FindFirstChild("Torso") or targetHrp
-			local aimPos = (aimPart and aimPart:IsA("BasePart")) and aimPart.Position or tPos
+			local aimPos = (aimPart and aimPart:IsA("BasePart"))
+				and ((ClientCtx.GunAim and type(ClientCtx.GunAim.predictPos) == "function" and ClientCtx.GunAim.predictPos(targetModel, aimPart)) or aimPart.Position)
+				or tPos
 			if (now - lastGunAimAt) >= 0.066 then
 				lastGunAimAt = now
 				GameAdapter.fireAim(aimPos)
@@ -17252,8 +17281,33 @@ do (function()
 			gbGunAim:AddToggle("GunAimCamera", {
 				Text    = "Camera Assist",
 				Default = S.gunAim.cameraAssist,
-				Tooltip = "Off = silent Aim packet only. On = also smoothly rotates camera toward the locked target while firing.",
+				Tooltip = "Off = silent Aim packet only. On = also smoothly rotates camera toward the locked target.",
 				Callback = function(v) S.gunAim.cameraAssist = v end,
+			})
+			gbGunAim:AddSlider("GunAimSmoothness", {
+				Text     = "Smoothness",
+				Default  = S.gunAim.smoothness,
+				Min      = 1,
+				Max      = 20,
+				Rounding = 0,
+				Tooltip  = "Camera Assist smoothness (1 = instant snap, higher = smoother tracking).",
+				Callback = function(v) S.gunAim.smoothness = v end,
+			})
+			gbGunAim:AddSlider("GunAimPrediction", {
+				Text     = "Lead Prediction",
+				Default  = S.gunAim.prediction,
+				Min      = 0,
+				Max      = 0.40,
+				Rounding = 2,
+				Suffix   = "s",
+				Tooltip  = "Leads running targets ahead by their velocity × lead time.",
+				Callback = function(v) S.gunAim.prediction = v end,
+			})
+			gbGunAim:AddToggle("GunAimPingPredict", {
+				Text    = "Auto Ping Lead",
+				Default = S.gunAim.pingPredict,
+				Tooltip = "Automatically adds half your live ping (RTT/2) to lead prediction.",
+				Callback = function(v) S.gunAim.pingPredict = v end,
 			})
 			local tabLog = (type(tabCombat.AddSubTab) == "function")
 				and tabCombat:AddSubTab("Combat Log", "activity", "Session parry, dodge, block and hit counters")

@@ -385,7 +385,7 @@ end
 -- SHARED CLIENT CONTEXT & CONFIGURATION TABLE
 -- ============================================================================
 local ClientCtx = {
-	Version            = "5.5",
+	Version            = "5.6",
 	Edition            = "Premium", -- build.ps1 writes "Free" into main_free.lua and leaves out every [premium] part
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -460,6 +460,9 @@ local S = {
 		fov          = 220,     -- Screen radius in pixels around cursor (40..600)
 		maxRange     = 90,      -- Max lock distance in studs (20..200; Glock=72, DualPistols=78, Bow=140)
 		cameraAssist = false,   -- false = pure silent Aim packet; true = also smoothly rotates camera
+		smoothness   = 6,       -- Camera Assist smoothness (1 = instant snap, 2..20 = smoother tracking)
+		prediction   = 0.12,    -- Velocity lead prediction in seconds (0..0.40s)
+		pingPredict  = true,    -- Automatically adds half of live RTT (ping/2) to lead prediction
 	},
 	quest = {
 		enabled      = false,                      -- Master Quest Arrow & Waypoint toggle

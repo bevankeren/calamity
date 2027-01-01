@@ -2450,10 +2450,12 @@ do (function()
 			return true
 		end
 
-		-- Hover Gun ranged combat loop: lock Aim packet onto target torso and cycle Critical (double-shot) + M1 shots
+		-- Hover Gun ranged combat loop: lock Aim packet onto predicted target torso and cycle Critical (double-shot) + M1 shots
 		if isHoverGun then
 			local aimPart = targetModel:FindFirstChild("UpperTorso") or targetModel:FindFirstChild("Torso") or targetHrp
-			local aimPos = (aimPart and aimPart:IsA("BasePart")) and aimPart.Position or tPos
+			local aimPos = (aimPart and aimPart:IsA("BasePart"))
+				and ((ClientCtx.GunAim and type(ClientCtx.GunAim.predictPos) == "function" and ClientCtx.GunAim.predictPos(targetModel, aimPart)) or aimPart.Position)
+				or tPos
 			if (now - lastGunAimAt) >= 0.066 then
 				lastGunAimAt = now
 				GameAdapter.fireAim(aimPos)

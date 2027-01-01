@@ -3693,6 +3693,26 @@ do (function()
 		return UserInputService:GetMouseLocation()
 	end
 
+	local function predictGunAimPos(model, part)
+		local pos = part.Position
+		local lead = math.clamp(tonumber(S.gunAim.prediction) or 0, 0, 0.40)
+		if S.gunAim.pingPredict then
+			local pingMs = (type(ClientCtx.getPingMs) == "function" and tonumber(ClientCtx.getPingMs())) or 0
+			lead = lead + math.clamp(pingMs / 2000, 0, 0.20)
+		end
+		if lead <= 0.001 then return pos end
+		local velPart = model:FindFirstChild("HumanoidRootPart") or part
+		if not (velPart and velPart:IsA("BasePart")) then return pos end
+		local vel = velPart.AssemblyLinearVelocity
+		if typeof(vel) ~= "Vector3" then return pos end
+		-- Reject non-finite or absurd velocities, ignore tiny idle jitter
+		if vel.X ~= vel.X or vel.Y ~= vel.Y or vel.Z ~= vel.Z then return pos end
+		local mag = vel.Magnitude
+		if mag < 1.5 or mag > 120 then return pos end
+		-- Full horizontal lead, damped vertical lead so jumping targets don't overshoot
+		return pos + Vector3.new(vel.X * lead, vel.Y * lead * 0.35, vel.Z * lead)
+	end
+	GunAim.predictPos = predictGunAimPos
 	local function resolveGunAimPart(model)
 		if S.gunAim.aimPart == "Head" then
 			local h = model:FindFirstChild("Head")
@@ -3749,7 +3769,7 @@ do (function()
 								if pxDist <= fovPx and pxDist < bestScore then
 									bestScore = pxDist
 									bestModel = m
-									bestPos = part.Position
+									bestPos = predictGunAimPos(m, part)
 									bestDist3D = dist3D
 								end
 							end
@@ -3759,6 +3779,13 @@ do (function()
 			end
 		end
 		return bestModel, bestPos, bestDist3D
+	end
+
+	local function computeSmoothAlpha(dt)
+		local smooth = math.clamp(tonumber(S.gunAim.smoothness) or 6, 1, 20)
+		if smooth <= 1 then return 1 end
+		local stepDt = math.clamp(tonumber(dt) or 0.016, 0.001, 0.05)
+		return math.clamp(1 - math.exp(-stepDt * (28 / smooth)), 0.03, 1)
 	end
 
 	local function pushGunAim(myChar, myHrp, cam, aimPos, dt, skipPacket)
@@ -3771,7 +3798,7 @@ do (function()
 		end
 		if S.gunAim.cameraAssist and cam and cam.CameraType == Enum.CameraType.Custom then
 			local targetCF = CFrame.lookAt(cam.CFrame.Position, aimPos)
-			cam.CFrame = cam.CFrame:Lerp(targetCF, math.clamp((dt or 0.016) * 16, 0.2, 0.75))
+			cam.CFrame = cam.CFrame:Lerp(targetCF, computeSmoothAlpha(dt))
 		end
 	end
 
@@ -3867,7 +3894,7 @@ do (function()
 
 		if S.gunAim.cameraAssist and cam.CameraType == Enum.CameraType.Custom then
 			local targetCF = CFrame.lookAt(cam.CFrame.Position, aimPos)
-			cam.CFrame = cam.CFrame:Lerp(targetCF, math.clamp(dt * 12, 0.12, 0.65))
+			cam.CFrame = cam.CFrame:Lerp(targetCF, computeSmoothAlpha(dt))
 		end
 
 		local now = os.clock()
