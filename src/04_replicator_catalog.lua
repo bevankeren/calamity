@@ -1146,9 +1146,10 @@ do
 		["Abilities/Strength/DropKick"] = {
 			kind = "melee_tele", src = "Strength:DropKick",
 			branches = {
-				-- hits 0.43 s after this packet (n=7), was 0.28
-				Crouch = { kind = "melee_tele", delay = 0.42, rushLead = 0.33, reach = 40.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
-				Launch = { kind = "melee_tele", delay = 0.56, diveSpeed = 95, reach = 55.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
+				-- PV1353 ranked log: Crouch->Launch ~320-400ms; at 23-31st firing on Crouch was 254-387ms early.
+				-- Limit Crouch to point-blank (<=14st) and let Launch (diveSpeed 95) time mid/long dives.
+				Crouch = { kind = "melee_tele", delay = 0.34, rushLead = 0.30, reach = 14.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				Launch = { kind = "melee_tele", delay = 0.36, diveSpeed = 95, reach = 55.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
 				Impact = { kind = "cancel" },
 				Wall   = { kind = "cancel" },
 				Skid   = { kind = "cancel" },
@@ -1299,8 +1300,9 @@ do
 		["Abilities/Strength/Skyfall"] = {
 			kind = "melee_tele", src = "Strength:Skyfall",
 			branches = {
-				Start = { kind = "melee_tele", delay = 0.36, reach = 14.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
-				Blink = { kind = "melee_tele", delay = 0.16, reach = 14.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+				-- PV1353 ranked log: Start->hit 447-450ms (from ~22st), Blink->hit 129-135ms
+				Start = { kind = "melee_tele", delay = 0.44, reach = 24.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+				Blink = { kind = "melee_tele", delay = 0.13, reach = 16.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 				Grab  = { kind = "cancel" },
 				Slam  = { kind = "ignore" },
 				Whiff = { kind = "cancel" },
@@ -1352,9 +1354,9 @@ do
 		["Abilities/General/Rush"] = {
 			kind = "melee_tele", src = "General:Rush",
 			branches = {
-				-- 70 recorded: Go comes at 0.18 s and flies straight at 70 st/s for Time seconds
-				Start = { kind = "melee_tele", delay = 0.28, rushLead = 0.20, reach = 22.0, width = 7.5, shape = "lane", resp = "parry" },
-				Go    = { kind = "melee_tele", delay = 0.24, rushLead = 0.02, lockDir = true, reach = 22.0, width = 7.5, shape = "lane", resp = "parry" },
+				-- PV1353 ranked log: Go comes ~185ms after Start and flies straight at 70 st/s
+				Start = { kind = "melee_tele", delay = 0.22, rushLead = 0.185, diveSpeed = 70, reach = 45.0, width = 7.5, shape = "lane", resp = "parry" },
+				Go    = { kind = "melee_tele", delay = 0.18, rushLead = 0.01, diveSpeed = 70, lockDir = true, reach = 45.0, width = 7.5, shape = "lane", resp = "parry" },
 				Catch = { kind = "cancel" },
 				Throw = { kind = "cancel" },
 				Wall  = { kind = "cancel" },

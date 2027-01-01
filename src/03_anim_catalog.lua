@@ -94,11 +94,11 @@ AnimCatalog.ATTACKS = {
 	["131264225104702"] = { src = "Feral:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
 	["117263180337470"] = { src = "Feral:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
 	["79149957583697"] = { src = "Feral:M1_4", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
-	["124516460444724"] = { src = "Fist:Critical", cat = "weapon_heavy", hitAt = 0.45, len = 0.8, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
-	["122448811740656"] = { src = "Fist:M1_1", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
-	["90904254724634"] = { src = "Fist:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
-	["134802543745542"] = { src = "Fist:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
-	["84480899035485"] = { src = "Fist:M1_4", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
+	["124516460444724"] = { src = "Fist:Critical", cat = "weapon_heavy", hitAt = 0.45, len = 0.8, reach = 15.5, width = 7.5, shape = "lane", resp = "parry", guardbreak = true }, -- PV1353 ranked log: hit at 15.6-17.4st under 120ms RTT
+	["122448811740656"] = { src = "Fist:M1_1", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 14.5, width = 6.5, shape = "lane", resp = "parry" }, -- PV1353 ranked log: lunge hits at 15-18st under 110-140ms RTT
+	["90904254724634"] = { src = "Fist:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 14.5, width = 6.5, shape = "lane", resp = "parry" },
+	["134802543745542"] = { src = "Fist:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 14.5, width = 6.5, shape = "lane", resp = "parry" },
+	["84480899035485"] = { src = "Fist:M1_4", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 14.5, width = 6.5, shape = "lane", resp = "parry" },
 	["76378206596976"] = { src = "General:Burst", cat = "skill_aoe", hitAt = 0.40, len = 1, reach = 13.0, width = 13.0, shape = "circle", resp = "dodge", unparryable = true },
 	["110223524557044"] = { src = "General:Rush", cat = "skill_melee", hitAt = 0.3, len = 1.2667, reach = 14.0, width = 7.5, shape = "lane", resp = "parry" },
 	["98602345043730"] = { src = "General:TreeThrow", cat = "skill_ranged", hitAt = 1.25, len = 2.0833, reach = 18.0, width = 9.0, shape = "ray", resp = "parry", deferFarProjectile = true },
@@ -182,7 +182,7 @@ AnimCatalog.ATTACKS = {
 	["118318963404802"] = { src = "Skill:HeavenlyForks:Throw", cat = "skill_ranged", hitAt = 0.4, len = 0.9167, reach = 18.0, width = 5.2, shape = "ray", resp = "parry", deferFarProjectile = true, lowYield = true }, -- logs 2026-12-28, PV1339-1345, 26 presses, 1 met a hit
 	["80406198356392"] = { src = "Skill:Strength:BarrageSlam:AirReach", cat = "skill_grab", hitAt = 0.217, len = 0.75, reach = 12.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["136128444001420"] = { src = "Skill:Strength:Flurry:Attempt", cat = "skill_melee", hitAt = 0.3887, len = 0.8833, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["90932812706545"] = { src = "Skill:Strength:Skyfall:Cast", cat = "skill_grab", hitAt = 0.5, len = 1.3167, reach = 14.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+	["90932812706545"] = { src = "Skill:Strength:Skyfall:Cast", cat = "skill_grab", hitAt = 0.44, len = 1.3167, reach = 16.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true }, -- PV1353 ranked log: grab connects at tPos 0.433-0.450 (~130ms after Blink)
 	["89078348819435"] = { src = "Skill:Strength:Snapback:Down", cat = "skill_melee", hitAt = 0.3007, len = 0.6833, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["77923759256198"] = { src = "Skill:Strength:Snapback:Up", cat = "skill_melee", hitAt = 0.717, len = 1.8833, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["120430629126992"] = { src = "Skill:Strength:StoneThrow:Air", cat = "skill_ranged", hitAt = 0.4253, len = 0.9667, reach = 14.0, width = 8.0, shape = "ray", resp = "parry", deferFarProjectile = true },

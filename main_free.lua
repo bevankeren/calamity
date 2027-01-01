@@ -328,7 +328,7 @@ if ENV.__FluffyCalamityEpoch ~= EPOCH then
 	return
 end
 local ClientCtx = {
-	Version            = "5.9",
+	Version            = "6.0",
 	Edition            = "Free",
 	UniverseVerified   = UNIVERSE_VERIFIED,
 	BuildVerified      = BUILD_VERIFIED,
@@ -1911,11 +1911,11 @@ AnimCatalog.ATTACKS = {
 	["131264225104702"] = { src = "Feral:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
 	["117263180337470"] = { src = "Feral:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
 	["79149957583697"] = { src = "Feral:M1_4", cat = "weapon_m1", hitAt = 0.35, len = 0.8667, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
-	["124516460444724"] = { src = "Fist:Critical", cat = "weapon_heavy", hitAt = 0.45, len = 0.8, reach = 10.5, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
-	["122448811740656"] = { src = "Fist:M1_1", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
-	["90904254724634"] = { src = "Fist:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
-	["134802543745542"] = { src = "Fist:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
-	["84480899035485"] = { src = "Fist:M1_4", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 7.5, width = 6.5, shape = "lane", resp = "parry" },
+	["124516460444724"] = { src = "Fist:Critical", cat = "weapon_heavy", hitAt = 0.45, len = 0.8, reach = 15.5, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+	["122448811740656"] = { src = "Fist:M1_1", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 14.5, width = 6.5, shape = "lane", resp = "parry" },
+	["90904254724634"] = { src = "Fist:M1_2", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 14.5, width = 6.5, shape = "lane", resp = "parry" },
+	["134802543745542"] = { src = "Fist:M1_3", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 14.5, width = 6.5, shape = "lane", resp = "parry" },
+	["84480899035485"] = { src = "Fist:M1_4", cat = "weapon_m1", hitAt = 0.35, len = 0.75, reach = 14.5, width = 6.5, shape = "lane", resp = "parry" },
 	["76378206596976"] = { src = "General:Burst", cat = "skill_aoe", hitAt = 0.40, len = 1, reach = 13.0, width = 13.0, shape = "circle", resp = "dodge", unparryable = true },
 	["110223524557044"] = { src = "General:Rush", cat = "skill_melee", hitAt = 0.3, len = 1.2667, reach = 14.0, width = 7.5, shape = "lane", resp = "parry" },
 	["98602345043730"] = { src = "General:TreeThrow", cat = "skill_ranged", hitAt = 1.25, len = 2.0833, reach = 18.0, width = 9.0, shape = "ray", resp = "parry", deferFarProjectile = true },
@@ -1997,7 +1997,7 @@ AnimCatalog.ATTACKS = {
 	["118318963404802"] = { src = "Skill:HeavenlyForks:Throw", cat = "skill_ranged", hitAt = 0.4, len = 0.9167, reach = 18.0, width = 5.2, shape = "ray", resp = "parry", deferFarProjectile = true, lowYield = true },
 	["80406198356392"] = { src = "Skill:Strength:BarrageSlam:AirReach", cat = "skill_grab", hitAt = 0.217, len = 0.75, reach = 12.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["136128444001420"] = { src = "Skill:Strength:Flurry:Attempt", cat = "skill_melee", hitAt = 0.3887, len = 0.8833, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
-	["90932812706545"] = { src = "Skill:Strength:Skyfall:Cast", cat = "skill_grab", hitAt = 0.5, len = 1.3167, reach = 14.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+	["90932812706545"] = { src = "Skill:Strength:Skyfall:Cast", cat = "skill_grab", hitAt = 0.44, len = 1.3167, reach = 16.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 	["89078348819435"] = { src = "Skill:Strength:Snapback:Down", cat = "skill_melee", hitAt = 0.3007, len = 0.6833, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["77923759256198"] = { src = "Skill:Strength:Snapback:Up", cat = "skill_melee", hitAt = 0.717, len = 1.8833, reach = 12.0, width = 8.0, shape = "lane", resp = "parry" },
 	["120430629126992"] = { src = "Skill:Strength:StoneThrow:Air", cat = "skill_ranged", hitAt = 0.4253, len = 0.9667, reach = 14.0, width = 8.0, shape = "ray", resp = "parry", deferFarProjectile = true },
@@ -3770,8 +3770,8 @@ do
 		["Abilities/Strength/DropKick"] = {
 			kind = "melee_tele", src = "Strength:DropKick",
 			branches = {
-				Crouch = { kind = "melee_tele", delay = 0.42, rushLead = 0.33, reach = 40.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
-				Launch = { kind = "melee_tele", delay = 0.56, diveSpeed = 95, reach = 55.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
+				Crouch = { kind = "melee_tele", delay = 0.34, rushLead = 0.30, reach = 14.0, width = 7.5, shape = "lane", resp = "parry", guardbreak = true },
+				Launch = { kind = "melee_tele", delay = 0.36, diveSpeed = 95, reach = 55.0, width = 8.0, shape = "lane", resp = "parry", guardbreak = true },
 				Impact = { kind = "cancel" },
 				Wall   = { kind = "cancel" },
 				Skid   = { kind = "cancel" },
@@ -3921,8 +3921,8 @@ do
 		["Abilities/Strength/Skyfall"] = {
 			kind = "melee_tele", src = "Strength:Skyfall",
 			branches = {
-				Start = { kind = "melee_tele", delay = 0.36, reach = 14.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
-				Blink = { kind = "melee_tele", delay = 0.16, reach = 14.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+				Start = { kind = "melee_tele", delay = 0.44, reach = 24.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
+				Blink = { kind = "melee_tele", delay = 0.13, reach = 16.0, width = 8.0, shape = "lane", resp = "dodge", blockBypass = true, isGrab = true },
 				Grab  = { kind = "cancel" },
 				Slam  = { kind = "ignore" },
 				Whiff = { kind = "cancel" },
@@ -3973,8 +3973,8 @@ do
 		["Abilities/General/Rush"] = {
 			kind = "melee_tele", src = "General:Rush",
 			branches = {
-				Start = { kind = "melee_tele", delay = 0.28, rushLead = 0.20, reach = 22.0, width = 7.5, shape = "lane", resp = "parry" },
-				Go    = { kind = "melee_tele", delay = 0.24, rushLead = 0.02, lockDir = true, reach = 22.0, width = 7.5, shape = "lane", resp = "parry" },
+				Start = { kind = "melee_tele", delay = 0.22, rushLead = 0.185, diveSpeed = 70, reach = 45.0, width = 7.5, shape = "lane", resp = "parry" },
+				Go    = { kind = "melee_tele", delay = 0.18, rushLead = 0.01, diveSpeed = 70, lockDir = true, reach = 45.0, width = 7.5, shape = "lane", resp = "parry" },
 				Catch = { kind = "cancel" },
 				Throw = { kind = "cancel" },
 				Wall  = { kind = "cancel" },
@@ -7803,9 +7803,14 @@ do
 							GameAdapter.tapFeint()
 						end
 					end
-					if (action == "Parry" or action == "Block") and (not GameAdapter.ourBlockHeld) and pingMs >= 50
+					local lateFloorHit = (action == "Parry" or action == "Block") and (not GameAdapter.ourBlockHeld) and pingMs >= 50
 						and bestCandidate.eta < math.max(-0.008, pingMs / 1000 - 0.12)
-					then
+					if lateFloorHit and defState.canDodge and bestCandidate.eta >= -0.025 then
+						action = "Dodge"
+						fallbackNote = "late_floor_dodge"
+						lateFloorHit = false
+					end
+					if lateFloorHit then
 						ref.lastGateReason = "late_floor_skip"
 					elseif bestCandidate.effEta <= winSec and bestCandidate.eta >= -0.042 then
 						if defState.swinging and S.parry.feintOwnSwing and (now - (GameAdapter.lastFeintFireAt or 0)) < 0.112 and bestCandidate.eta > feintWaitFloor then

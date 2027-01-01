@@ -3244,10 +3244,15 @@ do
 					end
 					-- ArenaLab v7 + live v1328 server_hit late-floor guard: do not burn whiff cooldown on an already-past hit
 					-- when our block isn't held and ping makes server arrival impossible.
-					-- A press that would arrive 120 ms after the hit parried 8% and cost the cooldown for the next one
-					if (action == "Parry" or action == "Block") and (not GameAdapter.ourBlockHeld) and pingMs >= 50
+					-- PV1353 ranked log: at 120-140ms ping, try Dodge instead of dropping defense completely when Dodge is ready.
+					local lateFloorHit = (action == "Parry" or action == "Block") and (not GameAdapter.ourBlockHeld) and pingMs >= 50
 						and bestCandidate.eta < math.max(-0.008, pingMs / 1000 - 0.12)
-					then
+					if lateFloorHit and defState.canDodge and bestCandidate.eta >= -0.025 then
+						action = "Dodge"
+						fallbackNote = "late_floor_dodge"
+						lateFloorHit = false
+					end
+					if lateFloorHit then
 						ref.lastGateReason = "late_floor_skip"
 					elseif bestCandidate.effEta <= winSec and bestCandidate.eta >= -0.042 then
 						-- Wait briefly for in-flight Feint to replicate Swing=nil instead of burning a 0ms server-dropped Block/Dash
