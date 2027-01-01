@@ -1,3 +1,4 @@
+-- [premium]
 -- FLUFFY (CALAMITY) 04c TRACKSTAT: shows this account on the owner's own dashboard, once a minute.
 -- Shared between Beverly scripts: only the CONFIG block below belongs to one game.
 -- Off until somebody pastes their key and turns it on. Sends name, level, yen and what the farm is doing. No chat,
@@ -127,3 +128,4 @@ do (function()
 	end)
 	if Track.on then Track.set(true) end
 end)() end
+-- [/premium]

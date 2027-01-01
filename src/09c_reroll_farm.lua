@@ -1,3 +1,4 @@
+-- [premium]
 -- ============================================================================
 -- FLUFFY (CALAMITY) - 09c REROLL FARM
 -- A perma death character earns a special reroll every 20 Curse levels (Specials.Config.RollsPerCurse),
@@ -329,3 +330,4 @@ do (function()
 		task.wait(1)
 	end)
 end)() end
+-- [/premium]

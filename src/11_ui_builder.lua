@@ -1410,6 +1410,13 @@ do (function()
 				Callback = function(v) S.guard.antiAfk = v end,
 			})
 
+			gbSafe:AddToggle("GuardAutoStill", {
+				Text    = "Auto Answer \"Still there?\"",
+				Default = S.guard.autoStill,
+				Tooltip = "Answers the game's human check (F6/F7/F8 prompt) after a short pause.",
+				Callback = function(v) S.guard.autoStill = v end,
+			})
+
 			gbSafe:AddToggle("UiAutoReexec", {
 				Text    = "Auto Reload on Teleport",
 				Default = S.ui.autoReexec,

@@ -27,14 +27,86 @@ ClientCtx.QuestState = {
 
 do (function()
 	-- "Still there?": the game wants to know whether a person is playing, and pays nothing until somebody answers.
-	-- We never answer it, we make sure the player hears about it
+	-- Live v1353: ReplicatedStorage.Titan.Remotes.StillThere is a RemoteEvent. The server sends (lookup, wanted).
+	-- The game's own client answers StillThere:FireServer(wanted) on F6/F7/F8 or the matching button; the gamepad
+	-- path fires the wanted label itself. With S.guard.autoStill on, we answer it the same way after a short pause.
+	-- Off: we never answer it, we make sure the player hears about it and the farm waits.
 	local askedAt = nil
-	function ClientCtx.PersonCheck()
+	local wantedLabel = nil
+	local lastAnswerAt = 0
+	local answerToken = 0
+
+	local function stillRemote()
+		local titan = ReplicatedStorage:FindFirstChild("Titan")
+		local remotes = titan and titan:FindFirstChild("Remotes")
+		local r = remotes and remotes:FindFirstChild("StillThere")
+		if r and r:IsA("RemoteEvent") then return r end
+		return nil
+	end
+
+	local function stillGui()
 		local all = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-		local open = all ~= nil and all:FindFirstChild("StillThere") ~= nil
-		if not open then
+		return all ~= nil and all:FindFirstChild("StillThere") or nil
+	end
+
+	local function wantedFromGui(gui)
+		if not gui then return nil end
+		for _, d in ipairs(gui:GetDescendants()) do
+			if d:IsA("TextLabel") and d.Name == "Words" then
+				local m = string.match(tostring(d.Text), "^Press (.-) to keep earning")
+				if m and m ~= "" and m ~= "both sticks in together" then return m end
+			end
+		end
+		return nil
+	end
+
+	local function answerStill(wanted)
+		if type(wanted) ~= "string" or wanted == "" then return false end
+		local remote = stillRemote()
+		if not remote then return false end
+		answerToken = answerToken + 1
+		local token = answerToken
+		lastAnswerAt = os.clock()
+		task.delay(0.4 + math.random() * 0.5, function()
+			if token ~= answerToken or not isAliveEpoch() or not S.guard.autoStill then return end
+			if not stillGui() then return end
+			pcall(function() remote:FireServer(wanted) end)
+		end)
+		return true
+	end
+
+	pcall(function()
+		local remote = stillRemote()
+		if remote then
+			regConn(remote.OnClientEvent:Connect(function(lookup, wanted)
+				if type(lookup) == "table" and type(wanted) == "string" then
+					wantedLabel = wanted
+					lastAnswerAt = 0
+					if S.guard.autoStill and isAliveEpoch() then answerStill(wanted) end
+				else
+					wantedLabel = nil
+					lastAnswerAt = 0
+				end
+			end))
+		end
+	end)
+
+	function ClientCtx.PersonCheck()
+		local gui = stillGui()
+		if not gui then
 			askedAt = nil
-		elseif not askedAt or os.clock() - askedAt > 30 then
+			wantedLabel = nil
+			lastAnswerAt = 0
+			return false
+		end
+		if S.guard.autoStill then
+			if not wantedLabel then wantedLabel = wantedFromGui(gui) end
+			if wantedLabel and os.clock() - lastAnswerAt > 2.5 then
+				answerStill(wantedLabel)
+			end
+			return false
+		end
+		if not askedAt or os.clock() - askedAt > 30 then
 			local first = askedAt == nil
 			askedAt = os.clock()
 			ClientCtx.notify("Still There?", "The game is checking for a player. Answer it on screen, the farm waits for you.", 25)
@@ -46,7 +118,7 @@ do (function()
 			end)
 			if first then ClientCtx.sendWebhook("Still There?", "The game is checking for a player. Open Roblox and answer it, the farm is paused.", 0xE26856) end
 		end
-		return open
+		return true
 	end
 
 	local Lighting    = game:GetService("Lighting")
